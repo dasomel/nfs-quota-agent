@@ -18,7 +18,7 @@ Kubernetes에서 NFS 기반 스토리지([csi-driver-nfs](https://github.com/kub
 
 ## 사전 요구사항
 
-- Kubernetes 클러스터 (v1.20+)
+- Kubernetes 클러스터 (v1.29+; 차트는 QuotaPolicy CRD를 항상 설치하며, 이 CRD의 검증 규칙이 CEL `quantity()` 라이브러리를 사용합니다. 검증된 환경은 k3s 1.35·1.36뿐입니다 — [`hack/compatibility-matrix.json`](hack/compatibility-matrix.json) 참고)
 - **XFS**, **ext4** 또는 **Btrfs** 파일시스템의 NFS 서버
 - NFS export 파일시스템에 프로젝트 쿼타 활성화 (Btrfs의 경우 qgroup 쿼타)
 - 에이전트는 반드시 NFS 서버 노드에서 실행
@@ -369,7 +369,7 @@ volumes:
 
 | 볼륨/설정 | 경로 | 타입 | 설명 |
 |-----------|------|------|------|
-| `hostPID` | - | `true` | 쿼타 명령이 프로세스 정보에 접근하기 위해 필요 |
+| `hostPID` | - | `false` (차트 기본값) | 필요 없음: 에이전트는 호스트 프로세스를 조회하지 않습니다. 차트의 `hostPID` 값은 꼭 필요한 배포를 위한 opt-in으로만 남아 있습니다 |
 | `nfs-export` | 호스트 NFS 경로 | Directory | 실제 NFS export 디렉토리 |
 | `dev` | `/dev` | Directory | 쿼타 명령을 위한 블록 디바이스 접근 |
 | `etc-projects` | `/etc/projects` | FileOrCreate | 프로젝트 ID와 경로 매핑 파일 |
@@ -379,7 +379,6 @@ Helm 차트는 이러한 마운트를 자동으로 구성합니다. 수동 배�
 
 ```yaml
 spec:
-  hostPID: true
   containers:
     - name: nfs-quota-agent
       volumeMounts:
@@ -782,9 +781,10 @@ helm install nfs-quota-agent ./charts/nfs-quota-agent \
 ```
 
 ```yaml
-# 네임스페이스 전역 기본값 + 하드 최대치: "team-a"의 모든 PVC는 요청량이
-# 없으면 5Gi를, 요청하더라도 20Gi를 절대 넘을 수 없습니다
+# 네임스페이스 전역 기본값 + 하드 최대치: "team-a"의 모든 PVC는 요청한
+# 용량을 그대로 쓰되 20Gi를 절대 넘을 수 없습니다
 # (enforceMax: true는 maxQuota를 advisory가 아닌 hard cap으로 만듭니다).
+# defaultQuota(5Gi)는 요청 용량이 0 이하일 때만 쓰이며, 바인딩된 PV에서는 드뭅니다.
 apiVersion: quota.nfs.io/v1alpha1
 kind: QuotaPolicy
 metadata:

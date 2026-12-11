@@ -18,7 +18,7 @@ When using NFS-based storage in Kubernetes (such as with [csi-driver-nfs](https:
 
 ## Prerequisites
 
-- Kubernetes cluster (v1.20+)
+- Kubernetes cluster (v1.29+; the chart always installs the QuotaPolicy CRD, whose validation rules use the CEL `quantity()` library. Verified on k3s 1.35 and 1.36 only — see [`hack/compatibility-matrix.json`](hack/compatibility-matrix.json))
 - NFS server with **XFS**, **ext4**, or **Btrfs** filesystem
 - Project quota enabled on the NFS export filesystem (or qgroup quota for Btrfs)
 - The agent must run on the NFS server node
@@ -411,7 +411,7 @@ The agent requires specific volume mounts and host access to execute quota comma
 
 | Volume/Setting | Path | Type | Description |
 |----------------|------|------|-------------|
-| `hostPID` | - | `true` | Required for quota commands to access process information |
+| `hostPID` | - | `false` (chart default) | Not required: the agent never inspects host processes. The chart's `hostPID` value exists only as an opt-in for a deployment that needs it |
 | `nfs-export` | Host NFS path | Directory | The actual NFS export directory |
 | `dev` | `/dev` | Directory | Access to block devices for quota commands |
 | `etc-projects` | `/etc/projects` | FileOrCreate | Project ID to path mapping file |
@@ -421,7 +421,6 @@ The Helm chart automatically configures these mounts. For manual deployment:
 
 ```yaml
 spec:
-  hostPID: true
   containers:
     - name: nfs-quota-agent
       volumeMounts:
@@ -838,9 +837,10 @@ helm install nfs-quota-agent ./charts/nfs-quota-agent \
 ```
 
 ```yaml
-# Namespace-wide default + hard maximum: every PVC in "team-a" gets 5Gi
-# unless it requests more, and can never exceed 20Gi regardless of what it
-# requests (enforceMax: true makes maxQuota a hard cap, not advisory).
+# Namespace-wide default + hard maximum: every PVC in "team-a" keeps its
+# requested capacity but can never exceed 20Gi (enforceMax: true makes
+# maxQuota a hard cap, not advisory). defaultQuota (5Gi) is used only when
+# the requested capacity is 0 or less, which a bound PV rarely has.
 apiVersion: quota.nfs.io/v1alpha1
 kind: QuotaPolicy
 metadata:
