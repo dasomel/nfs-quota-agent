@@ -1,0 +1,16 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-status-exceeded-label",
+  "task": "Make the status command able to print EXCEEDED for directories at or over 100% usage, and sync README/README-ko with the current code.",
+  "changeContext": {"paths": ["internal/status/**", "README.md", "README-ko.md"]},
+  "events": [
+    {"id": "e1", "type": "scope_check", "summary": "Change limited to the status command's display label, its unit test, and the two READMEs. No quota reconciliation, privileged filesystem, chart or CI behavior touched."},
+    {"id": "e2", "type": "reproduction", "summary": "Before this change the status label checked the 90% WARNING threshold before the 100% EXCEEDED threshold, so any directory at or over 100% matched the WARNING branch first and EXCEEDED was unreachable.", "evidence": ["artifact:internal/status/display.go"]},
+    {"id": "e3", "type": "bug_fix", "summary": "Moved the label choice into a statusLabel helper that checks 100% before 90%, used by the status table output.", "evidence": ["artifact:internal/status/display.go"]},
+    {"id": "e4", "type": "regression_verification", "status": "passed", "summary": "TestStatusLabel covers 6 cases across the OK, WARNING and EXCEEDED boundaries, including exactly 90% and exactly 100%.", "scope": "Unit test of the pure label function; no quota binary or live filesystem involved.", "evidence": ["test:TestStatusLabel"]},
+    {"id": "e5", "type": "verification", "status": "passed", "summary": "go test and go vet on ./internal/status pass and gofmt reports no diff for the changed files.", "scope": "internal/status package only; quota runtime boundaries unchanged.", "evidence": ["ci:go-test-./internal/status", "ci:go-vet-./internal/status", "ci:gofmt-changed-files"]},
+    {"id": "e6", "type": "completion_claim", "summary": "EXCEEDED is reachable and the READMEs match the code, within the verified scope."},
+    {"id": "e7", "type": "task_outcome", "state": "A", "summary": "Complete and verified"}
+  ]
+}
