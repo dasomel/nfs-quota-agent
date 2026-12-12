@@ -16,7 +16,7 @@
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "Change limited to two file-open calls in the read-only host preflight binary and a dependency bump of golang.org/x/net to v0.64.0 with the x/ modules it pulls in. No quota reconciliation, chart or CI behavior touched. The Dockerfile builder digest moves from Go 1.27.4 to the 1.27.5 golang:1.27-alpine index; the runtime stage is unchanged."
+      "summary": "Change limited to two file-open calls in the read-only host preflight binary and a dependency bump of golang.org/x/net to v0.64.0 with the x/ modules it pulls in. No quota reconciliation, chart or CI behavior touched. The Dockerfile builder digest moves from Go 1.27.4 to the 1.27.5 golang:1.27-alpine3.24 index; the runtime stage is unchanged."
     },
     {
       "id": "e2",
@@ -30,7 +30,7 @@
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "Wrapped both procfs paths in filepath.Clean before opening, and upgraded golang.org/x/net to v0.64.0 (fixed version) with go get and go mod tidy. Repinned the builder image to the golang:1.27-alpine index digest, which equals the golang:1.27.5-alpine digest.",
+      "summary": "Wrapped both procfs paths in filepath.Clean before opening, and upgraded golang.org/x/net to v0.64.0 (fixed version) with go get and go mod tidy. Repinned the builder image to golang:1.27-alpine3.24 (digest equal to golang:1.27.5-alpine3.24), so the builder stays on Alpine 3.24 like the runtime stage and its apk mirror stays inside the CI egress allowlist.",
       "evidence": [
         "artifact:cmd/nfs-quota-security-check/main.go",
         "artifact:go.mod",
