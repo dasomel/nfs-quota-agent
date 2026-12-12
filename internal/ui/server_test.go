@@ -431,7 +431,7 @@ func TestHandleAPIOrphans_WithAgent(t *testing.T) {
 }
 
 func TestHandleAPIOrphansDelete(t *testing.T) {
-	orphan := OrphanInfo{Path: "/base/orphan-1", DirName: "orphan-1"}
+	orphan := OrphanInfo{Path: "/base/orphan-1", DirName: "orphan-1", CanDelete: true}
 
 	t.Run("method not allowed", func(t *testing.T) {
 		srv := &Server{agent: &fakeAgent{}}
@@ -500,6 +500,30 @@ func TestHandleAPIOrphansDelete(t *testing.T) {
 		srv.handleAPIOrphansDelete(w, req)
 		if w.Code != http.StatusNotFound {
 			t.Fatalf("status = %d, want 404", w.Code)
+		}
+	})
+
+	// The dashboard's Delete Selected button posts each checked path here.
+	// An orphan still inside --orphan-grace-period (CanDelete false) must
+	// be refused exactly as the background loop and the bulk Clean Up
+	// endpoint refuse it; otherwise ticking a row bypasses the grace period.
+	t.Run("orphan still in grace period", func(t *testing.T) {
+		inGrace := OrphanInfo{Path: "/base/orphan-new", DirName: "orphan-new", CanDelete: false}
+		agent := &fakeAgent{enableAutoCleanup: true, orphans: []OrphanInfo{inGrace}}
+		srv := &Server{agent: agent}
+		req := httptest.NewRequest(http.MethodPost, "/api/orphans/delete", strings.NewReader(`{"path":"/base/orphan-new"}`))
+		w := httptest.NewRecorder()
+		srv.handleAPIOrphansDelete(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403: %s", w.Code, w.Body.String())
+		}
+		if len(agent.removedPaths) != 0 {
+			t.Fatalf("RemoveOrphan must not be called for an orphan in grace period, got %#v", agent.removedPaths)
+		}
+		var resp map[string]interface{}
+		decodeJSON(t, w.Body, &resp)
+		if resp["error"] != "orphan is still within its grace period" {
+			t.Fatalf("error = %v, want grace-period refusal", resp["error"])
 		}
 	})
 

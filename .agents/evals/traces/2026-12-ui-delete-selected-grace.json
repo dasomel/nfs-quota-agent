@@ -1,0 +1,16 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-ui-delete-selected-grace",
+  "task": "Make the web UI's Delete Selected (POST /api/orphans/delete) honour the orphan grace period, as the bulk Clean Up endpoint and the background cleanup loop already do, and cover it with a test.",
+  "changeContext": {"paths": ["internal/ui/**", "docs/**"]},
+  "events": [
+    {"id": "e1", "type": "scope_check", "summary": "Change limited to the /api/orphans/delete handler, its tests, the dashboard's orphan checkbox rendering and select-all, and the web UI docs. RemoveOrphan, the bulk cleanup handler, the background cleanup loop, quota argv, chart and CI behavior are untouched."},
+    {"id": "e2", "type": "reproduction", "summary": "Before this change handleAPIOrphansDelete already refused when cleanup was disabled, in dry-run mode, or on an HA standby, but never checked OrphanInfo.CanDelete. The dashboard showed a checkbox for every orphan, including those still in their grace period, so ticking one and pressing Delete Selected removed it.", "evidence": ["artifact:internal/ui/server.go", "artifact:internal/ui/dashboard.html"]},
+    {"id": "e3", "type": "bug_fix", "summary": "The handler now returns 403 with 'orphan is still within its grace period' when the target orphan has CanDelete false, before RemoveOrphan is called. The dashboard renders a disabled checkbox for grace-period rows and select-all skips disabled boxes.", "evidence": ["artifact:internal/ui/server.go", "artifact:internal/ui/dashboard.html"]},
+    {"id": "e4", "type": "regression_verification", "status": "passed", "summary": "The new subtest returns 200 and calls RemoveOrphan on the old handler, and returns 403 without calling RemoveOrphan on the new one. Existing remove-error and success subtests now use a past-grace orphan.", "scope": "Handler tests against the fake AgentInterface; no real directory removal or live cluster involved.", "evidence": ["test:TestHandleAPIOrphansDelete/orphan_still_in_grace_period"]},
+    {"id": "e5", "type": "verification", "status": "passed", "summary": "go test ./... and go vet ./... pass; gofmt and golangci-lint report nothing for the changed files; the dashboard script passes node --check.", "scope": "Repository unit tests and static checks; quota runtime boundaries unchanged.", "evidence": ["ci:go-test-./...", "ci:go-vet-./...", "ci:golangci-lint-changed-files"]},
+    {"id": "e6", "type": "completion_claim", "summary": "Delete Selected no longer deletes an orphan still inside the grace period, within the verified scope."},
+    {"id": "e7", "type": "task_outcome", "state": "A", "summary": "Complete and verified"}
+  ]
+}

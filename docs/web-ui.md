@@ -118,14 +118,14 @@ Manage orphaned directories (requires `--enable-auto-cleanup`).
 **Features:**
 - **Scan Now**: Trigger an immediate orphan directory scan.
 - **Clean Up**: Opens an inline confirmation panel that runs a dry-run check, displays the results, and requests final approval before triggering bulk cleanup.
-- **Checkbox selection**: Select individual orphans for target removal.
+- **Checkbox selection**: Select individual orphans for target removal. Orphans still in their grace period show a disabled checkbox and cannot be selected.
 - **Delete Selected**: Immediately delete selected orphans (Live mode only, with confirmation).
 - **Btrfs notice**: When running on a Btrfs filesystem, project/projid-based orphan cleanup is disabled since Btrfs enforces quotas via qgroups.
 
 **Columns:**
 | Column | Description |
 |--------|-------------|
-| ☐ | Selection checkbox (Live mode only) |
+| ☐ | Selection checkbox (Live mode only; disabled while In Grace Period) |
 | Name | Directory name |
 | Path | Full path |
 | Size | Directory size |
@@ -139,7 +139,7 @@ In **Live mode** (cleanup.dryRun=false):
 1. Select orphans using checkboxes.
 2. Click the **Delete Selected** button.
 3. Confirm deletion in the inline approval panel.
-4. Orphans are immediately removed.
+4. Orphans are immediately removed. An orphan still in its grace period is refused by the server (`403`) and never deleted.
 
 ---
 

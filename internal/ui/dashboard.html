@@ -2099,8 +2099,12 @@
                     : `<span class="badge warning">${dict.statusGracePeriod}</span>`;
                 const firstSeen = new Date(o.firstSeen).toLocaleString();
                 const rowId = 'orphan-row-' + idx;
+                // The server refuses to delete an orphan still in its grace
+                // period, so don't offer a checkbox that can only fail.
                 const checkbox = orphanDeleteEnabled
-                    ? '<td onclick="event.stopPropagation()"><input type="checkbox" class="orphan-checkbox" data-path="' + esc(o.path) + '" onchange="updateSelectedCount()"></td>'
+                    ? (o.canDelete
+                        ? '<td onclick="event.stopPropagation()"><input type="checkbox" class="orphan-checkbox" data-path="' + esc(o.path) + '" onchange="updateSelectedCount()"></td>'
+                        : '<td onclick="event.stopPropagation()"><input type="checkbox" class="orphan-checkbox" disabled title="' + esc(dict.statusGracePeriod) + '" aria-label="' + esc(dict.statusGracePeriod) + '"></td>')
                     : '';
 
                 return `
@@ -2125,14 +2129,14 @@
         }
 
         function toggleSelectAll(checkbox) {
-            document.querySelectorAll('.orphan-checkbox').forEach(cb => {
+            document.querySelectorAll('.orphan-checkbox:not(:disabled)').forEach(cb => {
                 cb.checked = checkbox.checked;
             });
             updateSelectedCount();
         }
 
         function updateSelectedCount() {
-            const allCheckboxes = document.querySelectorAll('.orphan-checkbox');
+            const allCheckboxes = document.querySelectorAll('.orphan-checkbox:not(:disabled)');
             const selectedCheckboxes = document.querySelectorAll('.orphan-checkbox:checked');
             const selected = selectedCheckboxes.length;
 
