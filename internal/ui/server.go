@@ -580,6 +580,17 @@ func (ui *Server) handleAPIOrphansDelete(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	// Same rule as handleAPIOrphansCleanup and the background
+	// cleanupOrphans loop: an orphan still inside --orphan-grace-period
+	// (CanDelete false) is never deleted. The dashboard's Delete Selected
+	// button calls this endpoint once per ticked row, so without this check
+	// ticking a row bypassed the grace period.
+	if !targetOrphan.CanDelete {
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "orphan is still within its grace period"})
+		return
+	}
+
 	if err := ui.agent.RemoveOrphan(*targetOrphan); err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
