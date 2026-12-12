@@ -50,7 +50,33 @@ func TestMakeProgressBar(t *testing.T) {
 	}
 }
 
-// ShowStatus and ShowTop are not covered here: both call quota.DetectFSType,
+func TestStatusLabel(t *testing.T) {
+	cases := []struct {
+		name  string
+		quota uint64
+		pct   float64
+		want  string
+	}{
+		{"no quota", 0, 0, "no quota"},
+		{"under warning threshold", 1024, 89.9, "OK"},
+		{"warning threshold", 1024, 90, "WARNING"},
+		{"just under exceeded threshold", 1024, 99.9, "WARNING"},
+		{"exactly at quota", 1024, 100, "EXCEEDED"},
+		{"over quota", 1024, 150, "EXCEEDED"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := statusLabel(DirUsage{Quota: tc.quota, QuotaPct: tc.pct})
+			if got != tc.want {
+				t.Errorf("statusLabel(quota=%d, pct=%v) = %q, want %q", tc.quota, tc.pct, got, tc.want)
+			}
+		})
+	}
+}
+
+// ShowStatus and ShowTop are not covered end-to-end here (ShowStatus's
+// STATUS column is covered through statusLabel above): both call quota.DetectFSType,
 // which shells out to `df -T <path>`. On BSD/macOS df, "-T" takes a
 // filesystem-type argument rather than displaying a Type column (unlike GNU
 // df), so passing a real directory path always fails with "unexpected df

@@ -92,18 +92,11 @@ func ShowStatus(basePath string, showAll bool) error {
 		usedStr := util.FormatBytes(int64(du.Used))
 		quotaStr := "-"
 		pctStr := "-"
-		st := "no quota"
+		st := statusLabel(du)
 
 		if du.Quota > 0 {
 			quotaStr = util.FormatBytes(int64(du.Quota))
 			pctStr = fmt.Sprintf("%.1f%%", du.QuotaPct)
-			if du.QuotaPct >= 90 {
-				st = "WARNING"
-			} else if du.QuotaPct >= 100 {
-				st = "EXCEEDED"
-			} else {
-				st = "OK"
-			}
 		}
 
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", dirName, usedStr, quotaStr, pctStr, st)
@@ -139,6 +132,22 @@ func ShowStatus(basePath string, showAll bool) error {
 	}
 
 	return nil
+}
+
+// statusLabel returns the STATUS column value ShowStatus prints for du.
+// The 100% check must come before the 90% check: every value that is
+// >= 100 is also >= 90, so the reverse order can never print EXCEEDED.
+func statusLabel(du DirUsage) string {
+	switch {
+	case du.Quota == 0:
+		return "no quota"
+	case du.QuotaPct >= 100:
+		return "EXCEEDED"
+	case du.QuotaPct >= 90:
+		return "WARNING"
+	default:
+		return "OK"
+	}
 }
 
 // ShowTop displays top directories by usage
