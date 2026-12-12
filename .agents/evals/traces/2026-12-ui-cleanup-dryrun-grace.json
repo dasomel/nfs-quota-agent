@@ -1,0 +1,16 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-ui-cleanup-dryrun-grace",
+  "task": "Make the web UI's bulk Clean Up honour the agent's dry-run mode, the auto-cleanup switch and the orphan grace period, and cover each with tests.",
+  "changeContext": {"paths": ["internal/ui/**"]},
+  "events": [
+    {"id": "e1", "type": "scope_check", "summary": "Change limited to the /api/orphans/cleanup handler, its tests, and the dashboard's Clean Up confirm and result text. RemoveOrphan, the background cleanup loop, quota argv, chart and CI behavior are untouched."},
+    {"id": "e2", "type": "reproduction", "summary": "Before this change handleAPIOrphansCleanup called RemoveOrphan for every orphan whenever the request body said dryRun false, without checking EnableAutoCleanup, CleanupDryRun or OrphanInfo.CanDelete. The dashboard's confirm button always sends dryRun false, so Clean Up deleted directories on a dry-run or cleanup-disabled agent and deleted orphans still inside the grace period.", "evidence": ["artifact:internal/ui/server.go", "artifact:internal/ui/dashboard.html"]},
+    {"id": "e3", "type": "bug_fix", "summary": "A non-dry-run bulk cleanup now returns 403 when cleanup is disabled or the agent is in dry-run mode, matching the single-orphan delete endpoint, and skips orphans with CanDelete false as cleanupOrphans does. The response adds eligible and skipped counts, and the dashboard only offers the confirm when something is deletable.", "evidence": ["artifact:internal/ui/server.go", "artifact:internal/ui/dashboard.html"]},
+    {"id": "e4", "type": "regression_verification", "status": "passed", "summary": "Three new tests fail on the old handler and pass on the new one: dry-run agent refuses dryRun false for both body spellings and still serves the preview, cleanup-disabled agent refuses, and only the past-grace orphan of two is removed.", "scope": "Handler tests against the fake AgentInterface; no real directory removal or live cluster involved.", "evidence": ["test:TestHandleAPIOrphansCleanup_HonoursAgentDryRun", "test:TestHandleAPIOrphansCleanup_RequiresCleanupEnabled", "test:TestHandleAPIOrphansCleanup_SkipsGracePeriod"]},
+    {"id": "e5", "type": "verification", "status": "passed", "summary": "go test ./... and go vet ./... pass; gofmt and golangci-lint v2.15.0 report nothing for the changed files; the dashboard script passes node --check.", "scope": "Repository unit tests and static checks; quota runtime boundaries unchanged.", "evidence": ["ci:go-test-./...", "ci:go-vet-./...", "ci:golangci-lint-changed-files"]},
+    {"id": "e6", "type": "completion_claim", "summary": "The Clean Up button no longer deletes in dry-run mode, with cleanup disabled, or inside the grace period, within the verified scope."},
+    {"id": "e7", "type": "task_outcome", "state": "A", "summary": "Complete and verified"}
+  ]
+}

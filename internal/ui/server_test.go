@@ -1248,8 +1248,8 @@ func TestHandleAPIOrphansScanAndCleanup(t *testing.T) {
 	mustMkdir(t, filepath.Join(base, "pvc-orphan2"))
 
 	orphans := []OrphanInfo{
-		{Path: filepath.Join(base, "pvc-orphan1"), DirName: "pvc-orphan1", SizeStr: "100 B"},
-		{Path: filepath.Join(base, "pvc-orphan2"), DirName: "pvc-orphan2", SizeStr: "200 B"},
+		{Path: filepath.Join(base, "pvc-orphan1"), DirName: "pvc-orphan1", SizeStr: "100 B", CanDelete: true},
+		{Path: filepath.Join(base, "pvc-orphan2"), DirName: "pvc-orphan2", SizeStr: "200 B", CanDelete: true},
 	}
 	agent := &fakeAgent{
 		enableAutoCleanup: true,
@@ -1398,4 +1398,118 @@ func TestHandleAPIOrphansScanAndCleanup(t *testing.T) {
 			t.Errorf("scanned = %v, want 0", resp["scanned"])
 		}
 	})
+}
+
+// TestHandleAPIOrphansCleanup_HonoursAgentDryRun covers the dashboard's
+// Clean Up button on an agent started with --cleanup-dry-run. The button
+// always sends {"dryRun": false} on confirm, so the server must refuse the
+// real deletion itself instead of trusting the request body.
+func TestHandleAPIOrphansCleanup_HonoursAgentDryRun(t *testing.T) {
+	base := t.TempDir()
+	orphans := []OrphanInfo{
+		{Path: filepath.Join(base, "pvc-old1"), DirName: "pvc-old1", CanDelete: true},
+		{Path: filepath.Join(base, "pvc-old2"), DirName: "pvc-old2", CanDelete: true},
+	}
+	agent := &fakeAgent{enableAutoCleanup: true, cleanupDryRun: true, orphans: orphans}
+	srv := &Server{basePath: base, agent: agent, client: fake.NewSimpleClientset()}
+
+	for _, body := range []string{`{"dryRun": false}`, `{"dry_run": false}`} {
+		agent.removedPaths = nil
+		req := httptest.NewRequest(http.MethodPost, "/api/orphans/cleanup", strings.NewReader(body))
+		w := httptest.NewRecorder()
+		srv.handleAPIOrphansCleanup(w, req)
+
+		if w.Code != http.StatusForbidden {
+			t.Errorf("%s: status = %d, want 403: %s", body, w.Code, w.Body.String())
+		}
+		if len(agent.removedPaths) != 0 {
+			t.Errorf("%s: agent in dry-run mode removed %v, want nothing removed", body, agent.removedPaths)
+		}
+	}
+
+	// The preview request (dryRun: true) still works in dry-run mode so the
+	// dashboard can show what a cleanup would cover.
+	agent.removedPaths = nil
+	req := httptest.NewRequest(http.MethodPost, "/api/orphans/cleanup", strings.NewReader(`{"dryRun": true}`))
+	w := httptest.NewRecorder()
+	srv.handleAPIOrphansCleanup(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("preview status = %d, want 200: %s", w.Code, w.Body.String())
+	}
+	var resp map[string]interface{}
+	decodeJSON(t, w.Body, &resp)
+	if resp["eligible"].(float64) != 2 || resp["cleaned"].(float64) != 0 {
+		t.Errorf("preview eligible/cleaned = %v/%v, want 2/0", resp["eligible"], resp["cleaned"])
+	}
+	if len(agent.removedPaths) != 0 {
+		t.Errorf("preview removed %v, want nothing removed", agent.removedPaths)
+	}
+}
+
+// TestHandleAPIOrphansCleanup_RequiresCleanupEnabled covers an agent
+// without --enable-auto-cleanup: the single-orphan delete endpoint already
+// refuses there, and the bulk endpoint must refuse the same way.
+func TestHandleAPIOrphansCleanup_RequiresCleanupEnabled(t *testing.T) {
+	base := t.TempDir()
+	agent := &fakeAgent{
+		enableAutoCleanup: false,
+		orphans:           []OrphanInfo{{Path: filepath.Join(base, "pvc-old"), DirName: "pvc-old", CanDelete: true}},
+	}
+	srv := &Server{basePath: base, agent: agent, client: fake.NewSimpleClientset()}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/orphans/cleanup", strings.NewReader(`{"dryRun": false}`))
+	w := httptest.NewRecorder()
+	srv.handleAPIOrphansCleanup(w, req)
+
+	if w.Code != http.StatusForbidden {
+		t.Errorf("status = %d, want 403: %s", w.Code, w.Body.String())
+	}
+	if len(agent.removedPaths) != 0 {
+		t.Errorf("cleanup-disabled agent removed %v, want nothing removed", agent.removedPaths)
+	}
+}
+
+// TestHandleAPIOrphansCleanup_SkipsGracePeriod covers orphans still inside
+// --orphan-grace-period (CanDelete false). The background cleanup loop
+// skips them; the Clean Up button must skip them too and delete only the
+// orphans whose grace period has passed.
+func TestHandleAPIOrphansCleanup_SkipsGracePeriod(t *testing.T) {
+	base := t.TempDir()
+	expired := filepath.Join(base, "pvc-expired")
+	fresh := filepath.Join(base, "pvc-fresh")
+	agent := &fakeAgent{
+		enableAutoCleanup: true,
+		orphanGrace:       24 * time.Hour,
+		orphans: []OrphanInfo{
+			{Path: expired, DirName: "pvc-expired", CanDelete: true},
+			{Path: fresh, DirName: "pvc-fresh", CanDelete: false},
+		},
+	}
+	srv := &Server{basePath: base, agent: agent, client: fake.NewSimpleClientset()}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/orphans/cleanup", strings.NewReader(`{"dryRun": false}`))
+	w := httptest.NewRecorder()
+	srv.handleAPIOrphansCleanup(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", w.Code, w.Body.String())
+	}
+	if len(agent.removedPaths) != 1 || agent.removedPaths[0] != expired {
+		t.Fatalf("removed %v, want only %s (the in-grace orphan must be kept)", agent.removedPaths, expired)
+	}
+
+	var resp map[string]interface{}
+	decodeJSON(t, w.Body, &resp)
+	if resp["orphaned"].(float64) != 2 {
+		t.Errorf("orphaned = %v, want 2", resp["orphaned"])
+	}
+	if resp["eligible"].(float64) != 1 {
+		t.Errorf("eligible = %v, want 1", resp["eligible"])
+	}
+	if resp["skipped"].(float64) != 1 {
+		t.Errorf("skipped = %v, want 1", resp["skipped"])
+	}
+	if resp["cleaned"].(float64) != 1 {
+		t.Errorf("cleaned = %v, want 1", resp["cleaned"])
+	}
 }

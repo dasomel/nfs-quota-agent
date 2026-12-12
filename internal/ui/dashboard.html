@@ -2231,9 +2231,31 @@
                     return;
                 }
                 
-                const msg = currentLang === 'en'
-                    ? `Dry-run scan complete. Scanned: ${data.scanned || 0}, Orphaned: ${data.orphaned || 0}. Are you sure you want to clean up these orphaned directories?`
-                    : `시뮬레이션 스캔 완료. 검사 대상: ${data.scanned || 0}, 고아 디렉토리: ${data.orphaned || 0}. 고아 디렉토리 일괄 정리를 진행하시겠습니까?`;
+                const eligible = data.eligible || 0;
+                const skipped = data.skipped || 0;
+                const summary = currentLang === 'en'
+                    ? `Dry-run scan complete. Scanned: ${data.scanned || 0}, Orphaned: ${data.orphaned || 0}, Past grace period: ${eligible}, In grace period (kept): ${skipped}.`
+                    : `시뮬레이션 스캔 완료. 검사 대상: ${data.scanned || 0}, 고아 디렉토리: ${data.orphaned || 0}, 유예 기간 지남: ${eligible}, 유예 기간 중(보존): ${skipped}.`;
+
+                // The server refuses a real cleanup when cleanup is disabled or
+                // the agent runs in dry-run mode, and never deletes orphans still
+                // in their grace period. Don't offer a confirm that can't act.
+                if (!orphanDeleteEnabled) {
+                    showCleanupResult(summary + (currentLang === 'en'
+                        ? ' Nothing was deleted: cleanup is disabled or the agent is in dry-run mode.'
+                        : ' 정리가 꺼져 있거나 시뮬레이션 모드라서 아무것도 삭제하지 않았습니다.'));
+                    return;
+                }
+                if (eligible === 0) {
+                    showCleanupResult(summary + (currentLang === 'en'
+                        ? ' No orphaned directory is past its grace period yet.'
+                        : ' 아직 유예 기간이 지난 고아 디렉토리가 없습니다.'));
+                    return;
+                }
+
+                const msg = summary + (currentLang === 'en'
+                    ? ` Delete the ${eligible} directories past their grace period?`
+                    : ` 유예 기간이 지난 ${eligible}개 디렉토리를 삭제하시겠습니까?`);
                 
                 document.getElementById('cleanupConfirmMessage').textContent = msg;
                 
@@ -2262,8 +2284,8 @@
                 }
                 
                 const msg = currentLang === 'en'
-                    ? `Cleanup complete. Cleaned ${data.cleaned || 0} of ${data.orphaned || 0} orphaned directories.`
-                    : `정리 완료. ${data.orphaned || 0}개 중 ${data.cleaned || 0}개의 고아 디렉토리를 정리했습니다.`;
+                    ? `Cleanup complete. Cleaned ${data.cleaned || 0} of ${data.eligible || 0} directories past their grace period; kept ${data.skipped || 0} still in grace period.`
+                    : `정리 완료. 유예 기간이 지난 ${data.eligible || 0}개 중 ${data.cleaned || 0}개를 정리했고, 유예 기간 중인 ${data.skipped || 0}개는 보존했습니다.`;
                 
                 showCleanupResult(msg);
                 fetchOrphans();

@@ -973,6 +973,25 @@ func (ui *Server) handleAPIOrphansCleanup(w http.ResponseWriter, r *http.Request
 		dryRun = *req.DryRun2
 	}
 
+	// A real (non-dry-run) bulk cleanup must pass the same gates as the
+	// single-orphan delete above: the request body's dryRun flag is the
+	// client's choice, but whether this agent may delete at all is the
+	// operator's (--enable-auto-cleanup, --cleanup-dry-run). Without these
+	// checks the dashboard's Clean Up button deleted directories on an
+	// agent the operator had configured as dry-run or disabled.
+	if !dryRun {
+		if !ui.agent.EnableAutoCleanup() {
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "cleanup is not enabled"})
+			return
+		}
+		if ui.agent.CleanupDryRun() {
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "deletion not allowed in dry-run mode"})
+			return
+		}
+	}
+
 	// Same check and reasoning as handleAPIOrphansDelete's HAActive() gate
 	// above: refuse the whole request up front for a real (non-dry-run)
 	// cleanup attempt rather than let it loop over every orphan calling
@@ -988,16 +1007,29 @@ func (ui *Server) handleAPIOrphansCleanup(w http.ResponseWriter, r *http.Request
 	orphans := ui.agent.GetOrphans(ctx)
 	scanned := ui.countScannedDirectories()
 
+	// Orphans still inside --orphan-grace-period (CanDelete false) are
+	// skipped, exactly as the background cleanupOrphans loop skips them.
+	// The grace period exists so a directory whose PV is only briefly
+	// missing from the informer's view is not deleted; a bulk button must
+	// not bypass it.
 	cleaned := 0
+	eligible := 0
+	skipped := 0
 	for _, orphan := range orphans {
-		if !dryRun {
-			if err := ui.agent.RemoveOrphan(orphan); err != nil {
-				slog.Error("Failed to remove orphan in bulk cleanup", "path", orphan.Path, "error", err)
-			} else {
-				cleaned++
-				if logger := ui.agent.AuditLogger(); logger != nil {
-					logger.LogCleanup(orphan.Path, orphan.DirName, 0, nil)
-				}
+		if !orphan.CanDelete {
+			skipped++
+			continue
+		}
+		eligible++
+		if dryRun {
+			continue
+		}
+		if err := ui.agent.RemoveOrphan(orphan); err != nil {
+			slog.Error("Failed to remove orphan in bulk cleanup", "path", orphan.Path, "error", err)
+		} else {
+			cleaned++
+			if logger := ui.agent.AuditLogger(); logger != nil {
+				logger.LogCleanup(orphan.Path, orphan.DirName, 0, nil)
 			}
 		}
 	}
@@ -1005,6 +1037,8 @@ func (ui *Server) handleAPIOrphansCleanup(w http.ResponseWriter, r *http.Request
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
 		"scanned":  scanned,
 		"orphaned": len(orphans),
+		"eligible": eligible,
+		"skipped":  skipped,
 		"cleaned":  cleaned,
 	})
 }
