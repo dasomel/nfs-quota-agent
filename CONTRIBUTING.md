@@ -4,7 +4,7 @@ Welcome! Thank you for helping improve the NFS Quota Agent. Please follow these 
 
 ## Development Setup
 
-The project uses **Go 1.27**; the Docker builder digest currently selects **1.27.4** (stdlib CVE-2026-97054 fix). Release binaries use the workflow-selected Go toolchain, recorded separately in release provenance.
+The project uses **Go 1.27**; the Docker builder digest currently selects **1.27.5** (the 2026-12-04 security release). Release binaries use the workflow-selected Go toolchain, recorded separately in release provenance.
 
 We use a `Makefile` to automate common development workflows. The primary make targets are:
 
