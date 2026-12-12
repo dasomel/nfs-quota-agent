@@ -2,15 +2,20 @@
 # Pinned to the Go 1.27 toolchain to match go.mod's `go 1.27.0` and the
 # go-version pins in .github/workflows/ci.yaml -- a builder ahead of those
 # is toolchain drift, not a harmless bump. The digest is the multi-arch index
-# for golang:1.27-alpine (the tag .github/dependabot.yml tracks), read from the
-# Docker Hub registry's Docker-Content-Digest header on 2026-11-12; the
-# linux/amd64, linux/arm64/v8 and linux/arm/v7 image configs each report
-# GOLANG_VERSION=1.27.4. With a digest pin the tag is informational only: the
+# for golang:1.27-alpine3.24, read from the registry's Docker-Content-Digest
+# header on 2026-12-12, where it matches the golang:1.27.5-alpine3.24 digest
+# (Go 1.27.5, released 2026-12-04). The alpine3.24 variant keeps the builder on
+# the same Alpine release as the runtime stage: the plain 1.27-alpine tag moved
+# to Alpine 3.25, whose cdn.alpinelinux.org mirror is outside the CI egress
+# allowlist.
+# With a digest pin the tag is informational only: the
 # digest alone selects the content.
 # History: 1.27.1 -> 1.27.3 because the image scan flagged stdlib HIGH
 # CVE-2026-97031, -78667, -78669 (fixed 1.27.2) and -111943 (fixed 1.27.3) in
-# the binary (#217); 1.27.3 -> 1.27.4 because it flags stdlib CVE-2026-97054.
-FROM --platform=$BUILDPLATFORM golang:1.27-alpine@sha256:eb61c3873c97416fff0116553fff65d67a3549f72e11d9758849a689cdd8b523 AS builder
+# the binary (#217); 1.27.3 -> 1.27.4 because it flags stdlib CVE-2026-97054;
+# 1.27.4 -> 1.27.5 because the image scan failed again after the 1.27.5
+# security release (#273).
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS builder
 
 # apk packages are not version-pinned (see the runtime stage's apk add
 # comment below for why -- #26 tried pinning the full closure and reverted
