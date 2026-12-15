@@ -78,6 +78,62 @@ In shared storage architectures, multiple Kubernetes namespaces and tenants stor
 
 ---
 
+### 5. Comparison With Existing Approaches
+
+Each approach below covers part of the problem. The column that matters is where it stops: a shared NFS export where many PVs are subdirectories of one server filesystem falls into the space none of the others reach.
+
+| Approach | What it covers | Where it stops | Shared-export case it leaves open |
+| :--- | :--- | :--- | :--- |
+| `ResourceQuota` / `LimitRange` | API admission: caps the sum of PVC `requests.storage` per namespace and the size of a single PVC | Admission only. Nothing on the write path checks that a volume stays within its request | A PVC admitted at 10Gi on a shared export can still write until the whole export is full |
+| CSI storage capacity tracking (`CSIStorageCapacity`) | Scheduling: the scheduler compares a new volume's size with the capacity a driver reports for a topology segment | Placement before provisioning. The Kubernetes docs call the check "very simplistic", and it does not limit writes after the volume exists | Capacity is reported for the export as a whole, so per-volume growth after binding is not bounded |
+| NFS CSI drivers and provisioners | Create a per-volume subdirectory on the export and the matching PV | Provisioning. PV `capacity` is recorded, but no server-side limit is set on the subdirectory | Every subdirectory shares the export's free space with its neighbours |
+| Filesystem project quotas set by hand | Real kernel enforcement on XFS, ext4 or Btrfs | No mapping from PVs to directories, no reconcile on PV create, resize or delete, no drift detection, no metrics | Correct on day one, then diverges from the PV set as volumes come and go |
+| Cron scripts around `xfs_quota` / `setquota` | Periodic re-application of quotas | Runs on a timer, not on PV events; no status on the PV, no audit trail, no orphan handling | A PV created between runs is unbounded until the next run, and a failed run is silent |
+| `nfs-quota-agent` | Watches PVs, applies a project quota (or Btrfs qgroup) per PV on the NFS server, verifies it on disk, and reports status, events, metrics and audit records | Does not replace the provisioner, the scheduler or admission; it runs alongside them (see section 3 for scope) | This is the case it exists for |
+
+Sources for the Kubernetes rows: [storage capacity tracking](https://kubernetes.io/docs/concepts/storage/storage-capacity/), [resource quotas](https://kubernetes.io/docs/concepts/policy/resource-quotas/). How `ResourceQuota` and the agent's optional `QuotaPolicy` interact is described in [`docs/quotapolicy-design.md`](quotapolicy-design.md).
+
+---
+
+### 6. Quota Exceeded Semantics
+
+What happens when a PV reaches its enforced limit:
+
+- **The write fails in the kernel.** The NFS server's filesystem rejects the write that would cross the hard limit. The application sees a failed `write()`, `fsync()` or `close()`; over NFS the error can surface on a later call than the one that queued the data, because the client caches writes. The message is `Disk quota exceeded` (`EDQUOT`) or `No space left on device` (`ENOSPC`), depending on the backend and the NFS path. The Air-Gap E2E over-quota write accepts either ([`scripts/e2e/measure-export-loss.py:145-148`](../scripts/e2e/measure-export-loss.py)); local examples are in the README ([`README.md:923-947`](../README.md)).
+- **The pod is not restarted or evicted by the agent.** Kubernetes does not change the pod's status because a write failed. Whether the workload keeps running, retries or exits is up to the application.
+- **Other PVs on the same export are not affected.** Each PV has its own project quota (or qgroup), so one volume reaching its limit does not consume the free space of its neighbours. This isolation is the purpose of the agent.
+- **Kubernetes eviction does not see it on client nodes.** Node-pressure eviction watches node-local filesystems (`nodefs`, `imagefs`, `containerfs`) and ephemeral-storage limits cover emptyDir, logs and writable container layers ([node-pressure eviction](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/), [local ephemeral storage](https://kubernetes.io/docs/concepts/storage/ephemeral-storage/)). NFS PV data lives on the server, so a full PV does not create `DiskPressure` on the nodes that mount it. On the NFS server node itself, if the export shares a filesystem with `/var/lib/kubelet`, unbounded export growth could create `DiskPressure` there; per-PV quotas bound that growth.
+- **How it becomes visible today.**
+  - Metrics: `nfs_quota_used_bytes`, `nfs_quota_limit_bytes` and `nfs_quota_used_percent`.
+  - Alerts: the chart's `PrometheusRule` defines `NFSQuotaUsageHigh` (above 90% for 5 minutes) and `NFSQuotaUsageExceeded` (at or above 100% for 5 minutes) ([`charts/nfs-quota-agent/templates/prometheusrule.yaml:16-31`](../charts/nfs-quota-agent/templates/prometheusrule.yaml)). The rule is off by default (`metrics.prometheusRule.enabled: false`, [`charts/nfs-quota-agent/values.yaml:304-305`](../charts/nfs-quota-agent/values.yaml)).
+  - The `status` command marks a directory `EXCEEDED` at 100% ([`internal/status/display.go:145`](../internal/status/display.go)), and the web UI shows usage per directory.
+- **What does not change.** The `nfs.io/quota-status` annotation reports whether the quota was applied (`pending`, `applied`, `failed`), not how full the volume is ([`README.md:284`](../README.md)). The event reasons `QuotaExceeded` and `QuotaNearLimit` are declared ([`internal/events/events.go:75-80`](../internal/events/events.go)) but nothing emits them yet, so there is no Kubernetes Event on the PV when it fills up.
+- **Recovery.** Delete data, or expand the PVC where the StorageClass and driver allow it. The agent reads the bound PV's capacity after Kubernetes finishes the resize and raises the quota on its next reconcile ([`docs/quotapolicy-design.md:194-210`](quotapolicy-design.md)). Lowering a quota below current usage is refused by the shrink guard and reported as `QuotaShrinkRejected`.
+
+---
+
+### 7. Unsupported and Unverified Combinations
+
+Stated plainly so the support matrix can be trusted. "Verified" claims and their evidence live in [`hack/compatibility-matrix.json`](../hack/compatibility-matrix.json).
+
+**Not supported (the quota is not enforced, or the agent refuses):**
+
+- **ext4 with a root writer over `no_root_squash`.** The kernel waives ext4 project quota hard limits for a writer holding `CAP_SYS_RESOURCE`, so a root-owned pod writing through an export with `no_root_squash` bypasses the limit ([`README.md:70`](../README.md)). Use `root_squash` (the default) and non-root workloads, or use XFS or Btrfs, which enforce for root writers too.
+- **Btrfs targets that are plain directories.** The agent refuses a path that is not a subvolume ([`internal/quota/btrfs.go:60`](../internal/quota/btrfs.go)), and `btrfs quota enable` must already be on. A provisioner that creates each volume as an ordinary directory therefore gets no Btrfs quota unless an operator pre-creates subvolumes.
+- **Filesystems other than XFS, ext4 and Btrfs** (for example ZFS, NTFS, or an export backed by another NFS mount). The agent stops with `unsupported filesystem type` ([`internal/agent/agent.go:850`](../internal/agent/agent.go)).
+- **ext4 without project quota support on the host.** The filesystem needs the `project,quota` features, a `prjquota` mount and the `quota_tree` / `quota_v2` kernel modules; minimal cloud kernels can lack the modules, and the mount then fails with an error that looks like corruption.
+- **Running the agent off the NFS server node, or unprivileged.** Quotas are applied to the server's local filesystem, so the agent must run privileged on that host.
+
+**Implemented but not verified:**
+
+- **NFS-Ganesha on ext4 or Btrfs.** Ganesha (FSAL_VFS, NFSv4) is verified on XFS only, in kind, in a single CI run.
+- **Kubernetes distributions other than kind and k3s** (kubeadm, OpenShift, managed services) have not been exercised. k3s 1.35 and 1.36 were verified in a manual session; the automated k3s leg covers XFS only.
+- **linux/arm/v7** is build-verified only; no functional run has happened on it.
+- **Multi-device Btrfs** (RAID profiles across disks) has not been tested; the E2E uses a single loopback device.
+- **A `PodDisruptionBudget` on the agent DaemonSet** fails closed on k3s v1.36.3, because DaemonSets do not implement the scale subresource; Helm rolling upgrades are unaffected.
+
+---
+
 ## Readiness Status Table by Phase
 
 All 10 phases from strategic issue [#81](https://github.com/dasomel/nfs-quota-agent/issues/81) are tracked below with verified evidence citations pointing to source paths, commit shas, or merged PRs in the repository (99 items: 80 DONE, 14 PARTIAL, 5 OPEN, counts changed on 2026-11-16 when the NFS-Ganesha E2E leg landed).
@@ -86,13 +142,13 @@ All 10 phases from strategic issue [#81](https://github.com/dasomel/nfs-quota-ag
 | :--- | :--- | :---: | :--- | :--- |
 | **Phase 1** | Define shared storage quota problem | **DONE** | [`docs/cncf-readiness-draft.md:16-33`](cncf-readiness-draft.md), [`docs/IMPLEMENTATION-STATUS.md:7-9`](IMPLEMENTATION-STATUS.md) | Maintain alignment with Kubernetes SIG Storage updates |
 | **Phase 1** | Document operational pain points | **DONE** | [`docs/cncf-readiness-draft.md:21-25`](cncf-readiness-draft.md), [`docs/ADOPTION-GUIDE.md:3-32`](ADOPTION-GUIDE.md) | Gather additional enterprise workload case studies |
-| **Phase 1** | Contrast with ResourceQuota | **DONE** | [`docs/cncf-readiness-draft.md:17-20`](cncf-readiness-draft.md), [`docs/quotapolicy-design.md:131-158`](quotapolicy-design.md) | Track Kubernetes API ResourceQuota capacity proposals |
-| **Phase 1** | Contrast with CSI driver quotas | **DONE** | [`docs/cncf-readiness-draft.md:21-25`](cncf-readiness-draft.md), [`README.md:9-14`](../README.md) | Monitor CSI VolumeLimits / VolumeStats API enhancements |
-| **Phase 1** | Contrast with ad-hoc quota scripts | **DONE** | [`docs/cncf-readiness-draft.md:26-34`](cncf-readiness-draft.md), [`README.md:9-14`](../README.md) | Emphasize real-time reconciliation in user guides |
+| **Phase 1** | Contrast with ResourceQuota | **DONE** | [`docs/cncf-readiness-draft.md:17-20`](cncf-readiness-draft.md), comparison table [`docs/cncf-readiness-draft.md:81-96`](cncf-readiness-draft.md), [`docs/quotapolicy-design.md:131-158`](quotapolicy-design.md) | Track Kubernetes API ResourceQuota capacity proposals |
+| **Phase 1** | Contrast with CSI driver quotas | **DONE** | [`docs/cncf-readiness-draft.md:21-25`](cncf-readiness-draft.md), comparison table [`docs/cncf-readiness-draft.md:81-96`](cncf-readiness-draft.md), [`README.md:9-14`](../README.md) | Monitor CSI VolumeLimits / VolumeStats API enhancements |
+| **Phase 1** | Contrast with ad-hoc quota scripts | **DONE** | [`docs/cncf-readiness-draft.md:26-34`](cncf-readiness-draft.md), comparison table [`docs/cncf-readiness-draft.md:81-96`](cncf-readiness-draft.md), [`README.md:9-14`](../README.md) | Emphasize real-time reconciliation in user guides |
 | **Phase 1** | Connect XFS project quota to K8s | **DONE** | [`internal/quota/xfs.go:20-65`](../internal/quota/xfs.go), [`docs/architecture.md:85-102`](architecture.md) | Track newer `xfsprogs` release command compatibility |
-| **Phase 1** | Document ext4/Btrfs scope & differences | **DONE** | [`docs/cncf-readiness-draft.md:43-48`](cncf-readiness-draft.md), [`hack/compatibility-matrix.json:11-22`](../hack/compatibility-matrix.json) | Maintain automated real-kernel ext4 E2E validation |
+| **Phase 1** | Document ext4/Btrfs scope & differences | **DONE** | [`docs/cncf-readiness-draft.md:43-48`](cncf-readiness-draft.md), unsupported and unverified combinations [`docs/cncf-readiness-draft.md:115-135`](cncf-readiness-draft.md), quota-exceeded semantics [`docs/cncf-readiness-draft.md:98-113`](cncf-readiness-draft.md), [`hack/compatibility-matrix.json:11-22`](../hack/compatibility-matrix.json) | Maintain automated real-kernel ext4 E2E validation |
 | **Phase 1** | Define project scope & non-goals | **DONE** | [`docs/cncf-readiness-draft.md:48-55`](cncf-readiness-draft.md), [`docs/ha-dr.md:5-30`](ha-dr.md) | Re-evaluate non-goals if storage clustering is considered |
-| **Phase 1** | Reusable component architecture doc | **DONE** | [`docs/architecture.md:1-102`](architecture.md), [`docs/cncf-readiness-draft.md:57-81`](cncf-readiness-draft.md) | Present architecture overview to CNCF Storage TAG |
+| **Phase 1** | Reusable component architecture doc | **DONE** | [`docs/architecture.md:1-102`](architecture.md), [`docs/cncf-readiness-draft.md:53-77`](cncf-readiness-draft.md) | Present architecture overview to CNCF Storage TAG |
 | **Phase 2** | PV/PVC to quota mapping structure | **DONE** | [`internal/pvpath/pvpath.go:34-60`](../internal/pvpath/pvpath.go), [`internal/agent/agent.go:1772-1800`](../internal/agent/agent.go), PR #107 | Hard-reject fallback path on StorageClass boundary mismatch |
 | **Phase 2** | Namespace/workload policy model | **DONE** | [`docs/quotapolicy-design.md:1-120`](quotapolicy-design.md), [`internal/apis/quota/v1alpha1/types.go:200-247`](../internal/apis/quota/v1alpha1/types.go) | Evaluate pod/workload selector policies beyond namespace scope |
 | **Phase 2** | Declarative API/CRD quota management | **DONE** | [`internal/apis/quota/v1alpha1/types.go:20-80`](../internal/apis/quota/v1alpha1/types.go), [`charts/nfs-quota-agent/crds/`](../charts/nfs-quota-agent/crds/) | Graduate `v1alpha1` to `v1beta1` following multi-cluster tests |
