@@ -66,6 +66,30 @@
       ]
     },
     {
+      "id": "e7",
+      "type": "reproduction",
+      "summary": "Defect on main b963b9c: hack/compatibility-matrix.json listed Kubernetes 1.35 and 1.36 only, while the Air-Gap E2E workflow runs a kind lane on kindest/node v1.32 and a k3s lane on v1.34.1+k3s1, so the machine-readable record omitted the two lanes CI actually verifies. Reproduced with a script that collects the Kubernetes minors from scripts/e2e/kind-config*.yaml, e2e-airgap.yaml and k3s-provider.sh and compares them with the matrix: on origin/main it reports missing ['1.32', '1.34'] and exits 1.",
+      "evidence": [
+        "repo:origin-main-compatibility-matrix-missing-1.32-1.34"
+      ]
+    },
+    {
+      "id": "e8",
+      "type": "bug_fix",
+      "summary": "Added verified 1.32 (kind v0.27.0) and 1.34 (k3s v1.34.1+k3s1) entries to hack/compatibility-matrix.json citing main's scheduled Air-Gap E2E run 49356429382, and an unverified 1.37 entry for the new kind v0.33.0 lane."
+    },
+    {
+      "id": "e9",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "The same lane-versus-matrix script reports missing [] and exits 0 on this branch (lanes 1.32, 1.34, 1.37 all present); make compat-matrix validates the updated file.",
+      "scope": "Consistency between CI lane definitions and hack/compatibility-matrix.json; the 1.37 entry stays unverified until its lane runs.",
+      "evidence": [
+        "ci:make-compat-matrix",
+        "repo:branch-compatibility-matrix-lane-check"
+      ]
+    },
+    {
       "id": "e6",
       "type": "task_outcome",
       "state": "B",
