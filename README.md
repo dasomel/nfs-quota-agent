@@ -18,7 +18,7 @@ When using NFS-based storage in Kubernetes (such as with [csi-driver-nfs](https:
 
 ## Prerequisites
 
-- Kubernetes cluster (v1.29+; the chart always installs the QuotaPolicy CRD, whose validation rules use the CEL `quantity()` library. Verified on k3s 1.35 and 1.36 only — see [`hack/compatibility-matrix.json`](hack/compatibility-matrix.json))
+- Kubernetes cluster (v1.29+; the chart always installs the QuotaPolicy CRD, whose validation rules use the CEL `quantity()` library. Verified on kind 1.32 and k3s 1.34 (CI Air-Gap E2E) and k3s 1.35/1.36 (manual); a kind 1.37 lane is pending its first run — see [`hack/compatibility-matrix.json`](hack/compatibility-matrix.json))
 - NFS server with **XFS**, **ext4**, or **Btrfs** filesystem
 - Project quota enabled on the NFS export filesystem (or qgroup quota for Btrfs)
 - The agent must run on the NFS server node
