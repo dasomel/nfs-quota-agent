@@ -28,7 +28,8 @@ permissions:
 
 jobs:
   e2e-airgap:
-    name: Air-Gap E2E (${{ matrix.fs }} + Zero-Egress Install)
+    # The 1.32 lane keeps its original job name so existing required-check names don't move.
+    name: Air-Gap E2E (${{ matrix.fs }}${{ matrix.kubernetes != '1.32' && format(' + k8s {0}', matrix.kubernetes) || '' }} + Zero-Egress Install)
     # D1 (2026-11-04, revised): back on ubuntu-latest. The 2026-10 pin to
     # ubuntu-24.04 worked around `kind load docker-image` failing on 26.04
     # (`ctr ... NotFound content digest`); D2 in Install Host Tools now fixes
@@ -40,6 +41,22 @@ jobs:
       fail-fast: false
       matrix:
         fs: [xfs, ext4, btrfs]
+        # Lowest supported lane (kind v0.27.0's Kubernetes 1.32.2 node) runs all three
+        # filesystems; the newest-minor lane adds one xfs job on kind v0.33.0, whose own
+        # default node image is Kubernetes 1.37.0. kind node images are built per kind
+        # release, so each lane pins its kind binary (sha256 from the release's
+        # kind-linux-amd64.sha256sum) together with its node-image config.
+        kubernetes: ['1.32']
+        include:
+          - kubernetes: '1.32'
+            kind-version: v0.27.0
+            kind-sha256: a6875aaea358acf0ac07786b1a6755d08fd640f4c79b7a2e46681cc13f49a04b
+            kind-config: scripts/e2e/kind-config.yaml
+          - fs: xfs
+            kubernetes: '1.37'
+            kind-version: v0.33.0
+            kind-sha256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+            kind-config: scripts/e2e/kind-config-1.37.yaml
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
@@ -93,7 +110,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27'
           cache: false
@@ -147,13 +164,15 @@ jobs:
             sudo modprobe -a quota_tree quota_v2
           fi
 
-          # Install kind binary v0.27.0 with verified sha256 checksum from official release asset kind-linux-amd64.sha256sum
-          curl -Lo /tmp/kind https://github.com/kubernetes-sigs/kind/releases/download/v0.27.0/kind-linux-amd64
-          echo "a6875aaea358acf0ac07786b1a6755d08fd640f4c79b7a2e46681cc13f49a04b  /tmp/kind" | sha256sum -c
+          # Install the lane's kind binary with the sha256 pinned in the matrix (official release asset kind-linux-amd64.sha256sum)
+          curl -Lo /tmp/kind "https://github.com/kubernetes-sigs/kind/releases/download/${{ matrix.kind-version }}/kind-linux-amd64"
+          echo "${{ matrix.kind-sha256 }}  /tmp/kind" | sha256sum -c
           sudo install -m 0755 /tmp/kind /usr/local/bin/kind
           rm -f /tmp/kind
 
       - name: Run Air-Gap E2E Workflow
+        env:
+          KIND_CONFIG: ${{ matrix.kind-config }}
         run: |
           set -euo pipefail
           bash scripts/e2e/run-airgap-e2e.sh "${{ matrix.fs }}"
@@ -209,7 +228,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27'
           cache: false
@@ -296,7 +315,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27'
           cache: false

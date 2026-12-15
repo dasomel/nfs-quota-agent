@@ -1,0 +1,100 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-k8s-0.37.4-set-and-1.37-lane",
+  "task": "Bring dependencies up to date for December 2026: fold the open Dependabot GitHub Actions PRs (#266, #267, #268, #269, #272), move the coordinated k8s.io/sigs.k8s.io module set from v0.36.4 to the Kubernetes 1.37 line (v0.37.4, controller-tools v0.23.0), and add a Kubernetes 1.37 lane to the Air-Gap E2E while keeping the existing lowest lane (kind v0.27.0 / Kubernetes 1.32.2).",
+  "changeContext": {
+    "paths": [
+      ".github/workflows/*.yaml",
+      ".github/workflows/*.yml",
+      "go.mod",
+      "go.sum",
+      "THIRD_PARTY_LICENSES.md",
+      "charts/nfs-quota-agent/crds/quota.nfs.io_quotapolicies.yaml",
+      "scripts/e2e/kind-config-1.37.yaml",
+      "hack/compatibility-matrix.json",
+      "docs/cncf-readiness-draft.md",
+      "README.md",
+      "README-ko.md",
+      ".agents/evals/traces/2026-12-k8s-0.37.4-set-and-1.37-lane.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "external_input",
+      "summary": "Upstream versions read on 2026-12-15: Kubernetes v1.37.4 is the newest GA tag (v1.38.0-rc.1 not targeted); proxy.golang.org lists k8s.io/client-go v0.37.4 (2026-12-09) and v0.37.4 for all nine modules of the set; sigs.k8s.io/controller-tools v0.22.0 and v0.23.0 both require k8s.io v0.37.0. kind v0.33.0 is the newest kind tag; its pkg/apis/config/defaults/image.go pins kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5, and its kind-linux-amd64.sha256sum asset is aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d (binary downloaded and checked). Dependabot action SHAs were each matched to their upstream tag with git ls-remote.",
+      "provenance": "proxy.golang.org, github.com (git ls-remote, kind v0.33.0 source and release asset), fetched 2026-12-15",
+      "reviewed": true
+    },
+    {
+      "id": "e2",
+      "type": "scope_check",
+      "summary": "No change to internal/** or cmd/** source, chart templates, RBAC, privileges, Dockerfile or the quota apply/verify path. go.mod/go.sum move only through the documented coordinated go get of the nine k8s.io modules plus controller-tools (dependabot.yml procedure); THIRD_PARTY_LICENSES.md and the CRD are regenerated outputs (the CRD diff is the controller-gen version annotation only). The Air-Gap E2E keeps its three kind v0.27.0 jobs under their existing names and adds one xfs job on kind v0.33.0 through KIND_CONFIG, which run-airgap-e2e.sh already reads. compatibility-matrix.json gains the two CI-verified lanes it was missing (kind 1.32, k3s 1.34, citing main run 49356429382) and an unverified 1.37 entry; README lines and the readiness doc's line citations follow."
+    },
+    {
+      "id": "e3",
+      "type": "decision",
+      "summary": "Alpine 3.25 (alpine:3.25 pushed 2026-12-04) is not adopted: dependabot.yml routes Alpine minor bumps to a deliberate PR because the apk closure and os-packages manifest change. The k3s lane stays on v1.34.1+k3s1 and no Go toolchain change is needed (the builder digest already carries Go 1.27.5, the newest Go release)."
+    },
+    {
+      "id": "e4",
+      "type": "verification",
+      "status": "passed",
+      "summary": "With Go 1.27.5: go mod verify reports all modules verified; a second go mod tidy and make generate leave the tree unchanged; make build, make vet and make test pass for every package; make lint (golangci-lint 2.14.0) reports 0 issues; make helm-lint passes; make compat-matrix validates the updated matrix; go-licenses check passes against hack/allowed-licenses.txt; check-doc-citations.py verifies all 234 readiness-doc citations (PR states mocked because GraphQL is unavailable locally); the changed workflow YAML and the new kind config parse.",
+      "scope": "Local build, unit tests with the stubbed CommandRunner, static generation/license/citation/schema checks. Not exercised locally: real prjquota enforcement, the Air-Gap E2E (including the new Kubernetes 1.37 lane), make docker-build (Docker Hub returned 429), govulncheck (vuln.go.dev unreachable here).",
+      "evidence": [
+        "ci:make-build",
+        "ci:make-vet",
+        "ci:make-test",
+        "ci:make-lint",
+        "ci:make-helm-lint",
+        "ci:make-compat-matrix",
+        "policy:go-licenses-check-allowed-licenses",
+        "artifact:charts/nfs-quota-agent/crds/quota.nfs.io_quotapolicies.yaml"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "verification",
+      "status": "passed",
+      "summary": "Failures seen locally are pre-existing and reproduce on unchanged main b963b9c: make fmt-check flags cmd/nfs-quota-security-check/main.go and main_test.go (single-line source on main), and 12 test_verify_published_digests self-tests fail in this sandbox exactly as on a stash of main. THIRD_PARTY_LICENSES.md was produced by go-licenses report with the repo template; twelve rows whose vanity-import hosts are unreachable here came back as Unknown and were filled from the previous inventory's URL for the same module, with the version substituted where it changed (go.yaml.in/yaml/v3 v3.0.5, structured-merge-diff v6.4.2). CI's License Check re-derives the file and is the authority on it.",
+      "scope": "Baseline comparison against main for the two failing local checks; provenance of the license inventory.",
+      "evidence": [
+        "ci:make-ci-selftest-baseline-same-12-failures",
+        "artifact:THIRD_PARTY_LICENSES.md"
+      ]
+    },
+    {
+      "id": "e7",
+      "type": "reproduction",
+      "summary": "Defect on main b963b9c: hack/compatibility-matrix.json listed Kubernetes 1.35 and 1.36 only, while the Air-Gap E2E workflow runs a kind lane on kindest/node v1.32 and a k3s lane on v1.34.1+k3s1, so the machine-readable record omitted the two lanes CI actually verifies. Reproduced with a script that collects the Kubernetes minors from scripts/e2e/kind-config*.yaml, e2e-airgap.yaml and k3s-provider.sh and compares them with the matrix: on origin/main it reports missing ['1.32', '1.34'] and exits 1.",
+      "evidence": [
+        "repo:origin-main-compatibility-matrix-missing-1.32-1.34"
+      ]
+    },
+    {
+      "id": "e8",
+      "type": "bug_fix",
+      "summary": "Added verified 1.32 (kind v0.27.0) and 1.34 (k3s v1.34.1+k3s1) entries to hack/compatibility-matrix.json citing main's scheduled Air-Gap E2E run 49356429382, and an unverified 1.37 entry for the new kind v0.33.0 lane."
+    },
+    {
+      "id": "e9",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "The same lane-versus-matrix script reports missing [] and exits 0 on this branch (lanes 1.32, 1.34, 1.37 all present); make compat-matrix validates the updated file.",
+      "scope": "Consistency between CI lane definitions and hack/compatibility-matrix.json; the 1.37 entry stays unverified until its lane runs.",
+      "evidence": [
+        "ci:make-compat-matrix",
+        "repo:branch-compatibility-matrix-lane-check"
+      ]
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "B",
+      "summary": "Branch ready locally; runtime evidence for the new Kubernetes 1.37 lane does not exist yet.",
+      "next": "Push chore/upgrade-2026-12, let CI run License Check, Image Scan and the Air-Gap E2E (including 'Air-Gap E2E (xfs + k8s 1.37 + Zero-Egress Install)'), then promote the 1.37 entry in hack/compatibility-matrix.json to verified with that run ID."
+    }
+  ]
+}

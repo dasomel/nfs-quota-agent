@@ -18,7 +18,7 @@ Kubernetes에서 NFS 기반 스토리지([csi-driver-nfs](https://github.com/kub
 
 ## 사전 요구사항
 
-- Kubernetes 클러스터 (v1.29+; 차트는 QuotaPolicy CRD를 항상 설치하며, 이 CRD의 검증 규칙이 CEL `quantity()` 라이브러리를 사용합니다. 검증된 환경은 k3s 1.35·1.36뿐입니다 — [`hack/compatibility-matrix.json`](hack/compatibility-matrix.json) 참고)
+- Kubernetes 클러스터 (v1.29+; 차트는 QuotaPolicy CRD를 항상 설치하며, 이 CRD의 검증 규칙이 CEL `quantity()` 라이브러리를 사용합니다. 검증된 환경은 kind 1.32·k3s 1.34(CI Air-Gap E2E)와 k3s 1.35·1.36(수동)이며, kind 1.37 lane은 첫 실행을 기다리고 있습니다 — [`hack/compatibility-matrix.json`](hack/compatibility-matrix.json) 참고)
 - **XFS**, **ext4** 또는 **Btrfs** 파일시스템의 NFS 서버
 - NFS export 파일시스템에 프로젝트 쿼타 활성화 (Btrfs의 경우 qgroup 쿼타)
 - 에이전트는 반드시 NFS 서버 노드에서 실행

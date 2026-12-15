@@ -1,0 +1,14 @@
+# kind cluster configuration for airgap-e2e test -- newest-minor lane (e2e-airgap.yaml matrix, kubernetes: '1.37')
+# Pinned to kindest/node image by index digest: kind v0.33.0's own default node image (pkg/apis/config/defaults/image.go, Kubernetes v1.37.0)
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+- role: control-plane
+  image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+  extraMounts:
+  - hostPath: /srv/nfs-export
+    containerPath: /srv/nfs-export
+  - hostPath: /etc/projects
+    containerPath: /etc/projects
+  - hostPath: /etc/projid
+    containerPath: /etc/projid
