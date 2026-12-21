@@ -1,0 +1,54 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-gofmt-security-check",
+  "task": "Apply gofmt to cmd/nfs-quota-security-check/main.go and cmd/nfs-quota-security-check/main_test.go (added in c9beb4e with every function on one line) so `make verify` passes its fmt-check step again. Formatting only; no behaviour change.",
+  "changeContext": {
+    "paths": [
+      "cmd/nfs-quota-security-check/main.go",
+      "cmd/nfs-quota-security-check/main_test.go",
+      ".agents/evals/traces/2026-12-gofmt-security-check.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Only cmd/nfs-quota-security-check/main.go, cmd/nfs-quota-security-check/main_test.go and this trace change. Not touched: other packages, quota enforcement, workflows, docs, the checker's behaviour."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "On main at 137849a, `make verify` exits 2 at fmt-check with 'gofmt needed: cmd/nfs-quota-security-check/main.go, cmd/nfs-quota-security-check/main_test.go'; `gofmt -d` on the directory is 234 lines. CI workflows do not call fmt-check or gofmt (grep over .github/workflows found none), so main CI stayed green while the repository's canonical check was red."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Ran `gofmt -w` on the two files. A go/printer normalisation compare before vs after shows main.go identical; main_test.go differs only by import order (gofmt sorted \"testing\", \"strings\" to \"strings\", \"testing\"). No logic, test names or assertions changed."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "After the change: `gofmt -l .` empty, go vet ./cmd/... rc=0, go test -count=1 ./cmd/nfs-quota-security-check/ ok, make verify rc=0 (90 CI governance self-tests OK). The test passed before the change as well, so it shows behaviour is unchanged, not that anything was fixed.",
+      "scope": "Local run on macOS arm64, go1.27.5, stubbed fixtures only; no privileged host and no NFS server involved.",
+      "evidence": [
+        "test:make-verify-rc-0",
+        "test:go-test-security-check-ok",
+        "test:gofmt-l-empty",
+        "policy:no-quota-enforcement-code-changed"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The two files are gofmt-clean and make verify passes; the change is formatting plus one import reorder."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "gofmt applied, make verify green locally, behaviour unchanged."
+    }
+  ]
+}
