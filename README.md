@@ -31,6 +31,19 @@ When using NFS-based storage in Kubernetes (such as with [csi-driver-nfs](https:
 | ext4 | `setquota` | `prjquota` | 4.5+ | |
 | Btrfs | `btrfs` | N/A | 3.4+ | qgroup-based; requires 'btrfs quota enable'; target must be a subvolume |
 
+**Not supported** (the quota is not enforced, or the agent refuses):
+
+- Filesystems other than XFS, ext4 and Btrfs, for example ZFS or an export backed by another NFS mount; the agent stops with `unsupported filesystem type`.
+- A Btrfs target that is a plain directory instead of a subvolume.
+- ext4 written by root over `no_root_squash` (see the security note below).
+- ext4 hosts without the `quota_tree` / `quota_v2` kernel modules.
+- An agent that is not privileged on the NFS server node.
+
+**Implemented but not verified** (evidence and the full list: [docs/cncf-readiness-draft.md, section 7](docs/cncf-readiness-draft.md#7-unsupported-and-unverified-combinations)):
+
+- NFS-Ganesha on ext4 or Btrfs. It is verified on XFS only; the kernel NFS server is verified on all three filesystems.
+- Kubernetes distributions other than kind and k3s (kubeadm, OpenShift, managed services).
+
 ### Enabling Project Quota
 
 #### XFS Filesystem
