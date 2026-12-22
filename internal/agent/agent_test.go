@@ -25,6 +25,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1776,7 +1777,7 @@ func TestEnsureQuota_RejectsShrinkWhenUsageReportFails(t *testing.T) {
 					return out, nil
 				}
 			}
-			return []byte("Project quota state: ON"), nil
+			return []byte(xfsStateOutput("ON")), nil
 		default:
 			return []byte(""), nil
 		}
@@ -2149,7 +2150,7 @@ func TestPrime_RetriesAfterStartupReportFailure(t *testing.T) {
 				}
 				return []byte("Project ID   Used   Soft   Hard   Warn/Grace\n"), nil
 			}
-			return []byte("Project quota state: ON"), nil
+			return []byte(xfsStateOutput("ON")), nil
 		default:
 			return []byte(""), nil
 		}
@@ -2251,11 +2252,12 @@ func TestPrime_DoesNotRefetchOnceSuccessful(t *testing.T) {
 	callsAfterSecond := len(runner.calls)
 
 	// pv-1 is already cached from the first cycle (an exact-match cache
-	// hit costs zero runner calls of its own), so any call in the second
-	// cycle beyond that baseline means the prime re-fetched a report it
-	// didn't need to.
-	if got := callsAfterSecond - callsAfterFirst; got != 0 {
-		t.Fatalf("runner calls in second syncAllQuotas cycle = %d, want 0 (no re-prime, cached apply)", got)
+	// hit costs zero runner calls of its own), so the second cycle runs only
+	// its one enforcement probe; anything else means the prime re-fetched a
+	// report it didn't need to.
+	second := runner.calls[callsAfterFirst:callsAfterSecond]
+	if len(second) != 1 || !slices.Contains(second[0].args, "state -p") {
+		t.Fatalf("runner calls in second syncAllQuotas cycle = %+v, want only the enforcement probe (no re-prime, cached apply)", second)
 	}
 }
 

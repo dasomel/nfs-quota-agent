@@ -54,7 +54,7 @@ func TestCheckExt4QuotaAvailable(t *testing.T) {
 		}
 	})
 
-	t.Run("prjquota missing still succeeds with warning", func(t *testing.T) {
+	t.Run("prjquota missing still succeeds", func(t *testing.T) {
 		r := &fakeRunner{fn: func(name string, args ...string) ([]byte, error) {
 			if name == "setquota" {
 				return []byte("setquota version"), nil
@@ -68,7 +68,7 @@ func TestCheckExt4QuotaAvailable(t *testing.T) {
 		}
 	})
 
-	t.Run("findmnt failure is only a warning, still succeeds", func(t *testing.T) {
+	t.Run("findmnt failure still succeeds", func(t *testing.T) {
 		r := &fakeRunner{fn: func(name string, args ...string) ([]byte, error) {
 			if name == "setquota" {
 				return []byte("setquota version"), nil

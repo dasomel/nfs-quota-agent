@@ -21,7 +21,6 @@ import (
 	"io/fs"
 	"log/slog"
 	"path/filepath"
-	"strings"
 )
 
 // CheckExt4QuotaAvailable checks if quota tools are available for ext4
@@ -32,17 +31,6 @@ func CheckExt4QuotaAvailable(quotaPath string) error {
 	// Check if quotactl/setquota command is available
 	if _, err := defaultRunner.Run("setquota", "-V"); err != nil {
 		return fmt.Errorf("setquota command not found (install quota package): %w", err)
-	}
-
-	// Check if project quota is enabled by checking mount options
-	output, err := defaultRunner.Run("findmnt", "-n", "-o", "OPTIONS", quotaPath)
-	if err != nil {
-		slog.Warn("Failed to check mount options", "error", err)
-	} else {
-		mountOpts := string(output)
-		if !strings.Contains(mountOpts, "prjquota") {
-			slog.Warn("Project quota may not be enabled (prjquota mount option not found)", "mountOpts", mountOpts)
-		}
 	}
 
 	slog.Info("ext4 quota tools available")

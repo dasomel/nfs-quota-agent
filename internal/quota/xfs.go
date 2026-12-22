@@ -19,7 +19,6 @@ package quota
 import (
 	"fmt"
 	"log/slog"
-	"strings"
 )
 
 // CheckXFSQuotaAvailable checks if xfs_quota command is available
@@ -31,14 +30,9 @@ func CheckXFSQuotaAvailable(quotaPath string) error {
 		return fmt.Errorf("xfs_quota command not found: %w", err)
 	}
 
-	// Check if the filesystem supports project quotas
 	output, err := defaultRunner.Run("xfs_quota", "-x", "-c", "state", quotaPath)
 	if err != nil {
 		return fmt.Errorf("failed to check quota state: %w, output: %s", err, string(output))
-	}
-
-	if !strings.Contains(string(output), "Project quota state") {
-		slog.Warn("Project quota may not be enabled", "output", string(output))
 	}
 
 	slog.Info("XFS quota is available")

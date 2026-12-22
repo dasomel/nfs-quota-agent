@@ -215,17 +215,17 @@ tolerations:
 affinity: {}
 
 # Liveness/readiness/startup probes, served by the metrics port's /health
-# and /ready endpoints. /ready also backs the startup probe: liveness and
-# readiness are disabled by Kubernetes until it succeeds, so the startup
-# probe's own budget (failureThreshold * periodSeconds) is the real grace
-# period for slow NFS mounts and the agent's initial quota sync.
+# and /ready endpoints. The startup probe uses /health, not /ready: an agent
+# whose quota limits are not enforced is not Ready and must keep running to
+# report it and recover. During a long initial sync, liveness is kept by the
+# heartbeat the agent records after each PV.
 probes:
   startup:
     enabled: true
     initialDelaySeconds: 0
     periodSeconds: 10
     timeoutSeconds: 5
-    failureThreshold: 30 # ~5m room for a slow NFS mount + initial sync
+    failureThreshold: 30 # ~5m for the agent to start serving /health
   liveness:
     enabled: true
     initialDelaySeconds: 0

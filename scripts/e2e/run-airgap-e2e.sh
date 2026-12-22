@@ -12,6 +12,7 @@ set -euo pipefail
 #   Stage D3: Agent restart during a burst (recovery correctness)
 #   Stage D4: NFS export loss and recovery
 #   Stage D5: Orphan cleanup, then enforcement after agent replacement
+#   Stage D6: Kernel enforcement turned off and on again
 #   Stage E: Helm upgrade, rollback, and quota preservation check
 
 E2E_CLUSTER="${E2E_CLUSTER:-kind}"
@@ -117,6 +118,8 @@ STAGE_D4_STATUS="PENDING"
 STAGE_D4_DETAILS=""
 STAGE_D5_STATUS="PENDING"
 STAGE_D5_DETAILS=""
+STAGE_D6_STATUS="PENDING"
+STAGE_D6_DETAILS=""
 STAGE_E_STATUS="PENDING"
 STAGE_E_DETAILS=""
 AIRGAP_MARKER_TIME=""
@@ -548,6 +551,7 @@ write_summary() {
 | Stage D3: Agent Restart Recovery | $STAGE_D3_STATUS | $STAGE_D3_DETAILS |
 | Stage D4: NFS Export Recovery | $STAGE_D4_STATUS | $STAGE_D4_DETAILS |
 | Stage D5: Orphan Cleanup & Agent Replacement | $STAGE_D5_STATUS | $STAGE_D5_DETAILS |
+| Stage D6: Enforcement Loss & Recovery | $STAGE_D6_STATUS | $STAGE_D6_DETAILS |
 | Stage E: Upgrade, Rollback & Preservation | $STAGE_E_STATUS | $STAGE_E_DETAILS |
 EOF
   fi
@@ -1160,6 +1164,22 @@ else
 fi
 
 # ==============================================================================
+# STAGE D6: Kernel Enforcement Loss and Recovery
+# ==============================================================================
+echo ">>> STAGE D6: Kernel Enforcement Loss and Recovery ($E2E_CLUSTER / $FS / $E2E_NFS_SERVER)"
+STAGE_D6_STATUS="FAIL"
+STAGE_D6_DETAILS="loss detection, recovery or restore incomplete; inspect job log"
+if python3 scripts/e2e/measure-enforcement-loss.py \
+    "$FS" "$EXPORT_DIR" "$MANIFESTS_DIR" "$E2E_CLUSTER" "$E2E_NFS_SERVER" &&
+    assert_no_registry_pull_events "Stage D6"; then
+  STAGE_D6_STATUS="PASS"
+  STAGE_D6_DETAILS="enforcement off: PV failed, agent not Ready with cause, Event recorded; on again: applied by the same agent and over-quota write rejected"
+  echo "STAGE D6 PASSED"
+else
+  echo "FAIL: Stage D6 failed; continuing with Stage E before failing the job." >&2
+fi
+
+# ==============================================================================
 # STAGE E: Upgrade, Rollback, and Quota Preservation
 # ==============================================================================
 echo "=================================================================="
@@ -1220,7 +1240,7 @@ STAGE_E_STATUS="PASS"
 STAGE_E_DETAILS="Quota preserved across helm upgrade, rollback (to revision 1), and helm uninstall on $FS"
 echo "STAGE E PASSED"
 
-if [ "$STAGE_D4_STATUS" != "PASS" ] || [ "$STAGE_D5_STATUS" != "PASS" ]; then
+if [ "$STAGE_D4_STATUS" != "PASS" ] || [ "$STAGE_D5_STATUS" != "PASS" ] || [ "$STAGE_D6_STATUS" != "PASS" ]; then
   exit 1
 fi
 

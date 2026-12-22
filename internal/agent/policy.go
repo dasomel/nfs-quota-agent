@@ -34,6 +34,7 @@ import (
 
 	"github.com/dasomel/nfs-quota-agent/internal/apis/quota/v1alpha1"
 	"github.com/dasomel/nfs-quota-agent/internal/policy"
+	"github.com/dasomel/nfs-quota-agent/internal/quota"
 	"github.com/dasomel/nfs-quota-agent/internal/quotapolicy"
 )
 
@@ -364,7 +365,7 @@ func classifyEnforcementError(err error) string {
 	switch {
 	case errors.Is(err, errProjectIDExhausted):
 		return v1alpha1.ReasonProjectIDExhausted
-	case errors.Is(err, errLocalDirectoryMissing):
+	case errors.Is(err, errLocalDirectoryMissing), errors.Is(err, quota.ErrNotEnforced):
 		return v1alpha1.ReasonFilesystemUnavailable
 	case errors.Is(err, ErrHAStandby):
 		return v1alpha1.ReasonHAStandby
