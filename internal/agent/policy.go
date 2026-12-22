@@ -27,6 +27,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
+	"strings"
 
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -47,6 +49,14 @@ import (
 // branch.
 type quotaPolicyCycle struct {
 	client kubernetes.Interface
+
+	// inputs is what this cycle resolves from. stale means the policies
+	// could not be listed and inputs is the last published snapshot; unread
+	// means none was ever published, so no claim's policy is known. Neither
+	// kind of cycle writes QuotaPolicy status.
+	inputs *resolvedPolicySnapshot
+	stale  bool
+	unread bool
 
 	byNamespace map[string][]v1alpha1.QuotaPolicy
 	// pvcLabels is keyed by "namespace/name" -> the PVC's labels, needed for
@@ -89,13 +99,63 @@ type quotaPolicyCycle struct {
 type resolvedPolicySnapshot struct {
 	byNamespace map[string][]v1alpha1.QuotaPolicy
 	pvcLabels   map[string]map[string]string
+	// unlisted marks namespaces whose PVC list failed; pvcLabels holds what
+	// was last read for them.
+	unlisted map[string]bool
+}
+
+// unknown reports whether pv's winning policy depends on PVC labels that
+// could not be read -- which is not the same as matching no policy. A claim
+// absent from pvcLabels counts as unlabelled only if its namespace was listed
+// and the snapshot is current.
+func (s *resolvedPolicySnapshot) unknown(pv *v1.PersistentVolume, stale bool) bool {
+	ns, name := pv.Spec.ClaimRef.Namespace, pv.Spec.ClaimRef.Name
+	if !stale && !s.unlisted[ns] {
+		return false
+	}
+	if _, ok := s.pvcLabels[ns+"/"+name]; ok {
+		return false
+	}
+	policies := s.byNamespace[ns]
+	res := quotapolicy.Resolve(quotapolicy.Claim{Namespace: ns, Name: name, StorageClassName: pv.Spec.StorageClassName}, policies)
+	// A policy naming the claim outranks any label selector.
+	if res.Winner != nil && res.MatchKind == v1alpha1.MatchKindPVCName {
+		return false
+	}
+	return slices.ContainsFunc(policies, func(p v1alpha1.QuotaPolicy) bool { return p.Spec.Selector.LabelSelector != nil })
+}
+
+// unknown is resolvedPolicySnapshot.unknown for this cycle.
+func (c *quotaPolicyCycle) unknown(pv *v1.PersistentVolume) bool {
+	if c == nil || pv.Spec.ClaimRef == nil {
+		return false
+	}
+	return c.unread || c.inputs.unknown(pv, c.stale)
 }
 
 // setPolicySnapshot publishes s as the snapshot resolveFromSnapshot reads.
 func (a *QuotaAgent) setPolicySnapshot(s *resolvedPolicySnapshot) {
 	a.mu.Lock()
 	a.policySnapshot = s
+	a.policyStale = false
+	a.policyListTried = true
 	a.mu.Unlock()
+}
+
+func (a *QuotaAgent) policyListAttempted() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.policyListTried
+}
+
+// policyListFailed keeps the published snapshot, marked as no longer current,
+// and returns it (nil if there never was one).
+func (a *QuotaAgent) policyListFailed() *resolvedPolicySnapshot {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.policyStale = true
+	a.policyListTried = true
+	return a.policySnapshot
 }
 
 // resolveFromSnapshot resolves QuotaPolicy for pv against the most recent
@@ -110,16 +170,18 @@ func (a *QuotaAgent) setPolicySnapshot(s *resolvedPolicySnapshot) {
 // policy), the claim's namespace has no policies, or none of them match.
 // It never mutates agent or cycle state and takes no action beyond
 // computing these values, so it's safe to call from the watch goroutine
-// concurrently with a syncAllQuotas cycle running in the main loop. snapshotReady
-// distinguishes an empty, successfully published snapshot from no snapshot yet.
+// concurrently with a syncAllQuotas cycle running in the main loop.
+// snapshotReady is false when the claim's policy is unknown -- no snapshot
+// published yet, or one that lacks the labels deciding it -- and the zero
+// values then mean nothing.
 func (a *QuotaAgent) resolveFromSnapshot(pv *v1.PersistentVolume) (effectiveBytes int64, winner *v1alpha1.QuotaPolicy, decision quotapolicy.BoundDecision, snapshotReady bool) {
 	if !a.quotaPolicyEnabled || pv.Spec.ClaimRef == nil {
 		return 0, nil, quotapolicy.BoundDecision{}, true
 	}
 	a.mu.Lock()
-	snap := a.policySnapshot
+	snap, stale := a.policySnapshot, a.policyStale
 	a.mu.Unlock()
-	if snap == nil {
+	if snap == nil || snap.unknown(pv, stale) {
 		return 0, nil, quotapolicy.BoundDecision{}, false
 	}
 
@@ -155,26 +217,37 @@ func (a *QuotaAgent) resolveFromSnapshot(pv *v1.PersistentVolume) (effectiveByte
 // watch path can tell "policies were listed this cycle; there simply
 // aren't any" apart from "no sync has completed yet" (nil snapshot).
 //
-// It returns nil — meaning "act as if QuotaPolicy doesn't exist" for the
-// rest of *this* cycle's sync-path bookkeeping — whenever the feature
-// isn't usable right now: disabled, no dynamic client configured, a list
-// error, or simply no policies found. None of those are treated as a sync
-// failure: a namespace quota policy problem must never block the base
-// quota-enforcement loop that predates this feature.
+// It returns nil — "no policy applies to anything" — only when that is
+// known: the feature is disabled, or there are no policies. A failed list is
+// not that: the cycle then resolves from the last published snapshot, or, if
+// there is none, reports every claim unknown, so ensureQuota leaves limits
+// already in force alone. None of this fails the sync: a policy problem must
+// never block the base quota-enforcement loop.
 func (a *QuotaAgent) beginQuotaPolicyCycle(ctx context.Context) *quotaPolicyCycle {
 	if !a.quotaPolicyEnabled {
 		return nil
 	}
-	if a.dynamicClient == nil {
-		slog.Warn("QuotaPolicy enabled but no dynamic client configured (SetDynamicClient); skipping policy resolution this cycle")
-		return nil
+
+	var policies []v1alpha1.QuotaPolicy
+	err := errors.New("no dynamic client configured (SetDynamicClient)")
+	if a.dynamicClient != nil {
+		policies, err = quotapolicy.List(ctx, a.dynamicClient)
+	}
+	if err != nil {
+		last := a.policyListFailed()
+		if last == nil {
+			slog.Error("Cannot read QuotaPolicy objects and none were read before; limits already in force are left unchanged and no policy status is written", "error", err)
+			return &quotaPolicyCycle{unread: true}
+		}
+		slog.Error("Cannot read QuotaPolicy objects; using the last ones read and not writing their status", "error", err)
+		cycle := a.newQuotaPolicyCycle(last)
+		cycle.stale = true
+		return cycle
 	}
 
-	policies, err := quotapolicy.List(ctx, a.dynamicClient)
-	if err != nil {
-		slog.Error("Failed to list QuotaPolicy objects; skipping policy resolution this cycle", "error", err)
-		return nil
-	}
+	a.mu.Lock()
+	last := a.policySnapshot
+	a.mu.Unlock()
 
 	byNamespace := make(map[string][]v1alpha1.QuotaPolicy)
 	for _, p := range policies {
@@ -182,10 +255,19 @@ func (a *QuotaAgent) beginQuotaPolicyCycle(ctx context.Context) *quotaPolicyCycl
 	}
 
 	pvcLabels := make(map[string]map[string]string)
+	unlisted := make(map[string]bool)
 	for ns := range byNamespace {
 		list, err := a.client.CoreV1().PersistentVolumeClaims(ns).List(ctx, metav1.ListOptions{})
 		if err != nil {
-			slog.Warn("Failed to list PersistentVolumeClaims for QuotaPolicy label matching", "namespace", ns, "error", err)
+			slog.Warn("Failed to list PersistentVolumeClaims for QuotaPolicy label matching; using the labels last read and not writing this namespace's policy status", "namespace", ns, "error", err)
+			unlisted[ns] = true
+			if last != nil {
+				for key, labels := range last.pvcLabels {
+					if strings.HasPrefix(key, ns+"/") {
+						pvcLabels[key] = labels
+					}
+				}
+			}
 			continue
 		}
 		for _, pvc := range list.Items {
@@ -193,16 +275,21 @@ func (a *QuotaAgent) beginQuotaPolicyCycle(ctx context.Context) *quotaPolicyCycl
 		}
 	}
 
-	a.setPolicySnapshot(&resolvedPolicySnapshot{byNamespace: byNamespace, pvcLabels: pvcLabels})
+	snap := &resolvedPolicySnapshot{byNamespace: byNamespace, pvcLabels: pvcLabels, unlisted: unlisted}
+	a.setPolicySnapshot(snap)
 
 	if len(policies) == 0 {
 		return nil
 	}
+	return a.newQuotaPolicyCycle(snap)
+}
 
+func (a *QuotaAgent) newQuotaPolicyCycle(inputs *resolvedPolicySnapshot) *quotaPolicyCycle {
 	return &quotaPolicyCycle{
 		client:       a.client,
-		byNamespace:  byNamespace,
-		pvcLabels:    pvcLabels,
+		inputs:       inputs,
+		byNamespace:  inputs.byNamespace,
+		pvcLabels:    inputs.pvcLabels,
 		outcomes:     make(map[string][]quotapolicy.ClaimOutcome),
 		matchKindFor: make(map[string]v1alpha1.MatchKind),
 		limitRange:   make(map[string]quotapolicy.LimitRangeInfo),
@@ -371,6 +458,8 @@ func classifyEnforcementError(err error) string {
 		return v1alpha1.ReasonLimitsNotEnforced
 	case errors.Is(err, ErrHAStandby):
 		return v1alpha1.ReasonHAStandby
+	case errors.Is(err, errPolicyUnavailable):
+		return v1alpha1.ReasonPolicyUnavailable
 	case errors.Is(err, errUnsafeShrink):
 		return v1alpha1.ReasonUnsafeShrinkRejected
 	case errors.Is(err, errStorageClassBindingPathFallback):
@@ -409,7 +498,7 @@ func classifyEnforcementError(err error) string {
 // its own RBAC grant and is a materially larger change than this PR; see
 // docs/quotapolicy-design.md §11.
 func (a *QuotaAgent) finishQuotaPolicyCycle(ctx context.Context, cycle *quotaPolicyCycle) {
-	if cycle == nil {
+	if cycle == nil || cycle.stale || cycle.unread {
 		return
 	}
 	if !a.quotaPolicySingleWriter {
@@ -425,6 +514,9 @@ func (a *QuotaAgent) finishQuotaPolicyCycle(ctx context.Context, cycle *quotaPol
 
 	now := metav1.Now()
 	for ns, policies := range cycle.byNamespace {
+		if cycle.inputs.unlisted[ns] {
+			continue
+		}
 		lr := cycle.limitRangeInfo(ctx, ns)
 		for i := range policies {
 			p := &policies[i]

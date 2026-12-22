@@ -42,6 +42,7 @@ var annotationReasons = []string{
 	v1alpha1.ReasonUnsafeShrinkRejected,
 	v1alpha1.ReasonStorageClassBindingPathFallbackRejected,
 	"LimitsNotEnforced",
+	"PolicyUnavailable",
 }
 
 // watchFailedWrites checks every PV update that says failed, not only the

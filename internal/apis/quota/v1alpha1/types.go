@@ -128,6 +128,9 @@ const (
 	// ReasonLimitsNotEnforced: the filesystem accepts limits but the kernel
 	// does not enforce them.
 	ReasonLimitsNotEnforced = "LimitsNotEnforced"
+	// ReasonPolicyUnavailable: the governing policy could not be read, so the
+	// limit in force was left unchanged.
+	ReasonPolicyUnavailable = "PolicyUnavailable"
 
 	ReasonQuotaDriftDetected = "QuotaDriftDetected"
 	ReasonNoDrift            = "NoDrift"
@@ -290,7 +293,7 @@ type FailingClaim struct {
 	// reason is a short machine-readable cause, drawn from the same
 	// vocabulary as Conditions[].Reason where applicable (e.g.
 	// EnforcementFailed, FilesystemUnavailable, ProjectIDExhausted,
-	// LimitsNotEnforced).
+	// LimitsNotEnforced, PolicyUnavailable).
 	Reason string `json:"reason"`
 
 	// message is a human-readable detail, e.g. the underlying command

@@ -305,13 +305,16 @@ func (q *pvReconcileQueue) process(ctx context.Context, key string) {
 
 	if item.pendingPolicySnapshot {
 		effectiveBytes, winner, decision, snapshotReady := q.agent.resolveFromSnapshot(item.pv)
-		if !snapshotReady {
+		if !snapshotReady && !q.agent.policyListAttempted() {
 			q.addRateLimitedWithMetrics(key, retryReasonPolicySnapshotPending)
 			return
 		}
 		var pa *policyAttempt
 		if winner != nil {
 			pa = &policyAttempt{winner: winner, decision: decision}
+		}
+		if !snapshotReady {
+			pa = &policyAttempt{unknown: true}
 		}
 		item = &reconcileItem{pv: item.pv, effectiveBytes: effectiveBytes, policyAttempt: pa}
 	}
@@ -344,6 +347,10 @@ func (q *pvReconcileQueue) process(ctx context.Context, key string) {
 		// re-reconciles every PV via syncAllQuotas the moment this node
 		// actually becomes active.
 		slog.Debug("Skipping reconcile: this instance is HA standby", "pv", item.pv.Name)
+		q.queue.Forget(key)
+	case errors.Is(err, errPolicyUnavailable):
+		// Nothing failed to be enforced and only a successful list changes
+		// this, which the periodic sync brings to every PV.
 		q.queue.Forget(key)
 	case errors.Is(err, quota.ErrNotEnforced):
 		// No retry: nothing changes until the periodic sync rechecks, and it

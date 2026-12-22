@@ -250,6 +250,14 @@ type QuotaAgent struct {
 	// write generates a Modified event for the very PV it just enforced a
 	// quota on).
 	policySnapshot *resolvedPolicySnapshot
+	// policyStale means the last policy list failed, so policySnapshot is
+	// not current; policyListTried that one has been attempted at all. Both
+	// guarded by mu.
+	policyStale     bool
+	policyListTried bool
+	// policyUnavailableWarned holds the PV names already warned that their
+	// policy is unknown. Guarded by mu.
+	policyUnavailableWarned map[string]struct{}
 
 	// reconcileQueue is the live pvReconcileQueue watchPVsWithBackoff (in
 	// watch.go) creates for the lifetime of the watch loop -- nil before the
@@ -396,6 +404,7 @@ func NewQuotaAgent(client kubernetes.Interface, nfsBasePath, nfsServerPath, prov
 		priorUsageFromDisk:              make(map[string]uint64),
 		shrinkGuardRejectWarned:         make(map[string]struct{}),
 		notEnforcedWarned:               make(map[string]struct{}),
+		policyUnavailableWarned:         make(map[string]struct{}),
 		storageClassBindingRejectWarned: make(map[string]struct{}),
 		storageClassBindingRejections:   make(map[string]int64),
 		knownProjectIDs:                 make(map[uint32]string),
@@ -1120,7 +1129,11 @@ func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 		var effectiveBytes int64
 		var winner *v1alpha1.QuotaPolicy
 		var boundDecision quotapolicy.BoundDecision
+		unknown := cycle.unknown(&pv)
 		switch {
+		case unknown:
+			// Nothing to resolve or record; ensureQuota keeps the limit in
+			// force.
 		case hasLocalDir:
 			// The normal case: this node backs the claim, resolve and
 			// record its real outcome below once ensureQuota runs.
@@ -1155,7 +1168,7 @@ func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 		// non-nil pa here, but ensureQuotaMutatedWith only attaches
 		// provenance when pa.winner is itself non-nil, so this is
 		// equivalent to passing nil when nothing matched.
-		pa := &policyAttempt{winner: winner, decision: boundDecision}
+		pa := &policyAttempt{winner: winner, decision: boundDecision, unknown: unknown}
 		mutated, err := a.ensureQuotaMutatedWith(ctx, &pv, effectiveBytes, usageSnap, pa)
 		switch {
 		case hasLocalDir:
@@ -1237,7 +1250,7 @@ func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 			// would otherwise repeat once per PV every syncInterval for
 			// as long as this node stays standby.
 			haSkippedCount++
-		case errors.Is(err, quota.ErrNotEnforced):
+		case errors.Is(err, quota.ErrNotEnforced), errors.Is(err, errPolicyUnavailable):
 			// Warned once per transition inside ensureQuota.
 		case err != nil:
 			slog.Error("Failed to ensure quota for PV", "pv", pv.Name, "error", err)
@@ -1310,6 +1323,11 @@ func (a *QuotaAgent) pruneAppliedQuotas(live map[string]struct{}, liveNames map[
 	for path := range a.shrinkGuardRejectWarned {
 		if _, ok := live[path]; !ok {
 			delete(a.shrinkGuardRejectWarned, path)
+		}
+	}
+	for name := range a.policyUnavailableWarned {
+		if _, ok := liveNames[name]; !ok {
+			delete(a.policyUnavailableWarned, name)
 		}
 	}
 	for name := range a.notEnforcedWarned {
@@ -1442,6 +1460,9 @@ func (a *QuotaAgent) ensureQuotaMutated(ctx context.Context, pv *v1.PersistentVo
 // populate this when a policy shaped the request, so both paths produce
 // audit entries with policy provenance.
 type policyAttempt struct {
+	// unknown means which policy governs the claim could not be read; winner
+	// is nil then, and the limit in force must not move.
+	unknown  bool
 	winner   *v1alpha1.QuotaPolicy
 	decision quotapolicy.BoundDecision
 }
@@ -1485,6 +1506,33 @@ type passUsageSnapshot struct {
 	fetched bool
 	known   map[string]struct{}
 	err     error
+
+	// limits is the on-disk limit report, read at most once per pass for
+	// claims whose policy is unknown (see limitInForce).
+	limitsFetched bool
+	limits        map[string]uint64
+	limitsErr     error
+}
+
+// limitInForce returns the limit localPath already has, 0 for none; ok is
+// false when that cannot be established. Caller holds mu.
+func (a *QuotaAgent) limitInForce(localPath string, snap *passUsageSnapshot) (limit uint64, ok bool) {
+	if enforced := a.appliedQuotas[localPath].enforcedBytes; enforced > 0 {
+		return uint64(enforced), true
+	}
+	// The startup snapshot answers only if it was taken, and if no other HA
+	// node can have written since.
+	if a.primed && a.haActiveFile == "" {
+		return a.priorEnforcedFromDisk[localPath], true
+	}
+	if snap == nil {
+		snap = &passUsageSnapshot{}
+	}
+	if !snap.limitsFetched {
+		snap.limitsFetched = true
+		snap.limits, snap.limitsErr = a.fetchQuotaReport()
+	}
+	return snap.limits[localPath], snap.limitsErr == nil
 }
 
 // ensureQuotaMutatedWith is ensureQuotaMutated's real implementation. snap,
@@ -1552,7 +1600,7 @@ func (a *QuotaAgent) ensureQuotaMutatedWith(ctx context.Context, pv *v1.Persiste
 			Outcome:    string(pa.decision.Outcome),
 			DecisionID: decisionID,
 		}
-	} else if pa == nil {
+	} else if pa == nil || pa.unknown {
 		// Non-policy callers pass pa == nil; preserve any existing live
 		// QuotaPolicy decision annotation on the PV rather than clearing it.
 		policyDecision = policyDecisionPreserve
@@ -1668,6 +1716,23 @@ func (a *QuotaAgent) ensureQuotaMutatedWith(ctx context.Context, pv *v1.Persiste
 		a.markFailed(ctx, pv, localPath, correlationID, cause)
 		return false, fmt.Errorf("PV %s: %w", pv.Name, cause)
 	}
+
+	// Without the policy the capacity is only safe where it changes nothing:
+	// no limit yet (one is better than none) or the same one.
+	if pa != nil && pa.unknown {
+		inForce, known := a.limitInForce(localPath, snap)
+		if !known || (inForce > 0 && inForce != uint64(enforcedBytes)) {
+			if _, warned := a.policyUnavailableWarned[pv.Name]; !warned {
+				a.policyUnavailableWarned[pv.Name] = struct{}{}
+				slog.Warn("Not changing quota: the governing policy is unknown and the limit in force differs from the PV capacity, or cannot be read",
+					"pv", pv.Name, "path", localPath, "limitInForce", util.FormatBytes(int64(inForce)),
+					"capacity", util.FormatBytes(sizeBytes), "correlation_id", correlationID)
+			}
+			a.markFailed(ctx, pv, localPath, correlationID, errPolicyUnavailable)
+			return false, fmt.Errorf("PV %s: %w", pv.Name, errPolicyUnavailable)
+		}
+	}
+	delete(a.policyUnavailableWarned, pv.Name)
 
 	if entry, exists := a.appliedQuotas[localPath]; exists && entry.enforcedBytes == enforcedBytes && !entry.reapply {
 		decisionChanged := policyDecision != policyDecisionPreserve && policyDecision != entry.decision
@@ -2270,6 +2335,10 @@ var errProjectIDExhausted = fmt.Errorf("no available project ID found within %d 
 // volume over its new limit immediately -- see ensureQuota's shrink guard
 // (#14: "shrink는 unsupported/unsafe 조건에서... 명확히 거부한다").
 var errUnsafeShrink = errors.New("quota decrease rejected: below current on-disk usage")
+
+// errPolicyUnavailable is returned when a claim's policy could not be read and
+// applying the PV capacity would move the limit in force.
+var errPolicyUnavailable = errors.New("quota left unchanged: the governing QuotaPolicy could not be read")
 
 var errStorageClassBindingPathFallback = errors.New("StorageClass binding rejected: ambiguous NFS path fallback")
 
