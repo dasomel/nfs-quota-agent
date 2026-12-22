@@ -18,7 +18,7 @@ When using NFS-based storage in Kubernetes (such as with [csi-driver-nfs](https:
 
 ## Prerequisites
 
-- Kubernetes cluster (v1.29+; the chart always installs the QuotaPolicy CRD, whose validation rules use the CEL `quantity()` library. Verified on kind 1.32 and k3s 1.34 (CI Air-Gap E2E) and k3s 1.35/1.36 (manual); a kind 1.37 lane is pending its first run — see [`hack/compatibility-matrix.json`](hack/compatibility-matrix.json))
+- Kubernetes cluster (v1.29+; the chart always installs the QuotaPolicy CRD, whose validation rules use the CEL `quantity()` library. Verified on kind 1.32, kind 1.37 (XFS only) and k3s 1.34 (CI Air-Gap E2E) and k3s 1.35/1.36 (manual) — see [`hack/compatibility-matrix.json`](hack/compatibility-matrix.json))
 - NFS server with **XFS**, **ext4**, or **Btrfs** filesystem
 - Project quota enabled on the NFS export filesystem (or qgroup quota for Btrfs)
 - The agent must run on the NFS server node
@@ -311,6 +311,7 @@ The agent uses the following annotations on PersistentVolumes:
 |------------|-------------|
 | `nfs.io/project-name` | Custom project name for XFS quota (auto-generated if not set). Must not be `Project`, start with `#`, or start with `-`: those collide with `repquota -P` header/ID rows and are rejected at validation time |
 | `nfs.io/quota-status` | `applied`: the limit was set, read back and enforced at the last check. `failed`: the last attempt failed, limits are not enforced, or a directory is gone that this agent had set a quota on since it started. Absent: not processed |
+| `nfs.io/quota-status-reason` | Set only with `failed`: a fixed cause such as `LimitsNotEnforced` or `UnsafeShrinkRejected`. See the [integration contract](docs/integration-contract.md#reasons-for-failed) |
 
 ### Namespace Quota Policy
 
@@ -560,7 +561,8 @@ flowchart LR
 
 The filesystem—not the NFS client mount—is the enforcement plane. See the
 [architecture guide](docs/architecture.md) for subsystem responsibilities, policy
-boundaries, reconciliation, and the full PV-to-quota sequence.
+boundaries, reconciliation, and the full PV-to-quota sequence. Platforms that read
+quota state should follow the [integration contract](docs/integration-contract.md).
 
 ## CLI Commands
 

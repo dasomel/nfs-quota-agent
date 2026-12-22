@@ -200,7 +200,7 @@ in that decision and does not size off the request: both the sync-cycle
 resolution path (`resolve`,
 [`internal/agent/policy.go:212`](../internal/agent/policy.go)) and
 `resolveSizeBytes`
-([`internal/agent/agent.go:1118`](../internal/agent/agent.go)) read
+([`internal/agent/agent.go:1122`](../internal/agent/agent.go)) read
 exclusively from the **bound PV's** `Spec.Capacity`, which only reflects a
 resize once Kubernetes has actually finished it — never
 `PVC.spec.resources.requests.storage` directly.
@@ -316,7 +316,7 @@ strengthened by `QuotaPolicy` — the agent has no admission power at all.
   `LimitRangeInfo` ([`internal/quotapolicy/status.go:83`](../internal/quotapolicy/status.go))
   carries both `MaxBytes` and `MinBytes`, wired from `pol.LimitRangeMin`
   ([`internal/policy/policy.go:50`](../internal/policy/policy.go)) via
-  `internal/agent/policy.go:423` (`limitRangeInfo`). `setLimitRangeConflict`
+  `internal/agent/policy.go:425` (`limitRangeInfo`). `setLimitRangeConflict`
   ([`status.go:290`](../internal/quotapolicy/status.go)) evaluates minimum
   conflicts with deterministic precedence: (1) max-conflict first
   (`ReasonExceedsLimitRangeMax`), (2) LimitRange min exceeds policy maxQuota
@@ -486,7 +486,7 @@ but something changed it since).
 Reasons are a fixed vocabulary (`Reason*` constants in the types file:
 `SelectorValid`, `SelectorInvalid`, `NoMatchingClaims`, `AllClaimsApplied`,
 `PartiallyApplied`, `NotYetReconciled`, `EnforcementFailed`,
-`FilesystemUnavailable`, `ProjectIDExhausted`, `UnsafeShrinkRejected`,
+`FilesystemUnavailable`, `LimitsNotEnforced`, `ProjectIDExhausted`, `UnsafeShrinkRejected`,
 `QuotaDriftDetected`, `NoDrift`, `ExceedsLimitRangeMax`,
 `BelowLimitRangeMin`, `MinQuotaBelowLimitRangeMin`, `WithinLimitRange`,
 `NoLimitRange`) so that dashboards and scripts built against them don't rot
