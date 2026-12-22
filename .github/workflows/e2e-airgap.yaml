@@ -10,6 +10,10 @@ on:
       - 'hack/**'
       - '.github/workflows/e2e-airgap.yaml'
       - 'scripts/e2e/**'
+      # These decide what is enforced and what is deleted.
+      - 'internal/agent/**'
+      - 'internal/quota/**'
+      - 'internal/pvpath/**'
   schedule:
     # Weekly on Mondays at 03:00 UTC.
     - cron: '0 3 * * 1'

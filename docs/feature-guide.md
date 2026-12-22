@@ -61,7 +61,7 @@ Directories are sorted by usage percentage (highest first) by default. Click any
 
 The **Orphans** tab manages directories that exist on the NFS server but have no matching PersistentVolume in the cluster.
 
-A directory is never listed or deleted if it is a PersistentVolume's directory, lies inside one, or contains one, whatever the PV's phase. The agent checks again right before deleting and refuses if it cannot list PVs. Consequences:
+A directory is never listed or deleted if it is a PersistentVolume's directory, lies inside one, or contains one, whatever the PV's phase. Directories named `lost+found`, which belong to the filesystem, are skipped too. The agent checks again right before deleting and refuses if it cannot list PVs. Consequences:
 
 - If a PV covers the exported base path or a directory above it, no orphans are reported and the agent logs a warning. A CSI PV that sets `share` but no `subDir` mounts the whole share, so everything under that share is protected. PVs on other NFS servers and `local` or `hostPath` PVs on other nodes count too, because the agent does not compare servers or nodes.
 - The agent does not rely on `--nfs-server-path` alone. For a PV path such as `/srv/nfs/team/data`, it also protects `nfs/team/data`, `team/data` and `data` under the base path. An orphan that happens to share such a name is kept.

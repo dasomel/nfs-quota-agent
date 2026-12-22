@@ -548,6 +548,38 @@ func TestCleanupOrphansKeepsLocalPVCoveringBase(t *testing.T) {
 	}
 }
 
+// lost+found belongs to the filesystem: e2fsck and xfs_repair put recovered
+// files there, so neither it nor its contents may ever be removed.
+func TestCleanupOrphansKeepsLostFound(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		dir  string
+	}{
+		{"empty", "lost+found"},
+		{"with recovered directory", filepath.Join("lost+found", "#123")},
+		// A filesystem mounted below the base path has its own, and its
+		// mount point must not become a candidate for holding only that.
+		{"nested mount", filepath.Join("disk2", "lost+found")},
+		{"nested mount with recovered directory", filepath.Join("disk2", "lost+found", "#7")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newTestAgent(t, fake.NewSimpleClientset())
+			a.cleanupDryRun = false
+			a.orphanGracePeriod = 0
+			mkdirs(t, a.nfsBasePath, tc.dir, "orphan")
+
+			a.cleanupOrphans(context.Background())
+
+			if _, err := os.Stat(filepath.Join(a.nfsBasePath, tc.dir)); err != nil {
+				t.Fatalf("%s must survive cleanup: %v", tc.dir, err)
+			}
+			if _, err := os.Stat(filepath.Join(a.nfsBasePath, "orphan")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("orphan should have been removed, stat err = %v", err)
+			}
+		})
+	}
+}
+
 func TestRemoveOrphanRechecksLiveness(t *testing.T) {
 	tests := []struct {
 		name  string
