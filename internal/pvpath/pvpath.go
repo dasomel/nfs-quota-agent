@@ -26,6 +26,7 @@ package pvpath
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 
 	v1 "k8s.io/api/core/v1"
@@ -58,6 +59,66 @@ func NFSPath(pv *v1.PersistentVolume) string {
 	}
 
 	return ""
+}
+
+// MountPaths returns every NFS path pv's data can be mounted from. It is for
+// cleanup only and errs towards more paths; quota mapping uses NFSPath.
+// noShare reports a CSI volume without a usable share, whose data could be
+// anywhere if it belongs to an NFS driver.
+func MountPaths(pv *v1.PersistentVolume) (paths []string, noShare bool) {
+	if pv.Spec.NFS != nil {
+		if hasDotDot(pv.Spec.NFS.Path) {
+			return []string{"/"}, false
+		}
+		return []string{pv.Spec.NFS.Path}, false
+	}
+	if pv.Spec.CSI == nil {
+		return nil, false
+	}
+
+	// csi-driver-nfs lowercases attribute keys, and which of two keys differing
+	// only in case wins is random.
+	var shares, subDirs []string
+	for key, value := range pv.Spec.CSI.VolumeAttributes {
+		if value == "" {
+			continue
+		}
+		key = strings.ToLower(key)
+		if (key == "share" || key == "subdir") && hasDotDot(value) {
+			return []string{"/"}, false
+		}
+		switch key {
+		case "share":
+			shares = append(shares, value)
+		case "subdir":
+			subDirs = append(subDirs, value)
+		}
+	}
+
+	for _, share := range shares {
+		if len(subDirs) == 0 {
+			// csi-driver-nfs mounts the share itself; other layouts use a
+			// directory named after the PV.
+			paths = append(paths, share, filepath.Join(share, pv.Name))
+		}
+		for _, subDir := range subDirs {
+			// The driver expands placeholders at mount time, so all that is
+			// known is that the data is under the share.
+			if strings.Contains(subDir, "${") {
+				paths = append(paths, share)
+			} else {
+				paths = append(paths, filepath.Join(share, subDir))
+			}
+		}
+	}
+	return paths, len(shares) == 0
+}
+
+// hasDotDot reports whether path has a ".." component. Where that leads depends
+// on symlinks on the server, so cleaning it away could name the wrong
+// directory; MountPaths answers "/", which protects everything.
+func hasDotDot(path string) bool {
+	return slices.Contains(strings.Split(path, "/"), "..")
 }
 
 // LocalPath is the result of mapping an NFS server-side path to a local

@@ -45,61 +45,57 @@ var ErrOrphanProtected = errors.New("refusing to remove orphan")
 
 const orphanRecheckTimeout = 30 * time.Second
 
-// livePaths holds every local path a PV's data could be at, literally and with
-// symlinks resolved. Maps rather than a pairwise pvpath.Contains, because the
-// suffixes multiply the set and every candidate is checked against it.
+// livePaths holds every local path a PV's data could be at. Maps rather than a
+// pairwise pvpath.Contains, because the suffixes multiply the set and every
+// candidate is checked against it.
 type livePaths struct {
 	paths     map[string]bool
 	ancestors map[string]bool // every path in paths and its parents
-	// unresolved is set when a live path's target is unknown, which leaves no
+	// unknown is set when some PV's data cannot be located, which leaves no
 	// directory provably safe to remove.
-	unresolved error
+	unknown error
 }
 
 func (a *QuotaAgent) livePaths(pvs []v1.PersistentVolume) *livePaths {
+	base := filepath.Clean(a.nfsBasePath)
 	live := &livePaths{paths: make(map[string]bool), ancestors: make(map[string]bool)}
 	for i := range pvs {
-		nfsPath := a.getNFSPath(&pvs[i])
-		if nfsPath == "" {
-			continue
+		pv := &pvs[i]
+		nfsPaths, noShare := pvpath.MountPaths(pv)
+		if noShare && pv.Spec.CSI.Driver == a.provisionerName {
+			live.unknown = fmt.Errorf("PV %s: CSI volume has no share", pv.Name)
 		}
-		live.add(a.nfsPathToLocal(nfsPath))
-		if pvpath.Contains(nfsPath, a.nfsServerPath) {
-			live.add(a.nfsBasePath)
-		}
-		// A matching --nfs-server-path prefix does not prove the mapping (it
-		// may be too short, or match a sibling export), so any suffix of the
-		// NFS path may be the part that lies under the base path.
-		parts := strings.Split(strings.Trim(filepath.Clean(nfsPath), "/"), "/")
-		for j := range parts {
-			if suffix := filepath.Join(parts[j:]...); suffix != "" {
-				live.add(filepath.Join(a.nfsBasePath, suffix))
+		for _, nfsPath := range nfsPaths {
+			nfsPath = filepath.Clean(nfsPath)
+			// "/" is separate because Contains cannot relate it to an empty
+			// --nfs-server-path.
+			if nfsPath == "/" || pvpath.Contains(nfsPath, a.nfsServerPath) {
+				live.add(pv.Name, base, base)
+			}
+			// A matching --nfs-server-path prefix does not prove the mapping
+			// (it may be too short, or match a sibling export), so any suffix
+			// of the NFS path may be the part that lies under the base path.
+			parts := strings.Split(strings.Trim(nfsPath, "/"), "/")
+			for j := range parts {
+				if suffix := filepath.Join(parts[j:]...); suffix != "" {
+					live.add(pv.Name, base, filepath.Join(base, suffix))
+				}
 			}
 		}
 	}
 	return live
 }
 
-func (l *livePaths) add(path string) {
-	path = filepath.Clean(path)
+func (l *livePaths) add(pvName, base, path string) {
 	if l.paths[path] {
 		return
 	}
-	l.insert(path)
-
-	resolved, err := resolveSymlinks(path)
-	if err != nil {
-		l.unresolved = err
-		return
-	}
-	l.insert(resolved)
-}
-
-func (l *livePaths) insert(path string) {
 	l.paths[path] = true
-	for !l.ancestors[path] {
-		l.ancestors[path] = true
-		path = filepath.Dir(path)
+	for dir := path; !l.ancestors[dir]; dir = filepath.Dir(dir) {
+		l.ancestors[dir] = true
+	}
+	if err := checkNoSymlink(base, path); err != nil {
+		l.unknown = fmt.Errorf("PV %s: %w", pvName, err)
 	}
 }
 
@@ -120,29 +116,51 @@ func (l *livePaths) covers(dir string) bool {
 // protects reports whether removing dir could remove live data: dir is a
 // live path, contains one, or lies inside one.
 func (l *livePaths) protects(dir string) bool {
-	if l.unresolved != nil {
-		return true
-	}
-	dir = filepath.Clean(dir)
-	resolved, err := resolveSymlinks(dir)
-	if err != nil {
-		return true
-	}
-	for _, d := range []string{dir, resolved} {
-		if l.ancestors[d] || l.covers(d) {
-			return true
-		}
-	}
-	return false
+	return l.unknown != nil || l.ancestors[dir] || l.covers(dir)
 }
 
-// resolveSymlinks returns path itself when it does not exist.
-func resolveSymlinks(path string) (string, error) {
-	resolved, err := filepath.EvalSymlinks(path)
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-		return path, nil
+// checkNoSymlink fails unless every existing component of path below base is
+// something other than a symlink. Links are not followed: the server, the
+// client and this process can each resolve one differently. base itself may be
+// a symlink.
+func checkNoSymlink(base, path string) error {
+	if path == base || !pvpath.Contains(base, path) {
+		return nil
 	}
-	return resolved, err
+	rel, err := filepath.Rel(base, path)
+	if err != nil {
+		return err
+	}
+
+	current := base
+	for _, name := range strings.Split(rel, string(filepath.Separator)) {
+		current = filepath.Join(current, name)
+		info, err := os.Lstat(current)
+		switch {
+		case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
+			return nil
+		case err != nil:
+			return err
+		case info.Mode()&fs.ModeSymlink != 0:
+			return fmt.Errorf("%s is a symlink", current)
+		}
+	}
+	return nil
+}
+
+// removeInBase deletes path through base's os.Root, so that a parent swapped
+// for a symlink after the checks cannot take the deletion outside base.
+func removeInBase(base, path string) error {
+	rel, err := filepath.Rel(base, path)
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	return root.RemoveAll(rel)
 }
 
 // runAutoCleanup runs the automatic orphan cleanup loop
@@ -233,10 +251,9 @@ func (a *QuotaAgent) findOrphans(ctx context.Context) []ui.OrphanInfo {
 	}
 
 	live := a.livePaths(pvList.Items)
-	if live.unresolved != nil {
-		slog.Warn("Cannot resolve a PV path; no orphans will be reported", "error", live.unresolved)
-	} else if base, err := resolveSymlinks(filepath.Clean(a.nfsBasePath)); err == nil &&
-		(live.covers(filepath.Clean(a.nfsBasePath)) || live.covers(base)) {
+	if live.unknown != nil {
+		slog.Warn("Cannot locate a PV's data; no orphans will be reported", "error", live.unknown)
+	} else if live.covers(filepath.Clean(a.nfsBasePath)) {
 		slog.Warn("A PV covers the whole base path; no orphans will be reported", "basePath", a.nfsBasePath)
 	}
 
@@ -369,7 +386,7 @@ func (a *QuotaAgent) RemoveOrphan(orphan ui.OrphanInfo) error {
 		}
 	}
 
-	if err := os.RemoveAll(orphan.Path); err != nil {
+	if err := removeInBase(a.nfsBasePath, orphan.Path); err != nil {
 		return fmt.Errorf("failed to remove directory: %w", err)
 	}
 
@@ -406,7 +423,12 @@ func (a *QuotaAgent) checkOrphanRemovable(path string) error {
 	if err != nil {
 		return fmt.Errorf("%w: list PVs for %s: %w", ErrOrphanProtected, path, err)
 	}
-	if a.livePaths(pvList.Items).protects(path) {
+	live := a.livePaths(pvList.Items)
+	base, path := filepath.Clean(a.nfsBasePath), filepath.Clean(path)
+	if err := errors.Join(live.unknown, checkNoSymlink(base, path)); err != nil {
+		return fmt.Errorf("%w: %s: %w", ErrOrphanProtected, path, err)
+	}
+	if live.protects(path) {
 		return fmt.Errorf("%w: %s is in use by a PV", ErrOrphanProtected, path)
 	}
 	return nil

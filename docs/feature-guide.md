@@ -63,10 +63,14 @@ The **Orphans** tab manages directories that exist on the NFS server but have no
 
 A directory is never listed or deleted if it is a PersistentVolume's directory, lies inside one, or contains one, whatever the PV's phase. The agent checks again right before deleting and refuses if it cannot list PVs. Consequences:
 
-- If a PV points at the exported base path or above it, every directory belongs to that PV and no orphans are reported. The agent logs a warning.
+- If a PV covers the exported base path or a directory above it, no orphans are reported and the agent logs a warning. A CSI PV that sets `share` but no `subDir` mounts the whole share, so everything under that share is protected. PVs on other NFS servers count too, because the agent does not compare server addresses.
 - The agent does not rely on `--nfs-server-path` alone. For a PV path such as `/srv/nfs/team/data`, it also protects `nfs/team/data`, `team/data` and `data` under the base path. An orphan that happens to share such a name is kept.
+- If a PV cannot be located with certainty, nothing is reported or deleted. This applies when its path goes through a symlink below the base path or contains `..`, or when a CSI volume of the configured provisioner has no `share`. The agent logs a warning.
 
-The agent only knows the PVs of its own cluster. Before turning dry-run off, make sure that no directory is used by another cluster, by a Pod that mounts NFS directly without a PV, or through an absolute symlink on the NFS server. If `--nfs-server-path` is wrong, a PV for the whole export cannot be recognized either.
+The agent only knows the PVs of its own cluster. Before turning dry-run off, make sure that:
+
+- `--nfs-server-path` is the server path that is mounted at the base path. If it is wrong, some layouts cannot be recognized, such as a PV for the whole export or a base path above the exported directory.
+- no directory is used by another cluster, by a Pod that mounts NFS directly without an NFS PV, or through a bind mount or a second export of the same data.
 
 ### Configuration Cards
 

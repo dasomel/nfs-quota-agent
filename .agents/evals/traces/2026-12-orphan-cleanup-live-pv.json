@@ -7,6 +7,8 @@
     "paths": [
       "internal/agent/orphan.go",
       "internal/agent/orphan_test.go",
+      "internal/pvpath/pvpath.go",
+      "internal/pvpath/pvpath_test.go",
       "docs/feature-guide.md",
       "docs/feature-guide_ko.md",
       ".agents/evals/traces/2026-12-orphan-cleanup-live-pv.json"
@@ -16,23 +18,23 @@
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "Only orphan detection and removal in internal/agent, its tests, the two feature guides and this trace change. Not touched: how quotas map paths (pvpath.ToLocal), quota apply and verify, the cleanup CLI, the chart, RBAC, flags and defaults."
+      "summary": "Only orphan detection and removal in internal/agent, a cleanup-only helper in internal/pvpath, their tests, the two feature guides and this trace change. Not touched: how quotas map paths (pvpath.NFSPath and ToLocal), quota apply and verify, the cleanup CLI, the chart, RBAC, flags and defaults."
     },
     {
       "id": "e2",
       "type": "reproduction",
-      "summary": "On main at e1548b5, a throwaway test calling cleanupOrphans with dryRun=false and grace 0 deleted live data in three layouts: a directory inside a flat volume, the parent of a deeper volume, and a volume whose path did not match --nfs-server-path. A two-level volume survived."
+      "summary": "On main at e1548b5, a throwaway test calling cleanupOrphans with dryRun=false and grace 0 deleted live data in three layouts: a directory inside a flat volume, the parent of a deeper volume, and a volume whose path did not match --nfs-server-path. A two-level volume survived. Independent review of the first fix (5806db9) then measured further losses: CSI volumes with a share but no subDir, CSI attribute keys in another case, and a PV path through a chain of symlinks."
     },
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "A directory is a candidate only if it neither is, contains nor lies inside any location a PV could refer to, compared literally and with symlinks resolved. RemoveOrphan lists PVs again before changing anything and refuses on doubt. First-seen times are dropped for directories a completed scan did not report."
+      "summary": "A directory is a candidate only if it neither is, contains nor lies inside any location a PV could be mounted from. If a PV cannot be located (symlink below the base path, '..' in the path, CSI volume of the configured provisioner without a share) nothing is reported or removed. RemoveOrphan lists PVs again before changing anything, refuses on doubt, and deletes through os.Root. First-seen times are dropped for directories a completed scan did not report."
     },
     {
       "id": "e4",
       "type": "regression_verification",
       "status": "passed",
-      "summary": "The new tests failed before the fix and pass after it. Removing each protection in a scratch copy made a test fail. Existing orphan tests pass unchanged.",
+      "summary": "The new tests failed before the matching change and pass after it. In a scratch copy, mutating each protection made a test fail except for three redundant checks, whose removal only refuses more or duplicates another check. One earlier table row for a CSI volume with only a share encoded the wrong layout and was replaced; tests that predate this change are unmodified.",
       "scope": "Unit tests with a fake clientset and real temporary directories on macOS arm64, go1.27.5. Not run against a real NFS server, a quota-enabled filesystem or a cluster.",
       "evidence": [
         "test:go-test-race-all-ok",
@@ -44,7 +46,7 @@
     {
       "id": "e5",
       "type": "completion_claim",
-      "summary": "In the tested layouts orphan cleanup no longer deletes data of PVs in its own cluster. Volumes of other clusters, inline NFS mounts and absolute server-side symlinks remain undetectable and are documented."
+      "summary": "In the tested layouts orphan cleanup no longer deletes data of PVs in its own cluster. Volumes of other clusters, inline NFS mounts, bind mounts or second exports, and some layouts under a wrong --nfs-server-path remain undetectable and are documented."
     },
     {
       "id": "e6",
