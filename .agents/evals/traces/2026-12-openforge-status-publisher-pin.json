@@ -2,7 +2,7 @@
   "schemaVersion": "openforge-agent-trace/v1",
   "consistencyMode": "strict",
   "traceId": "nfs-quota-agent-openforge-status-publisher-pin",
-  "task": "Move the reusable OpenForge status publisher to openforge main 3bd88fa so that repeated runs update one open pull request there.",
+  "task": "Move the reusable OpenForge status publisher to openforge b6ef722 so that repeated runs update one open pull request there and third-party build code never shares a job with the status token.",
   "changeContext": {
     "paths": [
       ".github/workflows/publish-openforge-status.yml",
@@ -18,8 +18,8 @@
     {
       "id": "e2",
       "type": "external_input",
-      "summary": "Requested by another agent session of the same owner. Its description was checked against the diff of the reusable workflow between the two pins.",
-      "provenance": "dasomel/openforge .github/workflows/publish-project-status.yml at 0276924d and 3bd88fa2, read through the GitHub API on 2026-12-23",
+      "summary": "Requested by another agent session of the same owner. Its description was checked against the reusable workflow at both pins. A first candidate, 3bd88fa, was put on hold because it built third-party code in the job that held the token; b6ef722 replaces it.",
+      "provenance": "dasomel/openforge .github/workflows/publish-project-status.yml at 0276924d and b6ef7229, read through the GitHub API on 2026-12-23",
       "reviewed": true
     },
     {
@@ -30,7 +30,7 @@
     {
       "id": "e4",
       "type": "bug_fix",
-      "summary": "Pinned the publisher to 3bd88fa2065ed23560e77ed101f928b46161ba55, which updates an existing automation pull request and regenerates the wiki."
+      "summary": "Pinned the publisher to b6ef7229bf5ca639cd9257956291c8a965af5802. It updates an existing automation pull request, regenerates the wiki in a job without the token, and gives the token only to the last step of a separate publish job."
     },
     {
       "id": "e5",
