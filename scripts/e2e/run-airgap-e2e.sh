@@ -13,6 +13,7 @@ set -euo pipefail
 #   Stage D4: NFS export loss and recovery
 #   Stage D5: Orphan cleanup, then enforcement after agent replacement
 #   Stage D6: Kernel enforcement turned off and on again
+#   Stage D7: Volumes that take over an earlier volume's path
 #   Stage E: Helm upgrade, rollback, and quota preservation check
 
 E2E_CLUSTER="${E2E_CLUSTER:-kind}"
@@ -120,6 +121,8 @@ STAGE_D5_STATUS="PENDING"
 STAGE_D5_DETAILS=""
 STAGE_D6_STATUS="PENDING"
 STAGE_D6_DETAILS=""
+STAGE_D7_STATUS="PENDING"
+STAGE_D7_DETAILS=""
 STAGE_E_STATUS="PENDING"
 STAGE_E_DETAILS=""
 AIRGAP_MARKER_TIME=""
@@ -552,6 +555,7 @@ write_summary() {
 | Stage D4: NFS Export Recovery | $STAGE_D4_STATUS | $STAGE_D4_DETAILS |
 | Stage D5: Orphan Cleanup & Agent Replacement | $STAGE_D5_STATUS | $STAGE_D5_DETAILS |
 | Stage D6: Enforcement Loss & Recovery | $STAGE_D6_STATUS | $STAGE_D6_DETAILS |
+| Stage D7: Reused Volume Path | $STAGE_D7_STATUS | $STAGE_D7_DETAILS |
 | Stage E: Upgrade, Rollback & Preservation | $STAGE_E_STATUS | $STAGE_E_DETAILS |
 EOF
   fi
@@ -1180,6 +1184,26 @@ else
 fi
 
 # ==============================================================================
+# STAGE D7: Reused Volume Path
+# ==============================================================================
+echo ">>> STAGE D7: Reused Volume Path ($E2E_CLUSTER / $FS / $E2E_NFS_SERVER)"
+STAGE_D7_STATUS="FAIL"
+STAGE_D7_DETAILS="takeover, refusal or restore incomplete; inspect job log"
+if python3 scripts/e2e/measure-path-reuse.py \
+    "$FS" "$EXPORT_DIR" "$GATEWAY_IP" "$MANIFESTS_DIR" "$E2E_CLUSTER" "$E2E_NFS_SERVER" &&
+    assert_no_registry_pull_events "Stage D7"; then
+  STAGE_D7_STATUS="PASS"
+  if [ "$FS" = "btrfs" ]; then
+    STAGE_D7_DETAILS="recreated and retained subvolume paths enforce the new volume's quota; mapping scenarios skipped (no mapping files)"
+  else
+    STAGE_D7_DETAILS="recreated and retained paths taken over; smaller and shared-path volumes refused with the previous quota intact"
+  fi
+  echo "STAGE D7 PASSED"
+else
+  echo "FAIL: Stage D7 failed; continuing with Stage E before failing the job." >&2
+fi
+
+# ==============================================================================
 # STAGE E: Upgrade, Rollback, and Quota Preservation
 # ==============================================================================
 echo "=================================================================="
@@ -1240,7 +1264,7 @@ STAGE_E_STATUS="PASS"
 STAGE_E_DETAILS="Quota preserved across helm upgrade, rollback (to revision 1), and helm uninstall on $FS"
 echo "STAGE E PASSED"
 
-if [ "$STAGE_D4_STATUS" != "PASS" ] || [ "$STAGE_D5_STATUS" != "PASS" ] || [ "$STAGE_D6_STATUS" != "PASS" ]; then
+if [ "$STAGE_D4_STATUS" != "PASS" ] || [ "$STAGE_D5_STATUS" != "PASS" ] || [ "$STAGE_D6_STATUS" != "PASS" ] || [ "$STAGE_D7_STATUS" != "PASS" ]; then
   exit 1
 fi
 
