@@ -54,7 +54,28 @@ func ApplyExt4Quota(quotaPath, path, projectName string, projectID uint32, sizeB
 		return fmt.Errorf("failed to add project: %w", err)
 	}
 
-	// 2. Set the project attribute on the directory using chattr
+	// 2. Set the quota limit using setquota, on the ID before any directory
+	// moves to it: if chattr fails, an unused limit is left, never a directory
+	// without one.
+	// Convert bytes to KB (setquota uses KB for block limits)
+	sizeKB := sizeBytes / 1024
+	if sizeKB == 0 {
+		sizeKB = 1
+	}
+
+	// setquota -P <project_id> <block-softlimit> <block-hardlimit> <inode-softlimit> <inode-hardlimit> <filesystem>
+	// We set block hard limit only (soft limit = 0 means no soft limit, inode limits = 0 means no inode limits)
+	if output, err := defaultRunner.Run("setquota", "-P",
+		fmt.Sprintf("%d", projectID),
+		"0",                       // block soft limit (0 = no limit)
+		fmt.Sprintf("%d", sizeKB), // block hard limit in KB
+		"0",                       // inode soft limit
+		"0",                       // inode hard limit
+		quotaPath); err != nil {
+		return fmt.Errorf("failed to set quota limit: %w, output: %s", err, string(output))
+	}
+
+	// 3. Set the project attribute on the directory using chattr
 	// This associates the directory with the project ID. rootProjected
 	// tracks whether path itself (not just some subdirectory) actually
 	// got +P set -- previously this whole block swallowed every failure
@@ -107,25 +128,6 @@ func ApplyExt4Quota(quotaPath, path, projectName string, projectID uint32, sizeB
 
 	if !rootProjected {
 		return fmt.Errorf("failed to associate project %d with directory %s via chattr (both the recursive attempt and the per-directory walk fallback failed on the target directory itself)", projectID, path)
-	}
-
-	// 3. Set the quota limit using setquota
-	// Convert bytes to KB (setquota uses KB for block limits)
-	sizeKB := sizeBytes / 1024
-	if sizeKB == 0 {
-		sizeKB = 1
-	}
-
-	// setquota -P <project_id> <block-softlimit> <block-hardlimit> <inode-softlimit> <inode-hardlimit> <filesystem>
-	// We set block hard limit only (soft limit = 0 means no soft limit, inode limits = 0 means no inode limits)
-	if output, err := defaultRunner.Run("setquota", "-P",
-		fmt.Sprintf("%d", projectID),
-		"0",                       // block soft limit (0 = no limit)
-		fmt.Sprintf("%d", sizeKB), // block hard limit in KB
-		"0",                       // inode soft limit
-		"0",                       // inode hard limit
-		quotaPath); err != nil {
-		return fmt.Errorf("failed to set quota limit: %w, output: %s", err, string(output))
 	}
 
 	slog.Debug("ext4 quota applied",

@@ -820,6 +820,11 @@ func (a *QuotaAgent) Run(ctx context.Context) error {
 		a.recordSyncResult(nil)
 	}
 
+	// Harmless, but worth knowing about where auto-cleanup is off.
+	for _, path := range a.leftovers() {
+		slog.Warn("Directory left by an interrupted orphan removal", "path", path)
+	}
+
 	// Start watching PVs. watchWG lets shutdown below wait for watchPVs to
 	// actually finish -- which includes draining its reconcile queue (see
 	// watch.go/reconcile_queue.go) -- rather than returning from Run() while
@@ -1793,7 +1798,7 @@ func (a *QuotaAgent) ensureQuotaMutatedWith(ctx context.Context, pv *v1.Persiste
 	}
 
 	if entry, exists := a.appliedQuotas[localPath]; exists && entry.enforcedBytes == enforcedBytes && !entry.reapply && !unproven &&
-		(entry.project == "" || entry.project == a.getProjectName(pv)) {
+		(a.fsType == quota.FSTypeBtrfs || entry.project == a.getProjectName(pv)) {
 		decisionChanged := policyDecision != policyDecisionPreserve && policyDecision != entry.decision
 		resync := entry.resync && policyDecision != policyDecisionPreserve
 		if decisionChanged || entry.statusPending || resync {
@@ -2677,7 +2682,7 @@ func (a *QuotaAgent) markFailed(ctx context.Context, pv *v1.PersistentVolume, lo
 	}
 	// Also after an error: the write may have arrived and only the reply been
 	// lost. Another PV's entry is owed no rewrite.
-	if ok && (entry.pvName == "" || entry.pvName == pv.Name) {
+	if ok && entry.pvName == pv.Name {
 		entry.statusPending = true
 		a.appliedQuotas[localPath] = entry
 	}

@@ -148,6 +148,9 @@ class FakeCluster:
           self.pvs[name] = path
           self.ids[path] = len(self.ids) + 1
           self.mappings[path] = (name, self.ids[path])
+    elif "delete" in args and "pv" in args and "-l" not in args:
+      if self.failure == "delete-changes-orphan":
+        self.dirs.discard(self.orphan())
     elif "logs" in args:
       return self.log()
     elif last == "/etc/projects":
@@ -170,6 +173,10 @@ class OrphanCleanupTests(unittest.TestCase):
       if (failure == "dry-ids" and cluster.mode == "dry") or (
           failure == "live-ids" and cluster.removed_at is not None):
         samples["pvc-e2e"] = (f"{marker}999", 0)
+      if failure == "shared-id":
+        samples = {name: (f"{marker}1", 0) for name in names}
+      if failure == "mapping-disagrees":
+        samples["pvc-e2e"] = (f"{marker}999", 0)
       return samples
 
     def identity(_ds_uid):
@@ -190,7 +197,8 @@ class OrphanCleanupTests(unittest.TestCase):
     module = orphan_cleanup.export_loss
     with patch.object(orphan_cleanup, "run", side_effect=cluster.run), \
          patch.object(module, "wait_applied"), \
-         patch.object(module, "applied_pvs", return_value={"pv-e2e"}), \
+         patch.object(module, "applied_pvs",
+                      return_value=set() if failure == "baseline-pending" else {"pv-e2e"}), \
          patch.object(module, "agent_identity", side_effect=identity), \
          patch.object(module, "prove_nfs_write", side_effect=write_effect), \
          patch.object(orphan_cleanup.recovery.latency, "verify_samples", side_effect=verify), \
@@ -241,6 +249,10 @@ class OrphanCleanupTests(unittest.TestCase):
         ("dry-removed-dir", "Dry run removed", "xfs"),
         ("dry-marker", "userdata/keep", "xfs"),
         ("dry-ids", "Dry run changed", "btrfs"),
+        ("shared-id", "Shared project or qgroup ID", "btrfs"),
+        ("mapping-disagrees", "mappings disagree", "xfs"),
+        ("baseline-pending", "Baseline PV is not applied", "xfs"),
+        ("delete-changes-orphan", "Deleting the PV changed", "xfs"),
         ("grace-marker", "dead/marker", "xfs"),
         ("late-check", "inside its grace period", "xfs"),
         ("early-removal", "grace is", "xfs"),
@@ -265,6 +277,11 @@ class OrphanCleanupTests(unittest.TestCase):
         self.assertIsNotNone(error)
         self.assertIn(message, str(error))
         self.assertNotIn("BEGIN E2E ORPHAN CLEANUP JSON", output)
+
+  def test_damaged_dry_run_never_enables_deletion(self):
+    cluster, error, _ = self.exercise(failure="dry-marker")
+    self.assertIn("userdata/keep", str(error))
+    self.assertFalse(any("cleanup.dryRun=false" in command for command in cluster.calls))
 
   def test_cleanup_failure_keeps_original_error(self):
     _, error, _ = self.exercise(failure="body-and-rollback")

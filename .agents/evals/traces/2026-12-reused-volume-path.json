@@ -5,50 +5,61 @@
   "task": "Give a PV that takes over the path of a deleted volume its quota on XFS and ext4 (#293).",
   "changeContext": {
     "paths": [
+      ".agents/evals/traces/2026-12-reused-volume-path.json",
+      "docs/cncf-readiness-draft.md",
+      "docs/feature-guide.md",
+      "docs/feature-guide_ko.md",
+      "docs/integration-contract.md",
+      "docs/quotapolicy-design.md",
+      "internal/agent/agent.go",
+      "internal/agent/enforcement_test.go",
+      "internal/agent/orphan.go",
+      "internal/agent/reuse_review_test.go",
       "internal/agent/takeover.go",
       "internal/agent/takeover_test.go",
-      "internal/agent/agent.go",
-      "internal/agent/orphan.go",
-      "internal/agent/policy_unavailable_test.go",
+      "internal/quota/ext4.go",
+      "internal/quota/ext4_test.go",
+      "internal/quota/project.go",
       "internal/quota/retire.go",
       "internal/quota/retire_test.go",
-      "internal/quota/limits_test.go",
+      "internal/quota/xfs.go",
+      "internal/quota/xfs_test.go",
+      "internal/status/dirsize_other.go",
+      "internal/status/dirsize_unix.go",
       "scripts/e2e/measure-path-reuse.py",
-      "scripts/e2e/test_path_reuse.py",
       "scripts/e2e/run-airgap-e2e.sh",
-      "docs/integration-contract.md",
-      "docs/cncf-readiness-draft.md",
-      "docs/quotapolicy-design.md",
-      ".agents/evals/traces/2026-12-reused-volume-path.json"
+      "scripts/e2e/test_orphan_cleanup.py",
+      "scripts/e2e/test_path_reuse.py"
     ]
   },
   "events": [
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "Removal of stale lines from /etc/projects and /etc/projid when, and only when, they block a new PV; one E2E stage; the contract document. Not touched: how project names and IDs are derived, what counts as a conflict between live PVs, commands that set limits, orphan selection, RBAC, flags and chart values."
+      "summary": "Removal of stale lines from /etc/projects and /etc/projid when, and only when, they block a new PV; the order of setting a limit and assigning a directory; a missing final newline in those files; how an orphan is taken out of use before deletion; one E2E stage and tests for an earlier one; the documents. Not touched: how project names and IDs are derived, what counts as a conflict between live PVs, which directories are orphans, RBAC, flags and chart values."
     },
     {
       "id": "e2",
       "type": "reproduction",
-      "summary": "In a unit test on main, a PV created on the path of a deleted PV failed on every sync with a project identity conflict and never got a limit."
+      "summary": "In a unit test on main, a PV created on the path of a deleted PV failed on every sync with a project identity conflict and never got a limit. Independent review of the first commits (f2ee5c9) measured further faults, among them a live volume's mapping destroyed when a mapping file had no final newline (AppendToFile, older than this change) and an administrator's project retired because of its name."
     },
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "On a project conflict the agent lists PVs again and, if no other bound PV uses the old path or project, removes the exact stale lines and retries the apply once. It refuses for projects that do not look like its own, for data larger than the new limit, on a failed list and on an HA standby. A cache entry of another PV on the path no longer hides that the new PV was never applied."
+      "summary": "On a project conflict the agent lists PVs again and, if no other bound PV uses the old path or project, removes the exact stale lines and retries the apply once. It refuses for projects it would not have made (name, ID, path, count), for data larger than the new limit or of unknown size, on a failed list and on an HA standby. The limit is now set on a project ID before a directory is assigned to it, entries are never appended to an unfinished line, and an orphan is checked, renamed and unmapped under one lock before it is deleted."
     },
     {
       "id": "e4",
       "type": "regression_verification",
       "status": "passed",
-      "summary": "The new tests failed before the change and pass after it, including an interruption between the two file edits. Mutants of the new branches were caught.",
-      "scope": "Unit tests with fake Kubernetes clients and a stubbed command runner on macOS arm64. Whether the kernel moves existing files to the new project is checked by the new Stage D7 in the pull request's Air-Gap E2E and is not claimed here.",
+      "summary": "The new tests failed before the change and pass after it, including an interruption between the two file edits. The Air-Gap E2E on f2ee5c9 passed Stage D7 on all six legs: files already on a taken-over path got the new project ID on XFS and ext4.",
+      "scope": "Unit tests with fake Kubernetes clients and a stubbed command runner on macOS arm64, and the Air-Gap E2E on f2ee5c9. The review fixes, including the new command order, have unit evidence here; their E2E run is reported in the pull request and not claimed by this trace.",
       "evidence": [
         "test:go-test-race-all-ok",
         "test:make-verify-steps-rc-0",
         "test:golangci-lint-v2.15.0-linux-0-issues",
-        "policy:no-change-to-project-id-derivation"
+        "policy:no-change-to-project-id-derivation",
+        "test:airgap-e2e-stage-d7-f2ee5c9-six-legs"
       ]
     },
     {
@@ -60,7 +71,7 @@
       "id": "e6",
       "type": "task_outcome",
       "state": "A",
-      "summary": "Fix, tests and documentation in place; real-kernel evidence comes from the pull request's E2E run."
+      "summary": "Fix, tests and documentation in place."
     }
   ]
 }

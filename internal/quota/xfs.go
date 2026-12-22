@@ -56,14 +56,9 @@ func ApplyXFSQuota(quotaPath, path, projectName string, projectID uint32, sizeBy
 		return fmt.Errorf("failed to add project: %w", err)
 	}
 
-	// 2. Initialize the project directory
-	if output, err := defaultRunner.Run("xfs_quota", "-x", "-c",
-		fmt.Sprintf("project -s -p %s %d", path, projectID),
-		quotaPath); err != nil {
-		return fmt.Errorf("failed to initialize project: %w, output: %s", err, string(output))
-	}
-
-	// 3. Set the quota limit
+	// 2. Set the quota limit on the ID before any directory moves to it: if
+	// the next step fails, an unused limit is left, never a directory without
+	// one.
 	// Convert bytes to blocks (XFS uses 512-byte blocks for quota, but we'll use 1K blocks)
 	sizeKB := sizeBytes / 1024
 	if sizeKB == 0 {
@@ -74,6 +69,13 @@ func ApplyXFSQuota(quotaPath, path, projectName string, projectID uint32, sizeBy
 		fmt.Sprintf("limit -p bhard=%dk %d", sizeKB, projectID),
 		quotaPath); err != nil {
 		return fmt.Errorf("failed to set quota limit: %w, output: %s", err, string(output))
+	}
+
+	// 3. Initialize the project directory
+	if output, err := defaultRunner.Run("xfs_quota", "-x", "-c",
+		fmt.Sprintf("project -s -p %s %d", path, projectID),
+		quotaPath); err != nil {
+		return fmt.Errorf("failed to initialize project: %w, output: %s", err, string(output))
 	}
 
 	slog.Debug("XFS quota applied",

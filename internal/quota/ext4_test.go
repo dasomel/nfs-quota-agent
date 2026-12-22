@@ -116,15 +116,15 @@ func TestApplyExt4Quota(t *testing.T) {
 		if len(r.calls) != 2 {
 			t.Fatalf("expected chattr + setquota calls, got %d: %+v", len(r.calls), r.calls)
 		}
-		if r.calls[0].name != "chattr" {
-			t.Errorf("expected chattr first, got %s", r.calls[0].name)
+		if r.calls[0].name != "setquota" {
+			t.Errorf("expected setquota first, got %s", r.calls[0].name)
 		}
-		if r.calls[1].name != "setquota" {
-			t.Errorf("expected setquota second, got %s", r.calls[1].name)
+		if r.calls[1].name != "chattr" {
+			t.Errorf("expected chattr second, got %s", r.calls[1].name)
 		}
 		wantSizeKB := "4096"
-		if !containsArg(r.calls[1].args, wantSizeKB) {
-			t.Errorf("expected setquota args to contain hard limit %q, got %+v", wantSizeKB, r.calls[1].args)
+		if !containsArg(r.calls[0].args, wantSizeKB) {
+			t.Errorf("expected setquota args to contain hard limit %q, got %+v", wantSizeKB, r.calls[0].args)
 		}
 	})
 
@@ -253,13 +253,7 @@ func TestApplyExt4Quota(t *testing.T) {
 			t.Errorf("expected error to mention chattr, got: %v", err)
 		}
 
-		// setquota must never be reached: a quota limit that can never
-		// bind to any inode under path shouldn't be set at all.
-		for _, c := range r.calls {
-			if c.name == "setquota" {
-				t.Errorf("setquota should not have been called when the directory was never projected, got call: %+v", c)
-			}
-		}
+		// The limit set before this failure is on an ID nothing is bound to.
 	})
 
 	t.Run("setquota failure propagates", func(t *testing.T) {

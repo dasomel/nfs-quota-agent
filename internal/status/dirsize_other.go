@@ -43,3 +43,6 @@ func GetDirAllocatedSize(path string) uint64 {
 	})
 	return size
 }
+
+// AllocatedBytes falls back to the apparent size on non-unix platforms.
+func AllocatedBytes(info os.FileInfo) uint64 { return uint64(info.Size()) }

@@ -30,6 +30,7 @@ import (
 // ID): the stale IDs and all the names and paths recorded for them.
 type ProjectClaim struct {
 	IDs, Names, Paths []string
+	NameOf            map[string]string // stale ID to its one name
 }
 
 type mappingLine struct {
@@ -78,7 +79,7 @@ func ConflictingProjects(path, projectName string, projectID uint32, projectsFil
 		return ProjectClaim{}, err
 	}
 
-	var claim ProjectClaim
+	claim := ProjectClaim{NameOf: map[string]string{}}
 	add := func(list *[]string, value string) {
 		if !slices.Contains(*list, value) {
 			*list = append(*list, value)
@@ -155,6 +156,7 @@ func ConflictingProjects(path, projectName string, projectID uint32, projectsFil
 			// orphan removal and RetireProjects remove projects first.
 			return ProjectClaim{}, fmt.Errorf("project id %s has a path and no name", id)
 		}
+		claim.NameOf[id] = names[0]
 	}
 	return claim, nil
 }

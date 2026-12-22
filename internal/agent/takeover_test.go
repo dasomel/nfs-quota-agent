@@ -216,7 +216,7 @@ func TestTakeover_TwoLivePVsDoNotFlipFlop(t *testing.T) {
 // The old owner's project name is still in use elsewhere.
 func TestTakeover_RefusedWhileTheProjectNameIsLive(t *testing.T) {
 	f := newEnforceFixture(t, quota.FSTypeXFS)
-	named := func(pv *v1.PersistentVolume) { pv.Annotations = map[string]string{AnnotationProjectName: "shared"} }
+	named := func(pv *v1.PersistentVolume) { pv.Annotations = map[string]string{AnnotationProjectName: "pv_shared"} }
 	f.addPV(t, "first", "ns/data", 2, named)
 	f.sync(t)
 	f.deletePV(t, "first")

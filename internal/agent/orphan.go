@@ -148,6 +148,16 @@ func checkNoSymlink(base, path string) error {
 	return nil
 }
 
+// trashPrefix names a directory set aside for deletion. Every scan skips names
+// with a leading dot, so only sweepLeftovers looks at one again.
+const trashPrefix = ".nqa-delete-"
+
+// Test seams for the two filesystem steps of a removal.
+var (
+	removeTree   = removeInBase
+	renameInRoot = (*os.Root).Rename
+)
+
 // removeInBase deletes path through base's os.Root, so that a parent swapped
 // for a symlink after the checks cannot take the deletion outside base.
 func removeInBase(base, path string) error {
@@ -186,6 +196,7 @@ func (a *QuotaAgent) runAutoCleanup(ctx context.Context) {
 
 // cleanupOrphans finds and removes orphaned directories
 func (a *QuotaAgent) cleanupOrphans(ctx context.Context) {
+	a.sweepLeftovers()
 	orphans := a.findOrphans(ctx)
 	if len(orphans) == 0 {
 		slog.Debug("No orphaned directories found")
@@ -360,6 +371,35 @@ func (a *QuotaAgent) trackOrphan(path, dirName string, now time.Time) *ui.Orphan
 
 // RemoveOrphan removes an orphaned directory
 func (a *QuotaAgent) RemoveOrphan(orphan ui.OrphanInfo) error {
+	trash, err := a.detachOrphan(orphan.Path)
+	if err != nil {
+		return err
+	}
+
+	// The slow part, without the lock: nothing can apply to trash.
+	if trash != "" {
+		if err := removeTree(a.nfsBasePath, trash); err != nil {
+			slog.Warn("Orphan set aside but not fully deleted; the next cleanup retries",
+				"path", orphan.Path, "leftover", trash, "error", err)
+			return fmt.Errorf("failed to remove directory: %w", err)
+		}
+	}
+
+	a.orphanMu.Lock()
+	delete(a.orphanLastSeen, orphan.Path)
+	a.orphanMu.Unlock()
+
+	return nil
+}
+
+// detachOrphan checks that path may be removed and takes it out of use, all
+// under mu so that no PV can be applied to it in between: the directory is
+// renamed out of the way and its mapping and cache entry are dropped. It
+// returns what is left to delete.
+func (a *QuotaAgent) detachOrphan(path string) (trash string, err error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
 	// Same HA standby gate as ensureQuota (agent.go). Orphan removal is
 	// destructive filesystem mutation too, so a standby instance must not
 	// perform it just because it happened to notice an orphan before the
@@ -368,11 +408,27 @@ func (a *QuotaAgent) RemoveOrphan(orphan ui.OrphanInfo) error {
 	// against the wrong (standby) node's view of shared quota metadata is
 	// exactly the split-brain risk this gate exists to prevent.
 	if !a.HAActive() {
-		return ErrHAStandby
+		return "", ErrHAStandby
 	}
 
-	if err := a.checkOrphanRemovable(orphan.Path); err != nil {
-		return err
+	if err := a.checkOrphanRemovable(path); err != nil {
+		return "", err
+	}
+
+	trash = filepath.Join(filepath.Dir(path), trashPrefix+newCorrelationID())
+	switch err := renameBelowBase(a.nfsBasePath, path, trash); {
+	case errors.Is(err, fs.ErrNotExist):
+		trash = ""
+	case errors.Is(err, syscall.EXDEV):
+		// The parent carries another project, which forbids the rename: the
+		// only case deleted in place, holding the lock.
+		if err := removeTree(a.nfsBasePath, path); err != nil {
+			return "", fmt.Errorf("failed to remove directory: %w", err)
+		}
+		trash = ""
+	case err != nil:
+		// A mount point, for one, must not have its contents deleted.
+		return "", fmt.Errorf("failed to set directory aside for removal: %w", err)
 	}
 
 	if a.fsType != "" {
@@ -383,36 +439,72 @@ func (a *QuotaAgent) RemoveOrphan(orphan ui.OrphanInfo) error {
 		// why that path's project ID later gets rejected by
 		// checkProjectIdentityConflict's path->id check when a new PV
 		// claims the same path.
-		a.mu.Lock()
-		err := a.removeQuotaForPath(orphan.Path)
-		a.mu.Unlock()
-		if err != nil {
+		if err := a.removeQuotaForPath(path); err != nil {
 			slog.Error("Failed to remove project metadata for orphan; directory removal will still proceed",
-				"path", orphan.Path, "error", err)
+				"path", path, "error", err)
 		}
-	}
-
-	if err := removeInBase(a.nfsBasePath, orphan.Path); err != nil {
-		return fmt.Errorf("failed to remove directory: %w", err)
 	}
 
 	// The quota this path had is gone, so appliedQuotas must forget it too.
 	// ensureQuota returns early when appliedQuotas already records the
 	// requested capacity for a path; leaving a stale entry here means a PV
 	// that later lands on this same path is skipped and never gets a quota.
-	// One delete now drops the cached decision and PV name along with the
-	// enforced bytes -- previously two separate deletes left a third map
-	// (PV names) stale, an omission this single-entry cache closes by
-	// construction.
-	a.mu.Lock()
-	delete(a.appliedQuotas, orphan.Path)
-	a.mu.Unlock()
+	delete(a.appliedQuotas, path)
+	return trash, nil
+}
 
-	a.orphanMu.Lock()
-	delete(a.orphanLastSeen, orphan.Path)
-	a.orphanMu.Unlock()
+// leftovers lists directories an interrupted removal set aside, at the two
+// levels orphans are found on.
+func (a *QuotaAgent) leftovers() []string {
+	var found []string
+	for _, pattern := range []string{trashPrefix + "*", filepath.Join("*", trashPrefix+"*")} {
+		matches, err := fs.Glob(os.DirFS(a.nfsBasePath), pattern)
+		if err != nil {
+			continue
+		}
+		for _, match := range matches {
+			found = append(found, filepath.Join(a.nfsBasePath, match))
+		}
+	}
+	return found
+}
 
-	return nil
+// sweepLeftovers finishes interrupted removals.
+func (a *QuotaAgent) sweepLeftovers() {
+	if a.cleanupDryRun || !a.HAActive() {
+		return
+	}
+	for _, path := range a.leftovers() {
+		a.mu.Lock()
+		err := a.checkOrphanRemovable(path)
+		a.mu.Unlock()
+		if err == nil {
+			err = removeTree(a.nfsBasePath, path)
+		}
+		if err != nil {
+			slog.Warn("Could not remove a directory left by an interrupted cleanup", "path", path, "error", err)
+			continue
+		}
+		slog.Info("Removed a directory left by an interrupted cleanup", "path", path)
+	}
+}
+
+// renameBelowBase renames through base's os.Root, like removeInBase.
+func renameBelowBase(base, from, to string) error {
+	relFrom, err := filepath.Rel(base, from)
+	if err != nil {
+		return err
+	}
+	relTo, err := filepath.Rel(base, to)
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	return renameInRoot(root, relFrom, relTo)
 }
 
 // checkOrphanRemovable re-lists PVs, because a scan's result can be stale by

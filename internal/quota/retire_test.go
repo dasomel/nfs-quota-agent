@@ -17,6 +17,7 @@ limitations under the License.
 package quota
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -116,7 +117,7 @@ func TestConflictingProjects_Uninterpretable(t *testing.T) {
 		"indented line":             {"  12:/d/a\n", "pv_b:12\n"},
 		"indented name line":        {"12:/d/a\n", "  pv_b:12\n"},
 		"id is not a number":        {"x:/d/a\n", "pv_b:x\n"},
-		"id zero":                   {"0:/d/a\n", ""},
+		"id zero":                   {"0:/d/a\n", "pv_b:0\n"},
 		"empty path":                {"7:\n", "pv_a:7\n"},
 		"bare name marker":          {"12:/d/a\n", "pv_a\npv_b:12\n"},
 		"bare id marker":            {"12:/d/a\n7\n", "pv_b:12\n"},
@@ -197,5 +198,84 @@ func TestGetExt4Limits_ArgvAndBanners(t *testing.T) {
 	}
 	if len(r.calls) != 1 || r.calls[0].name != "repquota" || !slices.Equal(r.calls[0].args, []string{"-P", "/data"}) {
 		t.Errorf("calls = %+v", r.calls)
+	}
+}
+
+// A missing final newline is completed, not appended to.
+func TestAppendToFile_NoFinalNewline(t *testing.T) {
+	for before, want := range map[string]string{"": "b:2\n", "a:1": "a:1\nb:2\n", "a:1\n": "a:1\nb:2\n"} {
+		path, _ := mappingFiles(t, before, "")
+		if err := AppendToFile(path, "b:2\n", "b"); err != nil {
+			t.Fatal(err)
+		}
+		if got := readFile(t, path); got != want {
+			t.Errorf("%q: got %q, want %q", before, got, want)
+		}
+	}
+}
+
+// Removal and crash recovery cope with a file without a final newline.
+func TestRemoveLineFromFile_NoFinalNewline(t *testing.T) {
+	path, _ := mappingFiles(t, "a:1\nb:2", "")
+	state := t.TempDir()
+	if err := RemoveLineFromFile(path, "b:", state); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, path); got != "a:1" {
+		t.Errorf("got %q", got)
+	}
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := RecoverProjectFile(path, state); err != nil {
+		t.Fatal(err)
+	}
+	if err := AppendToFile(path, "c:3\n", "c"); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, path); got != "a:1\nb:2\nc:3\n" {
+		t.Errorf("after recovery and append: %q", got)
+	}
+}
+
+// The limit is on the ID before the directory moves to it: a failure in
+// between leaves an unused limit, never a directory without one.
+func TestApply_LimitBeforeBinding(t *testing.T) {
+	for name, apply := range map[string]func(string, string, string) error{
+		"xfs": func(dir, projects, projid string) error {
+			return ApplyXFSQuota("/data", dir, "p", 7, 1<<20, projects, projid)
+		},
+		"ext4": func(dir, projects, projid string) error {
+			return ApplyExt4Quota("/data", dir, "p", 7, 1<<20, projects, projid)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			projects, projid := mappingFiles(t, "", "")
+			var steps []string
+			fail := false
+			r := &fakeRunner{fn: func(command string, args ...string) ([]byte, error) {
+				step := "bind"
+				if command == "setquota" || strings.Contains(strings.Join(args, " "), "limit -p") {
+					step = "limit"
+				}
+				steps = append(steps, step)
+				if fail && step == "limit" {
+					return nil, errors.New("exit status 1")
+				}
+				return nil, nil
+			}}
+			withFakeRunner(t, r)
+			if err := apply(t.TempDir(), projects, projid); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(steps, []string{"limit", "bind"}) {
+				t.Errorf("steps = %v", steps)
+			}
+			steps, fail = nil, true
+			projects, projid = mappingFiles(t, "", "")
+			if err := apply(t.TempDir(), projects, projid); err == nil || slices.Contains(steps, "bind") {
+				t.Errorf("err = %v steps = %v: bound without a limit", err, steps)
+			}
+		})
 	}
 }

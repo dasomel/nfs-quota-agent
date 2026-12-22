@@ -119,7 +119,7 @@ func TestApplyXFSQuota(t *testing.T) {
 			t.Fatalf("expected 2 xfs_quota calls, got %d: %+v", len(r.calls), r.calls)
 		}
 
-		projectCall := r.calls[0]
+		projectCall := r.calls[1]
 		if projectCall.name != "xfs_quota" {
 			t.Errorf("expected xfs_quota, got %s", projectCall.name)
 		}
@@ -128,7 +128,7 @@ func TestApplyXFSQuota(t *testing.T) {
 			t.Errorf("expected args to contain %q, got %+v", wantProjectArg, projectCall.args)
 		}
 
-		limitCall := r.calls[1]
+		limitCall := r.calls[0]
 		wantLimitArg := fmt.Sprintf("limit -p bhard=%dk %d", 2*1024, 1001)
 		if !containsArg(limitCall.args, wantLimitArg) {
 			t.Errorf("expected args to contain %q, got %+v", wantLimitArg, limitCall.args)
@@ -155,7 +155,7 @@ func TestApplyXFSQuota(t *testing.T) {
 			t.Fatalf("unexpected error: %v", err)
 		}
 
-		limitCall := r.calls[1]
+		limitCall := r.calls[0]
 		wantLimitArg := "limit -p bhard=1k 1002"
 		if !containsArg(limitCall.args, wantLimitArg) {
 			t.Errorf("expected args to contain %q, got %+v", wantLimitArg, limitCall.args)
@@ -165,6 +165,9 @@ func TestApplyXFSQuota(t *testing.T) {
 	t.Run("project init command failure propagates", func(t *testing.T) {
 		dir := t.TempDir()
 		r := &fakeRunner{fn: func(name string, args ...string) ([]byte, error) {
+			if strings.Contains(strings.Join(args, " "), "limit -p") {
+				return []byte("ok"), nil
+			}
 			return []byte("init failed output"), errors.New("boom")
 		}}
 		withFakeRunner(t, r)
@@ -180,12 +183,7 @@ func TestApplyXFSQuota(t *testing.T) {
 
 	t.Run("quota limit command failure propagates", func(t *testing.T) {
 		dir := t.TempDir()
-		call := 0
 		r := &fakeRunner{fn: func(name string, args ...string) ([]byte, error) {
-			call++
-			if call == 1 {
-				return []byte("ok"), nil
-			}
 			return []byte("limit failed output"), errors.New("boom")
 		}}
 		withFakeRunner(t, r)

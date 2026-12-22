@@ -109,10 +109,10 @@ With a stable path such as `<namespace>/<pvc>`, recreating a PVC under the same 
 
 It refuses, and the new PV is `failed`, when:
 
-- another bound PV uses the path or its project (`EnforcementFailed`);
+- another bound PV uses the path or its project, whether or not the agent manages it (`EnforcementFailed`);
 - the data already there is larger than the new limit (`UnsafeShrinkRejected`); the old limit stays in force;
-- the project in `/etc/projects` does not look like one the agent made: it covers several paths, has no name or several, or its name does not start with `pv_`. That includes volumes whose old PV set `nfs.io/project-name`. An administrator then has to remove the old lines from `/etc/projects` and `/etc/projid`, or set the same `nfs.io/project-name` on the new PV (`EnforcementFailed`);
-- the PVs cannot be listed at that moment.
+- the project in `/etc/projects` does not look like one the agent made: it covers several paths or one outside the export, has no name or several, its name does not start with `pv_`, or its ID is not one the agent derives from the name. That includes volumes whose old PV set `nfs.io/project-name`. An administrator then has to remove the old lines from `/etc/projects` and `/etc/projid`, or set the same `nfs.io/project-name` on the new PV (`EnforcementFailed`);
+- the PVs cannot be listed, or the space in use cannot be determined, at that moment.
 
 Releases up to v0.6.0 always refuse, so such a volume has no working quota there.
 

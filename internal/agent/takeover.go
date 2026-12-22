@@ -18,16 +18,20 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"math"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/dasomel/nfs-quota-agent/internal/pvpath"
 	"github.com/dasomel/nfs-quota-agent/internal/quota"
 	"github.com/dasomel/nfs-quota-agent/internal/status"
 	"github.com/dasomel/nfs-quota-agent/internal/util"
@@ -37,8 +41,9 @@ import (
 // applied, provided nothing in the cluster still uses them: a PVC recreated
 // under a stable path gets a new PV name, hence a new project, while the files
 // still give the path to the old one. Any doubt returns an error and leaves
-// the files alone. Kernel limits are never cleared, so a directory keeps the
-// one it had until the retried apply replaces it. Caller holds mu.
+// the files alone. Kernel limits are never cleared, and the retried apply puts
+// its limit on the new ID before moving the directory there, so a failure
+// leaves the directory limited. Caller holds mu.
 func (a *QuotaAgent) retireStaleMapping(ctx context.Context, pv *v1.PersistentVolume, localPath, projectName string, projectID uint32, enforcedBytes int64, reassert bool) error {
 	claim, err := quota.ConflictingProjects(localPath, projectName, projectID, a.projectsFile, a.projidFile)
 	if err != nil {
@@ -53,25 +58,53 @@ func (a *QuotaAgent) retireStaleMapping(ctx context.Context, pv *v1.PersistentVo
 		}
 	}
 
+	// An administrator may use the same prefix: the ID must also be one this
+	// agent derives for the name, and the directory one it could have served.
+	for id, name := range claim.NameOf {
+		if !a.derivedProjectID(name, id) {
+			return fmt.Errorf("project id %s is not one this agent derives for %q", id, name)
+		}
+	}
+	base := filepath.Clean(a.nfsBasePath)
+	for _, path := range claim.Paths {
+		if filepath.Clean(path) == base || !pvpath.Contains(base, path) {
+			return fmt.Errorf("path %s is not inside %s", path, base)
+		}
+	}
+
 	paths := []string{filepath.Clean(localPath)}
 	for _, p := range claim.Paths {
 		paths = append(paths, filepath.Clean(p))
 	}
 	// Listed now, not from the pass: the owner must be gone at this moment.
+	// Bounded: this runs under mu, and again for each refused PV on each pass.
+	ctx, cancel := context.WithTimeout(ctx, orphanRecheckTimeout)
+	defer cancel()
 	pvs, err := a.client.CoreV1().PersistentVolumes().List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return fmt.Errorf("list PVs: %w", err)
 	}
+	listed := false
 	for i := range pvs.Items {
 		other := &pvs.Items[i]
-		if other.Name == pv.Name || !a.shouldProcessPV(other) {
+		// Every bound PV uses its data, whether or not this agent manages it.
+		if other.Status.Phase != v1.VolumeBound {
 			continue
 		}
-		nfsPath := a.getNFSPath(other)
-		if slices.Contains(claim.Names, a.getProjectName(other)) ||
-			nfsPath != "" && slices.Contains(paths, filepath.Clean(a.nfsPathToLocal(nfsPath))) {
+		var otherPath string
+		if nfsPath := a.getNFSPath(other); nfsPath != "" {
+			otherPath = filepath.Clean(a.nfsPathToLocal(nfsPath))
+		}
+		if other.Name == pv.Name && other.UID == pv.UID && otherPath == paths[0] && a.shouldProcessPV(other) {
+			listed = true
+			continue
+		}
+		if slices.Contains(claim.Names, a.getProjectName(other)) || slices.Contains(paths, otherPath) {
 			return fmt.Errorf("PV %s still uses the mapping", other.Name)
 		}
+	}
+	if !listed {
+		return fmt.Errorf("PV %s is no longer listed as it was on this path", pv.Name)
 	}
 
 	// The shrink guard, asked while the old mapping still says whose the data
@@ -81,10 +114,20 @@ func (a *QuotaAgent) retireStaleMapping(ctx context.Context, pv *v1.PersistentVo
 		if err != nil {
 			return fmt.Errorf("read usage: %w", err)
 		}
-		for _, path := range claim.Paths {
-			if used := usage[path]; used > uint64(max(enforcedBytes, 0)) {
+		for _, path := range paths {
+			used, found := usage[path]
+			if !found {
+				// No row is not "empty": ask the directory.
+				if used, err = usedOnDisk(path); err != nil {
+					return fmt.Errorf("measure %s: %w", path, err)
+				}
+			}
+			if used > math.MaxInt64 {
+				return fmt.Errorf("%w: implausible usage of %s", errUnsafeShrink, path)
+			}
+			if size := int64(used); size > enforcedBytes {
 				return fmt.Errorf("%w: %s already holds %s, more than the %s requested for PV %s",
-					errUnsafeShrink, path, util.FormatBytes(int64(min(used, math.MaxInt64))), util.FormatBytes(enforcedBytes), pv.Name)
+					errUnsafeShrink, path, util.FormatBytes(size), util.FormatBytes(enforcedBytes), pv.Name)
 			}
 		}
 	}
@@ -95,8 +138,47 @@ func (a *QuotaAgent) retireStaleMapping(ctx context.Context, pv *v1.PersistentVo
 	if err := quota.RetireProjects(claim, a.projectsFile, a.projidFile, a.stateDir); err != nil {
 		return err
 	}
+	// What was cached for a retired path is no proof of anything now; the
+	// size stays for the shrink guard.
+	for _, path := range claim.Paths {
+		if entry, ok := a.appliedQuotas[path]; ok {
+			entry.pvName, entry.reapply = "", true
+			a.appliedQuotas[path] = entry
+		}
+	}
 	slog.Info("Taking over project mappings left by a deleted volume",
 		"pv", pv.Name, "path", localPath, "project", projectName,
 		"retiredNames", claim.Names, "retiredPaths", claim.Paths)
 	return nil
+}
+
+// derivedProjectID reports whether id lies where generateProjectID looks for a
+// free one for name: its hash and the probes after it.
+func (a *QuotaAgent) derivedProjectID(name, id string) bool {
+	n, err := strconv.ParseUint(id, 10, 32)
+	return err == nil && uint32(n)-a.hashProjectName(name) < maxProjectIDProbe
+}
+
+// usedOnDisk is the space path's files occupy, 0 if there is no directory. Any
+// part that cannot be read is an error.
+func usedOnDisk(path string) (uint64, error) {
+	var used uint64
+	err := filepath.WalkDir(path, func(_ string, entry fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		info, err := entry.Info()
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		used += status.AllocatedBytes(info)
+		return nil
+	})
+	return used, err
 }
