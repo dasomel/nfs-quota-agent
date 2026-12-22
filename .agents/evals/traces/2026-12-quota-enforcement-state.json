@@ -1,0 +1,74 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-quota-enforcement-state",
+  "task": "Stop reporting nfs.io/quota-status=applied while the kernel does not enforce project limits (#288), and correct the setup instructions that lead to that state.",
+  "changeContext": {
+    "paths": [
+      "internal/quota/enforcement.go",
+      "internal/quota/enforcement_test.go",
+      "internal/quota/enforcement_realkernel_test.go",
+      "internal/quota/xfs.go",
+      "internal/quota/xfs_test.go",
+      "internal/quota/ext4.go",
+      "internal/quota/ext4_test.go",
+      "internal/agent/agent.go",
+      "internal/agent/agent_test.go",
+      "internal/agent/enforcement_test.go",
+      "internal/agent/helpers_test.go",
+      "internal/agent/policy.go",
+      "internal/agent/policy_test.go",
+      "internal/agent/reconcile_queue.go",
+      "internal/agent/reconcile_queue_test.go",
+      "scripts/e2e/measure-enforcement-loss.py",
+      "scripts/e2e/test_enforcement_loss.py",
+      "scripts/e2e/run-airgap-e2e.sh",
+      "README.md",
+      "README-ko.md",
+      "docs/cncf-readiness-draft.md",
+      "docs/quotapolicy-design.md",
+      ".agents/evals/traces/2026-12-quota-enforcement-state.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "One enforcement check per sync pass, its effect on readiness and PV status, a retry for failed status writes, demotion of PVs whose directory disappeared, one E2E stage and the setup documentation. Not touched: commands that set limits, project-ID mapping, the chart, RBAC, flags, metrics and annotation names."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "On Ubuntu 24.04 (kernel 6.8.0-117-generic) with loop filesystems, a 20 MiB limit was set and read back as 20480 KiB on XFS mounted pqnoenforce and on ext4 with the quota feature but no prjquota option; a non-root process then wrote 40 MiB on both. With prjquota the write stopped at 20 MiB. The README's 'remount,prjquota' returned 0 but left XFS without quota and ext4 with the option shown and enforcement off."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "The agent asks the kernel for the enforcement state (xfs_quota state -p for XFS and ext4, qgroup show for btrfs) at startup and once per sync. While limits are not enforced it is not Ready, sets processed PVs to failed and applies nothing; it reapplies once enforcement returns. A failed status write is retried, and a PV whose recorded directory is gone no longer stays applied."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "The new tests failed on a stub and pass with the change. The check matched the real state on nine paths of the test VM (four mount modes of XFS, three of ext4, btrfs, and a non-quota path reported as unknown).",
+      "scope": "Unit tests with a stubbed command runner on macOS arm64, and the check function alone on one arm64 VM. The agent as shipped in the Alpine image is exercised by the pull request's Air-Gap E2E; this trace was written before those results and does not claim them.",
+      "evidence": [
+        "test:go-test-race-all-ok",
+        "test:make-verify-steps-rc-0",
+        "test:golangci-lint-v2.15.0-linux-0-issues",
+        "test:real-kernel-enforcement-check-nine-paths"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "In the tested cases PVs are not reported as applied after a check that found limits unenforced. Enforcement switched off at runtime can go unnoticed until the next sync."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Fix, tests and corrected documentation in place; end-to-end evidence comes from the pull request's E2E run."
+    }
+  ]
+}
