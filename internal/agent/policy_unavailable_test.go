@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -37,6 +38,7 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/dasomel/nfs-quota-agent/internal/apis/quota/v1alpha1"
+	"github.com/dasomel/nfs-quota-agent/internal/audit"
 	"github.com/dasomel/nfs-quota-agent/internal/events"
 	"github.com/dasomel/nfs-quota-agent/internal/quota"
 	"github.com/dasomel/nfs-quota-agent/internal/quotapolicy"
@@ -582,26 +584,42 @@ func (h *policyHarness) noAppliedWrites(t *testing.T) {
 }
 
 // The directory is gone for good: the new volume at its path has no limit and
-// gets one.
+// gets one. Cleanup leaves the kernel's limit behind, so on a node left with
+// no mappings at all that leftover cannot be told from a lost mapping.
 func TestPolicyUnavailable_PathReusedAfterOrphanRemoval(t *testing.T) {
-	h := newPolicyHarness(t, maxPolicy(oneGi))
-	h.sync(t)
-	h.failPolicies = true
-	dir := filepath.Join(h.a.nfsBasePath, "pv1")
-	h.replacePV(t, func() {
-		h.restart(t)
-		if err := h.a.RemoveOrphan(ui.OrphanInfo{Path: dir, DirName: "pv1"}); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Mkdir(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	})
-	applies := h.applyCalls()
-	h.sync(t)
-	h.want(t, 2*oneGi, QuotaStatusApplied, "")
-	if h.applyCalls() == applies {
-		t.Errorf("new volume left without a limit")
+	for name, otherVolumes := range map[string]bool{"node with other volumes": true, "only volume": false} {
+		t.Run(name, func(t *testing.T) {
+			h := newPolicyHarness(t, maxPolicy(oneGi))
+			if otherVolumes {
+				for path, line := range map[string]string{h.a.projectsFile: "7:/elsewhere\n", h.a.projidFile: "other:7\n"} {
+					if err := os.WriteFile(path, []byte(line), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			h.sync(t)
+			h.failPolicies = true
+			dir := filepath.Join(h.a.nfsBasePath, "pv1")
+			h.replacePV(t, func() {
+				h.restart(t)
+				if err := h.a.RemoveOrphan(ui.OrphanInfo{Path: dir, DirName: "pv1"}); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			})
+			applies := h.applyCalls()
+			h.sync(t)
+			if !otherVolumes {
+				h.wantStatus(t, QuotaStatusFailed, "PolicyUnavailable")
+				return
+			}
+			h.want(t, 2*oneGi, QuotaStatusApplied, "")
+			if h.applyCalls() == applies {
+				t.Errorf("new volume left without a limit")
+			}
+		})
 	}
 }
 
@@ -978,5 +996,203 @@ func TestPolicyUnavailable_IndependentPolicyKeepsBindingCheck(t *testing.T) {
 			run(t, h)
 			h.wantStatus(t, QuotaStatusFailed, v1alpha1.ReasonStorageClassBindingPathFallbackRejected)
 		})
+	}
+}
+
+// A limit that does not fit int64 would turn negative; it is no answer, so
+// nothing is applied from it.
+func TestPolicyUnavailable_ImplausibleLiveLimitIsUnreadable(t *testing.T) {
+	h := newPolicyHarness(t, maxPolicy(oneGi))
+	for _, limit := range []uint64{math.MaxInt64 + 1, math.MaxUint64} {
+		snap := &passUsageSnapshot{limitsFetched: true, limits: map[string]uint64{"/x": limit}}
+		if got, ok := h.a.liveLimit("/x", snap); ok {
+			t.Errorf("liveLimit(%d) = %d, true; want not ok", limit, got)
+		}
+	}
+	snap := &passUsageSnapshot{limitsFetched: true, limits: map[string]uint64{"/x": math.MaxInt64}}
+	if got, ok := h.a.liveLimit("/x", snap); !ok || got != math.MaxInt64 {
+		t.Errorf("liveLimit = %d, %v; want MaxInt64, true", got, ok)
+	}
+}
+
+// A mapping the report cannot be attributed through says nothing about a
+// limit, so it must not read as "no limit".
+func TestPolicyUnavailable_UnusableMappingIsNotNoLimit(t *testing.T) {
+	for name, breakMapping := range map[string]func(*testing.T, *policyHarness){
+		"projects missing": func(t *testing.T, h *policyHarness) { removeFile(t, h.a.projectsFile) },
+		"projid missing with its rows by name": func(t *testing.T, h *policyHarness) {
+			removeFile(t, h.a.projidFile)
+			h.reportByName(t)
+		},
+		"projects empty": func(t *testing.T, h *policyHarness) {
+			if err := os.WriteFile(h.a.projectsFile, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"projects unreadable": func(t *testing.T, h *policyHarness) {
+			removeFile(t, h.a.projectsFile)
+			if err := os.Mkdir(h.a.projectsFile, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newPolicyHarness(t, maxPolicy(oneGi))
+			h.sync(t)
+			h.failPolicies = true
+			h.restart(t)
+			breakMapping(t, h)
+			applies := h.applyCalls()
+			h.sync(t)
+			h.want(t, oneGi, QuotaStatusFailed, "PolicyUnavailable")
+			if h.applyCalls() != applies {
+				t.Errorf("applied without knowing the limit")
+			}
+		})
+	}
+}
+
+func removeFile(t *testing.T, path string) {
+	t.Helper()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// reportByName prints rows the way xfs_quota does for a project it can name.
+func (h *policyHarness) reportByName(t *testing.T) {
+	inner := h.runner.fn
+	h.runner.fn = func(name string, args ...string) ([]byte, error) {
+		out, err := inner(name, args...)
+		if len(args) > 2 && args[2] == "report -p -b" {
+			out = []byte(strings.ReplaceAll(string(out), "#", "pv_"))
+		}
+		return out, err
+	}
+}
+
+// A fresh node has no mapping and no limits; a used one lists the projects of
+// deleted volumes. Neither may leave new volumes unlimited.
+func TestPolicyUnavailable_NewVolumeWithHarmlessMappingStates(t *testing.T) {
+	for name, stale := range map[string]bool{"fresh node": false, "stale ID beside a mapping": true} {
+		t.Run(name, func(t *testing.T) {
+			h := newPolicyHarness(t, maxPolicy(oneGi))
+			if stale {
+				for path, line := range map[string]string{h.a.projectsFile: "7:/elsewhere\n", h.a.projidFile: "other:7\n"} {
+					if err := os.WriteFile(path, []byte(line), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				h.state.applied = map[string]int64{"999": oneGi}
+			}
+			h.failPolicies = true
+			h.sync(t)
+			h.wantStatus(t, QuotaStatusApplied, "")
+		})
+	}
+}
+
+func TestPolicyUnavailable_ReassertAuditCarriesNoPolicy(t *testing.T) {
+	minimum := selectorPolicy(0)
+	minimum.Name = "selected"
+	minimum.Spec.MaxQuota, minimum.Spec.EnforceMax = nil, false
+	minimum.Spec.MinQuota = resource.NewQuantity(3*oneGi, resource.BinarySI)
+	h := newPolicyHarness(t, maxPolicy(oneGi), minimum)
+	h.sync(t)
+	h.failPVCs = true
+	h.restart(t)
+	path := filepath.Join(t.TempDir(), "audit.log")
+	logger, err := audit.NewLogger(audit.Config{Enabled: true, FilePath: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = logger.Close() }()
+	h.a.SetAuditLogger(logger)
+	h.sync(t)
+
+	h.want(t, 3*oneGi, QuotaStatusFailed, "PolicyUnavailable")
+	entries := readAuditEntries(t, path)
+	if len(entries) != 1 || entries[0].Policy != nil {
+		t.Errorf("entries = %+v, want one without policy provenance", entries)
+	}
+}
+
+// An own entry above the capacity is still a limit that differs.
+func TestPolicyUnavailable_OwnLimitAboveCapacity(t *testing.T) {
+	minimum := maxPolicy(0)
+	minimum.Spec = v1alpha1.QuotaPolicySpec{MinQuota: resource.NewQuantity(3*oneGi, resource.BinarySI)}
+	h := newPolicyHarness(t, minimum)
+	h.sync(t)
+	if err := h.attemptUnknown(t); !errors.Is(err, errPolicyUnavailable) {
+		t.Errorf("err = %v", err)
+	}
+	h.want(t, 3*oneGi, QuotaStatusFailed, "PolicyUnavailable")
+}
+
+// Another PV's cached value is not this one's lost limit.
+func TestPolicyUnavailable_AnotherPVsLostLimitIsNotRestored(t *testing.T) {
+	h := newPolicyHarness(t)
+	h.a.appliedQuotas[h.a.nfsPathToLocal("/exports/pv1")] = appliedQuota{enforcedBytes: oneGi, pvName: "predecessor", reapply: true}
+	if err := h.attemptUnknown(t); err != nil {
+		t.Fatal(err)
+	}
+	h.want(t, 2*oneGi, QuotaStatusApplied, "")
+}
+
+// The pending rewrite survives a full apply by a caller with no decision.
+func TestPolicyUnavailable_ResyncSurvivesAResize(t *testing.T) {
+	h := newPolicyHarness(t)
+	h.updatePV(t, func(pv *v1.PersistentVolume) {
+		pv.Annotations = map[string]string{AnnotationPolicyDecision: "gone/1/Unchanged/x"}
+	})
+	ensure := func(bytes int64, pa *policyAttempt) {
+		if err := h.a.ensureQuotaWith(context.Background(), h.pv(t, "pv1"), bytes, pa); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ensure(0, &policyAttempt{unknown: true})
+	ensure(3*oneGi, nil)
+	ensure(3*oneGi, &policyAttempt{})
+	if got, ok := h.pv(t, "pv1").Annotations[AnnotationPolicyDecision]; ok {
+		t.Errorf("stale decision %q", got)
+	}
+}
+
+// A withheld re-application still wrote the limit, and says so.
+func TestPolicyUnavailable_WithheldReassertReportsMutation(t *testing.T) {
+	h := newPolicyHarness(t, maxPolicy(oneGi))
+	h.sync(t)
+	h.restart(t)
+	mutated, err := h.a.ensureQuotaMutatedWith(context.Background(), h.pv(t, "pv1"), 0, nil, &policyAttempt{unknown: true})
+	if !mutated || !errors.Is(err, errPolicyUnavailable) {
+		t.Errorf("mutated = %v, err = %v", mutated, err)
+	}
+}
+
+// A claim named by a class-restricted policy is known without its labels.
+func TestPolicyUnavailable_NamedClaimInItsStorageClass(t *testing.T) {
+	named := maxPolicy(oneGi)
+	named.Name = "named"
+	claim := "pv1-claim"
+	named.Spec.Selector.PVCName = &claim
+	named.Spec.Selector.StorageClassNames = []string{"fast"}
+	h := newPolicyHarness(t, named, selectorPolicy(3*oneGi))
+	h.updatePV(t, func(pv *v1.PersistentVolume) { pv.Spec.StorageClassName = "fast" })
+	h.failPVCs = true
+	h.a.beginQuotaPolicyCycle(context.Background())
+	if _, _, _, ready := h.a.resolveFromSnapshot(h.pv(t, "pv1")); !ready {
+		t.Errorf("reported unknown")
+	}
+}
+
+// A limit the mappings cannot place casts no doubt on a path they can.
+func TestPolicyUnavailable_PlacedPathIsKnownDespiteHiddenOnes(t *testing.T) {
+	h := newPolicyHarness(t, maxPolicy(oneGi))
+	snap := &passUsageSnapshot{limitsFetched: true, limitsHidden: true, limits: map[string]uint64{"/x": 5}}
+	if got, ok := h.a.liveLimit("/x", snap); !ok || got != 5 {
+		t.Errorf("placed path = %d, %v", got, ok)
+	}
+	if _, ok := h.a.liveLimit("/y", snap); ok {
+		t.Errorf("unplaced path reported as known")
 	}
 }

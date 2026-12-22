@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -1520,22 +1521,38 @@ type passUsageSnapshot struct {
 	// claims whose policy is unknown (see liveLimit).
 	limitsFetched bool
 	limits        map[string]uint64
+	limitsHidden  bool
 	limitsErr     error
 }
 
 // liveLimit returns the limit the filesystem reports for localPath now, 0 for
-// none; ok is false when the report cannot be read. The startup snapshot does
-// not answer this: paths are removed, reused and limited after it was taken.
-// Caller holds mu.
-func (a *QuotaAgent) liveLimit(localPath string, snap *passUsageSnapshot) (limit uint64, ok bool) {
+// none; ok is false when the report or the mappings cannot be read, when the
+// path's limit may be one the mappings cannot place, or when the value is
+// implausible. The startup snapshot does not answer this: paths are removed,
+// reused and limited after it was taken. Caller holds mu.
+func (a *QuotaAgent) liveLimit(localPath string, snap *passUsageSnapshot) (limit int64, ok bool) {
 	if snap == nil {
 		snap = &passUsageSnapshot{}
 	}
 	if !snap.limitsFetched {
 		snap.limitsFetched = true
-		snap.limits, snap.limitsErr = a.fetchQuotaReport()
+		var report quota.LimitReport
+		switch a.fsType {
+		case quota.FSTypeXFS:
+			report, snap.limitsErr = quota.GetXFSLimits(a.quotaPath, a.projectsFile, a.projidFile)
+		case quota.FSTypeExt4:
+			report, snap.limitsErr = quota.GetExt4Limits(a.quotaPath, a.projectsFile, a.projidFile)
+		default:
+			// btrfs reports paths itself; no mapping files.
+			report.ByPath, snap.limitsErr = a.fetchQuotaReport()
+		}
+		snap.limits, snap.limitsHidden = report.ByPath, report.Hidden
 	}
-	return snap.limits[localPath], snap.limitsErr == nil
+	reported, found := snap.limits[localPath]
+	if snap.limitsErr != nil || (!found && snap.limitsHidden) || reported > math.MaxInt64 {
+		return 0, false
+	}
+	return int64(reported), true
 }
 
 // ensureQuotaMutatedWith is ensureQuotaMutated's real implementation. snap,
@@ -1755,18 +1772,21 @@ func (a *QuotaAgent) ensureQuotaMutatedWith(ctx context.Context, pv *v1.Persiste
 			}
 			// Gone from disk, but this process knows what it was.
 			if limit == 0 && own && entry.reapply {
-				limit = uint64(entry.enforcedBytes)
+				limit = entry.enforcedBytes
 			}
 			unproven = true
 			if limit > 0 {
 				reassert = true
-				sizeBytes, enforcedBytes = int64(limit), int64(limit)
+				sizeBytes, enforcedBytes = limit, limit
 			}
 		}
 	}
 	withheld := enforcedBytes != requested
 	if !withheld {
 		delete(a.policyUnavailableWarned, pv.Name)
+	} else {
+		// What gets applied is the value found, not what a policy gives.
+		policyProv = nil
 	}
 
 	if entry, exists := a.appliedQuotas[localPath]; exists && entry.enforcedBytes == enforcedBytes && !entry.reapply && !unproven {

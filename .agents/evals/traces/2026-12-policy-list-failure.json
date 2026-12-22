@@ -10,6 +10,9 @@
       "internal/agent/watch.go",
       "internal/agent/reconcile_queue.go",
       "internal/agent/policy_unavailable_test.go",
+      "internal/quota/limits.go",
+      "internal/quota/limits_test.go",
+      "internal/quota/report.go",
       "internal/agent/status_reason_test.go",
       "internal/apis/quota/v1alpha1/types.go",
       "charts/nfs-quota-agent/crds/quota.nfs.io_quotapolicies.yaml",
@@ -23,17 +26,17 @@
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "How a policy is resolved when it cannot be read, on the sync and watch paths, one new reason, and the matching documents. Not touched: precedence and bounds of policies, the shrink guard, commands that set limits, RBAC, flags and chart values."
+      "summary": "How a policy is resolved when it cannot be read, on the sync and watch paths, a read-only limit report for that case, one new reason, and the matching documents. Not touched: precedence and bounds of policies, the shrink guard, commands that set limits, RBAC, flags and chart values."
     },
     {
       "id": "e2",
       "type": "reproduction",
-      "summary": "Unit tests on the previous code: after one failed QuotaPolicy list, a volume bounded to 1Gi was set to its 2Gi capacity while the PV said applied; with usage above 1Gi, the shrink guard then refused the bound once policies could be read again. A 3Gi policy minimum fell to 2Gi in the same way."
+      "summary": "Unit tests on the previous code: after one failed QuotaPolicy list, a volume bounded to 1Gi was set to its 2Gi capacity while the PV said applied; with usage above 1Gi, the shrink guard then refused the bound once policies could be read again. A 3Gi policy minimum fell to 2Gi in the same way. Independent review of the first fix (9567724) measured two more cases, both from trusting the startup snapshot: a reused path stayed without a limit after a restart, and a limit moved when a PV was rebound."
     },
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "A failed list uses the last policies and labels read. If nothing read before decides the claim, its policy is unknown: a limit in force is left alone and the PV is failed with reason PolicyUnavailable, and a volume without a limit gets its PV capacity. Stale input is never written to QuotaPolicy status."
+      "summary": "A failed list uses the last policies and labels read. If nothing read before decides the claim, its policy is unknown: only a limit this process applied for the same PV is trusted; otherwise the live on-disk limit is read and that value is applied again, and the PV is failed with reason PolicyUnavailable if it asked for another size. A volume without a limit gets the winner among policies that do not select by label, else its PV capacity. If the live limits cannot be read, nothing is applied. Stale input is never written to QuotaPolicy status."
     },
     {
       "id": "e4",

@@ -200,7 +200,7 @@ in that decision and does not size off the request: both the sync-cycle
 resolution path (`resolve`,
 [`internal/agent/policy.go:329`](../internal/agent/policy.go)) and
 `resolveSizeBytes`
-([`internal/agent/agent.go:1398`](../internal/agent/agent.go)) read
+([`internal/agent/agent.go:1399`](../internal/agent/agent.go)) read
 exclusively from the **bound PV's** `Spec.Capacity`, which only reflects a
 resize once Kubernetes has actually finished it — never
 `PVC.spec.resources.requests.storage` directly.
@@ -805,7 +805,9 @@ with reason `PolicyUnavailable` until policies can be read again. The status of 
 
 Limits that remain: a volume that got a size this way can grow past the bound
 of a policy that is read later, and the shrink guard then refuses the bound.
-If the on-disk limits cannot be read either, nothing is applied, so a new
+If the on-disk limits cannot be read either, or `/etc/projects` or
+`/etc/projid` is missing or empty while the filesystem reports a limit that
+cannot be placed, nothing is applied, so a new
 volume stays without a limit until one of the two reads works. On btrfs,
 turning quotas off drops the limits; if the agent also restarts while policies
 are unknown, it no longer knows the old value. If the CRD itself is absent, the API answers "not found", which
