@@ -1,0 +1,57 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-nfs-preflight-unknown-states",
+  "task": "Make cmd/nfs-quota-security-check stop presenting unknown data as a safe result (#271): unrecognizable NFS versions content, malformed or unreadable TCP tables, and listeners read from the wrong network namespace.",
+  "changeContext": {
+    "paths": [
+      "cmd/nfs-quota-security-check/main.go",
+      "cmd/nfs-quota-security-check/main_test.go",
+      "docs/nfs2root-security.md",
+      "docs/nfs2root-security-ko.md",
+      ".agents/evals/traces/2026-12-nfs-preflight-unknown-states.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Only the standalone checker, its tests, its two operator documents and this trace change. Not touched: quota enforcement, the agent binary, the chart, RBAC, workflows. No new flags or dependencies; the checker stays read-only and its exit codes are unchanged."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "On main at 99d200c: an empty or 'garbage' versions file gave NFSv4.1/4.2 unknown but the only finding was NO_INDICATOR; a truncated net/tcp row gave not-listening. On an Ubuntu 24.04 VM (kernel 6.8.0-117-generic) with nfs-kernel-server running, the main build reported TCP/2049 not-listening when run with unshare -n, because /proc/net follows the reading process's network namespace, while /proc/1/net/tcp showed the listener."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Unrecognizable 4.1/4.2 state now reports unknown with a finding; listeners are read from <proc-root>/1/net; missing headers, malformed rows and read errors make the listener state unknown while listeners already found are kept; an unreadable module list is a finding; 'active' became 'NFSv4.1/4.2 enabled' because the versions file is configuration (the VM showed +4.1 +4.2 with threads=0). The operator documents describe each result and the mitigation."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "New tests failed before the fix and pass after it. The fixed binary was run on the same VM in eight configurations: host, separate network namespace, container with host procfs mounted read-only, non-root, nfsd stopped, 4.1/4.2 disabled, v4 disabled, and stopped with 4.1/4.2 disabled. The namespace and container runs now report listening; non-root reports the protocol state as unknown; NO_INDICATOR appeared only in the last configuration.",
+      "scope": "Fixture tests on macOS arm64 with go1.27.5, plus one arm64 Ubuntu 24.04 VM with a real kernel nfsd. Not run on a Kubernetes node or on other kernels. CVE exploitability and patch status were not tested.",
+      "evidence": [
+        "test:go-test-race-cmd-ok",
+        "test:make-verify-steps-rc-0",
+        "test:golangci-lint-v2.15.0-linux-0-issues",
+        "test:live-nfsd-vm-eight-configurations",
+        "policy:no-quota-enforcement-code-changed"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "In the tested cases the checker no longer reports a safe result when the protocol state, listener tables, module list or kernel release is unknown."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Fix, regression tests, live-host check and operator documentation complete."
+    }
+  ]
+}
