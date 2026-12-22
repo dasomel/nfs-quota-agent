@@ -462,3 +462,38 @@ func TestRemoveOrphan_SweepSparesALiveVolume(t *testing.T) {
 		t.Errorf("removed: %v", err)
 	}
 }
+
+// The path is free as soon as the orphan is set aside, so a directory created
+// there while the old tree is still being deleted, or after that failed, has
+// its own grace period.
+func TestRemoveOrphan_RecreatedDuringDeletionGetsItsGracePeriod(t *testing.T) {
+	a := newTestAgent(t, fake.NewSimpleClientset())
+	a.orphanGracePeriod = time.Hour
+	dir := filepath.Join(a.nfsBasePath, "ns", "data")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a.orphanLastSeen[dir] = time.Now().Add(-2 * time.Hour)
+	orphans := a.findOrphans(context.Background())
+	if len(orphans) != 1 || !orphans[0].CanDelete {
+		t.Fatalf("setup: %+v", orphans)
+	}
+
+	original := removeTree
+	t.Cleanup(func() { removeTree = original })
+	removeTree = func(string, string) error {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Error(err)
+		}
+		if again := a.findOrphans(context.Background()); len(again) != 1 || again[0].CanDelete {
+			t.Errorf("during deletion: %+v, want one orphan inside its grace period", again)
+		}
+		return errors.New("simulated failure")
+	}
+	if err := a.RemoveOrphan(orphans[0]); err == nil {
+		t.Error("RemoveOrphan hid the failed deletion")
+	}
+	if again := a.findOrphans(context.Background()); len(again) != 1 || again[0].CanDelete {
+		t.Errorf("after a failed deletion: %+v, want one orphan inside its grace period", again)
+	}
+}

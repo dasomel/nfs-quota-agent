@@ -385,10 +385,6 @@ func (a *QuotaAgent) RemoveOrphan(orphan ui.OrphanInfo) error {
 		}
 	}
 
-	a.orphanMu.Lock()
-	delete(a.orphanLastSeen, orphan.Path)
-	a.orphanMu.Unlock()
-
 	return nil
 }
 
@@ -450,6 +446,12 @@ func (a *QuotaAgent) detachOrphan(path string) (trash string, err error) {
 	// requested capacity for a path; leaving a stale entry here means a PV
 	// that later lands on this same path is skipped and never gets a quota.
 	delete(a.appliedQuotas, path)
+
+	// The path is free from here on: a directory created there is a new one,
+	// with a grace period of its own.
+	a.orphanMu.Lock()
+	delete(a.orphanLastSeen, path)
+	a.orphanMu.Unlock()
 	return trash, nil
 }
 
