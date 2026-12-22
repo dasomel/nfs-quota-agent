@@ -528,6 +528,26 @@ func TestCleanupOrphansNeverRemovesLivePVData(t *testing.T) {
 	}
 }
 
+// A local or hostPath PV names a host path, which can equal the base path while
+// --nfs-server-path names an NFSv4 pseudo-root.
+func TestCleanupOrphansKeepsLocalPVCoveringBase(t *testing.T) {
+	for _, dir := range []func(string) string{filepath.Clean, filepath.Dir} {
+		a := newTestAgent(t, fake.NewSimpleClientset())
+		path := dir(a.nfsBasePath)
+		a.client = fake.NewSimpleClientset(newPathPV(v1.PersistentVolumeSource{Local: &v1.LocalVolumeSource{Path: path}}))
+		a.nfsServerPath = "/pseudo"
+		a.cleanupDryRun = false
+		a.orphanGracePeriod = 0
+		mkdirs(t, a.nfsBasePath, "app/userdata")
+
+		a.cleanupOrphans(context.Background())
+
+		if _, err := os.Stat(filepath.Join(a.nfsBasePath, "app/userdata")); err != nil {
+			t.Errorf("PV at %s: live data must survive: %v", path, err)
+		}
+	}
+}
+
 func TestRemoveOrphanRechecksLiveness(t *testing.T) {
 	tests := []struct {
 		name  string

@@ -46,7 +46,7 @@
     {
       "id": "e5",
       "type": "completion_claim",
-      "summary": "In the tested layouts orphan cleanup no longer deletes data of PVs in its own cluster. Volumes of other clusters, volumes of other CSI drivers with their own path attributes, inline mounts, bind mounts or second exports, and some layouts under a wrong --nfs-server-path remain undetectable and are documented."
+      "summary": "In the tested layouts orphan cleanup no longer deletes data of PVs in its own cluster. Volumes of other clusters, volumes of other CSI drivers with their own path attributes, local or hostPath PVs covering the whole export under a different host path, inline mounts, bind mounts or second exports, and some layouts under a wrong --nfs-server-path remain undetectable and are documented."
     },
     {
       "id": "e6",

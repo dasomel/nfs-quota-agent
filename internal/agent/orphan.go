@@ -69,7 +69,7 @@ func (a *QuotaAgent) livePaths(pvs []v1.PersistentVolume) *livePaths {
 			nfsPath = filepath.Clean("/" + nfsPath)
 			// "/" is separate because Contains cannot relate it to an empty
 			// --nfs-server-path.
-			if nfsPath == "/" || pvpath.Contains(nfsPath, a.nfsServerPath) {
+			if nfsPath == "/" || pvpath.Contains(nfsPath, a.nfsServerPath) || pvpath.Contains(nfsPath, base) {
 				live.add(pv.Name, base, base)
 			}
 			// A matching --nfs-server-path prefix does not prove the mapping
