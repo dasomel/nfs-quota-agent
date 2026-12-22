@@ -125,6 +125,9 @@ const (
 	ReasonProjectIDExhausted    = "ProjectIDExhausted"
 	ReasonHAStandby             = "HAStandby"
 	ReasonUnsafeShrinkRejected  = "UnsafeShrinkRejected"
+	// ReasonLimitsNotEnforced: the filesystem accepts limits but the kernel
+	// does not enforce them.
+	ReasonLimitsNotEnforced = "LimitsNotEnforced"
 
 	ReasonQuotaDriftDetected = "QuotaDriftDetected"
 	ReasonNoDrift            = "NoDrift"
@@ -286,7 +289,8 @@ type FailingClaim struct {
 
 	// reason is a short machine-readable cause, drawn from the same
 	// vocabulary as Conditions[].Reason where applicable (e.g.
-	// EnforcementFailed, FilesystemUnavailable, ProjectIDExhausted).
+	// EnforcementFailed, FilesystemUnavailable, ProjectIDExhausted,
+	// LimitsNotEnforced).
 	Reason string `json:"reason"`
 
 	// message is a human-readable detail, e.g. the underlying command

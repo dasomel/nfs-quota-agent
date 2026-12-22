@@ -66,8 +66,8 @@
     {
       "version": "1.37",
       "distribution": "kind (v0.33.0, kindest/node v1.37.0)",
-      "status": "unverified",
-      "evidence": "Client libraries moved to k8s.io/* v0.37.4 and an xfs Air-Gap E2E lane on kind v0.33.0 (scripts/e2e/kind-config-1.37.yaml) was added on branch chore/upgrade-2026-12; it has not run yet. Promote to verified with the first green run ID."
+      "status": "verified",
+      "evidence": "Air-Gap E2E workflow, xfs + k8s 1.37 job (scripts/e2e/kind-config-1.37.yaml) green on pull request #289's run 51149622868 (2026-12-23), stages A to E including D5 and D6. xfs only."
     }
   ],
   "knownLimitations": [

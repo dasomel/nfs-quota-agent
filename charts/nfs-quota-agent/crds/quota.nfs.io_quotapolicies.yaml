@@ -331,7 +331,8 @@ spec:
                       description: |-
                         reason is a short machine-readable cause, drawn from the same
                         vocabulary as Conditions[].Reason where applicable (e.g.
-                        EnforcementFailed, FilesystemUnavailable, ProjectIDExhausted).
+                        EnforcementFailed, FilesystemUnavailable, ProjectIDExhausted,
+                        LimitsNotEnforced).
                       type: string
                   required:
                   - name
@@ -378,7 +379,8 @@ spec:
                       description: |-
                         reason is a short machine-readable cause, drawn from the same
                         vocabulary as Conditions[].Reason where applicable (e.g.
-                        EnforcementFailed, FilesystemUnavailable, ProjectIDExhausted).
+                        EnforcementFailed, FilesystemUnavailable, ProjectIDExhausted,
+                        LimitsNotEnforced).
                       type: string
                   required:
                   - name

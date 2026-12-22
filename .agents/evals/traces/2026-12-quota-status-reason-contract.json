@@ -1,0 +1,74 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-quota-status-reason-contract",
+  "task": "Tell external readers why a PV's quota status is failed, and document the integration contract for platforms with Narwhal as the first profile (#270).",
+  "changeContext": {
+    "paths": [
+      "internal/agent/agent.go",
+      "internal/agent/policy.go",
+      "internal/agent/agent_test.go",
+      "internal/agent/enforcement_test.go",
+      "internal/agent/status_reason_test.go",
+      "internal/apis/quota/v1alpha1/types.go",
+      "charts/nfs-quota-agent/crds/quota.nfs.io_quotapolicies.yaml",
+      "scripts/e2e/measure-enforcement-loss.py",
+      "scripts/e2e/test_enforcement_loss.py",
+      "hack/compatibility-matrix.json",
+      "docs/integration-contract.md",
+      "docs/quotapolicy-design.md",
+      "docs/cncf-readiness-draft.md",
+      "README.md",
+      "README-ko.md",
+      ".agents/evals/traces/2026-12-quota-status-reason-contract.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "One new PV annotation, one new reason in the existing vocabulary, a correction for a status that stayed failed, and documentation. Not touched: commands that set limits, when an apply counts as successful, RBAC (the reader role is a documented example only), flags and chart values."
+    },
+    {
+      "id": "e2",
+      "type": "external_input",
+      "summary": "The Narwhal profile was read from the installer, StorageClass and portal ClusterRole in the public repository dasomel/narwhal.",
+      "provenance": "github.com/dasomel/narwhal origin/main at da2a4837, read from a local clone on 2026-12-23",
+      "reviewed": true
+    },
+    {
+      "id": "e3",
+      "type": "reproduction",
+      "summary": "Unit tests on the previous code showed failed PVs without any reason, and a PV that stayed failed after a rejected shrink was reverted to the size already in force."
+    },
+    {
+      "id": "e4",
+      "type": "bug_fix",
+      "summary": "Every failed write carries a classified reason and removes it on applied; error text is never copied. A failed write marks the cached entry so that the next cache hit writes applied again, and a failed apply or read-back forces a new apply. Limits that are not enforced have their own reason, LimitsNotEnforced."
+    },
+    {
+      "id": "e5",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "The new tests failed before the change and pass after it; the mutants of the new branches were caught.",
+      "scope": "Unit tests with a stubbed command runner on macOS arm64. Stage D6 now asserts the reason, but its run is reported in the pull request and not claimed here. Nothing was checked on a Narwhal cluster.",
+      "evidence": [
+        "test:go-test-race-all-ok",
+        "test:make-verify-steps-rc-0",
+        "test:golangci-lint-v2.15.0-linux-0-issues",
+        "test:crd-generate-check-ok"
+      ]
+    },
+    {
+      "id": "e6",
+      "type": "completion_claim",
+      "summary": "A failed PV says why in a fixed vocabulary, and the contract states what a platform may rely on and what is not tested."
+    },
+    {
+      "id": "e7",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Annotation, tests and contract document in place; #270 stays open for the CSI-provisioned E2E and the consumer side."
+    }
+  ]
+}

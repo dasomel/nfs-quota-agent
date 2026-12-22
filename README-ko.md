@@ -18,7 +18,7 @@ Kubernetes에서 NFS 기반 스토리지([csi-driver-nfs](https://github.com/kub
 
 ## 사전 요구사항
 
-- Kubernetes 클러스터 (v1.29+; 차트는 QuotaPolicy CRD를 항상 설치하며, 이 CRD의 검증 규칙이 CEL `quantity()` 라이브러리를 사용합니다. 검증된 환경은 kind 1.32·k3s 1.34(CI Air-Gap E2E)와 k3s 1.35·1.36(수동)이며, kind 1.37 lane은 첫 실행을 기다리고 있습니다 — [`hack/compatibility-matrix.json`](hack/compatibility-matrix.json) 참고)
+- Kubernetes 클러스터 (v1.29+; 차트는 QuotaPolicy CRD를 항상 설치하며, 이 CRD의 검증 규칙이 CEL `quantity()` 라이브러리를 사용합니다. 검증된 환경은 kind 1.32·kind 1.37(XFS만)·k3s 1.34(CI Air-Gap E2E)와 k3s 1.35·1.36(수동)입니다 — [`hack/compatibility-matrix.json`](hack/compatibility-matrix.json) 참고)
 - **XFS**, **ext4** 또는 **Btrfs** 파일시스템의 NFS 서버
 - NFS export 파일시스템에 프로젝트 쿼타 활성화 (Btrfs의 경우 qgroup 쿼타)
 - 에이전트는 반드시 NFS 서버 노드에서 실행
@@ -256,6 +256,7 @@ Helm의 선택값 `kubeAPI.qps` / `kubeAPI.burst`는 설정했을 때만 플래�
 |------------|------|
 | `nfs.io/project-name` | XFS 쿼타용 커스텀 프로젝트 이름 (미설정 시 자동 생성). `Project`, `#`로 시작, `-`로 시작하는 이름은 `repquota -P` 헤더/ID 행과 충돌하므로 검증 단계에서 거부됨 |
 | `nfs.io/quota-status` | `applied`: 리밋을 설정하고 다시 읽어 확인했으며, 마지막 확인 시점에 강제되고 있었음. `failed`: 마지막 시도가 실패했거나, 리밋이 강제되지 않거나, 에이전트가 시작된 뒤 쿼타를 설정한 디렉토리가 사라짐. 없음: 처리되지 않음 |
+| `nfs.io/quota-status-reason` | `failed`일 때만 설정되는 고정된 원인 값(예: `LimitsNotEnforced`, `UnsafeShrinkRejected`). [연동 계약](docs/integration-contract.md#reasons-for-failed)(영문) 참고 |
 
 ### 네임스페이스 쿼터 정책
 
@@ -505,7 +506,8 @@ flowchart LR
 
 실제 강제 적용 지점은 NFS 클라이언트 마운트가 아니라 서버의 백킹 파일시스템입니다.
 서브시스템 책임, 정책 경계, reconciliation 및 전체 PV-to-quota 순서는
-[아키텍처 가이드](docs/architecture.md)를 참고하십시오.
+[아키텍처 가이드](docs/architecture.md)를 참고하십시오. 쿼타 상태를 읽어 쓰는 플랫폼은
+[연동 계약](docs/integration-contract.md)(영문)을 따르십시오.
 
 ## CLI 명령어
 
