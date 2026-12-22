@@ -26,7 +26,8 @@ def log_line(offset, text, level="INFO"):
 class FakeCluster:
   """A clock-driven stand-in for the cluster, export and agent."""
 
-  canary_seen = False
+  canary_at = None
+  written = False
 
   def __init__(self, fs, failure):
     self.fs, self.failure = fs, failure
@@ -54,17 +55,27 @@ class FakeCluster:
           count = 2 if self.failure == "live-candidate" else 1
           lines.append(log_line(self.upgraded + tick, f"Found orphaned directories count={count}"))
           lines.append(log_line(self.upgraded + tick, f"[DRY-RUN] Would delete orphan path={path} {size}"))
+          if self.failure == "dry-removed-log":
+            lines.append(log_line(self.upgraded + tick, f"Removed orphan directory path={path} {size}"))
+          if self.failure == "dry-removed-dir":
+            self.dirs.discard(path)
+          if self.failure == "dry-marker":
+            self.files["/export/pvc-e2e/userdata/keep"] = "changed"
           if self.failure == "live-would-delete":
             lines.append(log_line(self.upgraded + tick,
                                   f"[DRY-RUN] Would delete orphan path=/export/lost+found {size}"))
       return "\n".join(lines)
     if age >= 10:
-      lines.append(log_line(self.upgraded + 10, "Found orphaned directories count=1"))
+      seen = -100 if self.failure == "late-check" else 10
+      lines.append(log_line(self.upgraded + seen, "Found orphaned directories count=1"))
+      if self.failure == "grace-marker" and self.removed_at is None:
+        self.files.pop(f"{path}/marker", None)
     removal = 20 if self.failure == "early-removal" else 70
     if age >= removal and self.failure != "never-removed":
       if self.removed_at is None:
         self.removed_at = self.upgraded + removal
-        self.dirs.discard(path)
+        if self.failure != "still-present":
+          self.dirs.discard(path)
         self.files.pop(f"{path}/marker", None)
         if self.failure != "stale-mapping":
           self.mappings.pop(path, None)
@@ -73,9 +84,16 @@ class FakeCluster:
       lines.append(log_line(self.removed_at, f'Removed orphan directory path="{path}" size="4.0 KB"'))
       if self.failure == "remove-error":
         lines.append(log_line(self.removed_at, f"Failed to remove orphan path={path} error=boom", "ERROR"))
-      if any(d.endswith("-canary") for d in self.dirs) or self.canary_seen:
-        self.canary_seen = True
-        lines.append(log_line(self.removed_at + 10, "Found orphaned directories count=1"))
+      # A scan between the removal and the canary; it proves nothing about it.
+      lines.append(log_line(self.removed_at + 0.1, "Found orphaned directories count=1"))
+      if self.canary_at is not None and age + self.upgraded >= self.canary_at + 10:
+        if self.failure != "no-later-cycle":
+          count = 2 if self.failure == "canary-count" else 1
+          lines.append(log_line(self.canary_at + 10, f"Found orphaned directories count={count}"))
+      if self.written and self.failure == "final-path":
+        lines.append(log_line(self.now, "Removed orphan directory path=/export/other"))
+      if self.written and self.failure == "final-count":
+        lines.append(log_line(self.now, "Found orphaned directories count=2"))
     return "\n".join(lines)
 
   def run(self, command, **kwargs):
@@ -100,6 +118,8 @@ class FakeCluster:
         raise subprocess.CalledProcessError(1, command)
     elif args[0] == "mkdir":
       self.dirs.add(last)
+      if last.endswith("-canary"):
+        self.canary_at = self.now
     elif args[0] == "btrfs" and args[1:3] == ["subvolume", "create"]:
       self.dirs.add(last)
     elif args[0] == "btrfs" and args[1:3] == ["qgroup", "show"]:
@@ -146,17 +166,23 @@ class OrphanCleanupTests(unittest.TestCase):
 
     def verify(_fs, export, names, _expected, _sudo, indices=None):
       marker = "0/" if fs == "btrfs" else "#"
-      return {name: (f"{marker}{cluster.ids[f'{export}/{name}']}", 0) for name in names}
+      samples = {name: (f"{marker}{cluster.ids[f'{export}/{name}']}", 0) for name in names}
+      if (failure == "dry-ids" and cluster.mode == "dry") or (
+          failure == "live-ids" and cluster.removed_at is not None):
+        samples["pvc-e2e"] = (f"{marker}999", 0)
+      return samples
 
     def identity(_ds_uid):
       uid = "uid-0" if failure == "not-replaced" else f"uid-{cluster.generation}"
-      return (f"agent-{cluster.generation}", uid, 0)
+      restarts = 1 if failure == "restarted" and cluster.written else 0
+      return (f"agent-{cluster.generation}", uid, restarts)
 
     def write(*_args):
       if failure == "write":
         raise RuntimeError("Post-recovery over-quota write did not fail")
       if failure == "sigterm":
         orphan_cleanup.export_loss.terminate(15, None)
+      cluster.written = True
       return "EDQUOT"
 
     write_effect = RuntimeError("original body error") if failure == "body-and-rollback" else write
@@ -180,6 +206,9 @@ class OrphanCleanupTests(unittest.TestCase):
         error = caught
     # Every path, successful or not, rolls back and removes the stage's objects.
     self.assertTrue(cluster.rolled_back)
+    for command in cluster.calls:
+      if command[0] == "helm":
+        self.assertIn("--force-conflicts", command)
     rollback = next(i for i, c in enumerate(cluster.calls) if c[:2] == ["helm", "rollback"])
     self.assertEqual(cluster.calls[rollback][2:4], ["nfs-quota-agent", "1"])
     later = cluster.calls[rollback:]
@@ -204,15 +233,35 @@ class OrphanCleanupTests(unittest.TestCase):
                          2 if fs == "btrfs" else 0)
 
   def test_failed_assertions(self):
-    for failure, message in (
-        ("live-would-delete", "other than the orphan"), ("live-candidate", "only orphan candidate"),
-        ("early-removal", "grace is"), ("never-removed", "orphan removal"),
-        ("stale-mapping", "mapping lines remain"), ("live-data-lost", "userdata/keep"),
-        ("remove-error", "reported a failure"), ("not-replaced", "not replaced"),
-        ("write", "did not fail"), ("upgrade", "helm"), ("rollback", "cleanup failed"),
-        ("sigterm", "143")):
+    # Native-ID cases use btrfs: elsewhere the mapping comparison fails first.
+    for failure, message, fs in (
+        ("live-would-delete", "other than the orphan", "xfs"),
+        ("live-candidate", "only orphan candidate", "xfs"),
+        ("dry-removed-log", "Dry run removed", "xfs"),
+        ("dry-removed-dir", "Dry run removed", "xfs"),
+        ("dry-marker", "userdata/keep", "xfs"),
+        ("dry-ids", "Dry run changed", "btrfs"),
+        ("grace-marker", "dead/marker", "xfs"),
+        ("late-check", "inside its grace period", "xfs"),
+        ("early-removal", "grace is", "xfs"),
+        ("never-removed", "orphan removal", "xfs"),
+        ("still-present", "directory remains", "xfs"),
+        ("no-later-cycle", "cycle after the removal", "xfs"),
+        ("canary-count", "only orphan candidate", "xfs"),
+        ("stale-mapping", "mapping lines remain", "xfs"),
+        ("live-data-lost", "userdata/keep", "xfs"),
+        ("live-ids", "Live native quota IDs changed", "btrfs"),
+        ("remove-error", "reported a failure", "xfs"),
+        ("not-replaced", "not replaced", "xfs"),
+        ("final-path", "other than the orphan", "xfs"),
+        ("final-count", "only orphan candidate", "xfs"),
+        ("restarted", "restarted during", "xfs"),
+        ("write", "did not fail", "xfs"),
+        ("upgrade", "helm", "xfs"),
+        ("rollback", "cleanup failed", "xfs"),
+        ("sigterm", "143", "xfs")):
       with self.subTest(failure=failure):
-        _, error, output = self.exercise(failure=failure)
+        _, error, output = self.exercise(fs, failure)
         self.assertIsNotNone(error)
         self.assertIn(message, str(error))
         self.assertNotIn("BEGIN E2E ORPHAN CLEANUP JSON", output)

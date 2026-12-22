@@ -275,8 +275,9 @@ func (a *QuotaAgent) findOrphans(ctx context.Context) []ui.OrphanInfo {
 		}
 
 		name := entry.Name()
-		// lost+found is the filesystem's own, created only at its root; what
-		// e2fsck or xfs_repair recovers into it belongs to no PV yet.
+		// lost+found is a filesystem's own; what e2fsck or xfs_repair recovers
+		// into it belongs to no PV yet. A filesystem mounted below the base path
+		// has one too, and no Kubernetes object name can contain "+".
 		if strings.HasPrefix(name, ".") || name == "projects" || name == "projid" || name == "lost+found" {
 			continue
 		}
@@ -290,7 +291,7 @@ func (a *QuotaAgent) findOrphans(ctx context.Context) []ui.OrphanInfo {
 		}
 
 		for _, subEntry := range subEntries {
-			if !subEntry.IsDir() || strings.HasPrefix(subEntry.Name(), ".") {
+			if !subEntry.IsDir() || strings.HasPrefix(subEntry.Name(), ".") || subEntry.Name() == "lost+found" {
 				continue
 			}
 

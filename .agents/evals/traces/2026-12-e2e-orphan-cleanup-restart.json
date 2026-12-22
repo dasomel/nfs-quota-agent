@@ -25,12 +25,12 @@
     {
       "id": "e2",
       "type": "reproduction",
-      "summary": "A new unit test on the previous code showed cleanup deleting a top-level lost+found, both when empty and with a recovered directory inside."
+      "summary": "A new unit test on the previous code showed cleanup deleting lost+found at the base path (empty, and with a recovered directory inside) and, for a filesystem mounted below the base path, one level deeper."
     },
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "The orphan scan skips lost+found at the base path, next to the existing projects and projid exceptions. Directories with that name elsewhere are treated as before."
+      "summary": "The orphan scan skips directories named lost+found at both levels it looks at."
     },
     {
       "id": "e4",

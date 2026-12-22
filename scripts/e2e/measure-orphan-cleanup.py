@@ -292,9 +292,10 @@ def measure(fs, export, gateway, manifests, chart, cluster, server):
 
     # A cycle that finds nothing logs nothing at info level, so plant a fresh
     # empty candidate: its report proves a later full scan ran.
-    scans = len(of_kind(events, FOUND))
     run(sudo + ["mkdir", canary])
-    events = wait_events(pod, orphan, lambda e: len(of_kind(e, FOUND)) > scans,
+    # A scan that ran before the canary existed must not count; same clock as above.
+    planted = time.time()
+    events = wait_events(pod, orphan, lambda e: any(stamp > planted + 1 for stamp, _ in of_kind(e, FOUND)),
                          REAL_INTERVAL * 3 + 30, "a cleanup cycle after the removal")
     run(sudo + ["rmdir", canary])
     assert_single_candidate(events, orphan)
@@ -318,7 +319,9 @@ def measure(fs, export, gateway, manifests, chart, cluster, server):
     write_result = export_loss.prove_nfs_write(fs, export, expected, sudo, manifests)
     print(f"OK: over-quota write rejected after agent replacement "
           f"({before_identity[1]} -> {identity[1]}): {write_result}", flush=True)
-    assert_only_orphan(cleanup_events(agent_log(pod)), orphan)
+    final = cleanup_events(agent_log(pod))
+    assert_only_orphan(final, orphan)
+    assert_single_candidate(final, orphan)
     if export_loss.agent_identity(ds_uid) != identity:
       raise RuntimeError("Agent restarted during real cleanup; its log is incomplete")
   finally:
