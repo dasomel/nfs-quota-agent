@@ -1,0 +1,60 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-e2e-orphan-cleanup-restart",
+  "task": "Add an Air-Gap E2E stage for orphan cleanup and post-replacement quota enforcement (#270), and keep orphan cleanup away from the filesystem's lost+found.",
+  "changeContext": {
+    "paths": [
+      "internal/agent/orphan.go",
+      "internal/agent/orphan_test.go",
+      "scripts/e2e/measure-orphan-cleanup.py",
+      "scripts/e2e/test_orphan_cleanup.py",
+      "scripts/e2e/run-airgap-e2e.sh",
+      ".github/workflows/e2e-airgap.yaml",
+      "docs/feature-guide.md",
+      "docs/feature-guide_ko.md",
+      ".agents/evals/traces/2026-12-e2e-orphan-cleanup-restart.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "One skipped directory name in the orphan scan, a new E2E stage with unit tests for its logic, three pull_request paths for the E2E workflow, one sentence in each feature guide and this trace. Not touched: quota apply and verify, the chart, RBAC, workflow permissions and the egress allowlist."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "A new unit test on the previous code showed cleanup deleting a top-level lost+found, both when empty and with a recovered directory inside."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "The orphan scan skips lost+found at the base path, next to the existing projects and projid exceptions. Directories with that name elsewhere are treated as before."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "The lost+found test passes after the change, including a genuine orphan beside it that is still removed. The unit tests for the new stage's log parsing, assertions and restore path pass.",
+      "scope": "Local unit tests on macOS arm64 only. The new E2E stage needs a Linux quota host and runs in the pull request's Air-Gap E2E jobs; this trace was written before those results and does not claim them.",
+      "evidence": [
+        "test:go-test-race-all-ok",
+        "test:e2e-script-unit-tests-ok",
+        "test:make-verify-steps-rc-0",
+        "test:golangci-lint-v2.15.0-linux-0-issues"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Orphan cleanup no longer selects lost+found, and the Air-Gap E2E has a stage for cleanup and post-replacement enforcement."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Fix and stage are in place with local unit evidence; real-filesystem evidence comes from the pull request's E2E run."
+    }
+  ]
+}
