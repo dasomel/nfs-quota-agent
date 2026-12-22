@@ -50,7 +50,8 @@ When using NFS-based storage in Kubernetes (such as with [csi-driver-nfs](https:
 
 ```bash
 # XFS reads quota options only on a fresh mount: "remount,prjquota" reports
-# success and changes nothing. Stop the users of the export first.
+# success and changes nothing. First stop everything that uses the filesystem,
+# including the agent (see "Stop the agent first" below).
 umount /data
 mount -o prjquota /dev/sdb1 /data
 ```
@@ -63,7 +64,7 @@ Add to `/etc/fstab` for persistent configuration:
 #### ext4 Filesystem
 
 ```bash
-# Enable project quota feature (one-time, requires unmount)
+# Enable project quota feature (one-time, requires unmount; stop the agent first)
 umount /data
 tune2fs -O project,quota /dev/sdb1
 mount -o prjquota /dev/sdb1 /data
@@ -77,6 +78,10 @@ Add to `/etc/fstab` for persistent configuration:
 ```
 
 **Note:** ext4 project quota requires Linux kernel 4.5+ and e2fsprogs 1.43+.
+
+#### Stop the agent first
+
+A running agent pod keeps its own mount of the export. `umount` and `mount -o prjquota` on the host then return success, but the filesystem never really went away and stays without enforcement. Remove the pod from the node before unmounting, for example by uninstalling the release or by taking the node out of its `nodeSelector`, and install it again afterwards. Quotas already set on the filesystem are kept. `quotaon -P` on ext4 needs no unmount and works while the agent runs.
 
 #### Check that limits are enforced
 

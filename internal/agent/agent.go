@@ -143,6 +143,9 @@ type QuotaAgent struct {
 	// notEnforcedWarned holds the PV names already warned about the current
 	// enforcement outage. Guarded by mu.
 	notEnforcedWarned map[string]struct{}
+	// enforcementChecked is false from the moment this instance is seen as
+	// HA standby until it has asked the kernel again.
+	enforcementChecked atomic.Bool
 
 	// shrinkGuardRejectWarned tracks which localPaths are currently in a
 	// "the shrink/brownfield guard rejected this apply and we already
@@ -507,11 +510,18 @@ func (a *QuotaAgent) EnablePolicy() bool { return a.enablePolicy }
 // AuditLogger returns the configured audit logger instance.
 func (a *QuotaAgent) AuditLogger() *audit.Logger { return a.auditLogger }
 
-// AppliedQuotaCount returns the number of active project quotas applied.
+// AppliedQuotaCount returns the number of active project quotas applied,
+// leaving out those that have to be applied again before they can be trusted.
 func (a *QuotaAgent) AppliedQuotaCount() int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return len(a.appliedQuotas)
+	count := 0
+	for _, entry := range a.appliedQuotas {
+		if !entry.reapply {
+			count++
+		}
+	}
+	return count
 }
 
 // ReconcileQueueDepth returns the number of PV keys currently queued or
@@ -718,7 +728,8 @@ func (a *QuotaAgent) ReadinessOK() (bool, string) {
 	if !quotaAvailable {
 		return false, "quota subsystem not available"
 	}
-	if enforcementErr != nil {
+	// A standby enforces nothing, so it has nothing to be unready about.
+	if enforcementErr != nil && a.HAActive() {
 		return false, fmt.Sprintf("%s: %v", a.quotaPath, enforcementErr)
 	}
 	if _, err := os.Stat(a.nfsBasePath); err != nil {
@@ -937,12 +948,20 @@ func (a *QuotaAgent) loadProjects() error {
 }
 
 // refreshEnforcement asks the kernel once whether limits are enforced. An
-// unknown answer keeps the previous one.
+// unknown answer keeps the previous one. A standby is not asked: a read-only
+// mount reports nothing enforced.
 func (a *QuotaAgent) refreshEnforcement() {
+	if !a.HAActive() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.forgetEnforcementLocked()
+		return
+	}
 	err := quota.CheckEnforcement(a.fsType, a.quotaPath)
 	if err != nil && !errors.Is(err, quota.ErrNotEnforced) {
 		slog.Warn("Could not determine whether quota limits are enforced; keeping the previous state",
 			"path", a.quotaPath, "error", err)
+		a.enforcementChecked.Store(true)
 		return
 	}
 
@@ -954,6 +973,7 @@ func (a *QuotaAgent) refreshEnforcement() {
 	previous := a.enforcementErr
 	a.enforcementErr = err
 	a.healthMu.Unlock()
+	a.enforcementChecked.Store(true)
 
 	switch {
 	case err != nil && previous == nil:
@@ -964,6 +984,15 @@ func (a *QuotaAgent) refreshEnforcement() {
 	}
 }
 
+// forgetEnforcementLocked discards the enforcement state. Caller holds mu.
+func (a *QuotaAgent) forgetEnforcementLocked() {
+	a.enforcementChecked.Store(false)
+	a.healthMu.Lock()
+	a.enforcementErr = nil
+	a.healthMu.Unlock()
+	clear(a.notEnforcedWarned)
+}
+
 func (a *QuotaAgent) enforcementError() error {
 	a.healthMu.RLock()
 	defer a.healthMu.RUnlock()
@@ -971,14 +1000,12 @@ func (a *QuotaAgent) enforcementError() error {
 }
 
 // requireReapply makes the next enforced attempt for localPath apply again.
-// It reports whether this agent has any record of the path. Caller holds mu.
-func (a *QuotaAgent) requireReapply(localPath string) bool {
-	entry, ok := a.appliedQuotas[localPath]
-	if ok {
+// Caller holds mu.
+func (a *QuotaAgent) requireReapply(localPath string) {
+	if entry, ok := a.appliedQuotas[localPath]; ok {
 		entry.reapply = true
 		a.appliedQuotas[localPath] = entry
 	}
-	return ok
 }
 
 // syncAllQuotas syncs quotas for all matching PVs
@@ -1205,6 +1232,9 @@ func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 		default:
 			syncedCount++
 		}
+		// Per PV, not per pass: a long first sync or a mass re-apply is
+		// progress, while a hung command still stops the heartbeat.
+		a.recordHeartbeat()
 	}
 
 	if haSkippedCount > 0 {
@@ -1527,8 +1557,14 @@ func (a *QuotaAgent) ensureQuotaMutatedWith(ctx context.Context, pv *v1.Persiste
 	// lie, and every caller of ensureQuota for how each one must treat
 	// this specific error as "correctly skipped," not a failure.
 	if !a.HAActive() {
+		a.enforcementChecked.Store(false)
 		slog.Debug("Skipping quota mutation: this instance is HA standby", "pv", pv.Name, "correlation_id", correlationID)
 		return false, ErrHAStandby
+	}
+	// Just taken over: the watch path must not apply on a state nobody has
+	// checked since.
+	if a.haActiveFile != "" && !a.enforcementChecked.Load() {
+		a.refreshEnforcement()
 	}
 
 	phases, _ := ctx.Value(reconcilePhasesKey{}).(*reconcilePhases)
@@ -1590,9 +1626,11 @@ func (a *QuotaAgent) ensureQuotaMutatedWith(ctx context.Context, pv *v1.Persiste
 
 	if _, statErr := os.Stat(localPath); os.IsNotExist(statErr) {
 		slog.Warn("Directory does not exist, skipping quota", "path", localPath, "pv", pv.Name, "correlation_id", correlationID)
-		// Demote only a path this agent has a record of: in a multi-node
-		// DaemonSet every other node's PVs are missing here too.
-		if a.requireReapply(localPath) && pv.Annotations[AnnotationQuotaStatus] == QuotaStatusApplied {
+		a.requireReapply(localPath)
+		// Demote only what this process applied for this PV: in a multi-node
+		// DaemonSet other nodes' PVs are missing here too, even ones a stale
+		// projects file still names.
+		if a.appliedQuotas[localPath].pvName == pv.Name && pv.Annotations[AnnotationQuotaStatus] == QuotaStatusApplied {
 			_ = a.updateQuotaStatus(ctx, pv, QuotaStatusFailed, 0, correlationID, "")
 		}
 		return false, nil

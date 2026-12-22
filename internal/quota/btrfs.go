@@ -36,8 +36,10 @@ func CheckBtrfsQuotaAvailable(quotaPath string) error {
 	output, err := defaultRunner.Run("btrfs", "qgroup", "show", quotaPath)
 	if err != nil {
 		outStr := string(output)
+		// Not fatal: CheckEnforcement reports it and keeps reporting it
+		// until quotas are enabled.
 		if strings.Contains(outStr, "quotas not enabled") {
-			return fmt.Errorf("btrfs quotas not enabled; please run 'btrfs quota enable %s' to enable quotas", quotaPath)
+			return nil
 		}
 		return fmt.Errorf("failed to check btrfs quota state: %w, output: %s", err, outStr)
 	}

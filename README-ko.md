@@ -37,7 +37,8 @@ Kubernetes에서 NFS 기반 스토리지([csi-driver-nfs](https://github.com/kub
 
 ```bash
 # XFS는 새로 마운트할 때만 쿼타 옵션을 읽습니다. "remount,prjquota"는 성공으로
-# 끝나지만 아무것도 바꾸지 않습니다. export를 사용하는 쪽을 먼저 중지하십시오.
+# 끝나지만 아무것도 바꾸지 않습니다. 에이전트를 포함해 파일시스템을 사용하는
+# 모든 것을 먼저 중지하십시오(아래 "에이전트를 먼저 중지" 참고).
 umount /data
 mount -o prjquota /dev/sdb1 /data
 ```
@@ -50,7 +51,7 @@ mount -o prjquota /dev/sdb1 /data
 #### ext4 파일시스템
 
 ```bash
-# 프로젝트 쿼타 기능 활성화 (1회성, 언마운트 필요)
+# 프로젝트 쿼타 기능 활성화 (1회성, 언마운트 필요, 에이전트를 먼저 중지)
 umount /data
 tune2fs -O project,quota /dev/sdb1
 mount -o prjquota /dev/sdb1 /data
@@ -64,6 +65,10 @@ ext4에서도 `mount -o remount,prjquota`를 사용하지 마십시오. 마운�
 ```
 
 **참고:** ext4 프로젝트 쿼타는 Linux 커널 4.5+와 e2fsprogs 1.43+ 버전이 필요합니다.
+
+#### 에이전트를 먼저 중지
+
+실행 중인 에이전트 파드는 export를 자체적으로 마운트하고 있습니다. 이 상태에서 호스트의 `umount`와 `mount -o prjquota`는 성공으로 끝나지만, 파일시스템이 실제로 내려간 적이 없어 강제되지 않는 상태가 그대로 유지됩니다. 언마운트하기 전에 릴리스를 제거하거나 노드를 `nodeSelector` 대상에서 빼서 파드를 노드에서 내리고, 작업 후 다시 설치하십시오. 파일시스템에 이미 설정된 쿼타는 유지됩니다. ext4의 `quotaon -P`는 언마운트가 필요 없으며 에이전트 실행 중에도 동작합니다.
 
 #### 리밋이 강제되는지 확인
 

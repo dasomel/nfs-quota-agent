@@ -27,6 +27,12 @@
       "README-ko.md",
       "docs/cncf-readiness-draft.md",
       "docs/quotapolicy-design.md",
+      "internal/agent/ha.go",
+      "internal/quota/btrfs.go",
+      "internal/quota/btrfs_test.go",
+      "internal/metrics/chart_probes_test.go",
+      "charts/nfs-quota-agent/templates/daemonset.yaml",
+      "charts/nfs-quota-agent/values.yaml",
       ".agents/evals/traces/2026-12-quota-enforcement-state.json"
     ]
   },
@@ -34,7 +40,7 @@
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "One enforcement check per sync pass, its effect on readiness and PV status, a retry for failed status writes, demotion of PVs whose directory disappeared, one E2E stage and the setup documentation. Not touched: commands that set limits, project-ID mapping, the chart, RBAC, flags, metrics and annotation names."
+      "summary": "One enforcement check per sync pass, its effect on readiness and PV status, a retry for failed status writes, demotion of PVs whose directory disappeared, the chart's startup probe path, one E2E stage and the setup documentation. Not touched: commands that set limits, project-ID mapping, RBAC, privileges, flags, and metric and annotation names."
     },
     {
       "id": "e2",
@@ -44,19 +50,20 @@
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "The agent asks the kernel for the enforcement state (xfs_quota state -p for XFS and ext4, qgroup show for btrfs) at startup and once per sync. While limits are not enforced it is not Ready, sets processed PVs to failed and applies nothing; it reapplies once enforcement returns. A failed status write is retried, and a PV whose recorded directory is gone no longer stays applied."
+      "summary": "The agent asks the kernel for the enforcement state (xfs_quota state -p for XFS and ext4, qgroup show for btrfs) at startup and once per sync. While limits are not enforced it is not Ready, sets processed PVs to failed and applies nothing; it reapplies once enforcement returns. A failed status write is retried, and a PV whose recorded directory is gone no longer stays applied. Independent review of the first commits then found that the chart's startup probe on /ready would restart an agent started while limits are off; the probe now uses /health and the sync loop records a heartbeat per PV. A standby no longer evaluates enforcement, btrfs with quotas disabled no longer exits at startup, and only a PV this process applied can be demoted for a missing directory."
     },
     {
       "id": "e4",
       "type": "regression_verification",
       "status": "passed",
-      "summary": "The new tests failed on a stub and pass with the change. The check matched the real state on nine paths of the test VM (four mount modes of XFS, three of ext4, btrfs, and a non-quota path reported as unknown).",
-      "scope": "Unit tests with a stubbed command runner on macOS arm64, and the check function alone on one arm64 VM. The agent as shipped in the Alpine image is exercised by the pull request's Air-Gap E2E; this trace was written before those results and does not claim them.",
+      "summary": "The new tests failed on a stub and pass with the change. The check matched the real state on nine paths of the test VM (four mount modes of XFS, three of ext4, btrfs, and a non-quota path reported as unknown). The Air-Gap E2E on the first commits (b2b8341) passed on all six legs, including Stage D6 with the shipped image.",
+      "scope": "Unit tests with a stubbed command runner on macOS arm64, the check function alone on one arm64 VM, and the Air-Gap E2E on b2b8341. The later review fixes have unit and helm-template evidence here; their E2E run is reported in the pull request and not claimed by this trace.",
       "evidence": [
         "test:go-test-race-all-ok",
         "test:make-verify-steps-rc-0",
         "test:golangci-lint-v2.15.0-linux-0-issues",
-        "test:real-kernel-enforcement-check-nine-paths"
+        "test:real-kernel-enforcement-check-nine-paths",
+        "test:airgap-e2e-stage-d6-b2b8341-six-legs"
       ]
     },
     {
@@ -68,7 +75,7 @@
       "id": "e6",
       "type": "task_outcome",
       "state": "A",
-      "summary": "Fix, tests and corrected documentation in place; end-to-end evidence comes from the pull request's E2E run."
+      "summary": "Fix, tests and corrected documentation in place."
     }
   ]
 }

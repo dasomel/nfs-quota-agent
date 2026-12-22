@@ -139,11 +139,48 @@ def wait_detected(ds_uid, identity, known_events, start):
                      f"status={status}, /ready={body!r}; agent log tail:\n{agent_log_tail(identity[0])}")
 
 
+def wait_replacement_unenforced(ds_uid, old_uid, start):
+  # A replacement started while enforcement is off must pass its startup probe and
+  # stay un-Ready. A startup probe on /ready never passes: the kubelet restart
+  # loops it after 5 minutes, beyond this wait.
+  deadline = start + WAIT_SECONDS
+  seen = None
+  while time.monotonic() < deadline:
+    status = pv_status()[0]
+    if status != "failed":
+      raise RuntimeError(f"PV left failed during the replacement while enforcement was off: {status}")
+    pods = recovery.agent_pods(ds_uid)
+    if len(pods) == 1 and pods[0]["metadata"]["uid"] != old_uid:
+      pod = pods[0]
+      container = next((c for c in pod.get("status", {}).get("containerStatuses", [])
+                        if c["name"] == "nfs-quota-agent"), {})
+      seen = {key: container.get(key) for key in ("started", "restartCount")}
+      if container.get("restartCount"):
+        raise RuntimeError(f"Replacement agent restarted while enforcement was off: {seen}")
+      if recovery.ready(pod):
+        raise RuntimeError("Replacement agent is Ready although enforcement is off")
+      if container.get("started") is True and container.get("restartCount") == 0:
+        code, body = ready_response(pod["metadata"]["name"])
+        if code == 200:
+          raise RuntimeError(f"Replacement agent /ready succeeds although enforcement is off: {body!r}")
+        if CAUSE in body:
+          identity = (pod["metadata"]["name"], pod["metadata"]["uid"], 0)
+          return identity, round(time.monotonic() - start, 3)
+    time.sleep(recovery.POLL_SECONDS)
+  raise RuntimeError(f"No started replacement agent naming the cause within {WAIT_SECONDS}s: {seen}")
+
+
 def wait_recovered(ds_uid, expected, start):
   deadline = start + WAIT_SECONDS
-  seen, state = {}, None
+  seen, state, problem = {}, None, None
   while time.monotonic() < deadline:
-    identity, is_ready = agent_state(ds_uid)
+    try:
+      identity, is_ready = agent_state(ds_uid)
+    except RuntimeError as error:
+      # A restore may find the pod still being replaced.
+      problem = error
+      time.sleep(recovery.POLL_SECONDS)
+      continue
     state = pv_status()
     conditions = {"status_applied": state == ("applied", str(expected)), "agent_ready": is_ready}
     for name, met in conditions.items():
@@ -152,7 +189,8 @@ def wait_recovered(ds_uid, expected, start):
     if all(conditions.values()):
       return seen, identity
     time.sleep(recovery.POLL_SECONDS)
-  raise RuntimeError(f"Agent did not recover within {WAIT_SECONDS}s: seen={seen}, PV={state}")
+  raise RuntimeError(f"Agent did not recover within {WAIT_SECONDS}s: seen={seen}, PV={state}, "
+                     f"pod problem={problem}")
 
 
 def wait_usage_released(fs, export, expected, sudo):
@@ -235,14 +273,17 @@ def measure(fs, export, manifests, cluster, server):
     # Still unenforced: the agent must not have gone back to claiming applied.
     if pv_status()[0] != "failed":
       raise RuntimeError("PV claimed applied again while enforcement was off")
+    deleted = time.monotonic()
+    run(KUBECTL + ["delete", "pod", identity[0], *NAMESPACE, "--wait=false"])
+    replacement, started_seconds = wait_replacement_unenforced(ds_uid, identity[1], deleted)
     enabled = time.monotonic()
     enable_enforcement(fs, export, sudo)
     recovered, after = wait_recovered(ds_uid, expected, enabled)
-    if after != identity:
-      raise RuntimeError(f"Agent was replaced or restarted: {identity} -> {after}")
+    if after != replacement:
+      raise RuntimeError(f"Agent was replaced or restarted: {replacement} -> {after}")
     wait_usage_released(fs, export, expected, sudo)
     write_result = export_loss.prove_nfs_write(fs, export, expected, sudo, manifests)
-    if agent_state(ds_uid)[0] != identity:
+    if agent_state(ds_uid)[0] != replacement:
       raise RuntimeError("Agent was replaced or restarted during the final write")
   finally:
     restore(fs, export, ds_uid, expected, sudo)
@@ -250,6 +291,8 @@ def measure(fs, export, manifests, cluster, server):
   result = {
     "fs": fs, "cluster": cluster, "nfs_server": server,
     "agent_uid": identity[1], "agent_restart_count": identity[2],
+    "replacement_uid_started_unenforced": replacement[1],
+    "delete_to_replacement_started_seconds": started_seconds,
     "disable_to_seconds": detected, "ready_body": body,
     "unenforced_over_quota_bytes_written": written,
     "enable_to_seconds": recovered,

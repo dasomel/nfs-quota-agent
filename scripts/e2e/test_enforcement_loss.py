@@ -37,8 +37,11 @@ class FakeCluster:
     return self.enforced if self.noticed() else not self.enforced
 
   disables = 0
+  deleted_at = None
 
   def status(self):
+    if self.failure == "replacement-applies" and self.deleted_at is not None and not self.enforced:
+      return "applied"
     if self.failure == "status-stays-applied" and not self.enforced:
       return "applied"
     if self.failure == "status-flaps" and self.writer_done and not self.enforced:
@@ -52,7 +55,7 @@ class FakeCluster:
     uid, restarts = "uid", 0
     if self.disables:
       if (self.failure == "restarted-off" and not self.enforced
-          or self.failure == "restarted-on" and self.enforced
+          or self.failure == "restarted-on" and self.enforced and self.deleted_at is not None
           or self.failure == "restarted-final" and self.final_done):
         restarts = 1
     ready = self.agent_enforced() or (self.failure == "stays-ready")
@@ -60,13 +63,31 @@ class FakeCluster:
       ready = False
     if self.failure == "no-restart-count":
       restarts = None
+    if self.deleted_at is not None:
+      if self.failure != "not-replaced":
+        uid = "replacement"
+      if self.failure == "replacement-loops" and not self.enforced:
+        restarts = 1
+      # Also still missing just after enforcement returns, while restore waits.
+      if self.failure == "replacement-gone" and (not self.enforced or self.now - self.changed < 5):
+        return []
+      if self.failure == "replaced-again" and self.enforced:
+        uid = "third"
+    # The old chart probes /ready at startup, so it never passes while unenforced.
+    started = not (self.failure == "old-chart" and self.deleted_at is not None and not self.enforced)
+    if self.failure == "replacement-ready" and self.deleted_at is not None and not self.enforced:
+      ready = True
     return [{"metadata": {"name": "agent", "uid": uid}, "status": {
       "conditions": [{"type": "Ready", "status": "True" if ready else "False"}],
-      "containerStatuses": [{"name": "nfs-quota-agent", "restartCount": restarts}]}}] * (2 if self.failure == "two-pods" else 1)
+      "containerStatuses": [{"name": "nfs-quota-agent", "restartCount": restarts, "started": started}]}}] * (2 if self.failure == "two-pods" else 1)
 
   def run(self, command, **kwargs):
     self.calls.append(command)
     args = [a for a in command if a != "sudo"]
+    if args[0] == "kubectl" and "delete" in args and "agent" in args:
+      self.deleted_at = self.now
+      if self.failure == "delete-error":
+        raise subprocess.CalledProcessError(1, command)
     off = (args[0] == "quotaoff" or "disable -p" in args or args[:3] == ["btrfs", "quota", "disable"])
     on = (args[0] == "quotaon" or "enable -p" in args or args[:3] == ["btrfs", "quota", "enable"])
     if off:
@@ -125,8 +146,11 @@ class EnforcementLossTests(unittest.TestCase):
     cluster = FakeCluster(fs, failure)
 
     def ready(_pod):
-      if cluster.agent_enforced():
+      if cluster.agent_enforced() or (
+          failure == "replacement-probe-ok" and cluster.deleted_at is not None):
         return 200, "ok"
+      if failure == "replacement-no-cause" and cluster.deleted_at is not None:
+        return 503, "initial sync not complete"
       if failure == "wrong-cause":
         return 503, "quota subsystem not available"
       return (200 if failure == "ready-200" else 503), f"/export: {enforcement_loss.CAUSE}: OFF"
@@ -185,6 +209,10 @@ class EnforcementLossTests(unittest.TestCase):
         self.assertEqual(result["enable_to_seconds"], {"status_applied": 30, "agent_ready": 30})
         self.assertEqual(result["unenforced_over_quota_bytes_written"], 125829120)
         self.assertEqual(result["over_quota_write_after_recovery"], "EDQUOT")
+        self.assertEqual(result["replacement_uid_started_unenforced"], "replacement")
+        delete = next(i for i, c in enumerate(commands) if "delete" in c and "agent" in c)
+        self.assertLess(remove, delete)
+        self.assertLess(delete, commands.index(on))
         self.assert_restored(cluster)
 
   def test_failures(self):
@@ -195,7 +223,7 @@ class EnforcementLossTests(unittest.TestCase):
         ("wrong-cause", "not reported within", "xfs"),
         ("ready-200", "not reported within", "xfs"),
         ("no-event", "not reported within", "xfs"),
-        ("restarted-off", "while enforcement was off", "xfs"),
+        ("restarted-off", "replaced or restarted while enforcement", "xfs"),
         ("write-rejected-while-off", "although enforcement was turned off", "xfs"),
         ("no-nfs", "no NFS mount", "xfs"),
         ("short-write", "incomplete on the server", "xfs"),
@@ -203,6 +231,16 @@ class EnforcementLossTests(unittest.TestCase):
         ("no-recovery", 'restore failed: ["Agent did not recover', "xfs"),
         ("not-ready-again", 'restore failed: ["Agent did not recover', "xfs"),
         ("restarted-on", "replaced or restarted:", "xfs"),
+        ("old-chart", "No started replacement", "xfs"),
+        ("not-replaced", "No started replacement", "xfs"),
+        ("replacement-gone", "No started replacement", "xfs"),
+        ("replacement-no-cause", "No started replacement", "xfs"),
+        ("replacement-loops", "Replacement agent restarted", "xfs"),
+        ("replacement-ready", "is Ready although", "xfs"),
+        ("replacement-probe-ok", "/ready succeeds", "xfs"),
+        ("replacement-applies", "during the replacement", "btrfs"),
+        ("replaced-again", "replaced or restarted:", "xfs"),
+        ("delete-error", "delete", "xfs"),
         ("usage-stuck", "usage did not drop", "xfs"),
         ("native-missing", "restore failed: ['Wrong native hard limit", "btrfs"),
         ("final-write", "did not fail", "xfs"),

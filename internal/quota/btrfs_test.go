@@ -70,12 +70,26 @@ func TestCheckBtrfsQuotaAvailable(t *testing.T) {
 		}}
 		withFakeRunner(t, r)
 
-		err := CheckBtrfsQuotaAvailable("/data")
-		if err == nil {
-			t.Fatal("expected error")
+		if err := CheckBtrfsQuotaAvailable("/data"); err != nil {
+			t.Fatalf("disabled quotas must not be fatal: %v", err)
 		}
-		if !strings.Contains(err.Error(), "btrfs quotas not enabled; please run 'btrfs quota enable") {
+		err := CheckEnforcement(FSTypeBtrfs, "/data")
+		if !errors.Is(err, ErrNotEnforced) || !strings.Contains(err.Error(), "btrfs quota enable /data") {
 			t.Errorf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("other qgroup failure stays fatal", func(t *testing.T) {
+		r := &fakeRunner{fn: func(name string, args ...string) ([]byte, error) {
+			if len(args) > 0 && args[0] == "--version" {
+				return []byte("btrfs-progs v6.1"), nil
+			}
+			return []byte("ERROR: not a btrfs filesystem: /data"), errors.New("exit status 1")
+		}}
+		withFakeRunner(t, r)
+
+		if err := CheckBtrfsQuotaAvailable("/data"); err == nil {
+			t.Fatal("expected error")
 		}
 	})
 

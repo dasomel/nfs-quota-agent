@@ -26,6 +26,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	v1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -477,5 +478,336 @@ func TestEnforcement_PolicyReason(t *testing.T) {
 	err := errors.Join(errors.New("pv1"), quota.ErrNotEnforced)
 	if got := classifyEnforcementError(err); got != v1alpha1.ReasonFilesystemUnavailable {
 		t.Errorf("reason = %q", got)
+	}
+}
+
+func (f *enforceFixture) heartbeat() time.Time {
+	f.a.healthMu.RLock()
+	defer f.a.healthMu.RUnlock()
+	return f.a.lastHeartbeat
+}
+
+// onLimit runs hook before every XFS limit command.
+func (f *enforceFixture) onLimit(hook func()) {
+	inner := f.runner.fn
+	f.runner.fn = func(name string, args ...string) ([]byte, error) {
+		if name == "xfs_quota" && strings.Contains(strings.Join(args, " "), "limit -p") {
+			hook()
+		}
+		return inner(name, args...)
+	}
+}
+
+func TestEnforcement_SyncHeartbeatsPerPVAndHungStepTripsLiveness(t *testing.T) {
+	f := newEnforceFixture(t, quota.FSTypeXFS, "pv1", "pv2", "pv3")
+	f.a.SetSyncInterval(10 * time.Millisecond)
+
+	var beats []time.Time
+	hung, release := make(chan struct{}), make(chan struct{})
+	f.onLimit(func() {
+		beats = append(beats, f.heartbeat())
+		if len(beats) == 3 {
+			close(hung)
+			<-release
+			return
+		}
+		f.a.healthMu.Lock()
+		f.a.lastHeartbeat = time.Unix(1, 0)
+		f.a.healthMu.Unlock()
+	})
+	done := make(chan error, 1)
+	go func() { done <- f.a.syncAllQuotas(context.Background()) }()
+
+	<-hung
+	for i, beat := range beats[1:] {
+		if beat.Equal(time.Unix(1, 0)) {
+			t.Errorf("no heartbeat after PV %d", i+1)
+		}
+	}
+	time.Sleep(100 * time.Millisecond)
+	if ok, _ := f.a.LivenessOK(); ok {
+		t.Errorf("a hung step must fail liveness")
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(f.heartbeat()) > time.Second {
+		t.Errorf("no heartbeat after the last PV")
+	}
+}
+
+// standbyFixture is an HA standby on a filesystem that reports no enforcement,
+// as a read-only ext4 mount does.
+func standbyFixture(t *testing.T) (f *enforceFixture, activate func()) {
+	t.Helper()
+	f = newEnforceFixture(t, quota.FSTypeExt4, "pv1")
+	marker := filepath.Join(t.TempDir(), "active")
+	f.a.SetHAActiveFile(marker)
+	f.set(enforceOff)
+	return f, func() {
+		if err := os.WriteFile(marker, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func (f *enforceFixture) probes() int {
+	n := 0
+	for _, c := range f.runner.callsSnapshot() {
+		if c.name == "xfs_quota" && len(c.args) > 1 && c.args[1] == "-f" {
+			n++
+		}
+	}
+	return n
+}
+
+func TestEnforcement_StandbyIsNotCheckedAndStaysReady(t *testing.T) {
+	f, _ := standbyFixture(t)
+	f.sync(t)
+	if n := f.probes(); n != 0 {
+		t.Errorf("standby ran %d enforcement checks", n)
+	}
+	if ok, msg := f.a.ReadinessOK(); !ok {
+		t.Errorf("standby not ready: %s", msg)
+	}
+}
+
+func TestEnforcement_LosingActiveDropsTheError(t *testing.T) {
+	f, activate := standbyFixture(t)
+	activate()
+	f.sync(t)
+	if ok, _ := f.a.ReadinessOK(); ok {
+		t.Fatal("active and not enforced must not be ready")
+	}
+	if err := os.Remove(f.a.haActiveFile); err != nil {
+		t.Fatal(err)
+	}
+	if ok, msg := f.a.ReadinessOK(); !ok {
+		t.Errorf("standby before the next pass: %s", msg)
+	}
+	f.sync(t)
+	if f.a.enforcementError() != nil {
+		t.Errorf("standby still holds an enforcement error")
+	}
+	// Taking over again is a new outage as far as the operator is concerned.
+	activate()
+	f.sync(t)
+	if len(f.rec.warnings) != 2 {
+		t.Errorf("warnings = %v, want one per takeover", f.rec.warnings)
+	}
+}
+
+func TestEnforcement_ActivationChecksBeforeAnyPV(t *testing.T) {
+	t.Run("sync pass", func(t *testing.T) {
+		f, activate := standbyFixture(t)
+		f.sync(t)
+		activate()
+		f.sync(t)
+		if got := f.status(t, "pv1"); got != QuotaStatusFailed || f.applyCalls() != 0 {
+			t.Errorf("status = %q, applies = %d", got, f.applyCalls())
+		}
+	})
+	t.Run("watch event", func(t *testing.T) {
+		f, activate := standbyFixture(t)
+		f.sync(t)
+		activate()
+		q := newPVReconcileQueue(f.a, 1)
+		defer q.queue.ShutDown()
+		q.enqueue(f.pv(t, "pv1"), 0)
+		key, _ := q.queue.Get()
+		q.process(context.Background(), key)
+		if got := f.status(t, "pv1"); got != QuotaStatusFailed || f.applyCalls() != 0 {
+			t.Errorf("status = %q, applies = %d", got, f.applyCalls())
+		}
+	})
+	// A check made while active says nothing after a spell as standby.
+	t.Run("watch event after reactivation", func(t *testing.T) {
+		f, activate := standbyFixture(t)
+		f.set(enforceOn)
+		activate()
+		f.sync(t)
+		if err := os.Remove(f.a.haActiveFile); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.a.ensureQuota(context.Background(), f.pv(t, "pv1"), 0); !errors.Is(err, ErrHAStandby) {
+			t.Fatalf("err = %v", err)
+		}
+		f.set(enforceOff)
+		activate()
+		if err := f.a.ensureQuota(context.Background(), f.pv(t, "pv1"), 0); !errors.Is(err, quota.ErrNotEnforced) {
+			t.Errorf("err = %v, want ErrNotEnforced", err)
+		}
+	})
+	t.Run("one check, not one per PV", func(t *testing.T) {
+		for _, mode := range []string{enforceOn, enforceUnknown} {
+			f, activate := standbyFixture(t)
+			f.set(mode)
+			activate()
+			for range 3 {
+				if err := f.a.ensureQuota(context.Background(), f.pv(t, "pv1"), 0); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if n := f.probes(); n != 1 {
+				t.Errorf("%s: checks = %d, want 1", mode, n)
+			}
+		}
+	})
+}
+
+// The HA poller sees a standby spell no PV or pass may have seen.
+func TestEnforcement_PollerStandbyInvalidatesCheck(t *testing.T) {
+	f, activate := standbyFixture(t)
+	f.set(enforceOn)
+	activate()
+	f.sync(t)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	signal := make(chan struct{}, 1)
+	stopped := make(chan struct{})
+	go func() { f.a.runHAActivePolling(ctx, time.Millisecond, signal); close(stopped) }()
+	<-signal
+	if err := os.Remove(f.a.haActiveFile); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, time.Second, func() bool { return f.a.AppliedQuotaCount() == 0 })
+	cancel()
+	<-stopped
+
+	f.set(enforceOff)
+	activate()
+	if err := f.a.ensureQuota(context.Background(), f.pv(t, "pv1"), 0); !errors.Is(err, quota.ErrNotEnforced) {
+		t.Errorf("err = %v, want ErrNotEnforced", err)
+	}
+}
+
+func TestEnforcement_OnlyOwnAppliedEntryIsDemoted(t *testing.T) {
+	for name, entry := range map[string]appliedQuota{
+		"seeded from projects file": {},
+		"applied for another PV":    {enforcedBytes: 1 << 30, pvName: "other"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newEnforceFixture(t, quota.FSTypeXFS)
+			pv := newBoundPV("remote", "/exports/remote", 1)
+			pv.Annotations = map[string]string{AnnotationQuotaStatus: QuotaStatusApplied}
+			if _, err := f.client.CoreV1().PersistentVolumes().Create(context.Background(), pv, metav1.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			f.a.appliedQuotas[f.a.nfsPathToLocal("/exports/remote")] = entry
+			f.sync(t)
+			if got := f.status(t, "remote"); got != QuotaStatusApplied {
+				t.Errorf("status = %q, want untouched", got)
+			}
+		})
+	}
+}
+
+func TestEnforcement_AppliedCountExcludesReapply(t *testing.T) {
+	f := newEnforceFixture(t, quota.FSTypeXFS, "pv1", "pv2")
+	f.sync(t)
+	f.set(enforceOff)
+	f.sync(t)
+	if n := f.a.AppliedQuotaCount(); n != 0 {
+		t.Errorf("applied count while not enforced = %d, want 0", n)
+	}
+	f.set(enforceOn)
+	f.sync(t)
+	if n := f.a.AppliedQuotaCount(); n != 2 {
+		t.Errorf("applied count after recovery = %d, want 2", n)
+	}
+}
+
+// A non-policy caller has no decision to write back, so its retry must leave
+// the one already on the PV alone.
+func TestEnforcement_RetryKeepsExistingDecisionAnnotation(t *testing.T) {
+	f := newEnforceFixture(t, quota.FSTypeXFS, "pv1")
+	pv := f.pv(t, "pv1")
+	pv.Annotations = map[string]string{AnnotationPolicyDecision: "p/1/Clamped/abc"}
+	if _, err := f.client.CoreV1().PersistentVolumes().Update(context.Background(), pv, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	failNextPVUpdate(f.client)
+	for range 2 {
+		if err := f.a.ensureQuota(context.Background(), f.pv(t, "pv1"), 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := f.pv(t, "pv1").Annotations
+	if got[AnnotationQuotaStatus] != QuotaStatusApplied || got[AnnotationPolicyDecision] != "p/1/Clamped/abc" {
+		t.Fatalf("annotations = %v", got)
+	}
+}
+
+// The state must not flip while an apply that passed its check holds mu. The
+// wait can only let a missing lock slip through, never fail a correct one.
+func TestEnforcement_StateFlipWaitsForInFlightApply(t *testing.T) {
+	f := newEnforceFixture(t, quota.FSTypeXFS)
+	f.set(enforceOff)
+	f.a.mu.Lock()
+	done := make(chan struct{})
+	go func() { f.a.refreshEnforcement(); close(done) }()
+	waitFor(t, time.Second, func() bool { return f.probes() == 1 })
+	time.Sleep(50 * time.Millisecond)
+	if f.a.enforcementError() != nil {
+		t.Errorf("state flipped while mu was held")
+	}
+	f.a.mu.Unlock()
+	<-done
+	if f.a.enforcementError() == nil {
+		t.Errorf("state not published")
+	}
+}
+
+// Disabled btrfs quotas are reported like any other unenforced filesystem:
+// the agent keeps running and recovers, instead of exiting at startup.
+func TestRun_BtrfsQuotaDisabledAtStartup(t *testing.T) {
+	var mu sync.Mutex
+	enabled, limit := false, ""
+	f := newEnforceFixture(t, quota.FSTypeBtrfs, "pv1")
+	f.runner.fn = func(name string, args ...string) ([]byte, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch joined := strings.Join(args, " "); {
+		case name == "findmnt":
+			return []byte("btrfs\n"), nil
+		case strings.HasPrefix(joined, "qgroup show") && !enabled:
+			return []byte("ERROR: can't list qgroups: quotas not enabled\n"), errors.New("exit status 1")
+		case strings.HasPrefix(joined, "qgroup limit"):
+			limit = args[2]
+		case strings.HasPrefix(joined, "qgroup show -re") && limit != "":
+			return []byte("0/256 16384 16384 " + limit + " none pv1\n"), nil
+		}
+		return nil, nil
+	}
+	f.a.SetSyncInterval(10 * time.Millisecond)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- f.a.Run(ctx) }()
+	defer cancel()
+	waitFor(t, 5*time.Second, func() bool {
+		select {
+		case err := <-done:
+			t.Fatalf("Run exited: %v", err)
+		default:
+		}
+		return f.status(t, "pv1") == QuotaStatusFailed
+	})
+	ok, msg := f.a.ReadinessOK()
+	if ok || !strings.Contains(msg, "btrfs quota enable "+f.a.quotaPath) {
+		t.Errorf("readiness = %v %q, want the command that fixes it", ok, msg)
+	}
+
+	mu.Lock()
+	enabled = true
+	mu.Unlock()
+	waitFor(t, 5*time.Second, func() bool {
+		ok, _ := f.a.ReadinessOK()
+		return ok && f.status(t, "pv1") == QuotaStatusApplied
+	})
+	cancel()
+	if err := <-done; err != nil {
+		t.Errorf("Run: %v", err)
 	}
 }

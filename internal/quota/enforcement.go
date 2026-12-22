@@ -61,7 +61,7 @@ func CheckEnforcement(fsType, path string) error {
 		output, err := defaultRunner.Run("btrfs", "qgroup", "show", path)
 		if err != nil {
 			if strings.Contains(string(output), "quotas not enabled") {
-				return fmt.Errorf("%w: btrfs quotas not enabled", ErrNotEnforced)
+				return fmt.Errorf("%w: btrfs quotas not enabled; run 'btrfs quota enable %s'", ErrNotEnforced, path)
 			}
 			return fmt.Errorf("failed to read btrfs quota state: %w, output: %s", err, output)
 		}
