@@ -13,7 +13,7 @@ This document is for a platform or portal that shows storage quota state or inst
 | `nfs.io/project-name` on PVs | Whoever creates the PV | The agent only reads it |
 | PV and PVC, including capacity | Provisioner and tenant | The agent annotates the PV and never changes its spec |
 | `QuotaPolicy` spec | Namespace owner or platform | The agent writes only its status |
-| Mount options, export options, `quotaon` | Node administrator | The agent reports a missing prerequisite and does not repair it |
+| Mount options, export options, `quotaon` | Node administrator | The agent reports limits that are not enforced. It does not check export options such as `root_squash`, and repairs nothing |
 
 A platform must not reimplement enforcement. To change a limit, change what the agent reads (PV capacity or a `QuotaPolicy`) and wait for the status.
 
@@ -31,7 +31,7 @@ The PV annotations are the per-volume interface. Find the PV through `spec.volum
 
 | `nfs.io/quota-status` | Meaning | What to show |
 |---|---|---|
-| `applied` | The limit was set and read back, and was enforced at the last check. `nfs.io/enforced-limit-bytes` is the value in force; on XFS and ext4 it is rounded down to whole KiB | Limit in force |
+| `applied` | The limit was set and read back when it was applied, and the filesystem enforced limits at the last check. `nfs.io/enforced-limit-bytes` is the value in force; on XFS and ext4 it is rounded down to whole KiB | Limit in force |
 | `failed` | See `nfs.io/quota-status-reason` | Not enforced as requested |
 | absent | Not processed: not selected, directory not on any agent's node, or no agent running | Unknown |
 
@@ -41,11 +41,12 @@ Rules for a consumer:
 - While the status is `failed`, `nfs.io/enforced-limit-bytes` is the last value that was enforced. Whether it still is depends on the reason below.
 - The status says whether a limit is in force. It does not say how full the volume is.
 - The annotations stay when the agent is uninstalled or its node is down. If that matters, also check that the agent pod on the server node is Ready.
+- The agent does not read an unchanged limit again on each sync. A limit removed by hand on the node stays `applied` until the agent applies it again.
 - After enforcement is switched off on the node, `applied` can remain until the next sync (`config.syncInterval`, 30 s by default).
 
 ### Reasons for `failed`
 
-`nfs.io/quota-status-reason` is set only while the status is `failed`. It holds one of these fixed values, never error text. The detail is in the agent's log, and in Events if they are enabled. Releases up to v0.6.0 do not set it. Treat an unknown or missing reason like `EnforcementFailed`, because more values may be added.
+`nfs.io/quota-status-reason` is set only while the status is `failed`. It holds one of these fixed values, never error text. The detail is in the agent's log and, except for `ProjectIDExhausted` and `FilesystemUnavailable`, in Events if they are enabled. Releases up to v0.6.0 do not set it. Treat an unknown or missing reason like `EnforcementFailed`, because more values may be added.
 
 | Reason | Cause | Is a limit in force? | Who can fix it |
 |---|---|---|---|
@@ -105,7 +106,7 @@ rules:
 
 | Component | Tested in the Air-Gap E2E | Not tested |
 |---|---|---|
-| Kubernetes | kind 1.32 and 1.37, k3s 1.34 | 1.38 and later. Versions tried in other ways are in [`hack/compatibility-matrix.json`](../hack/compatibility-matrix.json) |
+| Kubernetes | kind 1.32 (XFS, ext4, btrfs), kind 1.37 and k3s 1.34 (XFS only) | 1.38 and later. Versions tried in other ways are in [`hack/compatibility-matrix.json`](../hack/compatibility-matrix.json) |
 | Volumes | Static native NFS PVs, NFSv4 | CSI-provisioned PVs (path mapping has unit tests only), NFSv3 |
 | NFS server | Linux kernel server on XFS, ext4, btrfs; NFS-Ganesha on XFS | Others |
 | Topology | One server node | Several server nodes, HA failover |
@@ -124,11 +125,12 @@ Read from the Narwhal repository at commit `da2a4837` (2026-12-23), not from a r
 | Filesystem | XFS with `prjquota` when a data device is configured | Fits. Without one, limits are not enforced |
 | Export | `root_squash` | Fits |
 | Kubernetes | 1.38 | Not tested |
-| Cleanup | `cleanup.enabled=true`, dry-run by default | Reports only. Keep dry-run on v0.6.0 and earlier: they can delete data of live volumes (#284) |
+| Cleanup | `cleanup.enabled=true`, dry-run by default | The background job only reports. **On v0.6.0 the dashboard's clean-up can still delete:** its API ignores the dry-run setting and the grace period, and the orphan list can include data of live volumes in some layouts (#284). Volumes at exactly `<namespace>/<pvc>` are recognized. Do not use it before upgrading |
 | Portal role | No read access to PVs or `QuotaPolicy` | Needs the reader role above |
 
 What Narwhal has to change:
 
 1. **Before upgrading past v0.6.0.** Its installer deliberately continues without `prjquota` and only warns, then fails if the agent is not Ready within 180 s. Newer agents are not Ready when limits are not enforced, so on such a node the installation would fail. Either provide the XFS data device, or set `probes.readiness.enabled=false` there and accept that every PV is `failed` with reason `LimitsNotEnforced`.
 2. **To show quota state.** Grant the portal backend the reader role and read the PV annotations by the rules above. A volume without them is unknown.
-3. **Volume expansion** is off in `nfs-csi`, so a quota can be raised only through a `QuotaPolicy` minimum, which needs `quotaPolicy.enabled`.
+3. **The installer's version guard.** `scripts/common/lib-nqa.sh` accepts only image tags listed there, so an upgrade needs a new row with that release's flags and a new chart pin.
+4. **Volume expansion** is off in `nfs-csi`, so tenants cannot raise a quota by resizing a PVC. A `QuotaPolicy` minimum can raise it, which needs `quotaPolicy.enabled`; otherwise an administrator has to change the PV's capacity.

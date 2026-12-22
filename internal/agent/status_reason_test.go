@@ -245,20 +245,50 @@ func TestStatusReason_MissingDirectoryFillsOwnFailedPV(t *testing.T) {
 	f.wantStatus(t, QuotaStatusFailed, v1alpha1.ReasonFilesystemUnavailable)
 }
 
-// Only a write that reached the PV leaves something to take back.
-func TestStatusReason_FailedFailureWriteDoesNotRewriteApplied(t *testing.T) {
+// A failed write can still have reached the PV when only the reply was lost, so
+// going back to the enforced size must write applied again.
+func TestStatusReason_LostReplyDoesNotLeaveFailed(t *testing.T) {
 	f := newEnforceFixture(t, quota.FSTypeXFS, "pv1")
 	f.sync(t)
 	f.state.setUsedBytes(3 << 29)
 	f.resize(t, 1)
-	failNextPVUpdate(f.client)
+	lost := false
+	f.client.PrependReactor("update", "persistentvolumes", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		if lost {
+			return false, nil, nil
+		}
+		lost = true
+		obj := action.(k8stesting.UpdateAction).GetObject()
+		if err := f.client.Tracker().Update(v1.SchemeGroupVersion.WithResource("persistentvolumes"), obj, ""); err != nil {
+			t.Error(err)
+		}
+		return true, nil, errors.New("simulated timeout")
+	})
 	f.sync(t)
+	f.wantStatus(t, QuotaStatusFailed, v1alpha1.ReasonUnsafeShrinkRejected)
 	f.resize(t, 2)
-	updates := f.pvUpdates()
 	f.sync(t)
-	if f.pvUpdates() != updates {
-		t.Errorf("applied rewritten although failed never reached the PV")
-	}
+	f.wantStatus(t, QuotaStatusApplied, "")
+}
+
+// A queued PV object can be older than the PV: it may still say failed after a
+// later attempt wrote applied.
+func TestStatusReason_StaleObjectDoesNotHideFailure(t *testing.T) {
+	f := newEnforceFixture(t, quota.FSTypeXFS, "pv1")
+	fail := true
+	f.failOn("limit -p", &fail, "", errors.New("simulated failure"))
+	_ = f.a.ensureQuota(context.Background(), f.pv(t, "pv1"), 0)
+	f.wantStatus(t, QuotaStatusFailed, v1alpha1.ReasonEnforcementFailed)
+	stale := f.pv(t, "pv1")
+
+	fail = false
+	f.sync(t)
+	f.wantStatus(t, QuotaStatusApplied, "")
+
+	fail = true
+	stale.Spec.Capacity = v1.ResourceList{v1.ResourceStorage: *resource.NewQuantity(3<<30, resource.BinarySI)}
+	_ = f.a.ensureQuota(context.Background(), stale, 0)
+	f.wantStatus(t, QuotaStatusFailed, v1alpha1.ReasonEnforcementFailed)
 }
 
 // An older agent after a rollback writes applied and leaves the reason behind;

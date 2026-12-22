@@ -2507,15 +2507,18 @@ func (a *QuotaAgent) VerificationFailures() int64 {
 
 // markFailed records on pv that it has no confirmed quota and why. The reason
 // is the classified cause, never its text, which can carry paths and usage.
-// Nothing is written when pv already says both. Caller holds mu.
+// Nothing is written when pv already says both, unless this process has written
+// applied since: pv can be older than that. Caller holds mu.
 func (a *QuotaAgent) markFailed(ctx context.Context, pv *v1.PersistentVolume, localPath, correlationID string, cause error) {
 	reason := classifyEnforcementError(cause)
-	if pv.Annotations[AnnotationQuotaStatus] != QuotaStatusFailed || pv.Annotations[AnnotationQuotaStatusReason] != reason {
-		if a.updateQuotaStatus(ctx, pv, QuotaStatusFailed, 0, correlationID, "", reason) != nil {
-			return
-		}
+	entry, ok := a.appliedQuotas[localPath]
+	saysApplied := ok && entry.pvName == pv.Name && !entry.statusPending
+	if saysApplied || pv.Annotations[AnnotationQuotaStatus] != QuotaStatusFailed || pv.Annotations[AnnotationQuotaStatusReason] != reason {
+		_ = a.updateQuotaStatus(ctx, pv, QuotaStatusFailed, 0, correlationID, "", reason)
 	}
-	if entry, ok := a.appliedQuotas[localPath]; ok {
+	// Also after an error: the write may have arrived and only the reply been
+	// lost.
+	if ok {
 		entry.statusPending = true
 		a.appliedQuotas[localPath] = entry
 	}
