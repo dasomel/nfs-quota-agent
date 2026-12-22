@@ -1,0 +1,59 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-openforge-status-publisher-pin",
+  "task": "Move the reusable OpenForge status publisher to openforge main 3bd88fa so that repeated runs update one open pull request there.",
+  "changeContext": {
+    "paths": [
+      ".github/workflows/publish-openforge-status.yml",
+      ".agents/evals/traces/2026-12-openforge-status-publisher-pin.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "One SHA pin and this trace. The agent-eval pin, the inputs, the secret and the permissions of the caller are unchanged. The workflow was not run, because it opens a pull request in openforge."
+    },
+    {
+      "id": "e2",
+      "type": "external_input",
+      "summary": "Requested by another agent session of the same owner. Its description was checked against the diff of the reusable workflow between the two pins.",
+      "provenance": "dasomel/openforge .github/workflows/publish-project-status.yml at 0276924d and 3bd88fa2, read through the GitHub API on 2026-12-23",
+      "reviewed": true
+    },
+    {
+      "id": "e3",
+      "type": "reproduction",
+      "summary": "From the diff: the old revision creates a branch named after the run ID and opens a new pull request on every run, and it does not regenerate the wiki that openforge CI checks."
+    },
+    {
+      "id": "e4",
+      "type": "bug_fix",
+      "summary": "Pinned the publisher to 3bd88fa2065ed23560e77ed101f928b46161ba55, which updates an existing automation pull request and regenerates the wiki."
+    },
+    {
+      "id": "e5",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "The new pin is the head of openforge main with a verified signature; the caller passes github.sha, which satisfies the new rule that revision is a hex commit SHA.",
+      "scope": "Static comparison only. The publisher itself was not executed.",
+      "evidence": [
+        "test:reusable-workflow-diff-read",
+        "test:new-pin-on-openforge-main",
+        "policy:caller-inputs-and-secrets-unchanged"
+      ]
+    },
+    {
+      "id": "e6",
+      "type": "completion_claim",
+      "summary": "The caller references the new publisher revision and remains compatible with its inputs."
+    },
+    {
+      "id": "e7",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Change prepared for owner approval, because the publisher receives a repository secret."
+    }
+  ]
+}
