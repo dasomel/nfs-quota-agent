@@ -14,6 +14,8 @@ Run it on the NFS server host itself:
 
 It reads the kernel release, the module list, `/proc/fs/nfsd/versions`, and the TCP listener tables of PID 1's network namespace (`/proc/1/net/tcp` and `tcp6`). In a container, mount the host procfs read-only and point `--proc-root` at it.
 
+nfsd state is kept per network namespace. The result covers only the namespace that the inspected `versions` file and PID 1 belong to; a kernel NFS server started inside another namespace, such as a pod's, is not detected.
+
 ## Reading the result
 
 | Result | Meaning |
@@ -21,7 +23,7 @@ It reads the kernel release, the module list, `/proc/fs/nfsd/versions`, and the 
 | `NFSV4_MINOR_ENABLED` (high) | NFSv4.1 or 4.2 is enabled in the nfsd configuration. It does not prove that a server is running, nor that the kernel is unpatched. |
 | `NFSD_STATE_UNKNOWN`, `NFSD_MODULE_UNKNOWN`, `TCP2049_UNKNOWN`, `KERNEL_RELEASE_UNKNOWN` | The data was missing, unreadable, or not recognizable. Treat it as unverified, not as safe. |
 | `TCP2049_LISTENING` (info) | Something listens on TCP/2049 locally. Whether it is reachable from outside is not established. |
-| `NO_INDICATOR` (info) | Everything was read and neither minor version is enabled. This is still not patch verification. |
+| `NO_INDICATOR` (info) | Everything was read, neither minor version is enabled, and nothing listens on TCP/2049 in the inspected namespace. This is still not patch verification. |
 
 The exit code does not reflect findings; read the output or the JSON.
 

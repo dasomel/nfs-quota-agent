@@ -21,12 +21,12 @@
     {
       "id": "e2",
       "type": "reproduction",
-      "summary": "On main at 99d200c: an empty or 'garbage' versions file gave NFSv4.1/4.2 unknown but the only finding was NO_INDICATOR; a truncated net/tcp row gave not-listening. On an Ubuntu 24.04 VM (kernel 6.8.0-117-generic) with nfs-kernel-server running, the main build reported TCP/2049 not-listening when run with unshare -n, because /proc/net follows the reading process's network namespace, while /proc/1/net/tcp showed the listener."
+      "summary": "On main at 99d200c: an empty or 'garbage' versions file gave NFSv4.1/4.2 unknown but the only finding was NO_INDICATOR; a truncated net/tcp row gave not-listening. On an Ubuntu 24.04 VM (kernel 6.8.0-117-generic) with nfs-kernel-server running, the main build reported TCP/2049 not-listening when run with unshare -n, because /proc/net follows the reading process's network namespace, while /proc/1/net/tcp showed the listener. Review follow-up, reproduced on the same VM: with the host's nfsd stopped and 4.1/4.2 disabled, a kernel nfsd running in another network namespace (1 thread, listening on 2049) still gave NO_INDICATOR on the host."
     },
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "Unrecognizable 4.1/4.2 state now reports unknown with a finding; listeners are read from <proc-root>/1/net; missing headers, malformed rows and read errors make the listener state unknown while listeners already found are kept; an unreadable module list is a finding; 'active' became 'NFSv4.1/4.2 enabled' because the versions file is configuration (the VM showed +4.1 +4.2 with threads=0). The operator documents describe each result and the mitigation."
+      "summary": "Unrecognizable 4.1/4.2 state now reports unknown with a finding; listeners are read from <proc-root>/1/net; missing headers, malformed rows and read errors make the listener state unknown while listeners already found are kept; an unreadable module list is a finding; 'active' became 'NFSv4.1/4.2 enabled' because the versions file is configuration (the VM showed +4.1 +4.2 with threads=0). The operator documents describe each result and the mitigation. NO_INDICATOR and the documents now state that only the inspected network namespace is covered; the checker does not search other namespaces. Rows with a non-hex or wrong-width port or state are malformed."
     },
     {
       "id": "e4",

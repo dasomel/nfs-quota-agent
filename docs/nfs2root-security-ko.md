@@ -14,6 +14,8 @@ NFS2ROOT은 Linux 커널 내장 NFS 서버(nfsd)의 경계 밖 쓰기 취약점�
 
 커널 릴리스, 모듈 목록, `/proc/fs/nfsd/versions`, PID 1 네트워크 네임스페이스의 TCP 리스너 테이블(`/proc/1/net/tcp`, `tcp6`)을 읽습니다. 컨테이너에서는 호스트 procfs를 읽기 전용으로 마운트하고 `--proc-root`로 지정합니다.
 
+nfsd 상태는 네트워크 네임스페이스마다 따로 관리됩니다. 결과는 읽은 `versions` 파일과 PID 1이 속한 네임스페이스에만 해당하며, 파드 등 다른 네임스페이스에서 시작한 커널 NFS 서버는 탐지하지 못합니다.
+
 ## 결과 해석
 
 | 결과 | 의미 |
@@ -21,7 +23,7 @@ NFS2ROOT은 Linux 커널 내장 NFS 서버(nfsd)의 경계 밖 쓰기 취약점�
 | `NFSV4_MINOR_ENABLED` (high) | nfsd 설정에서 NFSv4.1 또는 4.2가 켜져 있습니다. 서버가 실행 중이라는 증거도, 커널이 패치되지 않았다는 증거도 아닙니다. |
 | `NFSD_STATE_UNKNOWN`, `NFSD_MODULE_UNKNOWN`, `TCP2049_UNKNOWN`, `KERNEL_RELEASE_UNKNOWN` | 데이터가 없거나, 읽을 수 없거나, 인식할 수 없는 형식입니다. 안전이 아니라 미확인으로 취급합니다. |
 | `TCP2049_LISTENING` (info) | 로컬에서 TCP/2049를 리스닝합니다. 외부에서 접근 가능한지는 알 수 없습니다. |
-| `NO_INDICATOR` (info) | 모든 데이터를 읽었고 두 버전 모두 꺼져 있습니다. 패치 여부를 확인한 것은 아닙니다. |
+| `NO_INDICATOR` (info) | 모든 데이터를 읽었고, 두 버전 모두 꺼져 있으며, 점검한 네임스페이스에서 TCP/2049를 리스닝하지 않습니다. 패치 여부를 확인한 것은 아닙니다. |
 
 종료 코드는 점검 결과를 반영하지 않으므로 출력이나 JSON을 확인합니다.
 

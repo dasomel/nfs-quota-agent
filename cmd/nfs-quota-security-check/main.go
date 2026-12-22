@@ -5,6 +5,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -77,12 +78,12 @@ func ports(root string) ([]string, error) {
 				err = fmt.Errorf("%s: malformed row %d", n, line)
 				continue
 			}
-			p := strings.Split(a[1], ":")
-			if len(p) != 2 || p[0] == "" || p[1] == "" {
-				err = fmt.Errorf("%s: malformed local address on row %d", n, line)
+			addr, port, _ := strings.Cut(a[1], ":")
+			if _, e := hex.DecodeString(addr + port + a[3]); e != nil || addr == "" || len(port) != 4 || len(a[3]) != 2 {
+				err = fmt.Errorf("%s: malformed local address or state on row %d", n, line)
 				continue
 			}
-			if p[1] == "0801" && a[3] == "0A" {
+			if port == "0801" && a[3] == "0A" {
 				out = append(out, n+":"+a[1])
 			}
 		}
@@ -144,7 +145,7 @@ func check(root string) Report {
 		r.Findings = append(r.Findings, Finding{"unknown", "KERNEL_RELEASE_UNKNOWN", "Cannot read host kernel release."})
 	}
 	if len(r.Findings) == 0 {
-		r.Findings = append(r.Findings, Finding{"info", "NO_INDICATOR", "No enabled NFSv4.1/4.2 endpoint detected; this is not patch verification."})
+		r.Findings = append(r.Findings, Finding{"info", "NO_INDICATOR", "No enabled NFSv4.1/4.2 or TCP/2049 listener detected in the inspected network namespace; other namespaces are not covered and this is not patch verification."})
 	}
 	return r
 }

@@ -143,6 +143,12 @@ func TestListenerTables(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
+	loop := func(t *testing.T, p string) {
+		missing(t, p)
+		if e := os.Symlink(filepath.Base(p), p); e != nil {
+			t.Fatal(e)
+		}
+	}
 	unreadable := func(t *testing.T, p string) {
 		missing(t, p)
 		if e := os.Mkdir(p, 0755); e != nil {
@@ -164,6 +170,12 @@ func TestListenerTables(t *testing.T) {
 	}{
 		{"truncated row", "0: 00000000:0801\n", "", nil, "unknown", true},
 		{"bad local address", "0: 00000000 00000000:0000 0A\n", "", nil, "unknown", true},
+		{"short state", "0: 00000000:0801 00000000:0000 0\n", "", nil, "unknown", true},
+		{"long state", "0: 00000000:0801 00000000:0000 0A0A\n", "", nil, "unknown", true},
+		{"non-hex state", "0: 00000000:0801 00000000:0000 ZZ\n", "", nil, "unknown", true},
+		{"short port", "0: 00000000:801 00000000:0000 0A\n", "", nil, "unknown", true},
+		{"junk row", "junk a:b c d\n", "", nil, "unknown", true},
+		{"tcp6 open error", "", "tcp6", loop, "unknown", true},
 		{"header-less", "", "tcp", content("garbage\n"), "unknown", true},
 		{"header-less listener", "", "tcp", content(listenRow), "listening", true},
 		{"empty file", "", "tcp", content(""), "unknown", true},
@@ -199,5 +211,38 @@ func TestUnreadableModulesSuppressesNoIndicator(t *testing.T) {
 	r := check(root)
 	if finding(r, "NO_INDICATOR") != nil || finding(r, "NFSD_MODULE_UNKNOWN") == nil {
 		t.Fatalf("got %#v", r)
+	}
+}
+func TestNoIndicatorNamesNamespaceLimit(t *testing.T) {
+	f := finding(check(fixture(t, "-4.1 -4.2\n", "")), "NO_INDICATOR")
+	if f == nil || !strings.Contains(f.Message, "other namespaces are not covered") {
+		t.Fatalf("got %#v", f)
+	}
+}
+func TestUnavailableHostDataSuppressesNoIndicator(t *testing.T) {
+	for _, c := range []struct {
+		name, file, code string
+		directory        bool
+	}{
+		{"kernel release missing", "sys/kernel/osrelease", "KERNEL_RELEASE_UNKNOWN", false},
+		{"versions missing", "fs/nfsd/versions", "NFSD_STATE_UNKNOWN", false},
+		{"versions unreadable", "fs/nfsd/versions", "NFSD_STATE_UNKNOWN", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root := fixture(t, "-4.1 -4.2\n", "")
+			p := filepath.Join(root, c.file)
+			if e := os.Remove(p); e != nil {
+				t.Fatal(e)
+			}
+			if c.directory {
+				if e := os.Mkdir(p, 0755); e != nil {
+					t.Fatal(e)
+				}
+			}
+			r := check(root)
+			if finding(r, c.code) == nil || finding(r, "NO_INDICATOR") != nil {
+				t.Fatalf("got %#v", r)
+			}
+		})
 	}
 }
