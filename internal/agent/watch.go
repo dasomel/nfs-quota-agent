@@ -272,31 +272,7 @@ func (a *QuotaAgent) watchPVsWithBackoff(ctx context.Context, cfg watchBackoffCo
 				switch event.Type {
 				case watch.Added, watch.Modified:
 					if a.shouldProcessPV(pv) {
-						// Resolve QuotaPolicy against the last sync cycle's
-						// cached policy set (see resolveFromSnapshot in
-						// policy.go) rather than passing 0 unconditionally:
-						// ensureQuota's own quota-status annotation write
-						// generates a Modified event for the very PV it just
-						// enforced a quota on, and blindly reapplying raw
-						// capacity here would immediately undo a QuotaPolicy
-						// clamp the last sync applied. Enqueueing (rather
-						// than calling ensureQuota directly) hands the slow
-						// filesystem work to the reconcile queue's workers so
-						// this loop can keep draining watcher.ResultChan()
-						// -- see reconcile_queue.go.
-						effectiveBytes, winner, decision, snapshotReady := a.resolveFromSnapshot(pv)
-						var pa *policyAttempt
-						if winner != nil {
-							pa = &policyAttempt{winner: winner, decision: decision}
-						}
-						if !snapshotReady && pv.Spec.StorageClassName != "" {
-							// D3: an uninitialized snapshot cannot tell whether this
-							// StorageClass has a restricted winner. Defer only these
-							// PVs; StorageClass-less PVs retain their pre-policy path.
-							rq.enqueuePendingPolicySnapshot(pv)
-						} else {
-							rq.enqueue(pv, effectiveBytes, pa)
-						}
+						a.enqueueReconcile(rq, pv)
 					}
 				case watch.Deleted:
 					// Routed through the same per-key reconcile queue as
@@ -327,4 +303,31 @@ func (a *QuotaAgent) watchPVsWithBackoff(ctx context.Context, cfg watchBackoffCo
 		case <-time.After(backoff):
 		}
 	}
+}
+
+// enqueueReconcile resolves QuotaPolicy for a watched PV against the last
+// sync cycle's cached policy set (see resolveFromSnapshot in policy.go) and
+// queues it. Resolving here rather than passing 0 unconditionally matters:
+// ensureQuota's own quota-status annotation write generates a Modified event
+// for the very PV it just enforced a quota on, and blindly reapplying raw
+// capacity would immediately undo a QuotaPolicy clamp the last sync applied.
+// Queueing (rather than calling ensureQuota directly) hands the slow
+// filesystem work to the reconcile queue's workers so the event loop can keep
+// draining watcher.ResultChan() -- see reconcile_queue.go.
+func (a *QuotaAgent) enqueueReconcile(rq *pvReconcileQueue, pv *v1.PersistentVolume) {
+	effectiveBytes, winner, decision, snapshotReady := a.resolveFromSnapshot(pv)
+	var pa *policyAttempt
+	if winner != nil {
+		pa = &policyAttempt{winner: winner, decision: decision}
+	}
+	if !snapshotReady {
+		if pv.Spec.StorageClassName != "" {
+			// D3: an unknown policy cannot tell whether this StorageClass
+			// has a restricted winner, so wait for a list attempt.
+			rq.enqueuePendingPolicySnapshot(pv)
+			return
+		}
+		pa = &policyAttempt{unknown: true, winner: winner, decision: decision}
+	}
+	rq.enqueue(pv, effectiveBytes, pa)
 }

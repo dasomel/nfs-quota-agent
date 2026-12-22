@@ -46,7 +46,7 @@ Rules for a consumer:
 
 ### Reasons for `failed`
 
-`nfs.io/quota-status-reason` is set only while the status is `failed`. It holds one of these fixed values, never error text. The detail is in the agent's log and, except for `ProjectIDExhausted` and `FilesystemUnavailable`, in Events if they are enabled. Releases up to v0.6.0 do not set it. Treat an unknown or missing reason like `EnforcementFailed`, because more values may be added.
+`nfs.io/quota-status-reason` is set only while the status is `failed`. It holds one of these fixed values, never error text. The detail is in the agent's log and, except for `ProjectIDExhausted`, `FilesystemUnavailable` and `PolicyUnavailable`, in Events if they are enabled. Releases up to v0.6.0 do not set it. Treat an unknown or missing reason like `EnforcementFailed`, because more values may be added.
 
 | Reason | Cause | Is a limit in force? | Who can fix it |
 |---|---|---|---|
@@ -54,6 +54,7 @@ Rules for a consumer:
 | `UnsafeShrinkRejected` | The new limit is below current usage, or usage could not be read | The previous one, if there was one | Tenant: free space or request more. Administrator: if usage cannot be read |
 | `EnforcementFailed` | Setting the limit or reading it back failed | Unknown | Administrator: agent log |
 | `FilesystemUnavailable` | The volume's directory is gone | No | Administrator |
+| `PolicyUnavailable` | The agent could not read the `QuotaPolicy` objects or PVC labels that decide this volume, and the size it would request differs from the limit in force, or that limit could not be read | Yes, the one already on the path, unchanged. Unknown if it could not be read | Usually clears by itself. Administrator: API access and RBAC of the agent |
 | `ProjectIDExhausted` | No free project ID was found | The previous one, if there was one | Administrator |
 | `StorageClassBindingPathFallbackRejected` | A `QuotaPolicy` restricted by StorageClass applies, but the PV path is not under `config.nfsServerPath` | The previous one, if there was one | Administrator: `config.nfsServerPath` |
 

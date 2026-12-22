@@ -145,6 +145,12 @@ func getXFSQuotaReport(basePath, projectsFile, projidFile string, strict bool) (
 // output (#7), the same treatment PR #65 already gave
 // parseBtrfsQgroupShow.
 func parseXFSQuotaReportOutput(output []byte, nameToPaths, projectPaths map[string]string) (quotaMap, usageMap map[string]uint64) {
+	return parseXFSRows(output, nameToPaths, projectPaths, nil)
+}
+
+// parseXFSRows is parseXFSQuotaReportOutput that also calls unplaced, if not
+// nil, for each row with a hard limit that resolves to no path.
+func parseXFSRows(output []byte, nameToPaths, projectPaths map[string]string, unplaced func()) (quotaMap, usageMap map[string]uint64) {
 	quotaMap = make(map[string]uint64)
 	usageMap = make(map[string]uint64)
 
@@ -168,6 +174,9 @@ func parseXFSQuotaReportOutput(output []byte, nameToPaths, projectPaths map[stri
 		} else if p, ok := projectPaths[projectName]; ok {
 			path = p
 		} else {
+			if _, ok, err := parseXFSBlockHardLimit(fields); unplaced != nil && err == nil && ok {
+				unplaced()
+			}
 			continue
 		}
 
@@ -339,6 +348,12 @@ func getExt4QuotaReport(basePath, projectsFile, projidFile string, strict bool) 
 // split out so it can be fuzzed directly against arbitrary tool output
 // (#7), the same treatment PR #65 already gave parseBtrfsQgroupShow.
 func parseExt4RepquotaOutput(output []byte, projectPaths, nameToPaths map[string]string) (quotaMap, usageMap map[string]uint64) {
+	return parseExt4Rows(output, projectPaths, nameToPaths, nil)
+}
+
+// parseExt4Rows is parseExt4RepquotaOutput that also calls unplaced, if not
+// nil, for each row with a hard limit that resolves to no path.
+func parseExt4Rows(output []byte, projectPaths, nameToPaths map[string]string, unplaced func()) (quotaMap, usageMap map[string]uint64) {
 	quotaMap = make(map[string]uint64)
 	usageMap = make(map[string]uint64)
 
@@ -377,6 +392,7 @@ func parseExt4RepquotaOutput(output []byte, projectPaths, nameToPaths map[string
 			}
 			p, ok := projectPaths[projectID]
 			if !ok {
+				reportUnplaced(fields, unplaced)
 				continue
 			}
 			path = p
@@ -387,6 +403,7 @@ func parseExt4RepquotaOutput(output []byte, projectPaths, nameToPaths map[string
 			// GetExt4QuotaReport's doc comment for the real-kernel evidence.
 			p, ok := nameToPaths[fields[0]]
 			if !ok {
+				reportUnplaced(fields, unplaced)
 				continue
 			}
 			path = p
@@ -403,4 +420,11 @@ func parseExt4RepquotaOutput(output []byte, projectPaths, nameToPaths map[string
 	}
 
 	return quotaMap, usageMap
+}
+
+// reportUnplaced calls unplaced for a repquota row that has a hard limit.
+func reportUnplaced(fields []string, unplaced func()) {
+	if hard, err := util.ParseSize(fields[4]); unplaced != nil && err == nil && hard > 0 {
+		unplaced()
+	}
 }
