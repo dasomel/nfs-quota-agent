@@ -54,7 +54,7 @@ Rules for a consumer:
 | `UnsafeShrinkRejected` | The new limit is below current usage, or usage could not be read | The previous one, if there was one | Tenant: free space or request more. Administrator: if usage cannot be read |
 | `EnforcementFailed` | Setting the limit or reading it back failed | Unknown | Administrator: agent log |
 | `FilesystemUnavailable` | The volume's directory is gone | No | Administrator |
-| `PolicyUnavailable` | The agent could not read the `QuotaPolicy` objects or PVC labels that decide this volume, and its PV capacity differs from the limit in force | Yes, the previous one, unchanged | Usually clears by itself. Administrator: API access and RBAC of the agent |
+| `PolicyUnavailable` | The agent could not read the `QuotaPolicy` objects or PVC labels that decide this volume, and the size it would request differs from the limit in force, or that limit could not be read | Yes, the one already on the path, unchanged. Unknown if it could not be read | Usually clears by itself. Administrator: API access and RBAC of the agent |
 | `ProjectIDExhausted` | No free project ID was found | The previous one, if there was one | Administrator |
 | `StorageClassBindingPathFallbackRejected` | A `QuotaPolicy` restricted by StorageClass applies, but the PV path is not under `config.nfsServerPath` | The previous one, if there was one | Administrator: `config.nfsServerPath` |
 

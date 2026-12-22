@@ -198,9 +198,9 @@ admission) decides independently whether a resize request is even
 accepted, and completes it asynchronously. The agent does not participate
 in that decision and does not size off the request: both the sync-cycle
 resolution path (`resolve`,
-[`internal/agent/policy.go:299`](../internal/agent/policy.go)) and
+[`internal/agent/policy.go:329`](../internal/agent/policy.go)) and
 `resolveSizeBytes`
-([`internal/agent/agent.go:1390`](../internal/agent/agent.go)) read
+([`internal/agent/agent.go:1398`](../internal/agent/agent.go)) read
 exclusively from the **bound PV's** `Spec.Capacity`, which only reflects a
 resize once Kubernetes has actually finished it — never
 `PVC.spec.resources.requests.storage` directly.
@@ -212,7 +212,7 @@ is:
 1. The API server emits a `Modified` watch event for the PV.
    [`watch.go:273`](../internal/agent/watch.go) resolves it against the
    last sync cycle's cached policy snapshot
-   (`resolveFromSnapshot`, [`policy.go:177`](../internal/agent/policy.go))
+   (`resolveFromSnapshot`, [`policy.go:206`](../internal/agent/policy.go))
    rather than the raw new capacity — necessary for policy-only changes
    too, not just resize; see §11 "Reconcile cadence" for why skipping this
    would oscillate.
@@ -316,7 +316,7 @@ strengthened by `QuotaPolicy` — the agent has no admission power at all.
   `LimitRangeInfo` ([`internal/quotapolicy/status.go:83`](../internal/quotapolicy/status.go))
   carries both `MaxBytes` and `MinBytes`, wired from `pol.LimitRangeMin`
   ([`internal/policy/policy.go:50`](../internal/policy/policy.go)) via
-  `internal/agent/policy.go:514` (`limitRangeInfo`). `setLimitRangeConflict`
+  `internal/agent/policy.go:544` (`limitRangeInfo`). `setLimitRangeConflict`
   ([`status.go:290`](../internal/quotapolicy/status.go)) evaluates minimum
   conflicts with deterministic precedence: (1) max-conflict first
   (`ReasonExceedsLimitRangeMax`), (2) LimitRange min exceeds policy maxQuota
@@ -326,7 +326,7 @@ strengthened by `QuotaPolicy` — the agent has no admission power at all.
   where the policy floor is unreachable (advisory).
 - **A `BoundAdvisoryOverage` decision (`enforceMax: false`, claim exceeds
   `maxQuota`) is only logged, never recorded in status.** `resolve`
-  ([`internal/agent/policy.go:335-339`](../internal/agent/policy.go)) emits
+  ([`internal/agent/policy.go:365-369`](../internal/agent/policy.go)) emits
   a `slog.Warn` and nothing else when `EffectiveQuota` returns
   `BoundAdvisoryOverage` — `ClaimOutcome`
   ([`internal/quotapolicy/status.go:46`](../internal/quotapolicy/status.go))
@@ -388,7 +388,7 @@ disagree indefinitely.
 **`enforceMax: false`:** `EffectiveQuota(80Gi, {maxQuota: 50Gi,
 enforceMax: false})` leaves the value at `80Gi` and returns
 `BoundAdvisoryOverage` — `maxQuota` is advisory in this mode. `resolve`
-logs a warning (`internal/agent/policy.go:337`) but proceeds with `80Gi`.
+logs a warning (`internal/agent/policy.go:367`) but proceeds with `80Gi`.
 `ensureQuotaMutated` applies `80Gi` as a grow from `20Gi`; the filesystem
 hard limit now matches the PV's full capacity, and the `maxQuota` overage
 is recorded nowhere but the agent's own log stream (see the known-gap
@@ -788,15 +788,27 @@ old limit from coming back.
 |---|---|---|
 | Listing `QuotaPolicy`, after an earlier success | The last policies and labels it read | As those policies say; changes made meanwhile are not seen |
 | Listing PVCs in one namespace | That namespace's last labels | As above |
-| Either one, with nothing read before that decides the claim | Nothing: the policy is unknown | A limit already in force is neither raised nor lowered. A volume without any limit gets its PV capacity, because that is better than none |
+| Either one, with nothing read before that decides the claim | The policy is unknown | A limit already in force is neither raised nor lowered. A volume without one gets the best size that is known: the winner among policies that do not select by label, else its PV capacity |
 
-A PV whose capacity differs from the limit kept in force is `failed` with
-reason `PolicyUnavailable` until policies can be read again. The status of a
+A claim is unknown only if a `labelSelector` policy that could win for it
+depends on labels that were not read, or if no policies were ever read.
+
+For an unknown claim, only a limit that this process applied for the same PV
+counts as proof. Otherwise the agent reads the live on-disk limit and applies
+that same value again: the number does not move, but a directory that was
+deleted and recreated under the same path is bound to it. The startup snapshot
+is not used, because paths are removed and reused after it was taken.
+
+A PV whose requested size differs from the limit kept in force is `failed`
+with reason `PolicyUnavailable` until policies can be read again. The status of a
 `QuotaPolicy` is not written from stale or missing input.
 
-Limits that remain: a volume that got its PV capacity this way can grow past
-the bound of a policy that is read later, and the shrink guard then refuses
-the bound. If the CRD itself is absent, the API answers "not found", which
+Limits that remain: a volume that got a size this way can grow past the bound
+of a policy that is read later, and the shrink guard then refuses the bound.
+If the on-disk limits cannot be read either, nothing is applied, so a new
+volume stays without a limit until one of the two reads works. On btrfs,
+turning quotas off drops the limits; if the agent also restarts while policies
+are unknown, it no longer knows the old value. If the CRD itself is absent, the API answers "not found", which
 still means "there are no policies".
 
 ### Multi-writer status: this chart's DaemonSet can run on several nodes

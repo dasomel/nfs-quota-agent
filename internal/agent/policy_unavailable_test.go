@@ -23,6 +23,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -36,7 +37,10 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/dasomel/nfs-quota-agent/internal/apis/quota/v1alpha1"
+	"github.com/dasomel/nfs-quota-agent/internal/events"
 	"github.com/dasomel/nfs-quota-agent/internal/quota"
+	"github.com/dasomel/nfs-quota-agent/internal/quotapolicy"
+	"github.com/dasomel/nfs-quota-agent/internal/ui"
 )
 
 const oneGi = int64(1) << 30
@@ -206,8 +210,10 @@ func TestPolicyUnavailable_RestartDuringOutage(t *testing.T) {
 			h.sync(t)
 
 			h.want(t, oneGi, QuotaStatusFailed, "PolicyUnavailable")
-			if h.applyCalls() != applies {
-				t.Errorf("applied while the policy was unknown")
+			// The limit in force is re-applied once, unchanged, to bind the
+			// directory.
+			if got := h.applyCalls() - applies; got != 2 {
+				t.Errorf("apply commands = %d, want one re-application", got)
 			}
 			if h.pvUpdates() != updates {
 				t.Errorf("PV rewritten on an unchanged pass")
@@ -454,9 +460,17 @@ func TestPolicyUnavailable_OneReportReadPerPass(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.a.SetHAActiveFile(marker)
-	before := countReportCalls(h.runner.callsSnapshot())
+	full := func() (n int) {
+		for _, c := range h.runner.callsSnapshot() {
+			if strings.Contains(strings.Join(c.args, " "), "report") && !strings.Contains(strings.Join(c.args, " "), " -L ") {
+				n++
+			}
+		}
+		return n
+	}
+	before := full()
 	h.sync(t)
-	if got := countReportCalls(h.runner.callsSnapshot()) - before; got != 1 {
+	if got := full() - before; got != 1 {
 		t.Errorf("report read %d times in one pass", got)
 	}
 }
@@ -483,7 +497,8 @@ func TestPolicyUnavailable_UnknownClaimGetsNoGuessedLimit(t *testing.T) {
 	h := newPolicyHarness(t, maxPolicy(oneGi), selected)
 	h.failPVCs = true
 	h.sync(t)
-	h.want(t, 2*oneGi, QuotaStatusApplied, "")
+	// The namespace-wide policy is the best that is known without labels.
+	h.want(t, oneGi, QuotaStatusApplied, "")
 }
 
 func TestPolicyUnavailable_WarnsOncePerOutage(t *testing.T) {
@@ -521,5 +536,447 @@ func TestPolicyUnavailable_WarnsOncePerOutage(t *testing.T) {
 	attempt()
 	if n := warnings(); n != 3 {
 		t.Errorf("warnings = %d, want 3", n)
+	}
+}
+
+func (h *policyHarness) updatePV(t *testing.T, change func(*v1.PersistentVolume)) {
+	t.Helper()
+	pv := h.pv(t, "pv1")
+	change(pv)
+	if _, err := h.client.CoreV1().PersistentVolumes().Update(context.Background(), pv, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// releaseAndRebind drops the cache entry and binds the PV to a claim the last
+// good PVC listing never saw.
+func (h *policyHarness) releaseAndRebind(t *testing.T) {
+	t.Helper()
+	h.updatePV(t, func(pv *v1.PersistentVolume) { pv.Status.Phase = v1.VolumeReleased })
+	h.sync(t)
+	h.updatePV(t, func(pv *v1.PersistentVolume) {
+		pv.Status.Phase = v1.VolumeBound
+		pv.Spec.ClaimRef.Name = "newer-claim"
+	})
+}
+
+func (h *policyHarness) replacePV(t *testing.T, between func()) {
+	t.Helper()
+	pvs := h.client.CoreV1().PersistentVolumes()
+	if err := pvs.Delete(context.Background(), "pv1", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	between()
+	if _, err := pvs.Create(context.Background(), newBoundPV("pv1", "/exports/pv1", 2), metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (h *policyHarness) noAppliedWrites(t *testing.T) {
+	h.client.PrependReactor("update", "persistentvolumes", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		if pv := a.(k8stesting.UpdateAction).GetObject().(*v1.PersistentVolume); pv.Annotations[AnnotationQuotaStatus] == QuotaStatusApplied {
+			t.Errorf("applied written")
+		}
+		return false, nil, nil
+	})
+}
+
+// The directory is gone for good: the new volume at its path has no limit and
+// gets one.
+func TestPolicyUnavailable_PathReusedAfterOrphanRemoval(t *testing.T) {
+	h := newPolicyHarness(t, maxPolicy(oneGi))
+	h.sync(t)
+	h.failPolicies = true
+	dir := filepath.Join(h.a.nfsBasePath, "pv1")
+	h.replacePV(t, func() {
+		h.restart(t)
+		if err := h.a.RemoveOrphan(ui.OrphanInfo{Path: dir, DirName: "pv1"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	})
+	applies := h.applyCalls()
+	h.sync(t)
+	h.want(t, 2*oneGi, QuotaStatusApplied, "")
+	if h.applyCalls() == applies {
+		t.Errorf("new volume left without a limit")
+	}
+}
+
+// The directory was recreated behind the agent: the mappings still name the
+// limit, but only applying binds the new directory to it.
+func TestPolicyUnavailable_RecreatedDirectoryIsBoundAgain(t *testing.T) {
+	h := newPolicyHarness(t, maxPolicy(oneGi))
+	h.sync(t)
+	h.failPolicies = true
+	h.replacePV(t, func() { h.restart(t) })
+	h.noAppliedWrites(t)
+	applies := h.applyCalls()
+	h.sync(t)
+	h.want(t, oneGi, QuotaStatusFailed, "PolicyUnavailable")
+	if got := h.applyCalls() - applies; got != 2 {
+		t.Errorf("apply commands = %d, want the project setup and the limit", got)
+	}
+	h.sync(t)
+	if got := h.applyCalls() - applies; got != 2 {
+		t.Errorf("applied again on an unchanged pass: %d", got)
+	}
+}
+
+func TestPolicyUnavailable_ReboundPVKeepsItsLimit(t *testing.T) {
+	t.Run("not raised", func(t *testing.T) {
+		h := newPolicyHarness(t, selectorPolicy(oneGi))
+		writeEmptyProjectMappings(t, h.a)
+		h.restart(t) // the startup snapshot predates the limit
+		h.sync(t)
+		h.releaseAndRebind(t)
+		h.failPVCs = true
+		h.sync(t)
+		h.want(t, oneGi, QuotaStatusFailed, "PolicyUnavailable")
+	})
+	t.Run("not lowered past usage", func(t *testing.T) {
+		minimum := selectorPolicy(0)
+		minimum.Spec.MaxQuota, minimum.Spec.EnforceMax = nil, false
+		minimum.Spec.MinQuota = resource.NewQuantity(3*oneGi, resource.BinarySI)
+		h := newPolicyHarness(t, minimum)
+		h.failPolicies = true
+		h.sync(t)
+		h.restart(t) // the startup snapshot says 2Gi
+		h.failPolicies = false
+		h.sync(t)
+		h.state.setUsedBytes(5 * oneGi / 2)
+		h.releaseAndRebind(t)
+		h.failPVCs = true
+		h.sync(t)
+		h.want(t, 3*oneGi, QuotaStatusFailed, "PolicyUnavailable")
+	})
+}
+
+func TestPolicyUnavailable_LimitAboveCapacityAfterRestart(t *testing.T) {
+	minimum := maxPolicy(0)
+	minimum.Spec = v1alpha1.QuotaPolicySpec{MinQuota: resource.NewQuantity(3*oneGi, resource.BinarySI)}
+	h := newPolicyHarness(t, minimum)
+	h.sync(t)
+	h.state.setUsedBytes(5 * oneGi / 2)
+	h.failPolicies = true
+	h.restart(t)
+	h.sync(t)
+	h.want(t, 3*oneGi, QuotaStatusFailed, "PolicyUnavailable")
+}
+
+func classPolicy(class string, limit int64) *v1alpha1.QuotaPolicy {
+	p := selectorPolicy(limit)
+	p.Name = "class"
+	p.Spec.Selector.StorageClassNames = []string{class}
+	return p
+}
+
+// A label selector that cannot win for this PV does not make it unknown.
+func TestPolicyUnavailable_SelectorForAnotherStorageClass(t *testing.T) {
+	for class, ready := range map[string]bool{"slow": true, "fast": false} {
+		t.Run(class, func(t *testing.T) {
+			h := newPolicyHarness(t, maxPolicy(oneGi), classPolicy("fast", 3*oneGi))
+			h.updatePV(t, func(pv *v1.PersistentVolume) { pv.Spec.StorageClassName = class })
+			h.failPVCs = true
+			h.sync(t)
+			// Either way the new volume is held to the namespace-wide bound.
+			h.want(t, oneGi, QuotaStatusApplied, "")
+			if _, _, _, got := h.a.resolveFromSnapshot(h.pv(t, "pv1")); got != ready {
+				t.Errorf("known = %v, want %v", got, ready)
+			}
+		})
+	}
+}
+
+func TestPolicyUnavailable_ReapplyEntry(t *testing.T) {
+	for name, tc := range map[string]struct {
+		disk int64
+		want int64
+	}{
+		"disk outranks the cache": {oneGi, oneGi},
+		"limit gone from disk":    {0, 2 * oneGi},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newPolicyHarness(t)
+			h.sync(t)
+			h.a.requireReapply(h.a.nfsPathToLocal("/exports/pv1"))
+			h.state.mu.Lock()
+			for id := range h.state.applied {
+				if tc.disk == 0 {
+					delete(h.state.applied, id)
+				} else {
+					h.state.applied[id] = tc.disk
+				}
+			}
+			h.state.mu.Unlock()
+			_ = h.a.ensureQuotaWith(context.Background(), h.pv(t, "pv1"), 0, &policyAttempt{unknown: true})
+			if got := h.limit(t); got != tc.want {
+				t.Errorf("limit = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+// The decision of a policy deleted during the outage must not stay.
+func TestPolicyUnavailable_StaleDecisionClearedAfterRecovery(t *testing.T) {
+	for name, between := range map[string]func(*testing.T, *policyHarness){
+		"next pass": func(*testing.T, *policyHarness) {},
+		"watch event first": func(t *testing.T, h *policyHarness) {
+			q := newPVReconcileQueue(h.a, 1)
+			defer q.queue.ShutDown()
+			h.a.beginQuotaPolicyCycle(context.Background())
+			h.watchEvent(t, q)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newPolicyHarness(t, maxPolicy(4*oneGi))
+			h.sync(t)
+			h.failPolicies = true
+			if err := h.dyn.Resource(quotapolicy.GroupVersionResource).Namespace("default").Delete(context.Background(), "cap", metav1.DeleteOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			h.restart(t)
+			h.sync(t)
+			h.failPolicies = false
+			between(t, h)
+			h.sync(t)
+			h.want(t, 2*oneGi, QuotaStatusApplied, "")
+			if got, ok := h.pv(t, "pv1").Annotations[AnnotationPolicyDecision]; ok {
+				t.Errorf("stale decision %q", got)
+			}
+			updates := h.pvUpdates()
+			h.sync(t)
+			if h.pvUpdates() != updates {
+				t.Errorf("rewritten more than once")
+			}
+		})
+	}
+}
+
+// Once this process has applied for the PV, the cache is the proof: no report
+// read, no apply, and equality is in enforced (KB-floored) units.
+func TestPolicyUnavailable_OwnEntryIsProof(t *testing.T) {
+	h := newPolicyHarness(t, maxPolicy(oneGi))
+	h.sync(t)
+	reports, applies := countReportCalls(h.runner.callsSnapshot()), h.applyCalls()
+	attempt := func(bytes int64) error {
+		return h.a.ensureQuotaWith(context.Background(), h.pv(t, "pv1"), bytes, &policyAttempt{unknown: true})
+	}
+	if err := attempt(0); !errors.Is(err, errPolicyUnavailable) {
+		t.Fatalf("err = %v", err)
+	}
+	if err := attempt(oneGi + 512); err != nil {
+		t.Errorf("a capacity flooring to the limit: %v", err)
+	}
+	if countReportCalls(h.runner.callsSnapshot()) != reports || h.applyCalls() != applies {
+		t.Errorf("touched the disk for a proven limit")
+	}
+}
+
+// A successful listing counts as an attempt, even one missing PVC labels.
+func TestPolicyUnavailable_SuccessfulListEndsDeferral(t *testing.T) {
+	h := newPolicyHarness(t, selectorPolicy(oneGi))
+	h.failPVCs = true
+	h.a.beginQuotaPolicyCycle(context.Background())
+	if !h.a.policyListAttempted() {
+		t.Errorf("attempt not recorded")
+	}
+}
+
+// Carrying a namespace's labels over must not drag along another namespace
+// that shares its prefix.
+func TestPolicyUnavailable_CarriedLabelsStayInTheirNamespace(t *testing.T) {
+	a, ab := selectorPolicy(oneGi), selectorPolicy(oneGi)
+	a.Namespace, ab.Namespace = "a", "a-b"
+	h := newPolicyHarness(t, a, ab)
+	pvcs := h.client.CoreV1().PersistentVolumeClaims("a-b")
+	if _, err := pvcs.Create(context.Background(), &v1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Namespace: "a-b", Name: "x"}}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	h.a.beginQuotaPolicyCycle(context.Background())
+	if err := pvcs.Delete(context.Background(), "x", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	h.client.PrependReactor("list", "persistentvolumeclaims", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		if action.GetNamespace() == "a" {
+			return true, nil, errors.New("denied")
+		}
+		return false, nil, nil
+	})
+	cycle := h.a.beginQuotaPolicyCycle(context.Background())
+	if _, ok := cycle.pvcLabels["a-b/x"]; ok {
+		t.Errorf("a-b labels carried with namespace a")
+	}
+}
+
+func (h *policyHarness) attemptUnknown(t *testing.T) error {
+	t.Helper()
+	return h.a.ensureQuotaWith(context.Background(), h.pv(t, "pv1"), 0, &policyAttempt{unknown: true})
+}
+
+// An entry left by another PV on the path proves nothing, whatever its value.
+func TestPolicyUnavailable_AnotherPVsEntryIsNotProof(t *testing.T) {
+	for name, cached := range map[string]int64{"same value": 2 * oneGi, "other value": oneGi} {
+		t.Run(name, func(t *testing.T) {
+			h := newPolicyHarness(t)
+			h.a.appliedQuotas[h.a.nfsPathToLocal("/exports/pv1")] = appliedQuota{enforcedBytes: cached, pvName: "predecessor"}
+			if err := h.attemptUnknown(t); err != nil {
+				t.Fatal(err)
+			}
+			h.want(t, 2*oneGi, QuotaStatusApplied, "")
+		})
+	}
+}
+
+func TestPolicyUnavailable_CachedLimitWhenDiskLostIt(t *testing.T) {
+	h := newPolicyHarness(t, maxPolicy(oneGi))
+	h.sync(t)
+	h.a.requireReapply(h.a.nfsPathToLocal("/exports/pv1"))
+	h.state.mu.Lock()
+	clear(h.state.applied)
+	h.state.mu.Unlock()
+	_ = h.attemptUnknown(t)
+	h.want(t, oneGi, QuotaStatusFailed, "PolicyUnavailable")
+}
+
+// Re-applying what is in force is not a shrink, even over a directory that
+// already holds more.
+func TestPolicyUnavailable_ReapplyOverUsageIsNotGuarded(t *testing.T) {
+	h := newPolicyHarness(t, maxPolicy(oneGi))
+	h.sync(t)
+	h.state.setUsedBytes(3 * oneGi / 2)
+	h.failPolicies = true
+	h.restart(t)
+	applies := h.applyCalls()
+	h.sync(t)
+	h.want(t, oneGi, QuotaStatusFailed, "PolicyUnavailable")
+	if h.applyCalls() == applies {
+		t.Errorf("the guard stopped the limit being bound again")
+	}
+}
+
+// A snapshot value for a limit that is gone must not guard the new volume.
+func TestPolicyUnavailable_VanishedLargerLimitDoesNotBlock(t *testing.T) {
+	minimum := maxPolicy(0)
+	minimum.Spec = v1alpha1.QuotaPolicySpec{MinQuota: resource.NewQuantity(3*oneGi, resource.BinarySI)}
+	h := newPolicyHarness(t, minimum)
+	h.sync(t)
+	h.failPolicies = true
+	h.restart(t)
+	h.state.mu.Lock()
+	clear(h.state.applied)
+	h.state.mu.Unlock()
+	h.sync(t)
+	h.want(t, 2*oneGi, QuotaStatusApplied, "")
+}
+
+func TestPolicyUnavailable_OneWarningAcrossCauses(t *testing.T) {
+	h := newPolicyHarness(t, maxPolicy(oneGi))
+	h.sync(t)
+	h.failPolicies = true
+	h.restart(t)
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	on := true
+	h.failOn("report -p -b /", &on, "", errors.New("exit status 1"))
+	_ = h.attemptUnknown(t)
+	on = false
+	_ = h.attemptUnknown(t)
+	if n := strings.Count(logs.String(), "policy is unknown"); n != 1 {
+		t.Errorf("warnings = %d, want 1:\n%s", n, logs.String())
+	}
+}
+
+// A decision already on the PV, which this process's entry does not carry, is
+// cleared once the policy is known again.
+func TestPolicyUnavailable_ResyncOfAnExistingEntry(t *testing.T) {
+	h := newPolicyHarness(t)
+	h.updatePV(t, func(pv *v1.PersistentVolume) {
+		pv.Annotations = map[string]string{AnnotationPolicyDecision: "gone/1/Unchanged/x"}
+	})
+	known := func(pa *policyAttempt) {
+		if err := h.a.ensureQuotaWith(context.Background(), h.pv(t, "pv1"), 0, pa); err != nil {
+			t.Fatal(err)
+		}
+	}
+	known(nil)
+	_ = h.attemptUnknown(t)
+	known(&policyAttempt{})
+	if got, ok := h.pv(t, "pv1").Annotations[AnnotationPolicyDecision]; ok {
+		t.Errorf("stale decision %q", got)
+	}
+}
+
+// Only policies that do not select by label count without labels, even a
+// selector an unlabelled claim would satisfy.
+func TestPolicyUnavailable_NegativeSelectorIsNotIndependent(t *testing.T) {
+	p := selectorPolicy(oneGi)
+	p.Spec.Selector.LabelSelector = &metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{
+		{Key: "exempt", Operator: metav1.LabelSelectorOpDoesNotExist}}}
+	h := newPolicyHarness(t, p)
+	h.failPVCs = true
+	h.sync(t)
+	h.want(t, 2*oneGi, QuotaStatusApplied, "")
+}
+
+type reasonRecorder struct {
+	events.Recorder
+	reasons []events.Reason
+}
+
+func (r *reasonRecorder) Event(_ *v1.PersistentVolume, _ string, reason events.Reason, _ string, _ ...interface{}) {
+	r.reasons = append(r.reasons, reason)
+}
+
+// On the watch path the independent policy bounds a new volume, with its
+// provenance.
+func TestPolicyUnavailable_WatchAppliesIndependentPolicy(t *testing.T) {
+	h := newPolicyHarness(t, maxPolicy(oneGi), func() *v1alpha1.QuotaPolicy {
+		p := selectorPolicy(3 * oneGi)
+		p.Name = "selected"
+		return p
+	}())
+	recorder := &reasonRecorder{Recorder: events.NewNoop()}
+	h.a.SetEventRecorder(recorder)
+	h.failPVCs = true
+	h.a.beginQuotaPolicyCycle(context.Background())
+	q := newPVReconcileQueue(h.a, 1)
+	defer q.queue.ShutDown()
+	h.watchEvent(t, q)
+	h.want(t, oneGi, QuotaStatusApplied, "")
+	if !slices.Contains(recorder.reasons, events.PolicyClamped) {
+		t.Errorf("events = %v, want the clamp attributed", recorder.reasons)
+	}
+}
+
+// The independent policy's StorageClass binding is still checked against the
+// path, on the deferred and the sync paths.
+func TestPolicyUnavailable_IndependentPolicyKeepsBindingCheck(t *testing.T) {
+	bound := maxPolicy(oneGi)
+	bound.Spec.Selector.StorageClassNames = []string{"fast"}
+	selected := classPolicy("fast", 3*oneGi)
+	for name, run := range map[string]func(*testing.T, *policyHarness){
+		"sync": func(t *testing.T, h *policyHarness) { h.sync(t) },
+		"deferred": func(t *testing.T, h *policyHarness) {
+			h.a.beginQuotaPolicyCycle(context.Background())
+			q := newPVReconcileQueue(h.a, 1)
+			defer q.queue.ShutDown()
+			h.watchEvent(t, q)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newPolicyHarness(t, bound, selected)
+			h.updatePV(t, func(pv *v1.PersistentVolume) {
+				pv.Spec.StorageClassName = "fast"
+				pv.Spec.NFS.Path = "/elsewhere/pv1"
+			})
+			h.failPVCs = true
+			run(t, h)
+			h.wantStatus(t, QuotaStatusFailed, v1alpha1.ReasonStorageClassBindingPathFallbackRejected)
+		})
 	}
 }

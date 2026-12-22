@@ -314,7 +314,7 @@ func (q *pvReconcileQueue) process(ctx context.Context, key string) {
 			pa = &policyAttempt{winner: winner, decision: decision}
 		}
 		if !snapshotReady {
-			pa = &policyAttempt{unknown: true}
+			pa = &policyAttempt{unknown: true, winner: winner, decision: decision}
 		}
 		item = &reconcileItem{pv: item.pv, effectiveBytes: effectiveBytes, policyAttempt: pa}
 	}

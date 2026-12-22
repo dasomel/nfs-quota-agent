@@ -117,12 +117,41 @@ func (s *resolvedPolicySnapshot) unknown(pv *v1.PersistentVolume, stale bool) bo
 		return false
 	}
 	policies := s.byNamespace[ns]
-	res := quotapolicy.Resolve(quotapolicy.Claim{Namespace: ns, Name: name, StorageClassName: pv.Spec.StorageClassName}, policies)
+	class := pv.Spec.StorageClassName
+	res := quotapolicy.Resolve(quotapolicy.Claim{Namespace: ns, Name: name, StorageClassName: class}, policies)
 	// A policy naming the claim outranks any label selector.
 	if res.Winner != nil && res.MatchKind == v1alpha1.MatchKindPVCName {
 		return false
 	}
-	return slices.ContainsFunc(policies, func(p v1alpha1.QuotaPolicy) bool { return p.Spec.Selector.LabelSelector != nil })
+	return slices.ContainsFunc(policies, func(p v1alpha1.QuotaPolicy) bool {
+		classes := p.Spec.Selector.StorageClassNames
+		return p.Spec.Selector.LabelSelector != nil && (len(classes) == 0 || slices.Contains(classes, class))
+	})
+}
+
+// independent resolves pv against the policies that do not select by label:
+// what is known to apply when the labels are not. s may be nil.
+func (s *resolvedPolicySnapshot) independent(pv *v1.PersistentVolume) (int64, *v1alpha1.QuotaPolicy, quotapolicy.BoundDecision) {
+	if s == nil || pv.Spec.ClaimRef == nil {
+		return 0, nil, quotapolicy.BoundDecision{}
+	}
+	ns := pv.Spec.ClaimRef.Namespace
+	var candidates []v1alpha1.QuotaPolicy
+	for _, p := range s.byNamespace[ns] {
+		if p.Spec.Selector.LabelSelector == nil {
+			candidates = append(candidates, p)
+		}
+	}
+	res := quotapolicy.Resolve(quotapolicy.Claim{Namespace: ns, Name: pv.Spec.ClaimRef.Name, StorageClassName: pv.Spec.StorageClassName}, candidates)
+	if res.Winner == nil {
+		return 0, nil, quotapolicy.BoundDecision{}
+	}
+	requested := int64(0)
+	if capacity, ok := pv.Spec.Capacity[v1.ResourceStorage]; ok {
+		requested = capacity.Value()
+	}
+	effective, decision := quotapolicy.EffectiveQuota(requested, res.Winner.Spec)
+	return effective, res.Winner, decision
 }
 
 // unknown is resolvedPolicySnapshot.unknown for this cycle.
@@ -172,8 +201,8 @@ func (a *QuotaAgent) policyListFailed() *resolvedPolicySnapshot {
 // computing these values, so it's safe to call from the watch goroutine
 // concurrently with a syncAllQuotas cycle running in the main loop.
 // snapshotReady is false when the claim's policy is unknown -- no snapshot
-// published yet, or one that lacks the labels deciding it -- and the zero
-// values then mean nothing.
+// published yet, or one that lacks the labels deciding it -- and the other
+// values are then only what the label-independent policies give.
 func (a *QuotaAgent) resolveFromSnapshot(pv *v1.PersistentVolume) (effectiveBytes int64, winner *v1alpha1.QuotaPolicy, decision quotapolicy.BoundDecision, snapshotReady bool) {
 	if !a.quotaPolicyEnabled || pv.Spec.ClaimRef == nil {
 		return 0, nil, quotapolicy.BoundDecision{}, true
@@ -182,7 +211,8 @@ func (a *QuotaAgent) resolveFromSnapshot(pv *v1.PersistentVolume) (effectiveByte
 	snap, stale := a.policySnapshot, a.policyStale
 	a.mu.Unlock()
 	if snap == nil || snap.unknown(pv, stale) {
-		return 0, nil, quotapolicy.BoundDecision{}, false
+		effectiveBytes, winner, decision = snap.independent(pv)
+		return effectiveBytes, winner, decision, false
 	}
 
 	ns, name := pv.Spec.ClaimRef.Namespace, pv.Spec.ClaimRef.Name

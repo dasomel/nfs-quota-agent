@@ -327,7 +327,7 @@ func (a *QuotaAgent) enqueueReconcile(rq *pvReconcileQueue, pv *v1.PersistentVol
 			rq.enqueuePendingPolicySnapshot(pv)
 			return
 		}
-		pa = &policyAttempt{unknown: true}
+		pa = &policyAttempt{unknown: true, winner: winner, decision: decision}
 	}
 	rq.enqueue(pv, effectiveBytes, pa)
 }
