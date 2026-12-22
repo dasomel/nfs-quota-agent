@@ -70,7 +70,8 @@ A directory is never listed or deleted if it is a PersistentVolume's directory, 
 The agent only knows the PVs of its own cluster. Before turning dry-run off, make sure that:
 
 - `--nfs-server-path` is the server path that is mounted at the base path. If it is wrong, some layouts cannot be recognized, such as a PV for the whole export or a base path above the exported directory.
-- no directory is used by another cluster, by a Pod that mounts NFS directly without an NFS PV, or through a bind mount or a second export of the same data.
+- no PV of another CSI driver uses the export, unless that driver also names its path `share` and `subDir`. The agent cannot read other attributes, except that a volume of the configured provisioner without a `share` stops cleanup.
+- no directory is used by another cluster, by a Pod that mounts it without a PV, or through a bind mount or a second export of the same data.
 
 ### Configuration Cards
 

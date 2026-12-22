@@ -23,7 +23,7 @@
     {
       "id": "e2",
       "type": "reproduction",
-      "summary": "On main at e1548b5, a throwaway test calling cleanupOrphans with dryRun=false and grace 0 deleted live data in three layouts: a directory inside a flat volume, the parent of a deeper volume, and a volume whose path did not match --nfs-server-path. A two-level volume survived. Independent review of the first fix (5806db9) then measured further losses: CSI volumes with a share but no subDir, CSI attribute keys in another case, and a PV path through a chain of symlinks."
+      "summary": "On main at e1548b5, a throwaway test calling cleanupOrphans with dryRun=false and grace 0 deleted live data in three layouts: a directory inside a flat volume, the parent of a deeper volume, and a volume whose path did not match --nfs-server-path. A two-level volume survived. Independent review of the first fix (5806db9) then measured further losses: CSI volumes with a share but no subDir, CSI attribute keys in another case, and a PV path through a chain of symlinks. A second review round measured losses for local and hostPath PVs on the same disk and for a CSI share without a leading slash."
     },
     {
       "id": "e3",
@@ -46,7 +46,7 @@
     {
       "id": "e5",
       "type": "completion_claim",
-      "summary": "In the tested layouts orphan cleanup no longer deletes data of PVs in its own cluster. Volumes of other clusters, inline NFS mounts, bind mounts or second exports, and some layouts under a wrong --nfs-server-path remain undetectable and are documented."
+      "summary": "In the tested layouts orphan cleanup no longer deletes data of PVs in its own cluster. Volumes of other clusters, volumes of other CSI drivers with their own path attributes, inline mounts, bind mounts or second exports, and some layouts under a wrong --nfs-server-path remain undetectable and are documented."
     },
     {
       "id": "e6",

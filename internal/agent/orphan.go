@@ -66,7 +66,7 @@ func (a *QuotaAgent) livePaths(pvs []v1.PersistentVolume) *livePaths {
 			live.unknown = fmt.Errorf("PV %s: CSI volume has no share", pv.Name)
 		}
 		for _, nfsPath := range nfsPaths {
-			nfsPath = filepath.Clean(nfsPath)
+			nfsPath = filepath.Clean("/" + nfsPath)
 			// "/" is separate because Contains cannot relate it to an empty
 			// --nfs-server-path.
 			if nfsPath == "/" || pvpath.Contains(nfsPath, a.nfsServerPath) {

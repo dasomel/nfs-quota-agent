@@ -61,16 +61,20 @@ func NFSPath(pv *v1.PersistentVolume) string {
 	return ""
 }
 
-// MountPaths returns every NFS path pv's data can be mounted from. It is for
+// MountPaths returns every server path pv's data can be mounted from. It is for
 // cleanup only and errs towards more paths; quota mapping uses NFSPath.
 // noShare reports a CSI volume without a usable share, whose data could be
 // anywhere if it belongs to an NFS driver.
 func MountPaths(pv *v1.PersistentVolume) (paths []string, noShare bool) {
 	if pv.Spec.NFS != nil {
-		if hasDotDot(pv.Spec.NFS.Path) {
-			return []string{"/"}, false
-		}
-		return []string{pv.Spec.NFS.Path}, false
+		return plainPath(pv.Spec.NFS.Path), false
+	}
+	// These reach the export through the NFS server's own disk.
+	if pv.Spec.Local != nil {
+		return plainPath(pv.Spec.Local.Path), false
+	}
+	if pv.Spec.HostPath != nil {
+		return plainPath(pv.Spec.HostPath.Path), false
 	}
 	if pv.Spec.CSI == nil {
 		return nil, false
@@ -112,6 +116,13 @@ func MountPaths(pv *v1.PersistentVolume) (paths []string, noShare bool) {
 		}
 	}
 	return paths, len(shares) == 0
+}
+
+func plainPath(path string) []string {
+	if hasDotDot(path) {
+		return []string{"/"}
+	}
+	return []string{path}
 }
 
 // hasDotDot reports whether path has a ".." component. Where that leads depends

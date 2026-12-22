@@ -440,6 +440,13 @@ func newCSIPV(name, share, subDir string) *v1.PersistentVolume {
 	}
 }
 
+func newPathPV(source v1.PersistentVolumeSource) *v1.PersistentVolume {
+	return &v1.PersistentVolume{
+		ObjectMeta: metav1.ObjectMeta{Name: "p"},
+		Spec:       v1.PersistentVolumeSpec{PersistentVolumeSource: source},
+	}
+}
+
 func mkdirs(t *testing.T, base string, dirs ...string) {
 	t.Helper()
 	for _, dir := range dirs {
@@ -479,6 +486,9 @@ func TestCleanupOrphansNeverRemovesLivePVData(t *testing.T) {
 		{name: "released PV", pv: released, keep: []string{"ns/released"}},
 		{name: "sibling sharing a name prefix", pv: newBoundPV("p", "/data/pv1", 1), keep: []string{"pv1"}, remove: []string{"pv10"}},
 		{name: "orphan beside a live volume", pv: newBoundPV("p", "/data/ns/live", 1), keep: []string{"ns/live"}, remove: []string{"ns/dead"}},
+		{name: "local PV on the server's disk", pv: newPathPV(v1.PersistentVolumeSource{Local: &v1.LocalVolumeSource{Path: "/srv/disk/ns/pvc1"}}), keep: []string{"ns/pvc1"}, remove: []string{"ns/dead"}},
+		{name: "hostPath PV on the server's disk", pv: newPathPV(v1.PersistentVolumeSource{HostPath: &v1.HostPathVolumeSource{Path: "/srv/disk/ns/pvc1"}}), keep: []string{"ns/pvc1"}, remove: []string{"ns/dead"}},
+		{name: "CSI share without a leading slash", pv: newCSIPV("p", "data", ""), keep: []string{"ns/pvc1"}},
 		{name: "dot-dot in a native path", pv: newBoundPV("p", "/data/link/../y", 1), keep: []string{"a/y"}},
 		{name: "dot-dot in a CSI subDir", pv: newCSIPV("p", "/data", "link/../y"), keep: []string{"a/y"}},
 		{name: "volume above the export", serverPath: "/srv/data", pv: newBoundPV("p", "/srv", 1), keep: []string{"ns/pvc1"}},
