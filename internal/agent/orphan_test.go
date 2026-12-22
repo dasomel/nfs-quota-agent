@@ -548,6 +548,37 @@ func TestCleanupOrphansKeepsLocalPVCoveringBase(t *testing.T) {
 	}
 }
 
+// lost+found belongs to the filesystem: e2fsck and xfs_repair put recovered
+// files there, so neither it nor its contents may ever be removed.
+func TestCleanupOrphansKeepsTopLevelLostFound(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		dir  string
+	}{
+		{"empty", "lost+found"},
+		{"with recovered directory", filepath.Join("lost+found", "#123")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newTestAgent(t, fake.NewSimpleClientset())
+			a.cleanupDryRun = false
+			a.orphanGracePeriod = 0
+			mkdirs(t, a.nfsBasePath, tc.dir, "orphan", filepath.Join("ns", "lost+found"))
+
+			a.cleanupOrphans(context.Background())
+
+			if _, err := os.Stat(filepath.Join(a.nfsBasePath, tc.dir)); err != nil {
+				t.Fatalf("%s must survive cleanup: %v", tc.dir, err)
+			}
+			// Only the top level is reserved.
+			for _, gone := range []string{"orphan", filepath.Join("ns", "lost+found")} {
+				if _, err := os.Stat(filepath.Join(a.nfsBasePath, gone)); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("%s should have been removed, stat err = %v", gone, err)
+				}
+			}
+		})
+	}
+}
+
 func TestRemoveOrphanRechecksLiveness(t *testing.T) {
 	tests := []struct {
 		name  string

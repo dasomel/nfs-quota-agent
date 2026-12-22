@@ -275,7 +275,9 @@ func (a *QuotaAgent) findOrphans(ctx context.Context) []ui.OrphanInfo {
 		}
 
 		name := entry.Name()
-		if strings.HasPrefix(name, ".") || name == "projects" || name == "projid" {
+		// lost+found is the filesystem's own, created only at its root; what
+		// e2fsck or xfs_repair recovers into it belongs to no PV yet.
+		if strings.HasPrefix(name, ".") || name == "projects" || name == "projid" || name == "lost+found" {
 			continue
 		}
 
