@@ -61,6 +61,13 @@ Directories are sorted by usage percentage (highest first) by default. Click any
 
 The **Orphans** tab manages directories that exist on the NFS server but have no matching PersistentVolume in the cluster.
 
+A directory is never listed or deleted if it is a PersistentVolume's directory, lies inside one, or contains one, whatever the PV's phase. The agent checks again right before deleting and refuses if it cannot list PVs. Consequences:
+
+- If a PV points at the exported base path or above it, every directory belongs to that PV and no orphans are reported. The agent logs a warning.
+- The agent does not rely on `--nfs-server-path` alone. For a PV path such as `/srv/nfs/team/data`, it also protects `nfs/team/data`, `team/data` and `data` under the base path. An orphan that happens to share such a name is kept.
+
+The agent only knows the PVs of its own cluster. Before turning dry-run off, make sure that no directory is used by another cluster, by a Pod that mounts NFS directly without a PV, or through an absolute symlink on the NFS server. If `--nfs-server-path` is wrong, a PV for the whole export cannot be recognized either.
+
 ### Configuration Cards
 
 | Card | Description |

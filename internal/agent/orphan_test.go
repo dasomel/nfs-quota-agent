@@ -25,6 +25,8 @@ import (
 	"testing"
 	"time"
 
+	v1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
@@ -422,4 +424,322 @@ func TestFindOrphans_APIListFailureFindsNoOrphans(t *testing.T) {
 	if _, err := os.Stat(staleDir); err != nil {
 		t.Fatalf("cleanupOrphans must not have deleted anything on a List() failure: %v", err)
 	}
+}
+
+func newCSIPV(name, share, subDir string) *v1.PersistentVolume {
+	attrs := map[string]string{"share": share}
+	if subDir != "" {
+		attrs["subDir"] = subDir
+	}
+	return &v1.PersistentVolume{
+		ObjectMeta: metav1.ObjectMeta{Name: name},
+		Spec: v1.PersistentVolumeSpec{PersistentVolumeSource: v1.PersistentVolumeSource{
+			CSI: &v1.CSIPersistentVolumeSource{Driver: "nfs.csi.k8s.io", VolumeHandle: name, VolumeAttributes: attrs},
+		}},
+	}
+}
+
+func mkdirs(t *testing.T, base string, dirs ...string) {
+	t.Helper()
+	for _, dir := range dirs {
+		if err := os.MkdirAll(filepath.Join(base, dir), 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", dir, err)
+		}
+	}
+}
+
+func TestCleanupOrphansNeverRemovesLivePVData(t *testing.T) {
+	released := newBoundPV("pv-released", "/data/ns/released", 1)
+	released.Status.Phase = v1.VolumeReleased
+
+	tests := []struct {
+		name       string
+		serverPath string
+		pv         *v1.PersistentVolume
+		keep       []string
+		remove     []string
+	}{
+		{name: "directory inside a flat volume", pv: newBoundPV("p", "/data/pv1", 1), keep: []string{"pv1/userdata"}},
+		{name: "parent of a deeper volume", pv: newBoundPV("p", "/data/a/b/c", 1), keep: []string{"a/b/c"}},
+		{name: "wrong server path", serverPath: "/wrong", pv: newBoundPV("p", "/data/ns/pvc1", 1), keep: []string{"ns/pvc1"}},
+		{name: "wrong server path, base below export", serverPath: "/wrong", pv: newBoundPV("p", "/srv/data/ns/pvc1", 1), keep: []string{"data/ns/pvc1", "ns/pvc1"}},
+		{name: "server path matching a sibling export", pv: newBoundPV("p", "/data2/ns/pvc1", 1), keep: []string{"ns/pvc1"}},
+		{name: "server path too short", serverPath: "/srv", pv: newBoundPV("p", "/srv/nfs/k8s/ns/pvc1", 1), keep: []string{"ns/pvc1"}},
+		{name: "CSI share and subDir", pv: newCSIPV("p", "/data", "ns/pvc1"), keep: []string{"ns/pvc1"}},
+		{name: "CSI subDir inside a flat volume", pv: newCSIPV("p", "/data/pv1", "."), keep: []string{"pv1/userdata"}},
+		{name: "CSI share only", pv: newCSIPV("pvc-share", "/data/ns", ""), keep: []string{"ns/pvc-share/userdata"}},
+		{name: "released PV", pv: released, keep: []string{"ns/released"}},
+		{name: "sibling sharing a name prefix", pv: newBoundPV("p", "/data/pv1", 1), keep: []string{"pv1"}, remove: []string{"pv10"}},
+		{name: "orphan beside a live volume", pv: newBoundPV("p", "/data/ns/live", 1), keep: []string{"ns/live"}, remove: []string{"ns/dead"}},
+		{name: "volume above the export", serverPath: "/srv/data", pv: newBoundPV("p", "/srv", 1), keep: []string{"ns/pvc1"}},
+		{name: "volume at the base path", pv: newBoundPV("p", "/data", 1), keep: []string{"pv1/userdata", "flat", "ns/pvc1"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a := newTestAgent(t, fake.NewSimpleClientset(tt.pv))
+			a.nfsServerPath = "/data"
+			if tt.serverPath != "" {
+				a.nfsServerPath = tt.serverPath
+			}
+			a.cleanupDryRun = false
+			a.orphanGracePeriod = 0
+			mkdirs(t, a.nfsBasePath, tt.keep...)
+			mkdirs(t, a.nfsBasePath, tt.remove...)
+
+			a.cleanupOrphans(context.Background())
+
+			for _, dir := range tt.keep {
+				if _, err := os.Stat(filepath.Join(a.nfsBasePath, dir)); err != nil {
+					t.Errorf("%s must survive cleanup: %v", dir, err)
+				}
+			}
+			for _, dir := range tt.remove {
+				if _, err := os.Stat(filepath.Join(a.nfsBasePath, dir)); !os.IsNotExist(err) {
+					t.Errorf("%s should have been removed, stat err = %v", dir, err)
+				}
+			}
+		})
+	}
+}
+
+func TestRemoveOrphanRechecksLiveness(t *testing.T) {
+	tests := []struct {
+		name  string
+		after func(t *testing.T, client *fake.Clientset)
+	}{
+		{name: "PV appears after the scan", after: func(t *testing.T, client *fake.Clientset) {
+			pv := newBoundPV("late", "/exports/ns/pvc1", 1)
+			if _, err := client.CoreV1().PersistentVolumes().Create(context.Background(), pv, metav1.CreateOptions{}); err != nil {
+				t.Fatalf("create PV: %v", err)
+			}
+		}},
+		{name: "PV list fails", after: func(_ *testing.T, client *fake.Clientset) {
+			client.PrependReactor("list", "persistentvolumes", func(ktesting.Action) (bool, runtime.Object, error) {
+				return true, nil, errors.New("simulated API server outage")
+			})
+		}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := fake.NewSimpleClientset()
+			a := newTestAgent(t, client)
+			a.fsType = quota.FSTypeXFS
+			mkdirs(t, a.nfsBasePath, "ns/pvc1")
+			dir := filepath.Join(a.nfsBasePath, "ns", "pvc1")
+			projects, projid := "5:"+dir+"\n", "myproj:5\n"
+			if err := os.WriteFile(a.projectsFile, []byte(projects), 0o644); err != nil {
+				t.Fatalf("write projects: %v", err)
+			}
+			if err := os.WriteFile(a.projidFile, []byte(projid), 0o644); err != nil {
+				t.Fatalf("write projid: %v", err)
+			}
+
+			orphans := a.findOrphans(context.Background())
+			if len(orphans) != 1 || orphans[0].Path != dir {
+				t.Fatalf("unexpected orphans: %+v", orphans)
+			}
+			tt.after(t, client)
+
+			if err := a.RemoveOrphan(orphans[0]); !errors.Is(err, ErrOrphanProtected) {
+				t.Fatalf("expected ErrOrphanProtected, got %v", err)
+			}
+			if _, err := os.Stat(dir); err != nil {
+				t.Errorf("directory must survive: %v", err)
+			}
+			for file, want := range map[string]string{a.projectsFile: projects, a.projidFile: projid} {
+				got, err := os.ReadFile(file)
+				if err != nil || string(got) != want {
+					t.Errorf("%s = %q (err %v), want %q", file, got, err, want)
+				}
+			}
+		})
+	}
+}
+
+func TestRemoveOrphanRefusesPathNotInsideBase(t *testing.T) {
+	a := newTestAgent(t, fake.NewSimpleClientset())
+	mkdirs(t, a.nfsBasePath, "keep")
+	outside := t.TempDir()
+
+	for _, path := range []string{a.nfsBasePath, a.nfsBasePath + "/", outside, a.nfsBasePath + "/keep/../..", ""} {
+		if err := a.RemoveOrphan(ui.OrphanInfo{Path: path}); !errors.Is(err, ErrOrphanProtected) {
+			t.Errorf("RemoveOrphan(%q) = %v, want ErrOrphanProtected", path, err)
+		}
+	}
+	for _, dir := range []string{filepath.Join(a.nfsBasePath, "keep"), outside} {
+		if _, err := os.Stat(dir); err != nil {
+			t.Errorf("%s must survive: %v", dir, err)
+		}
+	}
+}
+
+func TestFindOrphansRestartsGracePeriod(t *testing.T) {
+	for _, gone := range []string{"removed", "became live"} {
+		t.Run(gone, func(t *testing.T) {
+			client := fake.NewSimpleClientset()
+			a := newTestAgent(t, client)
+			a.orphanGracePeriod = time.Hour
+			mkdirs(t, a.nfsBasePath, "ns/pvc1")
+			dir := filepath.Join(a.nfsBasePath, "ns", "pvc1")
+			a.orphanLastSeen[dir] = time.Now().Add(-2 * time.Hour)
+
+			pvs := client.CoreV1().PersistentVolumes()
+			if gone == "removed" {
+				if err := os.Remove(dir); err != nil {
+					t.Fatalf("remove: %v", err)
+				}
+			} else if _, err := pvs.Create(context.Background(), newBoundPV("p", "/exports/ns", 1), metav1.CreateOptions{}); err != nil {
+				t.Fatalf("create PV: %v", err)
+			}
+			a.findOrphans(context.Background())
+
+			if gone == "removed" {
+				mkdirs(t, a.nfsBasePath, "ns/pvc1")
+			} else if err := pvs.Delete(context.Background(), "p", metav1.DeleteOptions{}); err != nil {
+				t.Fatalf("delete PV: %v", err)
+			}
+
+			orphans := a.findOrphans(context.Background())
+			if len(orphans) != 1 || orphans[0].Path != dir || orphans[0].CanDelete {
+				t.Fatalf("expected %s with a fresh grace period, got %+v", dir, orphans)
+			}
+		})
+	}
+}
+
+func TestFindOrphansKeepsFirstSeenOnFailedScan(t *testing.T) {
+	t.Run("PV list fails", func(t *testing.T) {
+		client := fake.NewSimpleClientset()
+		client.PrependReactor("list", "persistentvolumes", func(ktesting.Action) (bool, runtime.Object, error) {
+			return true, nil, errors.New("simulated API server outage")
+		})
+		a := newTestAgent(t, client)
+		dir := filepath.Join(a.nfsBasePath, "gone")
+		a.orphanLastSeen[dir] = time.Now()
+
+		a.findOrphans(context.Background())
+
+		if _, ok := a.orphanLastSeen[dir]; !ok {
+			t.Fatalf("first-seen entry dropped after a failed list")
+		}
+	})
+
+	t.Run("base ReadDir fails", func(t *testing.T) {
+		a := newTestAgent(t, fake.NewSimpleClientset())
+		a.nfsBasePath = filepath.Join(a.nfsBasePath, "missing")
+		dir := filepath.Join(a.nfsBasePath, "gone")
+		a.orphanLastSeen[dir] = time.Now()
+
+		a.findOrphans(context.Background())
+
+		if _, ok := a.orphanLastSeen[dir]; !ok {
+			t.Fatalf("first-seen entry dropped after a failed base read")
+		}
+	})
+
+	t.Run("top-level ReadDir fails", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("running as root: file permission bits are not enforced")
+		}
+		a := newTestAgent(t, fake.NewSimpleClientset())
+		mkdirs(t, a.nfsBasePath, "locked/sub")
+		locked := filepath.Join(a.nfsBasePath, "locked")
+		kept := []string{locked, filepath.Join(locked, "sub")}
+		sibling := filepath.Join(a.nfsBasePath, "locked-sibling")
+		for _, path := range append([]string{sibling}, kept...) {
+			a.orphanLastSeen[path] = time.Now()
+		}
+		if err := os.Chmod(locked, 0); err != nil {
+			t.Fatalf("chmod: %v", err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+
+		a.findOrphans(context.Background())
+
+		for _, path := range kept {
+			if _, ok := a.orphanLastSeen[path]; !ok {
+				t.Errorf("first-seen entry for %s dropped although it could not be read", path)
+			}
+		}
+		if _, ok := a.orphanLastSeen[sibling]; ok {
+			t.Errorf("first-seen entry for missing %s should have been dropped", sibling)
+		}
+	})
+}
+
+func symlink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatalf("symlink %s: %v", link, err)
+	}
+}
+
+func TestOrphanProtectionFollowsSymlinks(t *testing.T) {
+	for _, target := range []string{"relative", "absolute"} {
+		t.Run(target+" PV symlink", func(t *testing.T) {
+			a := newTestAgent(t, fake.NewSimpleClientset(newBoundPV("p", "/exports/link", 1)))
+			mkdirs(t, a.nfsBasePath, "ns/real", "ns/dead")
+			dir := filepath.Join(a.nfsBasePath, "ns", "real")
+			to := filepath.Join("ns", "real")
+			if target == "absolute" {
+				to = dir
+			}
+			symlink(t, to, filepath.Join(a.nfsBasePath, "link"))
+
+			orphans := a.findOrphans(context.Background())
+			if len(orphans) != 1 || orphans[0].DirName != "dead" {
+				t.Errorf("only ns/dead should be an orphan, got %+v", orphans)
+			}
+			if err := a.RemoveOrphan(ui.OrphanInfo{Path: dir}); !errors.Is(err, ErrOrphanProtected) {
+				t.Errorf("RemoveOrphan = %v, want ErrOrphanProtected", err)
+			}
+			if _, err := os.Stat(dir); err != nil {
+				t.Errorf("live directory must survive: %v", err)
+			}
+		})
+	}
+
+	t.Run("base path is a symlink", func(t *testing.T) {
+		a := newTestAgent(t, fake.NewSimpleClientset(
+			newBoundPV("p", "/exports/ns/live", 1),
+			newBoundPV("q", "/exports/link", 1),
+		))
+		real := a.nfsBasePath
+		a.nfsBasePath = filepath.Join(t.TempDir(), "base")
+		symlink(t, real, a.nfsBasePath)
+		mkdirs(t, real, "ns/live", "ns/linked", "ns/dead")
+		// The target spells the real base, the scan spells the symlinked one.
+		symlink(t, filepath.Join(real, "ns", "linked"), filepath.Join(real, "link"))
+		a.cleanupDryRun = false
+		a.orphanGracePeriod = 0
+
+		a.cleanupOrphans(context.Background())
+
+		for _, dir := range []string{"ns/live", "ns/linked"} {
+			if _, err := os.Stat(filepath.Join(real, dir)); err != nil {
+				t.Errorf("%s must survive: %v", dir, err)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(real, "ns", "dead")); !os.IsNotExist(err) {
+			t.Errorf("ns/dead should have been removed, stat err = %v", err)
+		}
+	})
+
+	// A live path that cannot be resolved for any reason other than not
+	// existing could point anywhere.
+	t.Run("unresolvable PV path", func(t *testing.T) {
+		a := newTestAgent(t, fake.NewSimpleClientset(newBoundPV("p", "/exports/loop", 1)))
+		mkdirs(t, a.nfsBasePath, "ns/dir")
+		symlink(t, "loop", filepath.Join(a.nfsBasePath, "loop"))
+
+		if orphans := a.findOrphans(context.Background()); len(orphans) != 0 {
+			t.Errorf("expected no orphans, got %+v", orphans)
+		}
+		dir := filepath.Join(a.nfsBasePath, "ns", "dir")
+		if err := a.RemoveOrphan(ui.OrphanInfo{Path: dir}); !errors.Is(err, ErrOrphanProtected) {
+			t.Errorf("RemoveOrphan = %v, want ErrOrphanProtected", err)
+		}
+	})
 }

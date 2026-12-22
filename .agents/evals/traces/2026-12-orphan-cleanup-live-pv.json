@@ -1,0 +1,56 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-orphan-cleanup-live-pv",
+  "task": "Stop the agent's orphan cleanup from deleting directories that belong to live PersistentVolumes (#284).",
+  "changeContext": {
+    "paths": [
+      "internal/agent/orphan.go",
+      "internal/agent/orphan_test.go",
+      "docs/feature-guide.md",
+      "docs/feature-guide_ko.md",
+      ".agents/evals/traces/2026-12-orphan-cleanup-live-pv.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Only orphan detection and removal in internal/agent, its tests, the two feature guides and this trace change. Not touched: how quotas map paths (pvpath.ToLocal), quota apply and verify, the cleanup CLI, the chart, RBAC, flags and defaults."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "On main at e1548b5, a throwaway test calling cleanupOrphans with dryRun=false and grace 0 deleted live data in three layouts: a directory inside a flat volume, the parent of a deeper volume, and a volume whose path did not match --nfs-server-path. A two-level volume survived."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "A directory is a candidate only if it neither is, contains nor lies inside any location a PV could refer to, compared literally and with symlinks resolved. RemoveOrphan lists PVs again before changing anything and refuses on doubt. First-seen times are dropped for directories a completed scan did not report."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "The new tests failed before the fix and pass after it. Removing each protection in a scratch copy made a test fail. Existing orphan tests pass unchanged.",
+      "scope": "Unit tests with a fake clientset and real temporary directories on macOS arm64, go1.27.5. Not run against a real NFS server, a quota-enabled filesystem or a cluster.",
+      "evidence": [
+        "test:go-test-race-all-ok",
+        "test:make-verify-steps-rc-0",
+        "test:golangci-lint-v2.15.0-linux-0-issues",
+        "policy:quota-path-mapping-unchanged"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "In the tested layouts orphan cleanup no longer deletes data of PVs in its own cluster. Volumes of other clusters, inline NFS mounts and absolute server-side symlinks remain undetectable and are documented."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Fix, regression tests and operator documentation complete."
+    }
+  ]
+}

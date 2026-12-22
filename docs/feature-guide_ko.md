@@ -61,6 +61,13 @@ NFS Quota Agent는 Kubernetes 환경에서 NFS 스토리지 쿼터를 모니터�
 
 **Orphans** 탭은 NFS 서버에 존재하지만 클러스터에 대응하는 PersistentVolume이 없는 디렉토리를 관리합니다.
 
+PersistentVolume의 디렉토리이거나, 그 안에 있거나, 그것을 포함하는 디렉토리는 PV의 phase와 관계없이 목록에 나오지 않고 삭제되지 않습니다. 에이전트는 삭제 직전에 다시 확인하며, PV 목록을 조회할 수 없으면 삭제를 거부합니다. 따라서 다음과 같이 동작합니다.
+
+- PV가 export된 base path나 그 상위를 가리키면 모든 디렉토리가 그 PV에 속하므로 고아가 보고되지 않습니다. 에이전트는 경고 로그를 남깁니다.
+- 에이전트는 `--nfs-server-path`만 믿지 않습니다. PV 경로가 `/srv/nfs/team/data`이면 base path 아래의 `nfs/team/data`, `team/data`, `data`도 보호합니다. 우연히 같은 이름을 가진 고아는 남습니다.
+
+에이전트는 자기 클러스터의 PV만 알 수 있습니다. Dry-run을 끄기 전에 다른 클러스터가 쓰는 디렉토리, PV 없이 NFS를 직접 마운트하는 Pod가 쓰는 디렉토리, NFS 서버의 절대 경로 심볼릭 링크로 접근하는 디렉토리가 없는지 확인하십시오. `--nfs-server-path`가 잘못되어 있으면 export 전체를 가리키는 PV도 알아볼 수 없습니다.
+
 ### 설정 카드
 
 | 카드 | 설명 |
