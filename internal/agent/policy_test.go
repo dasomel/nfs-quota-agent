@@ -579,7 +579,7 @@ func TestSyncAllQuotas_DriftIndependentOfEnforcementCache(t *testing.T) {
 					return out, nil
 				}
 			}
-			return []byte("Project quota state: ON"), nil
+			return []byte(xfsStateOutput("ON")), nil
 		default:
 			return []byte(""), nil
 		}
@@ -731,7 +731,7 @@ func TestSyncAllQuotas_DriftReportUnavailableReportsUnknown(t *testing.T) {
 					return out, nil
 				}
 			}
-			return []byte("Project quota state: ON"), nil
+			return []byte(xfsStateOutput("ON")), nil
 		default:
 			return []byte(""), nil
 		}
@@ -833,7 +833,7 @@ func TestSyncAllQuotas_DriftReportFetchedOnceForMultiplePVs(t *testing.T) {
 					return out, nil
 				}
 			}
-			return []byte("Project quota state: ON"), nil
+			return []byte(xfsStateOutput("ON")), nil
 		default:
 			return []byte(""), nil
 		}
@@ -949,7 +949,7 @@ func TestSyncAllQuotas_FreshlyMutatedClaimNotFalselyDrifted(t *testing.T) {
 					return out, nil
 				}
 			}
-			return []byte("Project quota state: ON"), nil
+			return []byte(xfsStateOutput("ON")), nil
 		default:
 			return []byte(""), nil
 		}

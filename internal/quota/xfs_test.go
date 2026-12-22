@@ -68,7 +68,7 @@ func TestCheckXFSQuotaAvailable(t *testing.T) {
 		}
 	})
 
-	t.Run("project quota state not mentioned still succeeds with warning", func(t *testing.T) {
+	t.Run("project quota state not mentioned still succeeds", func(t *testing.T) {
 		r := &fakeRunner{fn: func(name string, args ...string) ([]byte, error) {
 			if len(args) > 0 && args[0] == "-V" {
 				return []byte("xfs_quota version 1.0"), nil

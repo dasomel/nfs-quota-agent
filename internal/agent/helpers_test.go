@@ -160,6 +160,13 @@ func (s *xfsQuotaState) handle(cmd string) (out []byte, ok bool) {
 	}
 }
 
+// xfsStateOutput is `xfs_quota -x -f -c "state -p"` output as captured on a
+// real kernel.
+func xfsStateOutput(enforcement string) string {
+	return "Project quota state on /data (/dev/loop0)\n  Accounting: ON\n  Enforcement: " + enforcement +
+		"\n  Inode: #131 (2 blocks, 2 extents)\n"
+}
+
 // xfsHappyRunner returns a fakeRunner that answers every findmnt/xfs_quota
 // call needed for a successful xfs detect+check+apply+verify flow.
 func xfsHappyRunner() *fakeRunner {
@@ -177,7 +184,7 @@ func xfsHappyRunner() *fakeRunner {
 					return out, nil
 				}
 			}
-			return []byte("Project quota state: ON"), nil
+			return []byte(xfsStateOutput("ON")), nil
 		default:
 			return []byte(""), nil
 		}
@@ -203,7 +210,7 @@ func xfsHappyRunnerWithState() (*fakeRunner, *xfsQuotaState) {
 					return out, nil
 				}
 			}
-			return []byte("Project quota state: ON"), nil
+			return []byte(xfsStateOutput("ON")), nil
 		default:
 			return []byte(""), nil
 		}
@@ -267,6 +274,8 @@ func ext4HappyRunner() *fakeRunner {
 	state := &ext4QuotaState{}
 	return &fakeRunner{fn: func(name string, args ...string) ([]byte, error) {
 		switch name {
+		case "xfs_quota":
+			return []byte(xfsStateOutput("ON")), nil
 		case "chattr":
 			return []byte(""), nil
 		case "setquota":

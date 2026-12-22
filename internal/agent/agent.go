@@ -98,10 +98,15 @@ const (
 //     forgetAppliedQuotaForPV). "" means this entry was seeded from
 //     /etc/projects at startup (loadProjects) and no PV has claimed it yet --
 //     there is nothing to Forget for such an entry.
+//   - reapply means the limit can no longer be assumed to be in force, so the
+//     cache must not short-circuit; enforcedBytes stays for the shrink guard.
+//   - statusPending means the applied status never reached the PV.
 type appliedQuota struct {
 	enforcedBytes int64
 	decision      string
 	pvName        string
+	reapply       bool
+	statusPending bool
 }
 
 // QuotaAgent manages filesystem quotas for NFS PVs
@@ -134,6 +139,10 @@ type QuotaAgent struct {
 	appliedQuotas   map[string]appliedQuota
 	knownProjectIDs map[uint32]string // cache of projid file; refreshed once per sync cycle
 	auditLogger     *audit.Logger
+
+	// notEnforcedWarned holds the PV names already warned about the current
+	// enforcement outage. Guarded by mu.
+	notEnforcedWarned map[string]struct{}
 
 	// shrinkGuardRejectWarned tracks which localPaths are currently in a
 	// "the shrink/brownfield guard rejected this apply and we already
@@ -344,6 +353,9 @@ type QuotaAgent struct {
 	// full-reconcile backstop is, separate from whether the watch itself is
 	// connected.
 	lastSuccessfulFullSync time.Time
+	// enforcementErr wraps quota.ErrNotEnforced while limits are not
+	// enforced, nil otherwise. Written with mu held as well.
+	enforcementErr error
 }
 
 // livenessStallMultiplier controls how many syncInterval periods may pass
@@ -372,6 +384,7 @@ func NewQuotaAgent(client kubernetes.Interface, nfsBasePath, nfsServerPath, prov
 		priorEnforcedFromDisk:           make(map[string]uint64),
 		priorUsageFromDisk:              make(map[string]uint64),
 		shrinkGuardRejectWarned:         make(map[string]struct{}),
+		notEnforcedWarned:               make(map[string]struct{}),
 		storageClassBindingRejectWarned: make(map[string]struct{}),
 		storageClassBindingRejections:   make(map[string]int64),
 		knownProjectIDs:                 make(map[uint32]string),
@@ -696,6 +709,7 @@ func (a *QuotaAgent) ReadinessOK() (bool, string) {
 	initialSyncDone := a.initialSyncDone
 	failures := a.consecutiveSyncFailures
 	lastErr := a.lastSyncErr
+	enforcementErr := a.enforcementErr
 	a.healthMu.RUnlock()
 
 	if !fsDetected {
@@ -703,6 +717,9 @@ func (a *QuotaAgent) ReadinessOK() (bool, string) {
 	}
 	if !quotaAvailable {
 		return false, "quota subsystem not available"
+	}
+	if enforcementErr != nil {
+		return false, fmt.Sprintf("%s: %v", a.quotaPath, enforcementErr)
 	}
 	if _, err := os.Stat(a.nfsBasePath); err != nil {
 		return false, fmt.Sprintf("base path not accessible: %v", err)
@@ -919,8 +936,55 @@ func (a *QuotaAgent) loadProjects() error {
 	return nil
 }
 
+// refreshEnforcement asks the kernel once whether limits are enforced. An
+// unknown answer keeps the previous one.
+func (a *QuotaAgent) refreshEnforcement() {
+	err := quota.CheckEnforcement(a.fsType, a.quotaPath)
+	if err != nil && !errors.Is(err, quota.ErrNotEnforced) {
+		slog.Warn("Could not determine whether quota limits are enforced; keeping the previous state",
+			"path", a.quotaPath, "error", err)
+		return
+	}
+
+	// Under mu so an apply already past its check finishes before the state
+	// flips, and the PV list that follows sees what it wrote.
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.healthMu.Lock()
+	previous := a.enforcementErr
+	a.enforcementErr = err
+	a.healthMu.Unlock()
+
+	switch {
+	case err != nil && previous == nil:
+		slog.Warn("Quota limits are not enforced; no PV will be marked applied", "path", a.quotaPath, "error", err)
+	case err == nil && previous != nil:
+		clear(a.notEnforcedWarned)
+		slog.Info("Quota limits are enforced again", "path", a.quotaPath)
+	}
+}
+
+func (a *QuotaAgent) enforcementError() error {
+	a.healthMu.RLock()
+	defer a.healthMu.RUnlock()
+	return a.enforcementErr
+}
+
+// requireReapply makes the next enforced attempt for localPath apply again.
+// It reports whether this agent has any record of the path. Caller holds mu.
+func (a *QuotaAgent) requireReapply(localPath string) bool {
+	entry, ok := a.appliedQuotas[localPath]
+	if ok {
+		entry.reapply = true
+		a.appliedQuotas[localPath] = entry
+	}
+	return ok
+}
+
 // syncAllQuotas syncs quotas for all matching PVs
 func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
+	a.refreshEnforcement()
+
 	pvList, err := a.client.CoreV1().PersistentVolumes().List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return fmt.Errorf("failed to list PVs: %w", err)
@@ -1134,6 +1198,8 @@ func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 			// would otherwise repeat once per PV every syncInterval for
 			// as long as this node stays standby.
 			haSkippedCount++
+		case errors.Is(err, quota.ErrNotEnforced):
+			// Warned once per transition inside ensureQuota.
 		case err != nil:
 			slog.Error("Failed to ensure quota for PV", "pv", pv.Name, "error", err)
 		default:
@@ -1202,6 +1268,11 @@ func (a *QuotaAgent) pruneAppliedQuotas(live map[string]struct{}, liveNames map[
 	for path := range a.shrinkGuardRejectWarned {
 		if _, ok := live[path]; !ok {
 			delete(a.shrinkGuardRejectWarned, path)
+		}
+	}
+	for name := range a.notEnforcedWarned {
+		if _, ok := liveNames[name]; !ok {
+			delete(a.notEnforcedWarned, name)
 		}
 	}
 	for key := range a.storageClassBindingRejectWarned {
@@ -1519,20 +1590,50 @@ func (a *QuotaAgent) ensureQuotaMutatedWith(ctx context.Context, pv *v1.Persiste
 
 	if _, statErr := os.Stat(localPath); os.IsNotExist(statErr) {
 		slog.Warn("Directory does not exist, skipping quota", "path", localPath, "pv", pv.Name, "correlation_id", correlationID)
+		// Demote only a path this agent has a record of: in a multi-node
+		// DaemonSet every other node's PVs are missing here too.
+		if a.requireReapply(localPath) && pv.Annotations[AnnotationQuotaStatus] == QuotaStatusApplied {
+			_ = a.updateQuotaStatus(ctx, pv, QuotaStatusFailed, 0, correlationID, "")
+		}
 		return false, nil
 	}
 
-	if entry, exists := a.appliedQuotas[localPath]; exists && entry.enforcedBytes == enforcedBytes {
-		if policyDecision != policyDecisionPreserve && policyDecision != entry.decision {
-			if err := a.updateQuotaStatus(ctx, pv, QuotaStatusApplied, enforcedBytes, correlationID, policyDecision); err != nil {
-				// updateQuotaStatus logs errors; leave the cache entry's decision
+	if cause := a.enforcementError(); cause != nil {
+		a.requireReapply(localPath)
+		if _, warned := a.notEnforcedWarned[pv.Name]; !warned {
+			a.notEnforcedWarned[pv.Name] = struct{}{}
+			slog.Warn("Not applying quota: limits are not enforced",
+				"pv", pv.Name, "path", localPath, "error", cause, "correlation_id", correlationID)
+			a.eventRecorder.Event(pv, events.TypeWarning, events.QuotaApplyFailed,
+				"Quota for PV %s is not enforced: %v", pv.Name, cause)
+		}
+		if pv.Annotations[AnnotationQuotaStatus] != QuotaStatusFailed {
+			_ = a.updateQuotaStatus(ctx, pv, QuotaStatusFailed, 0, correlationID, "")
+		}
+		return false, fmt.Errorf("PV %s: %w", pv.Name, cause)
+	}
+
+	if entry, exists := a.appliedQuotas[localPath]; exists && entry.enforcedBytes == enforcedBytes && !entry.reapply {
+		decisionChanged := policyDecision != policyDecisionPreserve && policyDecision != entry.decision
+		if decisionChanged || entry.statusPending {
+			write := policyDecision
+			if write == policyDecisionPreserve && entry.statusPending && entry.decision != "" {
+				write = entry.decision
+			}
+			if err := a.updateQuotaStatus(ctx, pv, QuotaStatusApplied, enforcedBytes, correlationID, write); err != nil {
+				// updateQuotaStatus logs errors; leave the cache entry
 				// unchanged so the next sync retries, and skip the audit entry
 				// (audit package does not model failed decision_updated entries).
-				slog.Error("Failed to update PV quota status on policy decision refresh; will retry next sync",
+				slog.Error("Failed to update PV quota status on cache hit; will retry next sync",
 					"pv", pv.Name, "path", localPath, "error", err, "correlation_id", correlationID)
-			} else {
+				return false, nil
+			}
+			entry.statusPending = false
+			if decisionChanged {
 				entry.decision = policyDecision
-				a.appliedQuotas[localPath] = entry
+			}
+			a.appliedQuotas[localPath] = entry
+			if decisionChanged {
 				if a.auditLogger != nil {
 					a.auditLogger.LogDecisionUpdated(pv.Name, namespace, pvcName, localPath, sizeBytes, a.fsType,
 						audit.AttemptContext{CorrelationID: correlationID, EnforcedQuota: enforcedBytes, Policy: policyProv})
@@ -1792,6 +1893,7 @@ func (a *QuotaAgent) ensureQuotaMutatedWith(ctx context.Context, pv *v1.Persiste
 	} else {
 		newEntry.decision = a.appliedQuotas[localPath].decision
 	}
+	newEntry.statusPending = a.updateQuotaStatus(ctx, pv, QuotaStatusApplied, enforcedBytes, correlationID, policyDecision) != nil
 	a.appliedQuotas[localPath] = newEntry
 	// A successful apply ends any rejected streak the guard's rate-limited
 	// warning above was tracking, so a future rejection for this path (a
@@ -1799,7 +1901,6 @@ func (a *QuotaAgent) ensureQuotaMutatedWith(ctx context.Context, pv *v1.Persiste
 	// silent forever.
 	delete(a.shrinkGuardRejectWarned, localPath)
 	delete(a.storageClassBindingRejectWarned, storageClassBindingRejectionKey(pv.Name, localPath))
-	_ = a.updateQuotaStatus(ctx, pv, QuotaStatusApplied, enforcedBytes, correlationID, policyDecision)
 
 	a.eventRecorder.Event(pv, events.TypeNormal, events.QuotaApplied,
 		"Quota set to %s for PV %s", util.FormatBytes(sizeBytes), pv.Name)

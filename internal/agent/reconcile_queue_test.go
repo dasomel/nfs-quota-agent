@@ -45,7 +45,7 @@ func blockingXFSRunner(unblock <-chan struct{}) *fakeRunner {
 				return []byte("xfs_quota version 1.0"), nil
 			}
 			<-unblock
-			return []byte("Project quota state: ON"), nil
+			return []byte(xfsStateOutput("ON")), nil
 		default:
 			return []byte(""), nil
 		}
@@ -80,7 +80,7 @@ func failNTimesXFSRunner(n int) *fakeRunner {
 					return out, nil
 				}
 			}
-			return []byte("Project quota state: ON"), nil
+			return []byte(xfsStateOutput("ON")), nil
 		default:
 			return []byte(""), nil
 		}
@@ -112,7 +112,7 @@ func failVerificationNTimesXFSRunner(n int) *fakeRunner {
 					return out, nil
 				}
 			}
-			return []byte("Project quota state: ON"), nil
+			return []byte(xfsStateOutput("ON")), nil
 		default:
 			return []byte(""), nil
 		}

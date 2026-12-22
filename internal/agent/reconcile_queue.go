@@ -27,6 +27,8 @@ import (
 	"golang.org/x/time/rate"
 	v1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/util/workqueue"
+
+	"github.com/dasomel/nfs-quota-agent/internal/quota"
 )
 
 // defaultMaxRetryDelay caps how long a failed reconcile's exponential
@@ -342,6 +344,11 @@ func (q *pvReconcileQueue) process(ctx context.Context, key string) {
 		// re-reconciles every PV via syncAllQuotas the moment this node
 		// actually becomes active.
 		slog.Debug("Skipping reconcile: this instance is HA standby", "pv", item.pv.Name)
+		q.queue.Forget(key)
+	case errors.Is(err, quota.ErrNotEnforced):
+		// No retry: nothing changes until the periodic sync rechecks, and it
+		// reconciles every PV.
+		q.agent.recordReconcileResult(time.Since(start), err)
 		q.queue.Forget(key)
 	case err != nil:
 		q.agent.recordReconcileResult(time.Since(start), err)
