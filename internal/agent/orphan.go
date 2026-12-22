@@ -383,7 +383,10 @@ func (a *QuotaAgent) RemoveOrphan(orphan ui.OrphanInfo) error {
 		// why that path's project ID later gets rejected by
 		// checkProjectIdentityConflict's path->id check when a new PV
 		// claims the same path.
-		if err := a.removeQuotaForPath(orphan.Path); err != nil {
+		a.mu.Lock()
+		err := a.removeQuotaForPath(orphan.Path)
+		a.mu.Unlock()
+		if err != nil {
 			slog.Error("Failed to remove project metadata for orphan; directory removal will still proceed",
 				"path", orphan.Path, "error", err)
 		}

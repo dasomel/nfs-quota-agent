@@ -103,6 +103,19 @@ rules:
 
 `Retain` keeps the PV after its PVC is deleted, so its directory is not an orphan until the PV itself is deleted.
 
+### A path used again by another PV
+
+With a stable path such as `<namespace>/<pvc>`, recreating a PVC under the same name gives a new PV on the old path. On XFS and ext4 the agent then moves the path, with any files still in it, to the new PV's project and applies the new limit. A released PV that `Retain` left behind does not stand in the way.
+
+It refuses, and the new PV is `failed`, when:
+
+- another bound PV uses the path or its project (`EnforcementFailed`);
+- the data already there is larger than the new limit (`UnsafeShrinkRejected`); the old limit stays in force;
+- the project in `/etc/projects` does not look like one the agent made: it covers several paths, has no name or several, or its name does not start with `pv_`. That includes volumes whose old PV set `nfs.io/project-name`. An administrator then has to remove the old lines from `/etc/projects` and `/etc/projid`, or set the same `nfs.io/project-name` on the new PV (`EnforcementFailed`);
+- the PVs cannot be listed at that moment.
+
+Releases up to v0.6.0 always refuse, so such a volume has no working quota there.
+
 ## Compatibility
 
 | Component | Tested in the Air-Gap E2E | Not tested |

@@ -200,7 +200,7 @@ in that decision and does not size off the request: both the sync-cycle
 resolution path (`resolve`,
 [`internal/agent/policy.go:329`](../internal/agent/policy.go)) and
 `resolveSizeBytes`
-([`internal/agent/agent.go:1399`](../internal/agent/agent.go)) read
+([`internal/agent/agent.go:1402`](../internal/agent/agent.go)) read
 exclusively from the **bound PV's** `Spec.Capacity`, which only reflects a
 resize once Kubernetes has actually finished it — never
 `PVC.spec.resources.requests.storage` directly.
