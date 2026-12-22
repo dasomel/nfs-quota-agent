@@ -54,6 +54,9 @@ const (
 	AnnotationProjectName = "nfs.io/project-name"
 	// AnnotationQuotaStatus is the annotation key representing the quota application status on PVs.
 	AnnotationQuotaStatus = "nfs.io/quota-status"
+	// AnnotationQuotaStatusReason says why the status is failed, as one of the
+	// v1alpha1 Reason* constants. Absent otherwise.
+	AnnotationQuotaStatusReason = "nfs.io/quota-status-reason"
 	// AnnotationEnforcedLimitBytes records the filesystem project quota hard
 	// limit actually enforced for this PV, in bytes. This can differ from
 	// PV.Spec.Capacity (the requested capacity) when a QuotaPolicy (#13)
@@ -100,7 +103,8 @@ const (
 //     there is nothing to Forget for such an entry.
 //   - reapply means the limit can no longer be assumed to be in force, so the
 //     cache must not short-circuit; enforcedBytes stays for the shrink guard.
-//   - statusPending means the applied status never reached the PV.
+//   - statusPending means the PV does not say applied, because that write
+//     failed or a later attempt wrote failed.
 type appliedQuota struct {
 	enforcedBytes int64
 	decision      string
@@ -1631,7 +1635,7 @@ func (a *QuotaAgent) ensureQuotaMutatedWith(ctx context.Context, pv *v1.Persiste
 			slog.Warn("Refusing StorageClass-bound quota apply: NFS path mapping used basename fallback",
 				"pv", pv.Name, "nfsPath", nfsPath, "correlation_id", correlationID)
 		}
-		_ = a.updateQuotaStatus(ctx, pv, QuotaStatusFailed, 0, correlationID, "")
+		a.markFailed(ctx, pv, localPath, correlationID, bindingErr)
 		// Emitted here, not from recordEnforcement, because this is where the
 		// rejection is decided.
 		a.eventRecorder.Event(pv, events.TypeWarning, events.PolicyRejected,
@@ -1645,8 +1649,9 @@ func (a *QuotaAgent) ensureQuotaMutatedWith(ctx context.Context, pv *v1.Persiste
 		// Demote only what this process applied for this PV: in a multi-node
 		// DaemonSet other nodes' PVs are missing here too, even ones a stale
 		// projects file still names.
-		if a.appliedQuotas[localPath].pvName == pv.Name && pv.Annotations[AnnotationQuotaStatus] == QuotaStatusApplied {
-			_ = a.updateQuotaStatus(ctx, pv, QuotaStatusFailed, 0, correlationID, "")
+		status := pv.Annotations[AnnotationQuotaStatus]
+		if a.appliedQuotas[localPath].pvName == pv.Name && (status == QuotaStatusApplied || status == QuotaStatusFailed) {
+			a.markFailed(ctx, pv, localPath, correlationID, errLocalDirectoryMissing)
 		}
 		return false, nil
 	}
@@ -1660,9 +1665,7 @@ func (a *QuotaAgent) ensureQuotaMutatedWith(ctx context.Context, pv *v1.Persiste
 			a.eventRecorder.Event(pv, events.TypeWarning, events.QuotaApplyFailed,
 				"Quota for PV %s is not enforced: %v", pv.Name, cause)
 		}
-		if pv.Annotations[AnnotationQuotaStatus] != QuotaStatusFailed {
-			_ = a.updateQuotaStatus(ctx, pv, QuotaStatusFailed, 0, correlationID, "")
-		}
+		a.markFailed(ctx, pv, localPath, correlationID, cause)
 		return false, fmt.Errorf("PV %s: %w", pv.Name, cause)
 	}
 
@@ -1673,7 +1676,7 @@ func (a *QuotaAgent) ensureQuotaMutatedWith(ctx context.Context, pv *v1.Persiste
 			if write == policyDecisionPreserve && entry.statusPending && entry.decision != "" {
 				write = entry.decision
 			}
-			if err := a.updateQuotaStatus(ctx, pv, QuotaStatusApplied, enforcedBytes, correlationID, write); err != nil {
+			if err := a.updateQuotaStatus(ctx, pv, QuotaStatusApplied, enforcedBytes, correlationID, write, ""); err != nil {
 				// updateQuotaStatus logs errors; leave the cache entry
 				// unchanged so the next sync retries, and skip the audit entry
 				// (audit package does not model failed decision_updated entries).
@@ -1712,7 +1715,7 @@ func (a *QuotaAgent) ensureQuotaMutatedWith(ctx context.Context, pv *v1.Persiste
 			a.auditLogger.LogProjectIDAllocationFailure(pv.Name, namespace, pvcName, localPath, projectName, err,
 				audit.AttemptContext{CorrelationID: correlationID, Policy: policyProv})
 		}
-		_ = a.updateQuotaStatus(ctx, pv, QuotaStatusFailed, 0, correlationID, "")
+		a.markFailed(ctx, pv, localPath, correlationID, err)
 		return false, fmt.Errorf("failed to allocate project ID for PV %s: %w", pv.Name, err)
 	}
 
@@ -1839,7 +1842,7 @@ func (a *QuotaAgent) ensureQuotaMutatedWith(ctx context.Context, pv *v1.Persiste
 				a.auditLogger.LogQuotaUpdate(pv.Name, localPath, projectName, projectID, oldQuota, sizeBytes, a.fsType, shrinkErr,
 					audit.AttemptContext{CorrelationID: correlationID, Policy: policyProv})
 			}
-			_ = a.updateQuotaStatus(ctx, pv, QuotaStatusFailed, 0, correlationID, "")
+			a.markFailed(ctx, pv, localPath, correlationID, shrinkErr)
 			// Rate-limited to once per path per state transition (#92): a
 			// brownfield claim that stays rejected repeats this exact
 			// outcome every syncInterval forever until an operator
@@ -1926,7 +1929,10 @@ func (a *QuotaAgent) ensureQuotaMutatedWith(ctx context.Context, pv *v1.Persiste
 	}
 
 	if err != nil {
-		_ = a.updateQuotaStatus(ctx, pv, QuotaStatusFailed, 0, correlationID, "")
+		// The limit on disk is unknown now, so returning to the cached size
+		// has to apply again.
+		a.requireReapply(localPath)
+		a.markFailed(ctx, pv, localPath, correlationID, err)
 		return false, err
 	}
 
@@ -1946,7 +1952,7 @@ func (a *QuotaAgent) ensureQuotaMutatedWith(ctx context.Context, pv *v1.Persiste
 	} else {
 		newEntry.decision = a.appliedQuotas[localPath].decision
 	}
-	newEntry.statusPending = a.updateQuotaStatus(ctx, pv, QuotaStatusApplied, enforcedBytes, correlationID, policyDecision) != nil
+	newEntry.statusPending = a.updateQuotaStatus(ctx, pv, QuotaStatusApplied, enforcedBytes, correlationID, policyDecision, "") != nil
 	a.appliedQuotas[localPath] = newEntry
 	// A successful apply ends any rejected streak the guard's rate-limited
 	// warning above was tracking, so a future rejection for this path (a
@@ -2499,6 +2505,22 @@ func (a *QuotaAgent) VerificationFailures() int64 {
 	return a.verificationFailures.Load()
 }
 
+// markFailed records on pv that it has no confirmed quota and why. The reason
+// is the classified cause, never its text, which can carry paths and usage.
+// Nothing is written when pv already says both. Caller holds mu.
+func (a *QuotaAgent) markFailed(ctx context.Context, pv *v1.PersistentVolume, localPath, correlationID string, cause error) {
+	reason := classifyEnforcementError(cause)
+	if pv.Annotations[AnnotationQuotaStatus] != QuotaStatusFailed || pv.Annotations[AnnotationQuotaStatusReason] != reason {
+		if a.updateQuotaStatus(ctx, pv, QuotaStatusFailed, 0, correlationID, "", reason) != nil {
+			return
+		}
+	}
+	if entry, ok := a.appliedQuotas[localPath]; ok {
+		entry.statusPending = true
+		a.appliedQuotas[localPath] = entry
+	}
+}
+
 // updateQuotaStatus updates the quota status annotation on the PV, and --
 // when st is QuotaStatusApplied and enforcedBytes is known (> 0) -- the
 // enforced-limit annotation alongside it. When st is QuotaStatusApplied,
@@ -2514,7 +2536,7 @@ func (a *QuotaAgent) VerificationFailures() int64 {
 // agent_test.go) -- slog still renders the key as correlation_id="" for
 // them, so those lines carry an explicitly empty ID rather than a
 // fabricated one; only ensureQuotaMutatedWith attempts are joinable.
-func (a *QuotaAgent) updateQuotaStatus(ctx context.Context, pv *v1.PersistentVolume, st string, enforcedBytes int64, correlationID string, policyDecision string) error {
+func (a *QuotaAgent) updateQuotaStatus(ctx context.Context, pv *v1.PersistentVolume, st string, enforcedBytes int64, correlationID string, policyDecision string, reason string) error {
 	phases, _ := ctx.Value(reconcilePhasesKey{}).(*reconcilePhases)
 	statusStart := phases.start()
 	defer phases.end(phaseStatusUpdate, statusStart)
@@ -2538,6 +2560,11 @@ func (a *QuotaAgent) updateQuotaStatus(ctx context.Context, pv *v1.PersistentVol
 		freshPV.Annotations = make(map[string]string)
 	}
 	freshPV.Annotations[AnnotationQuotaStatus] = st
+	if st == QuotaStatusFailed {
+		freshPV.Annotations[AnnotationQuotaStatusReason] = reason
+	} else {
+		delete(freshPV.Annotations, AnnotationQuotaStatusReason)
+	}
 	if st == QuotaStatusApplied {
 		if enforcedBytes > 0 {
 			freshPV.Annotations[AnnotationEnforcedLimitBytes] = strconv.FormatInt(enforcedBytes, 10)

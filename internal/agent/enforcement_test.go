@@ -67,6 +67,7 @@ type enforceFixture struct {
 	a      *QuotaAgent
 	client *fake.Clientset
 	runner *fakeRunner
+	state  *xfsQuotaState
 	rec    *warnRecorder
 	mu     sync.Mutex
 	mode   string
@@ -82,7 +83,7 @@ func newEnforceFixture(t *testing.T, fsType string, names ...string) *enforceFix
 	t.Helper()
 	f := &enforceFixture{mode: enforceOn, rec: &warnRecorder{Recorder: events.NewNoop()}}
 
-	f.runner = xfsHappyRunner()
+	f.runner, f.state = xfsHappyRunnerWithState()
 	if fsType == quota.FSTypeExt4 {
 		f.runner = ext4HappyRunner()
 	}
@@ -476,7 +477,7 @@ func TestEnforcement_QueueDoesNotRetry(t *testing.T) {
 
 func TestEnforcement_PolicyReason(t *testing.T) {
 	err := errors.Join(errors.New("pv1"), quota.ErrNotEnforced)
-	if got := classifyEnforcementError(err); got != v1alpha1.ReasonFilesystemUnavailable {
+	if got := classifyEnforcementError(err); got != "LimitsNotEnforced" {
 		t.Errorf("reason = %q", got)
 	}
 }

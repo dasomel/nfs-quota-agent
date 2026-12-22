@@ -39,6 +39,19 @@ class FakeCluster:
   disables = 0
   deleted_at = None
 
+  def reason(self, status):
+    reason = "LimitsNotEnforced" if status == "failed" else None
+    if status == "failed" and (
+        self.failure == "no-reason"
+        or self.failure == "replacement-reason" and self.deleted_at is not None
+        or self.failure == "reason-changes" and self.writer_done and self.deleted_at is None):
+      reason = "ApplyFailed"
+    if status == "applied" and (
+        self.failure == "stale-reason-before" and not self.disables
+        or self.failure == "stale-reason-after" and self.disables):
+      reason = "LimitsNotEnforced"
+    return {} if reason is None else {"nfs.io/quota-status-reason": reason}
+
   def status(self):
     if self.failure == "replacement-applies" and self.deleted_at is not None and not self.enforced:
       return "applied"
@@ -113,8 +126,10 @@ class FakeCluster:
     elif "daemonset/nfs-quota-agent" in args:
       return '{"metadata":{"uid":"ds"}}'
     elif args[-4:-2] == ["pv", "pv-e2e"]:
+      status = self.status()
       return json.dumps({"metadata": {"annotations": {
-        "nfs.io/quota-status": self.status(),
+        **self.reason(status),
+        "nfs.io/quota-status": status,
         "nfs.io/enforced-limit-bytes": "1" if self.failure == "wrong-bytes" else
           "100000000" if self.fs == "btrfs" else "99999744"}}})
     elif "events.events.k8s.io" in args:
@@ -209,6 +224,7 @@ class EnforcementLossTests(unittest.TestCase):
         self.assertEqual(result["enable_to_seconds"], {"status_applied": 30, "agent_ready": 30})
         self.assertEqual(result["unenforced_over_quota_bytes_written"], 125829120)
         self.assertEqual(result["over_quota_write_after_recovery"], "EDQUOT")
+        self.assertEqual(result["quota_status_reason_while_off"], "LimitsNotEnforced")
         self.assertEqual(result["replacement_uid_started_unenforced"], "replacement")
         delete = next(i for i, c in enumerate(commands) if "delete" in c and "agent" in c)
         self.assertLess(remove, delete)
@@ -241,6 +257,10 @@ class EnforcementLossTests(unittest.TestCase):
         ("replacement-applies", "during the replacement", "btrfs"),
         ("replaced-again", "replaced or restarted:", "xfs"),
         ("delete-error", "delete", "xfs"),
+        ("no-reason", "not reported within", "xfs"),
+        ("replacement-reason", "during the replacement", "xfs"),
+        ("reason-changes", "lost its reason", "xfs"),
+        ("stale-reason-after", "did not recover", "xfs"),
         ("usage-stuck", "usage did not drop", "xfs"),
         ("native-missing", "restore failed: ['Wrong native hard limit", "btrfs"),
         ("final-write", "did not fail", "xfs"),
@@ -260,6 +280,7 @@ class EnforcementLossTests(unittest.TestCase):
   def test_preconditions_change_nothing(self):
     for failure, message in (("off-before", "already off"), ("wrong-bytes", "did not recover"),
                              ("two-pods", "exactly one agent pod"),
+                             ("stale-reason-before", "did not recover"),
                              ("no-restart-count", "restart count unavailable"),
                              ("no-limit-before", "native hard limit")):
       for fs in ("xfs", "btrfs"):

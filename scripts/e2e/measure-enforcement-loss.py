@@ -26,6 +26,7 @@ BASE_PV = export_loss.BASE_PV
 BASE_DIR = export_loss.BASE_DIR
 WRITER = export_loss.WRITER
 CAUSE = "project quota limits are not enforced"
+REASON = "LimitsNotEnforced"
 WRITE_BYTES = 120 * 1024 * 1024
 # D1: one 30s sync interval (chart default), three 10s readiness failures and
 # margin. Cost: a slow failure; escape: raise it if the chart's values grow.
@@ -68,7 +69,8 @@ def enable_enforcement(fs, export, sudo):
 def pv_status():
   annotations = json.loads(run(KUBECTL + ["get", "pv", BASE_PV, "-o", "json"]))["metadata"].get(
     "annotations", {})
-  return annotations.get("nfs.io/quota-status"), annotations.get("nfs.io/enforced-limit-bytes")
+  return (annotations.get("nfs.io/quota-status"), annotations.get("nfs.io/quota-status-reason"),
+          annotations.get("nfs.io/enforced-limit-bytes"))
 
 
 def agent_state(ds_uid):
@@ -123,10 +125,10 @@ def wait_detected(ds_uid, identity, known_events, start):
     current, is_ready = agent_state(ds_uid)
     if current != identity:
       raise RuntimeError(f"Agent was replaced or restarted while enforcement was off: {current}")
-    status = pv_status()[0]
+    status = pv_status()[:2]
     # /ready is read every time: the pod's Ready condition lags it by the probe threshold.
     code, body = ready_response(identity[0])
-    conditions = {"status_failed": status == "failed", "agent_not_ready": not is_ready,
+    conditions = {"status_failed": status == ("failed", REASON), "agent_not_ready": not is_ready,
                   "failure_event": bool(apply_failed_events() - known_events),
                   "ready_names_cause": code == 503 and CAUSE in body}
     for name, met in conditions.items():
@@ -146,8 +148,8 @@ def wait_replacement_unenforced(ds_uid, old_uid, start):
   deadline = start + WAIT_SECONDS
   seen = None
   while time.monotonic() < deadline:
-    status = pv_status()[0]
-    if status != "failed":
+    status = pv_status()[:2]
+    if status != ("failed", REASON):
       raise RuntimeError(f"PV left failed during the replacement while enforcement was off: {status}")
     pods = recovery.agent_pods(ds_uid)
     if len(pods) == 1 and pods[0]["metadata"]["uid"] != old_uid:
@@ -182,7 +184,7 @@ def wait_recovered(ds_uid, expected, start):
       time.sleep(recovery.POLL_SECONDS)
       continue
     state = pv_status()
-    conditions = {"status_applied": state == ("applied", str(expected)), "agent_ready": is_ready}
+    conditions = {"status_applied": state == ("applied", None, str(expected)), "agent_ready": is_ready}
     for name, met in conditions.items():
       if met:
         seen.setdefault(name, round(time.monotonic() - start, 3))
@@ -271,8 +273,8 @@ def measure(fs, export, manifests, cluster, server):
     detected, body = wait_detected(ds_uid, identity, known_events, disabled)
     written = prove_unenforced_write(export, sudo, manifests)
     # Still unenforced: the agent must not have gone back to claiming applied.
-    if pv_status()[0] != "failed":
-      raise RuntimeError("PV claimed applied again while enforcement was off")
+    if pv_status()[:2] != ("failed", REASON):
+      raise RuntimeError("PV claimed applied again or lost its reason while enforcement was off")
     deleted = time.monotonic()
     run(KUBECTL + ["delete", "pod", identity[0], *NAMESPACE, "--wait=false"])
     replacement, started_seconds = wait_replacement_unenforced(ds_uid, identity[1], deleted)
@@ -293,7 +295,7 @@ def measure(fs, export, manifests, cluster, server):
     "agent_uid": identity[1], "agent_restart_count": identity[2],
     "replacement_uid_started_unenforced": replacement[1],
     "delete_to_replacement_started_seconds": started_seconds,
-    "disable_to_seconds": detected, "ready_body": body,
+    "disable_to_seconds": detected, "ready_body": body, "quota_status_reason_while_off": REASON,
     "unenforced_over_quota_bytes_written": written,
     "enable_to_seconds": recovered,
     "over_quota_write_after_recovery": write_result,
