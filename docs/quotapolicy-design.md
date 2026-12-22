@@ -198,9 +198,9 @@ admission) decides independently whether a resize request is even
 accepted, and completes it asynchronously. The agent does not participate
 in that decision and does not size off the request: both the sync-cycle
 resolution path (`resolve`,
-[`internal/agent/policy.go:211`](../internal/agent/policy.go)) and
+[`internal/agent/policy.go:212`](../internal/agent/policy.go)) and
 `resolveSizeBytes`
-([`internal/agent/agent.go:1019`](../internal/agent/agent.go)) read
+([`internal/agent/agent.go:1083`](../internal/agent/agent.go)) read
 exclusively from the **bound PV's** `Spec.Capacity`, which only reflects a
 resize once Kubernetes has actually finished it — never
 `PVC.spec.resources.requests.storage` directly.
@@ -316,7 +316,7 @@ strengthened by `QuotaPolicy` — the agent has no admission power at all.
   `LimitRangeInfo` ([`internal/quotapolicy/status.go:83`](../internal/quotapolicy/status.go))
   carries both `MaxBytes` and `MinBytes`, wired from `pol.LimitRangeMin`
   ([`internal/policy/policy.go:50`](../internal/policy/policy.go)) via
-  `internal/agent/policy.go:422` (`limitRangeInfo`). `setLimitRangeConflict`
+  `internal/agent/policy.go:423` (`limitRangeInfo`). `setLimitRangeConflict`
   ([`status.go:290`](../internal/quotapolicy/status.go)) evaluates minimum
   conflicts with deterministic precedence: (1) max-conflict first
   (`ReasonExceedsLimitRangeMax`), (2) LimitRange min exceeds policy maxQuota
@@ -326,7 +326,7 @@ strengthened by `QuotaPolicy` — the agent has no admission power at all.
   where the policy floor is unreachable (advisory).
 - **A `BoundAdvisoryOverage` decision (`enforceMax: false`, claim exceeds
   `maxQuota`) is only logged, never recorded in status.** `resolve`
-  ([`internal/agent/policy.go:247-251`](../internal/agent/policy.go)) emits
+  ([`internal/agent/policy.go:248-252`](../internal/agent/policy.go)) emits
   a `slog.Warn` and nothing else when `EffectiveQuota` returns
   `BoundAdvisoryOverage` — `ClaimOutcome`
   ([`internal/quotapolicy/status.go:46`](../internal/quotapolicy/status.go))
@@ -388,7 +388,7 @@ disagree indefinitely.
 **`enforceMax: false`:** `EffectiveQuota(80Gi, {maxQuota: 50Gi,
 enforceMax: false})` leaves the value at `80Gi` and returns
 `BoundAdvisoryOverage` — `maxQuota` is advisory in this mode. `resolve`
-logs a warning (`internal/agent/policy.go:249`) but proceeds with `80Gi`.
+logs a warning (`internal/agent/policy.go:250`) but proceeds with `80Gi`.
 `ensureQuotaMutated` applies `80Gi` as a grow from `20Gi`; the filesystem
 hard limit now matches the PV's full capacity, and the `maxQuota` overage
 is recorded nowhere but the agent's own log stream (see the known-gap
@@ -554,7 +554,7 @@ kind.
 | `LimitRange` PVC limits | Outranked for the filesystem-enforcement value; unaffected as an admission control | Yes — still gates PVC creation exactly as before |
 | `--default-quota` / `--enforce-max-quota` flags | Removed (not superseded — they were dead code before `QuotaPolicy` existed: `internal/policy.GetNamespacePolicy` never gained the "Global Default" tier its own doc comment described, so nothing ever read them) | No — removed. `QuotaPolicy`'s `defaultQuota`/`maxQuota`/`enforceMax` fields are the real replacement. |
 | `nfs.io/project-name` on the PV | Unrelated | Yes — QuotaPolicy governs the size bound, not project naming/ID allocation, which is untouched |
-| `nfs.io/quota-status` on the PV | Unrelated | Yes — this remains the per-PV pending/applied/failed status; `QuotaPolicy` status is a policy-level rollup, not a replacement for the per-PV annotation |
+| `nfs.io/quota-status` on the PV | Unrelated | Yes — this remains the per-PV applied/failed status; `QuotaPolicy` status is a policy-level rollup, not a replacement for the per-PV annotation |
 
 **A `QuotaPolicy` that matches no claims, or that is deleted, does not
 silently ignore the annotations people already set.** Because QuotaPolicy

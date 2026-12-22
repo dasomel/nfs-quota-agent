@@ -36,11 +36,10 @@ Kubernetes에서 NFS 기반 스토리지([csi-driver-nfs](https://github.com/kub
 #### XFS 파일시스템
 
 ```bash
-# 현재 마운트 옵션 확인
-mount | grep xfs
-
-# prjquota 옵션으로 재마운트 (또는 /etc/fstab에 추가)
-mount -o remount,prjquota /data
+# XFS는 새로 마운트할 때만 쿼타 옵션을 읽습니다. "remount,prjquota"는 성공으로
+# 끝나지만 아무것도 바꾸지 않습니다. export를 사용하는 쪽을 먼저 중지하십시오.
+umount /data
+mount -o prjquota /dev/sdb1 /data
 ```
 
 영구 설정을 위해 `/etc/fstab`에 추가:
@@ -54,11 +53,10 @@ mount -o remount,prjquota /data
 # 프로젝트 쿼타 기능 활성화 (1회성, 언마운트 필요)
 umount /data
 tune2fs -O project,quota /dev/sdb1
-mount /data
-
-# 또는 prjquota 옵션으로 재마운트
-mount -o remount,prjquota /data
+mount -o prjquota /dev/sdb1 /data
 ```
+
+ext4에서도 `mount -o remount,prjquota`를 사용하지 마십시오. 마운트 목록에는 옵션이 표시되지만 리밋은 여전히 강제되지 않습니다. 파일시스템에 이미 이 기능이 있는데 옵션 없이 마운트되어 있다면, `quotaon -P /data`로 다음 마운트 전까지 강제를 켤 수 있습니다.
 
 영구 설정을 위해 `/etc/fstab`에 추가:
 ```
@@ -66,6 +64,19 @@ mount -o remount,prjquota /data
 ```
 
 **참고:** ext4 프로젝트 쿼타는 Linux 커널 4.5+와 e2fsprogs 1.43+ 버전이 필요합니다.
+
+#### 리밋이 강제되는지 확인
+
+마운트 옵션만으로는 커널이 프로젝트 리밋을 강제하는지 알 수 없습니다. 커널에 직접 확인하십시오. XFS와 ext4 모두에서 동작합니다.
+
+```bash
+xfs_quota -x -f -c 'state -p' /data
+# Project quota state on /data (/dev/sdb1)
+#   Accounting: ON
+#   Enforcement: ON
+```
+
+에이전트도 시작할 때와 매 동기화마다 같은 확인을 합니다(btrfs는 쿼타 활성화 여부를 확인합니다). 리밋이 강제되지 않는 동안 에이전트는 계속 실행되지만 Ready 상태가 아니며, 해당 PV를 `failed`로 표시하고 쿼타를 적용하지 않습니다. 강제가 켜지면 스스로 복구합니다. 실행 중에 강제가 꺼지면 다음 동기화 전까지 PV가 `applied`로 보일 수 있습니다. 확인 자체를 실행할 수 없으면 경고 로그를 남기고 마지막으로 확인한 상태를 유지합니다.
 
 **보안 참고:** ext4 프로젝트 쿼타의 하드 리밋은 `CAP_SYS_RESOURCE` 권한(root)을 가진 프로세스에는 적용되지 않습니다 — 커널의 `ignore_hardlimit()`(`fs/quota/dquot.c`)가 이 경우 리밋을 무시합니다. `no_root_squash`가 설정된 NFS export에서는 `knfsd`가 클라이언트로부터 전달받은 자격증명(uid/gid)으로 쓰기를 수행하므로, root로 실행되는 테넌트 워크로드는 ext4 쿼타를 그대로 우회하게 됩니다. XFS와 Btrfs는 쓰기 주체의 권한과 무관하게 리밋을 강제합니다. ext4 export에는 `root_squash`(기본값)를 사용하고 테넌트 워크로드는 비-root로 실행하거나, root로 실행되거나 신뢰할 수 없는 워크로드가 예상되는 경우 XFS/Btrfs를 사용하세요.
 
@@ -239,7 +250,7 @@ Helm의 선택값 `kubeAPI.qps` / `kubeAPI.burst`는 설정했을 때만 플래�
 | 어노테이션 | 설명 |
 |------------|------|
 | `nfs.io/project-name` | XFS 쿼타용 커스텀 프로젝트 이름 (미설정 시 자동 생성). `Project`, `#`로 시작, `-`로 시작하는 이름은 `repquota -P` 헤더/ID 행과 충돌하므로 검증 단계에서 거부됨 |
-| `nfs.io/quota-status` | 쿼타 상태: `pending`, `applied`, 또는 `failed` |
+| `nfs.io/quota-status` | `applied`: 리밋을 설정하고 다시 읽어 확인했으며, 마지막 확인 시점에 강제되고 있었음. `failed`: 마지막 시도가 실패했거나, 리밋이 강제되지 않거나, 이 에이전트가 쿼타를 설정했던 디렉토리가 사라짐. 없음: 처리되지 않음 |
 
 ### 네임스페이스 쿼터 정책
 
@@ -966,9 +977,9 @@ make lint
    # project가 포함되어야 함
    ```
 
-2. 쿼타가 마운트되었는지 확인:
+2. 리밋이 강제되는지 확인 (마운트 옵션은 실제와 다를 수 있음):
    ```bash
-   mount | grep prjquota
+   xfs_quota -x -f -c 'state -p' /data
    ```
 
 3. e2fsprogs 버전 확인 (1.43+ 필요):
