@@ -20,19 +20,148 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 	"time"
 
+	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/dasomel/nfs-quota-agent/internal/pvpath"
 	"github.com/dasomel/nfs-quota-agent/internal/quota"
 	"github.com/dasomel/nfs-quota-agent/internal/status"
 	"github.com/dasomel/nfs-quota-agent/internal/ui"
 	"github.com/dasomel/nfs-quota-agent/internal/util"
 )
+
+// ErrOrphanProtected is returned by RemoveOrphan when the path cannot be
+// shown to be safe to delete.
+var ErrOrphanProtected = errors.New("refusing to remove orphan")
+
+const orphanRecheckTimeout = 30 * time.Second
+
+// livePaths holds every local path a PV's data could be at. Maps rather than a
+// pairwise pvpath.Contains, because the suffixes multiply the set and every
+// candidate is checked against it.
+type livePaths struct {
+	paths     map[string]bool
+	ancestors map[string]bool // every path in paths and its parents
+	// unknown is set when some PV's data cannot be located, which leaves no
+	// directory provably safe to remove.
+	unknown error
+}
+
+func (a *QuotaAgent) livePaths(pvs []v1.PersistentVolume) *livePaths {
+	base := filepath.Clean(a.nfsBasePath)
+	live := &livePaths{paths: make(map[string]bool), ancestors: make(map[string]bool)}
+	for i := range pvs {
+		pv := &pvs[i]
+		nfsPaths, noShare := pvpath.MountPaths(pv)
+		if noShare && pv.Spec.CSI.Driver == a.provisionerName {
+			live.unknown = fmt.Errorf("PV %s: CSI volume has no share", pv.Name)
+		}
+		for _, nfsPath := range nfsPaths {
+			nfsPath = filepath.Clean("/" + nfsPath)
+			// "/" is separate because Contains cannot relate it to an empty
+			// --nfs-server-path.
+			if nfsPath == "/" || pvpath.Contains(nfsPath, a.nfsServerPath) || pvpath.Contains(nfsPath, base) {
+				live.add(pv.Name, base, base)
+			}
+			// A matching --nfs-server-path prefix does not prove the mapping
+			// (it may be too short, or match a sibling export), so any suffix
+			// of the NFS path may be the part that lies under the base path.
+			parts := strings.Split(strings.Trim(nfsPath, "/"), "/")
+			for j := range parts {
+				if suffix := filepath.Join(parts[j:]...); suffix != "" {
+					live.add(pv.Name, base, filepath.Join(base, suffix))
+				}
+			}
+		}
+	}
+	return live
+}
+
+func (l *livePaths) add(pvName, base, path string) {
+	if l.paths[path] {
+		return
+	}
+	l.paths[path] = true
+	for dir := path; !l.ancestors[dir]; dir = filepath.Dir(dir) {
+		l.ancestors[dir] = true
+	}
+	if err := checkNoSymlink(base, path); err != nil {
+		l.unknown = fmt.Errorf("PV %s: %w", pvName, err)
+	}
+}
+
+// covers reports whether dir is a live path or lies inside one.
+func (l *livePaths) covers(dir string) bool {
+	for {
+		if l.paths[dir] {
+			return true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		dir = parent
+	}
+}
+
+// protects reports whether removing dir could remove live data: dir is a
+// live path, contains one, or lies inside one.
+func (l *livePaths) protects(dir string) bool {
+	return l.unknown != nil || l.ancestors[dir] || l.covers(dir)
+}
+
+// checkNoSymlink fails unless every existing component of path below base is
+// something other than a symlink. Links are not followed: the server, the
+// client and this process can each resolve one differently. base itself may be
+// a symlink.
+func checkNoSymlink(base, path string) error {
+	if path == base || !pvpath.Contains(base, path) {
+		return nil
+	}
+	rel, err := filepath.Rel(base, path)
+	if err != nil {
+		return err
+	}
+
+	current := base
+	for _, name := range strings.Split(rel, string(filepath.Separator)) {
+		current = filepath.Join(current, name)
+		info, err := os.Lstat(current)
+		switch {
+		case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
+			return nil
+		case err != nil:
+			return err
+		case info.Mode()&fs.ModeSymlink != 0:
+			return fmt.Errorf("%s is a symlink", current)
+		}
+	}
+	return nil
+}
+
+// removeInBase deletes path through base's os.Root, so that a parent swapped
+// for a symlink after the checks cannot take the deletion outside base.
+func removeInBase(base, path string) error {
+	rel, err := filepath.Rel(base, path)
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	return root.RemoveAll(rel)
+}
 
 // runAutoCleanup runs the automatic orphan cleanup loop
 func (a *QuotaAgent) runAutoCleanup(ctx context.Context) {
@@ -121,13 +250,11 @@ func (a *QuotaAgent) findOrphans(ctx context.Context) []ui.OrphanInfo {
 		return orphans
 	}
 
-	validPaths := make(map[string]bool)
-	for _, pv := range pvList.Items {
-		nfsPath := a.getNFSPath(&pv)
-		if nfsPath != "" {
-			localPath := a.nfsPathToLocal(nfsPath)
-			validPaths[localPath] = true
-		}
+	live := a.livePaths(pvList.Items)
+	if live.unknown != nil {
+		slog.Warn("Cannot locate a PV's data; no orphans will be reported", "error", live.unknown)
+	} else if live.covers(filepath.Clean(a.nfsBasePath)) {
+		slog.Warn("A PV covers the whole base path; no orphans will be reported", "basePath", a.nfsBasePath)
 	}
 
 	entries, err := os.ReadDir(a.nfsBasePath)
@@ -140,6 +267,7 @@ func (a *QuotaAgent) findOrphans(ctx context.Context) []ui.OrphanInfo {
 	defer a.orphanMu.Unlock()
 
 	now := time.Now()
+	var unread []string
 
 	for _, entry := range entries {
 		if !entry.IsDir() {
@@ -155,6 +283,7 @@ func (a *QuotaAgent) findOrphans(ctx context.Context) []ui.OrphanInfo {
 
 		subEntries, err := os.ReadDir(dirPath)
 		if err != nil {
+			unread = append(unread, dirPath)
 			continue
 		}
 
@@ -164,7 +293,7 @@ func (a *QuotaAgent) findOrphans(ctx context.Context) []ui.OrphanInfo {
 			}
 
 			subDirPath := filepath.Join(dirPath, subEntry.Name())
-			if !validPaths[subDirPath] {
+			if !live.protects(subDirPath) {
 				orphan := a.trackOrphan(subDirPath, subEntry.Name(), now)
 				if orphan != nil {
 					orphans = append(orphans, *orphan)
@@ -172,7 +301,7 @@ func (a *QuotaAgent) findOrphans(ctx context.Context) []ui.OrphanInfo {
 			}
 		}
 
-		if !validPaths[dirPath] {
+		if !live.protects(dirPath) {
 			hasSubDirs := false
 			for _, sub := range subEntries {
 				if sub.IsDir() && !strings.HasPrefix(sub.Name(), ".") {
@@ -189,8 +318,14 @@ func (a *QuotaAgent) findOrphans(ctx context.Context) []ui.OrphanInfo {
 		}
 	}
 
+	// Forget everything this scan did not report, so that a directory which
+	// reappears starts a new grace period.
+	found := make(map[string]bool, len(orphans))
+	for _, orphan := range orphans {
+		found[orphan.Path] = true
+	}
 	for path := range a.orphanLastSeen {
-		if validPaths[path] {
+		if !found[path] && !slices.ContainsFunc(unread, func(dir string) bool { return pvpath.Contains(dir, path) }) {
 			delete(a.orphanLastSeen, path)
 		}
 	}
@@ -233,6 +368,10 @@ func (a *QuotaAgent) RemoveOrphan(orphan ui.OrphanInfo) error {
 		return ErrHAStandby
 	}
 
+	if err := a.checkOrphanRemovable(orphan.Path); err != nil {
+		return err
+	}
+
 	if a.fsType != "" {
 		// A failure here leaves a stale projects/projid entry rather than a
 		// corrupted one (RemoveLineFromFile's own crash-recovery already
@@ -247,7 +386,7 @@ func (a *QuotaAgent) RemoveOrphan(orphan ui.OrphanInfo) error {
 		}
 	}
 
-	if err := os.RemoveAll(orphan.Path); err != nil {
+	if err := removeInBase(a.nfsBasePath, orphan.Path); err != nil {
 		return fmt.Errorf("failed to remove directory: %w", err)
 	}
 
@@ -267,6 +406,31 @@ func (a *QuotaAgent) RemoveOrphan(orphan ui.OrphanInfo) error {
 	delete(a.orphanLastSeen, orphan.Path)
 	a.orphanMu.Unlock()
 
+	return nil
+}
+
+// checkOrphanRemovable re-lists PVs, because a scan's result can be stale by
+// the time it is acted on. Any doubt refuses the removal.
+func (a *QuotaAgent) checkOrphanRemovable(path string) error {
+	if !pvpath.Contains(a.nfsBasePath, path) || filepath.Clean(path) == filepath.Clean(a.nfsBasePath) {
+		return fmt.Errorf("%w: %s is not inside %s", ErrOrphanProtected, path, a.nfsBasePath)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), orphanRecheckTimeout)
+	defer cancel()
+
+	pvList, err := a.client.CoreV1().PersistentVolumes().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return fmt.Errorf("%w: list PVs for %s: %w", ErrOrphanProtected, path, err)
+	}
+	live := a.livePaths(pvList.Items)
+	base, path := filepath.Clean(a.nfsBasePath), filepath.Clean(path)
+	if err := errors.Join(live.unknown, checkNoSymlink(base, path)); err != nil {
+		return fmt.Errorf("%w: %s: %w", ErrOrphanProtected, path, err)
+	}
+	if live.protects(path) {
+		return fmt.Errorf("%w: %s is in use by a PV", ErrOrphanProtected, path)
+	}
 	return nil
 }
 

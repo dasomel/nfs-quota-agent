@@ -18,6 +18,7 @@ package pvpath
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 
 	v1 "k8s.io/api/core/v1"
@@ -124,6 +125,45 @@ func TestContains(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := Contains(tc.root, tc.target); got != tc.wantContain {
 				t.Errorf("Contains(%q, %q) = %v, want %v", tc.root, tc.target, got, tc.wantContain)
+			}
+		})
+	}
+}
+
+func TestMountPaths(t *testing.T) {
+	csi := func(attrs map[string]string) *v1.PersistentVolume {
+		return &v1.PersistentVolume{
+			ObjectMeta: metav1.ObjectMeta{Name: "pv1"},
+			Spec: v1.PersistentVolumeSpec{PersistentVolumeSource: v1.PersistentVolumeSource{
+				CSI: &v1.CSIPersistentVolumeSource{VolumeAttributes: attrs},
+			}},
+		}
+	}
+	tests := []struct {
+		name    string
+		pv      *v1.PersistentVolume
+		want    []string
+		noShare bool
+	}{
+		{name: "native", pv: &v1.PersistentVolume{Spec: v1.PersistentVolumeSpec{PersistentVolumeSource: v1.PersistentVolumeSource{
+			NFS: &v1.NFSVolumeSource{Path: "/data/a"},
+		}}}, want: []string{"/data/a"}},
+		{name: "share and subDir", pv: csi(map[string]string{"share": "/data", "subDir": "a"}), want: []string{"/data/a"}},
+		{name: "share only", pv: csi(map[string]string{"share": "/data"}), want: []string{"/data", "/data/pv1"}},
+		{name: "mixed case", pv: csi(map[string]string{"SHARE": "/data", "subdir": "a"}), want: []string{"/data/a"}},
+		{name: "keys differing only in case", pv: csi(map[string]string{"share": "/data", "subDir": "a", "subdir": "b"}), want: []string{"/data/a", "/data/b"}},
+		{name: "templated subDir", pv: csi(map[string]string{"share": "/data", "subDir": "a/${pvc.metadata.name}"}), want: []string{"/data"}},
+		{name: "no share", pv: csi(map[string]string{"subDir": "a"}), noShare: true},
+		{name: "no attributes", pv: csi(nil), noShare: true},
+		{name: "not NFS", pv: &v1.PersistentVolume{}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, noShare := MountPaths(tt.pv)
+			slices.Sort(got)
+			if !slices.Equal(got, tt.want) || noShare != tt.noShare {
+				t.Errorf("MountPaths = %q, %v; want %q, %v", got, noShare, tt.want, tt.noShare)
 			}
 		})
 	}
