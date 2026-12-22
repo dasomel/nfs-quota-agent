@@ -501,6 +501,7 @@ func (f *enforceFixture) onLimit(hook func()) {
 func TestEnforcement_SyncHeartbeatsPerPVAndHungStepTripsLiveness(t *testing.T) {
 	f := newEnforceFixture(t, quota.FSTypeXFS, "pv1", "pv2", "pv3")
 	f.a.SetSyncInterval(10 * time.Millisecond)
+	f.a.recordSyncResult(nil) // past the startup grace
 
 	var beats []time.Time
 	hung, release := make(chan struct{}), make(chan struct{})
@@ -809,5 +810,52 @@ func TestRun_BtrfsQuotaDisabledAtStartup(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Errorf("Run: %v", err)
+	}
+}
+
+// The marker can vanish while the takeover check runs its command.
+func TestEnforcement_LosingActiveDuringTakeoverWritesNothing(t *testing.T) {
+	f, activate := standbyFixture(t)
+	f.set(enforceOn)
+	activate()
+	inner := f.runner.fn
+	f.runner.fn = func(name string, args ...string) ([]byte, error) {
+		if name == "xfs_quota" && len(args) > 1 && args[1] == "-f" {
+			_ = os.Remove(f.a.haActiveFile)
+		}
+		return inner(name, args...)
+	}
+
+	if err := f.a.ensureQuota(context.Background(), f.pv(t, "pv1"), 0); !errors.Is(err, ErrHAStandby) {
+		t.Errorf("err = %v, want ErrHAStandby", err)
+	}
+	if n := f.applyCalls(); n != 0 {
+		t.Errorf("%d apply commands ran on a standby", n)
+	}
+	if n := f.pvUpdates(); n != 0 {
+		t.Errorf("%d PV updates by a standby", n)
+	}
+}
+
+func TestLivenessOK_FirstSyncGetsStartupGrace(t *testing.T) {
+	a := newTestAgent(t, fake.NewSimpleClientset())
+	a.SetSyncInterval(30 * time.Second)
+	stall := func(d time.Duration) bool {
+		a.healthMu.Lock()
+		a.lastHeartbeat = time.Now().Add(-d)
+		a.healthMu.Unlock()
+		ok, _ := a.LivenessOK()
+		return ok
+	}
+
+	if !stall(4 * time.Minute) {
+		t.Errorf("a slow step before the first sync completes must not fail liveness yet")
+	}
+	if stall(6 * time.Minute) {
+		t.Errorf("a hung first sync must fail liveness")
+	}
+	a.recordSyncResult(nil)
+	if stall(4 * time.Minute) {
+		t.Errorf("after the first sync the normal threshold applies")
 	}
 }

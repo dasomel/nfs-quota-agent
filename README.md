@@ -94,7 +94,7 @@ xfs_quota -x -f -c 'state -p' /data
 #   Enforcement: ON
 ```
 
-The agent makes the same check at startup and on every sync (for btrfs it checks that quotas are enabled). While limits are not enforced, it keeps running but is not Ready, sets the affected PVs to `failed` and applies nothing. It recovers by itself once enforcement is on. If enforcement is switched off at runtime, a PV can still read `applied` until the next sync. If the check itself cannot run, the agent logs a warning and keeps the last known state.
+The agent makes the same check at startup and on every sync (for btrfs it checks that quotas are enabled). While limits are not enforced, it keeps running but is not Ready, sets the affected PVs to `failed` and applies nothing. It recovers by itself once enforcement is on. If enforcement is switched off at runtime, a PV can still read `applied` until the next sync. If the check itself cannot run, for example because `xfs_quota` is missing on a host that runs the binary directly, the agent logs a warning and keeps the last known state; before any check has succeeded it assumes that limits are enforced.
 
 **Security note:** ext4 project quota hard limits are not enforced for a writer holding the `CAP_SYS_RESOURCE` capability (root) — the kernel's `ignore_hardlimit()` (`fs/quota/dquot.c`) waives the limit outright. Over NFS with `no_root_squash`, `knfsd` performs a write with credentials mapped from the client, so a root-owned tenant workload silently bypasses its ext4 quota. XFS and Btrfs enforce their limits regardless of the writer's privilege. For ext4 exports, use `root_squash` (the default) and run tenant workloads as non-root, or prefer XFS/Btrfs where root-owned or untrusted workloads are expected.
 
@@ -310,7 +310,7 @@ The agent uses the following annotations on PersistentVolumes:
 | Annotation | Description |
 |------------|-------------|
 | `nfs.io/project-name` | Custom project name for XFS quota (auto-generated if not set). Must not be `Project`, start with `#`, or start with `-`: those collide with `repquota -P` header/ID rows and are rejected at validation time |
-| `nfs.io/quota-status` | `applied`: the limit was set, read back and enforced at the last check. `failed`: the last attempt failed, limits are not enforced, or a directory that this agent had set a quota on is gone. Absent: not processed |
+| `nfs.io/quota-status` | `applied`: the limit was set, read back and enforced at the last check. `failed`: the last attempt failed, limits are not enforced, or a directory is gone that this agent had set a quota on since it started. Absent: not processed |
 
 ### Namespace Quota Policy
 

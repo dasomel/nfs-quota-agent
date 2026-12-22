@@ -366,6 +366,10 @@ type QuotaAgent struct {
 // too tight and a legitimately slow sync (many PVs) trips a restart loop.
 const livenessStallMultiplier = 4
 
+// startupStallGrace is the minimum stall threshold until the first sync ends:
+// assigning a project to an existing directory walks its whole tree.
+const startupStallGrace = 5 * time.Minute
+
 // readinessSyncFailureThreshold is the number of consecutive sync failures
 // after which readiness flips to not-ready. A single transient failure
 // (e.g. one missed API call) should not pull the instance out of service.
@@ -691,6 +695,7 @@ func (a *QuotaAgent) LivenessOK() (bool, string) {
 	a.healthMu.RLock()
 	hb := a.lastHeartbeat
 	interval := a.syncInterval
+	initialSyncDone := a.initialSyncDone
 	a.healthMu.RUnlock()
 
 	if hb.IsZero() {
@@ -700,6 +705,9 @@ func (a *QuotaAgent) LivenessOK() (bool, string) {
 		return true, "ok"
 	}
 	threshold := interval * livenessStallMultiplier
+	if !initialSyncDone {
+		threshold = max(threshold, startupStallGrace)
+	}
 	if age := time.Since(hb); age > threshold {
 		return false, fmt.Sprintf("sync loop stalled: last heartbeat %s ago (threshold %s)", age.Round(time.Second), threshold)
 	}
@@ -1574,6 +1582,13 @@ func (a *QuotaAgent) ensureQuotaMutatedWith(ctx context.Context, pv *v1.Persiste
 	defer a.mu.Unlock()
 	lockedStart := phases.start()
 	defer phases.finishLocked(lockedStart)
+
+	// Again under the lock: the takeover check and the wait for a.mu both take
+	// time, and the active marker can go away meanwhile.
+	if !a.HAActive() {
+		a.enforcementChecked.Store(false)
+		return false, ErrHAStandby
+	}
 
 	sizeBytes, err := resolveSizeBytes(pv, effectiveBytes)
 	if err != nil {
