@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.7.0] - 2026-12-23
+
+### Documentation
+
+- Update CHANGELOG.md for v0.7.0-rc1 by @github-actions[bot]
+- **security:** State the limit of the orphan clean-up fix by @dasomel
+
 ## [0.7.0-rc1] - 2026-12-23
 
 ### Bug Fixes
