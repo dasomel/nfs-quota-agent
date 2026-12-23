@@ -41,12 +41,12 @@
     {
       "id": "e2",
       "type": "reproduction",
-      "summary": "In a unit test on main, a PV created on the path of a deleted PV failed on every sync with a project identity conflict and never got a limit. Independent review of the first commits (f2ee5c9) measured further faults, among them a live volume's mapping destroyed when a mapping file had no final newline (AppendToFile, older than this change) and an administrator's project retired because of its name."
+      "summary": "In a unit test on main, a PV created on the path of a deleted PV failed on every sync with a project identity conflict and never got a limit. Independent review of the first commits (f2ee5c9) measured further faults, among them a live volume's mapping destroyed when a mapping file had no final newline (AppendToFile, older than this change) and an administrator's project retired because of its name. Stage D7 on d6c2c83 then failed on btrfs: a PV created before the pass that prunes the previous PV's cache entry never got a status."
     },
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "On a project conflict the agent lists PVs again and, if no other bound PV uses the old path or project, removes the exact stale lines and retries the apply once. It refuses for projects it would not have made (name, ID, path, count), for data larger than the new limit or of unknown size, on a failed list and on an HA standby. The limit is now set on a project ID before a directory is assigned to it, entries are never appended to an unfinished line, and an orphan is checked, renamed and unmapped under one lock before it is deleted."
+      "summary": "On a project conflict the agent lists PVs again and, if no other bound PV uses the old path or project, removes the exact stale lines and retries the apply once. It refuses for projects it would not have made (name, ID, path, count), for data larger than the new limit or of unknown size, on a failed list and on an HA standby. The limit is now set on a project ID before a directory is assigned to it, entries are never appended to an unfinished line, and an orphan is checked, renamed and unmapped under one lock before it is deleted. On btrfs, and for PVs sharing a project name, another PV's cache entry no longer stands in for a PV that was never applied."
     },
     {
       "id": "e4",
