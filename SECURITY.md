@@ -8,7 +8,7 @@ English | [한국어](SECURITY-ko.md)
 | ------- | ------------------ |
 | v0.x    | :white_check_mark: |
 
-Use the latest release for security fixes. v0.5.1 (2026-11-09) was security-only: `golang.org/x/net` v0.62.0, Go container builder 1.27.3, and an Alpine base refresh. v0.6.0 (2026-11-13) selects Go builder 1.27.4 for stdlib CVE-2026-97054. v0.7.0 (2026-12-23) selects Go builder 1.27.5 and `golang.org/x/net` v0.64.0, stops orphan clean-up from removing data of live volumes, and lets the dashboard API require a bearer token. These builder versions describe the container image; release binaries record their own toolchain in provenance.
+Use the latest release for security fixes. v0.5.1 (2026-11-09) was security-only: `golang.org/x/net` v0.62.0, Go container builder 1.27.3, and an Alpine base refresh. v0.6.0 (2026-11-13) selects Go builder 1.27.4 for stdlib CVE-2026-97054. v0.7.0 (2026-12-23) selects Go builder 1.27.5 and `golang.org/x/net` v0.64.0, stops orphan clean-up from removing the data of a live volume when the agent can identify it from the cluster's PVs (the limits are in `docs/feature-guide.md`), and lets the dashboard API require a bearer token. These builder versions describe the container image; release binaries record their own toolchain in provenance.
 
 ## Security Model & Privileges
 
