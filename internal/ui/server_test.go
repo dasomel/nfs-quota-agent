@@ -1726,6 +1726,111 @@ func TestRejectedRequestIsLoggedWithoutCredentials(t *testing.T) {
 	}
 }
 
+func TestRejectionWarningsAreRateLimited(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(previous)
+
+	clock := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	handler := (&Server{authToken: "right-token", now: func() time.Time { return clock }}).routes()
+	reject := func() {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/status", nil))
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("status = %d, want 401", w.Code)
+		}
+	}
+
+	for i := 0; i < 500; i++ {
+		reject()
+	}
+	if n := strings.Count(logs.String(), "level=WARN"); n != 1 {
+		t.Fatalf("WARN lines after 500 rejections = %d, want 1", n)
+	}
+
+	logs.Reset()
+	clock = clock.Add(rejectLogInterval)
+	reject()
+	if out := logs.String(); strings.Count(out, "level=WARN") != 1 || !strings.Contains(out, "suppressed=499") {
+		t.Errorf("want one line reporting suppressed=499, got: %s", out)
+	}
+
+	logs.Reset()
+	clock = clock.Add(rejectLogInterval)
+	reject()
+	if out := logs.String(); !strings.Contains(out, "suppressed=0") {
+		t.Errorf("suppressed count was not reset: %s", out)
+	}
+}
+
+func TestRejectionWarningTruncatesMethodAndPath(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(previous)
+
+	handler := (&Server{authToken: "right-token"}).routes()
+	req := httptest.NewRequest(http.MethodGet, "/api/files", nil)
+	req.Method = strings.Repeat("M", 900000)
+	req.URL.Path = "/api/files"
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+	long := httptest.NewRequest(http.MethodGet, "/api/files", nil)
+	long.URL.Path = "/" + strings.Repeat("p", 900000)
+	// Call the middleware directly: the mux would not route a made-up path.
+	(&Server{authToken: "right-token"}).authMiddleware(nil)(httptest.NewRecorder(), long)
+
+	out := logs.String()
+	if n := strings.Count(out, "level=WARN"); n != 2 {
+		t.Fatalf("WARN lines = %d, want 2", n)
+	}
+	if len(out) > 1000 {
+		t.Errorf("log is %d bytes, want it bounded", len(out))
+	}
+}
+
+func TestCrossOriginRefusalIsJSON(t *testing.T) {
+	handler := (&Server{}).routes()
+	req := httptest.NewRequest(http.MethodPost, "/api/orphans/cleanup", nil)
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", w.Code)
+	}
+	if got := w.Header().Get("Content-Type"); got != "application/json" {
+		t.Errorf("Content-Type = %q, want application/json", got)
+	}
+	var body map[string]string
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("body is not JSON: %v: %q", err, w.Body.String())
+	}
+	if body["error"] != "cross-origin request refused" {
+		t.Errorf("error = %q", body["error"])
+	}
+}
+
+// Text check only: updateLanguage replaces a translated element's text, which
+// removes any child element unless it is preserved. It proves the markup and the
+// preserving branch are present; it does not execute the script, so it cannot
+// show that the DOM ends up right after a language switch.
+func TestDashboardTranslationKeepsChildElements(t *testing.T) {
+	// A data-i18n element whose next tag is an opening one has a child element.
+	for _, m := range regexp.MustCompile(`<(\w+)\s[^\n]*?data-i18n="([^"]+)"[^>]*>([^<\n]*)<(\w+)([^>]*)>`).FindAllStringSubmatch(dashboardHTML, -1) {
+		tag, key, text, child, attrs := m[1], m[2], m[3], m[4], m[5]
+		if tag != "th" || child != "span" || !strings.Contains(attrs, `class="sort-icon"`) || strings.TrimSpace(text) == "" {
+			t.Errorf("data-i18n=%q on <%s> has a child <%s%s> that translation would damage", key, tag, child, attrs)
+		}
+	}
+	if !strings.Contains(dashboardHTML, `<span data-i18n="btnDeleteSelected">🗑️ Delete Selected</span> (<span id="selectedCount">0</span>)`) {
+		t.Error("the selected count must sit outside the translated label")
+	}
+	if !strings.Contains(dashboardHTML, "if (el.firstElementChild) el.firstChild.nodeValue") {
+		t.Error("updateLanguage must keep child elements such as the sort icon")
+	}
+}
+
 func TestPageForbidsFraming(t *testing.T) {
 	w := httptest.NewRecorder()
 	(&Server{}).routes().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))

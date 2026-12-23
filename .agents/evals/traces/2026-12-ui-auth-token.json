@@ -29,24 +29,24 @@
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "Token from an environment variable, a secretKeyRef chart value, a token form in the page, and a stricter Bearer check. Review follow-up: a blank token is fatal, cross-origin writes are refused, only reads are repeated after sign-in, rejections are logged, the page forbids framing, docs corrected. Not touched: internal/quota, internal/agent, RBAC, flags, the metrics and health server, and the default of no authentication when the variable is unset."
+      "summary": "Token from an environment variable, a secretKeyRef chart value, a token form in the page, and a stricter Bearer check. Review follow-up: a blank token is fatal, cross-origin writes are refused, only reads are repeated after sign-in, rejections are logged, the page forbids framing, docs corrected. Second follow-up: bounded rejection log, JSON cross-origin refusal, token form fits a phone viewport, shortcuts off while signed out, warning style for actions not done, translation no longer deletes child elements. Not touched: internal/quota, internal/agent, RBAC, flags, the metrics and health server, and the default of no authentication when the variable is unset."
     },
     {
       "id": "e2",
       "type": "reproduction",
-      "summary": "On the previous code the new tests showed that a bare token without the Bearer scheme was accepted, the 401 carried no Content-Type or WWW-Authenticate, and starting without a token logged no warning. Before the review fixes, new tests showed that cross-origin POSTs reached the handlers, rejections were not logged and the page sent no anti-framing header."
+      "summary": "On the previous code the new tests showed that a bare token without the Bearer scheme was accepted, the 401 carried no Content-Type or WWW-Authenticate, and starting without a token logged no warning. Before the review fixes, new tests showed that cross-origin POSTs reached the handlers, rejections were not logged and the page sent no anti-framing header. A headless Chromium run before the second follow-up showed the clipped token card, shortcuts acting behind it, a JSON parse error on a cross-origin 403, green styling for a refused action and a thrown error when selecting orphans after a language update."
     },
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "The token is read from NFS_QUOTA_UI_AUTH_TOKEN for both UI entry points and a set but blank value stops startup; the chart wires it from an existing Secret; the page sends it, hides content while signed out and never replays a non-GET; the middleware requires the Bearer prefix and logs rejections; the mux is wrapped in http.CrossOriginProtection."
+      "summary": "The token is read from NFS_QUOTA_UI_AUTH_TOKEN for both UI entry points and a set but blank value stops startup; the chart wires it from an existing Secret; the page sends it, hides content while signed out and never replays a non-GET; the middleware requires the Bearer prefix and logs rejections at a bounded rate with truncated fields; the mux is wrapped in http.CrossOriginProtection with a JSON refusal. In the page, translating a label keeps its child elements."
     },
     {
       "id": "e4",
       "type": "regression_verification",
       "status": "passed",
       "summary": "Go tests, chart checks and a local run of the ui subcommand with curl behaved as required.",
-      "scope": "macOS arm64. Page script run in Node with a stubbed DOM and fetch; overlay, focus and mid-session lock checked in a cached headless Chromium against the ui subcommand. The chart was rendered, not installed on a cluster.",
+      "scope": "macOS arm64. Page script run in Node with a stubbed DOM and fetch; overlay, focus and mid-session lock checked in a cached headless Chromium against the ui subcommand; after the second follow-up, the 390x844 token form, inert shortcuts, the delete button after a language switch (injected orphan rows) and a cross-origin 403 through a Host-rewriting proxy were checked the same way. The chart was rendered, not installed on a cluster.",
       "evidence": [
         "test:go-test-race-all-ok",
         "test:make-fmt-check-vet-ok",

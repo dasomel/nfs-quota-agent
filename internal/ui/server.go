@@ -31,6 +31,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	v1 "k8s.io/api/core/v1"
@@ -137,7 +138,24 @@ type Server struct {
 	agent         AgentInterface
 	historyStore  *history.Store
 	dynamicClient dynamic.Interface
+
+	now func() time.Time // test clock for the rejection log; nil means time.Now
+
+	rejectMu         sync.Mutex
+	lastRejectLog    time.Time
+	rejectSuppressed int
 }
+
+// D11: unauthenticated callers control how often a rejection happens and how
+// long its method and path are, so both are bounded: one line per interval (the
+// next one reports how many were left out) and truncated values. Cost: the
+// remote and path of a suppressed rejection are not logged, and the count waits
+// for the next rejection.
+const (
+	rejectLogInterval  = 10 * time.Second
+	rejectLogMethodMax = 16
+	rejectLogPathMax   = 128
+)
 
 // StartServer starts the web UI server with the given options
 func StartServer(opts Options) error {
@@ -187,7 +205,15 @@ func (ui *Server) routes() http.Handler {
 	// D7: refuse cross-origin browser writes (CSRF). Without a token, any page
 	// the operator visits could otherwise POST a cleanup or delete. GET, HEAD,
 	// OPTIONS and non-browser clients (no Origin/Sec-Fetch-Site) pass.
-	return http.NewCrossOriginProtection().Handler(mux)
+	protection := http.NewCrossOriginProtection()
+	// D12: the page parses every API reply as JSON, so the refusal is JSON too,
+	// in the same shape as the 401. Not logged.
+	protection.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "cross-origin request refused"})
+	}))
+	return protection.Handler(mux)
 }
 
 func (ui *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
@@ -938,8 +964,7 @@ func (ui *Server) authMiddleware(next http.HandlerFunc) http.HandlerFunc {
 		// token. The 401 declares its body type and the expected scheme.
 		token, isBearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if !isBearer || subtle.ConstantTimeCompare([]byte(token), []byte(ui.authToken)) != 1 {
-			// D9: make rejections visible; never log the header or token.
-			slog.Warn("Rejected unauthenticated API request", "remote", r.RemoteAddr, "method", r.Method, "path", r.URL.Path)
+			ui.logRejected(r)
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			w.WriteHeader(http.StatusUnauthorized)
@@ -948,6 +973,35 @@ func (ui *Server) authMiddleware(next http.HandlerFunc) http.HandlerFunc {
 		}
 		next(w, r)
 	}
+}
+
+// logRejected records a rejected request.
+// D9: make rejections visible; never log the header or token.
+func (ui *Server) logRejected(r *http.Request) {
+	ui.rejectMu.Lock()
+	defer ui.rejectMu.Unlock()
+
+	now := time.Now
+	if ui.now != nil {
+		now = ui.now
+	}
+	at := now()
+	if !ui.lastRejectLog.IsZero() && at.Sub(ui.lastRejectLog) < rejectLogInterval {
+		ui.rejectSuppressed++
+		return
+	}
+	slog.Warn("Rejected unauthenticated API request", "remote", r.RemoteAddr,
+		"method", truncate(r.Method, rejectLogMethodMax), "path", truncate(r.URL.Path, rejectLogPathMax),
+		"suppressed", ui.rejectSuppressed)
+	ui.lastRejectLog, ui.rejectSuppressed = at, 0
+}
+
+// truncate bounds s to max bytes, marking a cut with "...".
+func truncate(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return s[:max] + "..."
 }
 
 func (ui *Server) handleAPIOrphansScan(w http.ResponseWriter, r *http.Request) {

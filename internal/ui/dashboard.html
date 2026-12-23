@@ -442,11 +442,20 @@
             border: 1px solid var(--color-border-strong);
             border-radius: var(--rounding-md);
             padding: 16px;
-            max-width: 90vw;
+            max-width: 100%;
+            box-sizing: border-box;
         }
+        /* D13: sized from the viewport, not inset: 0. On a phone the header
+           overflows and widens the layout, which a fixed box would follow. */
         .auth-overlay {
             position: fixed;
-            inset: 0;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            height: 100dvh;
+            padding: 16px;
+            box-sizing: border-box;
             z-index: 1000;
             display: flex;
             align-items: center;
@@ -750,7 +759,7 @@
                         <span id="orphanInfo" style="color: #64748b; font-size: 0.875rem;"></span>
                         <button onclick="scanOrphans()" class="theme-toggle" style="background: #3b82f6; color: white; border: none; padding: 6px 12px; border-radius: 8px; cursor: pointer; font-size: 0.875rem;" data-i18n="btnScanNow">🔍 Scan Now</button>
                         <button onclick="showCleanupConfirmPanel()" class="theme-toggle" style="background: #eab308; color: black; border: none; padding: 6px 12px; border-radius: 8px; cursor: pointer; font-size: 0.875rem;" data-i18n="btnCleanUp">🧹 Clean Up</button>
-                        <button id="deleteSelectedBtn" onclick="deleteSelectedOrphans()" style="display:none; background:#ef4444; color:white; border:none; padding:8px 16px; border-radius:8px; cursor:pointer; font-size:0.875rem;" data-i18n="btnDeleteSelected">🗑️ Delete Selected (<span id="selectedCount">0</span>)</button>
+                        <button id="deleteSelectedBtn" onclick="deleteSelectedOrphans()" style="display:none; background:#ef4444; color:white; border:none; padding:8px 16px; border-radius:8px; cursor:pointer; font-size:0.875rem;"><span data-i18n="btnDeleteSelected">🗑️ Delete Selected</span> (<span id="selectedCount">0</span>)</button>
                     </div>
                 </div>
                 <div id="cleanupConfirmPanel" style="display: none; padding: 16px; background: rgba(234, 179, 8, 0.1); border-bottom: 1px solid #eab308; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap;">
@@ -1034,7 +1043,7 @@
         function notReplayed() {
             const message = translations[currentLang].authNotReplayed;
             if (authPending) document.getElementById('authNotice').style.display = '';
-            showCleanupResult(message); // still there after sign-in
+            showCleanupResult(message, true); // still there after sign-in
             const err = new Error(message);
             err.authRequired = true;
             return err;
@@ -1402,7 +1411,10 @@
             document.querySelectorAll('[data-i18n]').forEach(el => {
                 const key = el.dataset.i18n;
                 if (dict[key]) {
-                    el.textContent = dict[key];
+                    // D14: textContent would delete child elements (the sort
+                    // icon after a column label), so only replace the label text.
+                    if (el.firstElementChild) el.firstChild.nodeValue = dict[key] + ' ';
+                    else el.textContent = dict[key];
                 }
             });
             document.querySelectorAll('[data-i18n-placeholder]').forEach(el => {
@@ -1541,6 +1553,7 @@
         }
 
         document.addEventListener('keydown', (e) => {
+            if (authPending) return; // signed out: no refresh or tab switching
             const tag = document.activeElement.tagName;
             if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') {
                 return;
@@ -2310,11 +2323,12 @@
                 if (signedOut) {
                     showCleanupResult((currentLang === 'en'
                         ? `Deleted ${deleted} directories before signing out. `
-                        : `로그아웃되기 전에 ${deleted}개의 디렉토리를 삭제했습니다. `) + translations[currentLang].authNotReplayed);
+                        : `로그아웃되기 전에 ${deleted}개의 디렉토리를 삭제했습니다. `) + translations[currentLang].authNotReplayed, true);
                 } else if (errors.length > 0) {
-                    showCleanupResult(currentLang === 'en'
+                    // The first reason, so a refusal (403, 409) is readable here.
+                    showCleanupResult((currentLang === 'en'
                         ? `Deleted ${deleted} directories. Errors: ${errors.length} failed.`
-                        : `${deleted}개의 디렉토리를 삭제했습니다. 오류: ${errors.length}개 실패.`);
+                        : `${deleted}개의 디렉토리를 삭제했습니다. 오류: ${errors.length}개 실패.`) + ' ' + errors[0], true);
                 } else {
                     showCleanupResult(currentLang === 'en'
                         ? `Successfully deleted ${deleted} directories.`
@@ -2369,7 +2383,7 @@
                 if (!orphanDeleteEnabled) {
                     showCleanupResult(summary + (currentLang === 'en'
                         ? ' Nothing was deleted: cleanup is disabled or the agent is in dry-run mode.'
-                        : ' 정리가 꺼져 있거나 시뮬레이션 모드라서 아무것도 삭제하지 않았습니다.'));
+                        : ' 정리가 꺼져 있거나 시뮬레이션 모드라서 아무것도 삭제하지 않았습니다.'), true);
                     return;
                 }
                 if (eligible === 0) {
@@ -2423,9 +2437,16 @@
         function hideCleanupConfirmPanel() {
             document.getElementById('cleanupConfirmPanel').style.display = 'none';
         }
-        function showCleanupResult(msg) {
-            document.getElementById('cleanupResultMessage').textContent = msg;
-            document.getElementById('cleanupResultPanel').style.display = 'flex';
+        // D15: an action that was refused or only partly done is not shown as success.
+        function showCleanupResult(msg, warning = false) {
+            const message = document.getElementById('cleanupResultMessage');
+            const panel = document.getElementById('cleanupResultPanel');
+            const color = warning ? 'var(--color-status-warning)' : '#22c55e';
+            message.textContent = msg;
+            message.style.color = color;
+            panel.style.background = warning ? `color-mix(in srgb, ${color} 12%, transparent)` : 'rgba(34, 197, 94, 0.1)';
+            panel.style.borderBottom = '1px solid ' + color;
+            panel.style.display = 'flex';
         }
         function hideCleanupResultPanel() {
             document.getElementById('cleanupResultPanel').style.display = 'none';
