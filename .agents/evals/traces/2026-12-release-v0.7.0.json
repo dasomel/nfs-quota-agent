@@ -1,0 +1,72 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-release-v0.7.0",
+  "task": "Align charts/nfs-quota-agent Chart.yaml version and appVersion to 0.7.0 for the stable v0.7.0 release following the verified v0.7.0-rc1 release pipeline run and artifacts.",
+  "changeContext": {
+    "paths": [
+      "charts/nfs-quota-agent/Chart.yaml",
+      "SECURITY.md",
+      "SECURITY-ko.md",
+      ".agents/evals/traces/2026-12-release-v0.7.0.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "external_input",
+      "summary": "Tag v0.7.0-rc1 on 4df8d30 ran release workflow run 51356105278 with all 11 jobs successful; the GitHub release was published as a prerelease with 16 assets and did not become Latest; make verify-release on the downloaded assets printed OK, and with --source on a checkout of the tag also verified go.sum, go.mod, the source commit and the tree hash; the image tags v0.7.0-rc1 and 0.7.0-rc1 resolve to the manifest's digest while latest and 0 still resolve to the v0.6.0 image.",
+      "provenance": "GitHub Actions release workflow run 51356105278, GitHub release v0.7.0-rc1 and ghcr.io, checked 2026-12-23",
+      "reviewed": true
+    },
+    {
+      "id": "e2",
+      "type": "scope_check",
+      "summary": "Scoped to moving charts/nfs-quota-agent/Chart.yaml version and appVersion from 0.7.0-rc1 to 0.7.0, one sentence about v0.7.0 in SECURITY.md and SECURITY-ko.md, and this trace. No changes to Go logic, Dockerfile, Helm templates, values.yaml, RBAC or workflows."
+    },
+    {
+      "id": "e3",
+      "type": "reproduction",
+      "summary": "`make release-preflight TAG=v0.7.0` cannot pass while Chart.yaml says 0.7.0-rc1 (preflight requires version and appVersion to equal the normalized tag)."
+    },
+    {
+      "id": "e4",
+      "type": "bug_fix",
+      "summary": "Set Chart version/appVersion to 0.7.0 in charts/nfs-quota-agent/Chart.yaml and named v0.7.0 in the supported-versions note."
+    },
+    {
+      "id": "e5",
+      "type": "verification",
+      "status": "passed",
+      "summary": "Tag v0.7.0-rc1 on 4df8d30 ran release workflow run 51356105278 with all 11 jobs successful; the GitHub release was published as a prerelease with 16 assets and did not become Latest; make verify-release on the downloaded assets printed OK, and with --source on a checkout of the tag also verified go.sum, go.mod, the source commit and the tree hash; the image tags v0.7.0-rc1 and 0.7.0-rc1 resolve to the manifest's digest while latest and 0 still resolve to the v0.6.0 image.",
+      "scope": "The release pipeline and its artifacts for the RC tag. The only difference between the RC commit and the stable one is the version string, the security note, this trace and the changelog commit made by the workflow.",
+      "evidence": [
+        "ci:github-actions-run-51356105278",
+        "runtime:make-verify-release-v0.7.0-rc1-exit-0",
+        "registry:ghcr-rc-tags-match-manifest-digest"
+      ]
+    },
+    {
+      "id": "e6",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "`make release-preflight TAG=v0.7.0` passed; `helm lint charts/nfs-quota-agent` passed.",
+      "scope": "Chart metadata, release-preflight tag and chart version matching, and Helm linting.",
+      "evidence": [
+        "runtime:make-release-preflight-tag-v0.7.0-exit-0",
+        "ci:helm-lint-charts-nfs-quota-agent"
+      ]
+    },
+    {
+      "id": "e7",
+      "type": "completion_claim",
+      "summary": "Chart.yaml version and appVersion aligned to 0.7.0; make release-preflight TAG=v0.7.0 and helm lint pass. The release workflow is verified via v0.7.0-rc1 run 51356105278."
+    },
+    {
+      "id": "e8",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Release v0.7.0 preparation complete and verified with release-preflight, helm lint and the v0.7.0-rc1 release pipeline evidence."
+    }
+  ]
+}
