@@ -344,26 +344,39 @@ func TestTakeover_FilesWithoutFinalNewline(t *testing.T) {
 	f.wantMappings(t, "live@ns/live", "pvc-2222@ns/data")
 }
 
-// btrfs has no projects: two PVs of one size on a path cache-hit as before.
-func TestTakeover_BtrfsSharedPathIsNotReapplied(t *testing.T) {
-	f := newEnforceFixture(t, quota.FSTypeBtrfs, "a")
-	limits := 0
-	f.runner.fn = func(name string, args ...string) ([]byte, error) {
+// fakeBtrfs answers for one subvolume, a, and counts limit commands.
+func (f *enforceFixture) fakeBtrfs() (limits *int) {
+	limits = new(int)
+	f.runner.fn = func(_ string, args ...string) ([]byte, error) {
 		joined := strings.Join(args, " ")
 		switch {
 		case strings.HasPrefix(joined, "qgroup limit"):
-			limits++
-		case strings.HasPrefix(joined, "qgroup show -re") && limits > 0:
+			*limits++
+		case strings.HasPrefix(joined, "qgroup show -re") && *limits > 0:
 			return []byte("0/256 1 1 2147483648 none a\n"), nil
 		}
 		return nil, nil
 	}
+	return limits
+}
+
+// btrfs has no projects: two PVs of one size share a path. Each is applied
+// once, and later passes do nothing.
+func TestTakeover_BtrfsSharedPathIsNotReapplied(t *testing.T) {
+	f := newEnforceFixture(t, quota.FSTypeBtrfs, "a")
+	limits := f.fakeBtrfs()
 	f.sync(t)
 	f.addPV(t, "b", "a", 2)
-	f.sync(t)
-	f.sync(t)
-	if limits != 1 {
-		t.Errorf("limit commands = %d, want 1", limits)
+	for pass := 0; pass < 4; pass++ {
+		f.sync(t)
+		if *limits != 2 {
+			t.Fatalf("pass %d: limit commands = %d, want one per PV", pass, *limits)
+		}
+	}
+	for _, name := range []string{"a", "b"} {
+		if got := f.status(t, name); got != QuotaStatusApplied {
+			t.Errorf("status of %s = %q, want applied", name, got)
+		}
 	}
 }
 
@@ -495,5 +508,61 @@ func TestRemoveOrphan_RecreatedDuringDeletionGetsItsGracePeriod(t *testing.T) {
 	}
 	if again := a.findOrphans(context.Background()); len(again) != 1 || again[0].CanDelete {
 		t.Errorf("after a failed deletion: %+v, want one orphan inside its grace period", again)
+	}
+}
+
+// A PV that takes over a path between two passes finds the previous PV's cache
+// entry with the same size and, on btrfs or with a shared project name, the
+// same project. It must still be applied and told so, once.
+func TestTakeover_NewPVIsNotHiddenByThePreviousOnesEntry(t *testing.T) {
+	for _, tc := range []struct {
+		name, fsType, project string
+	}{
+		{"btrfs", quota.FSTypeBtrfs, ""},
+		{"xfs with a shared project name", quota.FSTypeXFS, "team"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newEnforceFixture(t, tc.fsType, "a")
+			commands := f.applyCalls
+			if tc.fsType == quota.FSTypeBtrfs {
+				limits := f.fakeBtrfs()
+				commands = func() int { return *limits }
+			}
+			ctx := context.Background()
+			pvs := f.client.CoreV1().PersistentVolumes()
+			annotate := func(pv *v1.PersistentVolume) {
+				if tc.project != "" {
+					pv.Annotations = map[string]string{AnnotationProjectName: tc.project}
+				}
+			}
+			old := f.pv(t, "a")
+			annotate(old)
+			if _, err := pvs.Update(ctx, old, metav1.UpdateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			f.sync(t)
+
+			old = f.pv(t, "a")
+			old.Status.Phase = v1.VolumeReleased
+			if _, err := pvs.Update(ctx, old, metav1.UpdateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			next := newBoundPV("b", "/exports/a", 2)
+			annotate(next)
+			if _, err := pvs.Create(ctx, next, metav1.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			f.sync(t)
+			if got := f.status(t, "b"); got != QuotaStatusApplied {
+				t.Fatalf("status of the new PV = %q, want applied", got)
+			}
+
+			before, updates := commands(), f.pvUpdates()
+			f.sync(t)
+			f.sync(t)
+			if commands() != before || f.pvUpdates() != updates {
+				t.Errorf("not settled: %d more commands, %d more updates", commands()-before, f.pvUpdates()-updates)
+			}
+		})
 	}
 }

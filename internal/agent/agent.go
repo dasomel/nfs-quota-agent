@@ -1797,7 +1797,11 @@ func (a *QuotaAgent) ensureQuotaMutatedWith(ctx context.Context, pv *v1.Persiste
 		policyProv = nil
 	}
 
+	// Another PV's entry serves this one only once this one was applied too:
+	// the path may have been recreated since, and nothing else would ever give
+	// a PV that took it over its status.
 	if entry, exists := a.appliedQuotas[localPath]; exists && entry.enforcedBytes == enforcedBytes && !entry.reapply && !unproven &&
+		(entry.pvName == pv.Name || pv.Annotations[AnnotationQuotaStatus] == QuotaStatusApplied) &&
 		(a.fsType == quota.FSTypeBtrfs || entry.project == a.getProjectName(pv)) {
 		decisionChanged := policyDecision != policyDecisionPreserve && policyDecision != entry.decision
 		resync := entry.resync && policyDecision != policyDecisionPreserve
