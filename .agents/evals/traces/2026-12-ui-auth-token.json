@@ -14,6 +14,10 @@
       "charts/nfs-quota-agent/values.yaml",
       "cmd/nfs-quota-agent/main.go",
       "cmd/nfs-quota-agent/ui_auth_test.go",
+      "docs/cncf-readiness-draft.md",
+      "docs/feature-guide.md",
+      "docs/feature-guide_ko.md",
+      "docs/integration-contract.md",
       "docs/web-ui.md",
       "docs/web-ui_ko.md",
       "internal/ui/dashboard.html",
@@ -25,30 +29,33 @@
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "Token from an environment variable, a secretKeyRef chart value, a token form in the page, and a stricter Bearer check. Not touched: internal/quota, internal/agent, RBAC, flags, the metrics and health server, and the default of no authentication."
+      "summary": "Token from an environment variable, a secretKeyRef chart value, a token form in the page, and a stricter Bearer check. Review follow-up: a blank token is fatal, cross-origin writes are refused, only reads are repeated after sign-in, rejections are logged, the page forbids framing, docs corrected. Not touched: internal/quota, internal/agent, RBAC, flags, the metrics and health server, and the default of no authentication when the variable is unset."
     },
     {
       "id": "e2",
       "type": "reproduction",
-      "summary": "On the previous code the new tests showed that a bare token without the Bearer scheme was accepted, the 401 carried no Content-Type or WWW-Authenticate, and starting without a token logged no warning."
+      "summary": "On the previous code the new tests showed that a bare token without the Bearer scheme was accepted, the 401 carried no Content-Type or WWW-Authenticate, and starting without a token logged no warning. Before the review fixes, new tests showed that cross-origin POSTs reached the handlers, rejections were not logged and the page sent no anti-framing header."
     },
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "The token is read from NFS_QUOTA_UI_AUTH_TOKEN for both UI entry points, the chart wires it from an existing Secret, the page sends it, and the middleware requires the Bearer prefix."
+      "summary": "The token is read from NFS_QUOTA_UI_AUTH_TOKEN for both UI entry points and a set but blank value stops startup; the chart wires it from an existing Secret; the page sends it, hides content while signed out and never replays a non-GET; the middleware requires the Bearer prefix and logs rejections; the mux is wrapped in http.CrossOriginProtection."
     },
     {
       "id": "e4",
       "type": "regression_verification",
       "status": "passed",
       "summary": "Go tests, chart checks and a local run of the ui subcommand with curl behaved as required.",
-      "scope": "macOS arm64. Page script run in Node with a stubbed DOM and fetch; the page was not rendered in a browser. The chart was rendered, not installed on a cluster.",
+      "scope": "macOS arm64. Page script run in Node with a stubbed DOM and fetch; overlay, focus and mid-session lock checked in a cached headless Chromium against the ui subcommand. The chart was rendered, not installed on a cluster.",
       "evidence": [
         "test:go-test-race-all-ok",
         "test:make-fmt-check-vet-ok",
         "test:make-ci-selftest-ok",
         "test:make-helm-lint-and-auth-check-ok",
-        "test:curl-ui-401-without-200-with-token"
+        "test:curl-ui-401-without-200-with-token",
+        "test:golangci-lint-linux-0-issues",
+        "test:curl-blank-token-refused-cross-origin-403",
+        "test:headless-chromium-signed-out-content-hidden"
       ]
     },
     {
@@ -60,7 +67,7 @@
       "id": "e6",
       "type": "task_outcome",
       "state": "A",
-      "summary": "Implementation, tests and documentation in place; browser rendering and cluster install are not verified."
+      "summary": "Implementation, tests and documentation in place; cluster install is not verified."
     }
   ]
 }

@@ -55,8 +55,24 @@ var version = "dev"
 const uiAuthEnvVar = "NFS_QUOTA_UI_AUTH_TOKEN"
 
 // uiAuthToken returns the trimmed dashboard bearer token, "" when unset.
-func uiAuthToken() string {
-	return strings.TrimSpace(os.Getenv(uiAuthEnvVar))
+//
+// D6: set but blank (e.g. an empty Secret value) is an error, not "off": the
+// operator asked for authentication and would otherwise silently get none.
+func uiAuthToken() (string, error) {
+	value, set := os.LookupEnv(uiAuthEnvVar)
+	token := strings.TrimSpace(value)
+	if set && token == "" {
+		return "", fmt.Errorf("%s is set but blank; give it a token or unset it to run without authentication", uiAuthEnvVar)
+	}
+	return token, nil
+}
+
+// uiOptions adds the dashboard token to opts. Both UI entry points build their
+// options through it.
+func uiOptions(opts ui.Options) (ui.Options, error) {
+	token, err := uiAuthToken()
+	opts.AuthToken = token
+	return opts, err
 }
 
 func printUsage() {
@@ -281,6 +297,17 @@ func runAgent(args []string) {
 		os.Exit(1)
 	}
 
+	// D6: fail before anything starts; the UI goroutine below can only log.
+	var uiOpts ui.Options
+	if enableUI {
+		opts, err := uiOptions(ui.Options{Addr: uiAddr, BasePath: nfsBasePath, NfsServerPath: nfsServerPath})
+		if err != nil {
+			slog.Error("Invalid Web UI configuration", "error", err)
+			os.Exit(1)
+		}
+		uiOpts = opts
+	}
+
 	// Create Kubernetes client
 	var config *rest.Config
 	var err error
@@ -397,23 +424,16 @@ func runAgent(args []string) {
 
 	// Start UI server if enabled
 	if enableUI {
-		actualAuditPath := ""
 		if enableAudit {
-			actualAuditPath = auditLogPath
+			uiOpts.AuditLogPath = auditLogPath
 		}
+		uiOpts.Client = client
+		uiOpts.Agent = ag
+		uiOpts.HistoryStore = historyStore
+		uiOpts.DynamicClient = dynamicClient
 		go func() {
 			slog.Info("Starting Web UI", "addr", uiAddr)
-			if err := ui.StartServer(ui.Options{
-				Addr:          uiAddr,
-				BasePath:      nfsBasePath,
-				NfsServerPath: nfsServerPath,
-				AuditLogPath:  actualAuditPath,
-				AuthToken:     uiAuthToken(),
-				Client:        client,
-				Agent:         ag,
-				HistoryStore:  historyStore,
-				DynamicClient: dynamicClient,
-			}); err != nil {
+			if err := ui.StartServer(uiOpts); err != nil {
 				slog.Error("Web UI server failed", "error", err)
 			}
 		}()
@@ -536,18 +556,23 @@ func runUI(args []string) {
 
 	_ = fs.Parse(args)
 
+	opts, err := uiOptions(ui.Options{
+		Addr:          addr,
+		BasePath:      path,
+		NfsServerPath: nfsServerPath,
+		AuditLogPath:  auditLogPath,
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+
 	fmt.Printf("Starting NFS Quota Web UI...\n")
 	fmt.Printf("Path: %s\n", path)
 	fmt.Printf("Audit: %s\n", auditLogPath)
 	fmt.Printf("URL:  http://localhost%s\n\n", addr)
 
-	if err := ui.StartServer(ui.Options{
-		Addr:          addr,
-		BasePath:      path,
-		NfsServerPath: nfsServerPath,
-		AuditLogPath:  auditLogPath,
-		AuthToken:     uiAuthToken(),
-	}); err != nil {
+	if err := ui.StartServer(opts); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}

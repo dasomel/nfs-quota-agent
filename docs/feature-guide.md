@@ -265,7 +265,7 @@ Click the moon icon (top right) to toggle dark mode. Theme preference is saved t
 
 ## API Reference
 
-All dashboard data is available via REST API:
+All dashboard data is available via REST API. If a token is configured ([Web UI authentication](web-ui.md#authentication)), add `-H "Authorization: Bearer $TOKEN"` to each command:
 
 ```bash
 # Status summary

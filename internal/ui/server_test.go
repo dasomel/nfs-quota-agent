@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -28,6 +29,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -1630,22 +1632,135 @@ func TestEveryRouteExceptIndexRequiresToken(t *testing.T) {
 	mux := (&Server{authToken: "secret"}).routes()
 	apiRoutes := 0
 	for _, pattern := range registeredPatterns(t) {
-		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, pattern, nil))
 		// "/" is the page itself and must load without a token to show the form.
 		if pattern == "/" {
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, pattern, nil))
 			if w.Code != http.StatusOK {
 				t.Errorf("GET / = %d, want 200", w.Code)
 			}
 			continue
 		}
 		apiRoutes++
-		if w.Code != http.StatusUnauthorized {
-			t.Errorf("GET %s without token = %d, want 401", pattern, w.Code)
+		for _, method := range []string{http.MethodGet, http.MethodPost} {
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, httptest.NewRequest(method, pattern, nil))
+			if w.Code != http.StatusUnauthorized {
+				t.Errorf("%s %s without token = %d, want 401", method, pattern, w.Code)
+			}
 		}
 	}
 	if apiRoutes == 0 {
 		t.Fatal("found no API routes in package sources")
+	}
+}
+
+func TestCrossOriginRequestsAreRejected(t *testing.T) {
+	// httptest.NewRequest sets Host to example.com.
+	tests := []struct {
+		name    string
+		method  string
+		headers map[string]string
+		blocked bool
+	}{
+		{"POST with another Origin", http.MethodPost, map[string]string{"Origin": "http://evil.test"}, true},
+		{"POST cross-site fetch", http.MethodPost, map[string]string{"Sec-Fetch-Site": "cross-site"}, true},
+		{"POST same-site fetch", http.MethodPost, map[string]string{"Sec-Fetch-Site": "same-site"}, true},
+		{"POST same Origin", http.MethodPost, map[string]string{"Origin": "http://example.com"}, false},
+		{"POST same-origin fetch", http.MethodPost, map[string]string{"Sec-Fetch-Site": "same-origin"}, false},
+		{"POST without browser headers", http.MethodPost, nil, false},
+		{"GET cross-site", http.MethodGet, map[string]string{"Sec-Fetch-Site": "cross-site", "Origin": "http://evil.test"}, false},
+		{"HEAD cross-site", http.MethodHead, map[string]string{"Sec-Fetch-Site": "cross-site"}, false},
+	}
+	for _, token := range []string{"", "secret"} {
+		handler := (&Server{authToken: token}).routes()
+		for _, path := range []string{"/api/orphans/cleanup", "/api/orphans/delete"} {
+			for _, tc := range tests {
+				t.Run(fmt.Sprintf("token=%t %s %s", token != "", path, tc.name), func(t *testing.T) {
+					req := httptest.NewRequest(tc.method, path, strings.NewReader("{}"))
+					for k, v := range tc.headers {
+						req.Header.Set(k, v)
+					}
+					if token != "" {
+						req.Header.Set("Authorization", "Bearer "+token)
+					}
+					w := httptest.NewRecorder()
+					handler.ServeHTTP(w, req)
+					if got := w.Code == http.StatusForbidden; got != tc.blocked {
+						t.Fatalf("status = %d, blocked = %v, want %v", w.Code, got, tc.blocked)
+					}
+					if w.Code == http.StatusUnauthorized {
+						t.Fatalf("status = 401 with a valid or unneeded token")
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestRejectedRequestIsLoggedWithoutCredentials(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(previous)
+
+	handler := (&Server{authToken: "right-token"}).routes()
+	req := httptest.NewRequest(http.MethodPost, "/api/orphans/delete?access_token=query-secret", strings.NewReader("body-secret"))
+	req.Header.Set("Authorization", "Bearer presented-token")
+	req.RemoteAddr = "192.0.2.7:4321"
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+
+	out := logs.String()
+	if n := strings.Count(out, "level=WARN"); n != 1 {
+		t.Fatalf("WARN lines = %d, want 1; logs: %s", n, out)
+	}
+	for _, want := range []string{"192.0.2.7:4321", "method=POST", "path=/api/orphans/delete"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log is missing %q: %s", want, out)
+		}
+	}
+	for _, secret := range []string{"presented-token", "right-token", "query-secret", "body-secret", "Bearer"} {
+		if strings.Contains(out, secret) {
+			t.Errorf("log contains %q: %s", secret, out)
+		}
+	}
+}
+
+func TestPageForbidsFraming(t *testing.T) {
+	w := httptest.NewRecorder()
+	(&Server{}).routes().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+	if got := w.Header().Get("X-Frame-Options"); got != "DENY" {
+		t.Errorf("X-Frame-Options = %q, want DENY", got)
+	}
+	if got := w.Header().Get("Content-Security-Policy"); got != "frame-ancestors 'none'" {
+		t.Errorf("Content-Security-Policy = %q, want frame-ancestors 'none'", got)
+	}
+}
+
+// Text check only: every request the page makes must go through apiFetch, which
+// is the one place that adds the Authorization header. It does not execute the
+// script, so it cannot show that the header reaches the server.
+func TestDashboardSendsRequestsThroughOneWrapper(t *testing.T) {
+	if n := len(regexp.MustCompile(`\bfetch\(`).FindAllString(dashboardHTML, -1)); n != 1 {
+		t.Errorf("raw fetch( calls = %d, want only the one inside apiFetch", n)
+	}
+	start := strings.Index(dashboardHTML, "async function apiFetch(")
+	end := strings.Index(dashboardHTML, "function requestAuthToken(")
+	if start < 0 || end < start {
+		t.Fatal("apiFetch wrapper not found")
+	}
+	for _, want := range []string{
+		"headers['Authorization'] = 'Bearer ' + sentToken",
+		"await fetch(url, { ...options, headers })",
+	} {
+		if !strings.Contains(dashboardHTML[start:end], want) {
+			t.Errorf("apiFetch is missing %q", want)
+		}
+	}
+	for _, other := range []string{"XMLHttpRequest", "sendBeacon", "EventSource", "WebSocket"} {
+		if strings.Contains(dashboardHTML, other) {
+			t.Errorf("page uses %s, which bypasses apiFetch", other)
+		}
 	}
 }
 

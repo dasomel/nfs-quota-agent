@@ -442,7 +442,21 @@
             border: 1px solid var(--color-border-strong);
             border-radius: var(--rounding-md);
             padding: 16px;
-            margin-bottom: 20px;
+            max-width: 90vw;
+        }
+        .auth-overlay {
+            position: fixed;
+            inset: 0;
+            z-index: 1000;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: var(--color-surface);
+        }
+        /* D8: while signed out nothing behind the form is readable, clickable
+           or focusable, including tooltips appended to body. */
+        body.auth-locked > :not(#authOverlay) {
+            visibility: hidden !important;
         }
         .audit-filters {
             display: flex;
@@ -605,13 +619,6 @@
         </header>
 
         <div id="error" class="error" role="alert" style="display: none;"></div>
-
-        <form id="authPanel" class="auth-panel" style="display: none;" onsubmit="submitAuthToken(event)">
-            <label class="filter-label" for="authTokenInput" data-i18n="authTokenLabel">API token</label>
-            <input type="password" class="filter-select" id="authTokenInput" autocomplete="off" required>
-            <button type="submit" class="theme-toggle" data-i18n="authSubmit">Sign in</button>
-            <span id="authError" class="audit-error" role="alert" style="display: none;" data-i18n="authRejected">Token rejected. Try again.</span>
-        </form>
 
         <div class="tabs">
             <button class="tab active" onclick="switchTab('quotas')" id="tab-btn-quotas" data-i18n="tabQuotas">📊 Quotas</button>
@@ -968,6 +975,16 @@
         </div>
     </div>
 
+    <div id="authOverlay" class="auth-overlay" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="authTokenLabel">
+        <form id="authPanel" class="auth-panel" onsubmit="submitAuthToken(event)">
+            <label class="filter-label" id="authTokenLabel" for="authTokenInput" data-i18n="authTokenLabel">API token</label>
+            <input type="password" class="filter-select" id="authTokenInput" autocomplete="off" required>
+            <button type="submit" class="theme-toggle" data-i18n="authSubmit">Sign in</button>
+            <span id="authError" class="audit-error" role="alert" style="display: none;" data-i18n="authRejected">Token rejected. Try again.</span>
+            <span id="authNotice" class="audit-error" role="alert" style="display: none;" data-i18n="authNotReplayed">The action was not performed. Sign in, then repeat it.</span>
+        </form>
+    </div>
+
     <script>
         function esc(v) { return String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
         let allQuotas = [];
@@ -997,16 +1014,30 @@
         let authPending = null; // shared by every request waiting on the form
         let authResolve = null;
 
+        // D8: only a GET is repeated after sign-in. Replaying a delete or cleanup
+        // confirmed earlier (perhaps clicked several times) is not safe.
         async function apiFetch(url, options = {}) {
+            const isGet = (options.method || 'GET').toUpperCase() === 'GET';
             for (;;) {
                 const sentToken = authToken;
                 const headers = { ...options.headers };
                 if (sentToken) headers['Authorization'] = 'Bearer ' + sentToken;
                 const response = await fetch(url, { ...options, headers });
                 if (response.status !== 401) return response;
-                // A token entered while this request was in flight is retried as is.
-                if (sentToken === authToken) await requestAuthToken(sentToken !== '');
+                // A token entered while this request was in flight is not asked for again.
+                const signedIn = sentToken === authToken ? requestAuthToken(sentToken !== '') : null;
+                if (!isGet) throw notReplayed();
+                await signedIn;
             }
+        }
+
+        function notReplayed() {
+            const message = translations[currentLang].authNotReplayed;
+            if (authPending) document.getElementById('authNotice').style.display = '';
+            showCleanupResult(message); // still there after sign-in
+            const err = new Error(message);
+            err.authRequired = true;
+            return err;
         }
 
         function requestAuthToken(rejected) {
@@ -1014,7 +1045,9 @@
                 sessionStorage.removeItem(AUTH_TOKEN_KEY);
                 authPending = new Promise(resolve => { authResolve = resolve; });
                 document.getElementById('authError').style.display = rejected ? '' : 'none';
-                document.getElementById('authPanel').style.display = 'flex';
+                document.getElementById('authNotice').style.display = 'none';
+                document.getElementById('authOverlay').style.display = 'flex';
+                document.body.classList.add('auth-locked');
                 document.getElementById('authTokenInput').focus();
             }
             return authPending;
@@ -1025,16 +1058,18 @@
             const input = document.getElementById('authTokenInput');
             const value = input.value.trim();
             if (!value || !authResolve) return;
-            // fetch() throws on header values outside ISO-8859-1, so such a token
-            // could never be sent; reject it here and keep the form open.
+            // Header values outside ISO-8859-1 make the request throw, so such a
+            // token could never be sent; reject it here and keep the form open.
             if (!/^[\x20-\x7e]+$/.test(value)) {
+                input.value = '';
                 document.getElementById('authError').style.display = '';
                 return;
             }
             authToken = value;
             sessionStorage.setItem(AUTH_TOKEN_KEY, value);
             input.value = '';
-            document.getElementById('authPanel').style.display = 'none';
+            document.getElementById('authOverlay').style.display = 'none';
+            document.body.classList.remove('auth-locked');
             const resolve = authResolve;
             authPending = authResolve = null;
             resolve();
@@ -1175,6 +1210,7 @@
                 authTokenLabel: "API token",
                 authSubmit: "Sign in",
                 authRejected: "Token rejected. Try again.",
+                authNotReplayed: "The action was not performed. Sign in, then repeat it.",
                 haStandbyBadge: "⏸️ HA Standby — quota mutations refused",
 
                 // Audit Logs
@@ -1330,6 +1366,7 @@
                 authTokenLabel: "API 토큰",
                 authSubmit: "로그인",
                 authRejected: "토큰이 거부되었습니다. 다시 입력하세요.",
+                authNotReplayed: "작업이 실행되지 않았습니다. 로그인한 뒤 다시 실행하세요.",
                 haStandbyBadge: "⏸️ HA 대기 상태 — 쿼터 변경이 거부됩니다",
 
                 // Audit Logs
@@ -2245,6 +2282,7 @@
                 hideCleanupConfirmPanel();
                 let deleted = 0;
                 let errors = [];
+                let signedOut = false;
 
                 for (const path of selectedPaths) {
                     try {
@@ -2261,11 +2299,19 @@
                             errors.push(path + ': ' + (data.error || 'Unknown error'));
                         }
                     } catch (err) {
+                        if (err.authRequired) {
+                            signedOut = true;
+                            break; // do not send the remaining deletes
+                        }
                         errors.push(path + ': ' + err.message);
                     }
                 }
 
-                if (errors.length > 0) {
+                if (signedOut) {
+                    showCleanupResult((currentLang === 'en'
+                        ? `Deleted ${deleted} directories before signing out. `
+                        : `로그아웃되기 전에 ${deleted}개의 디렉토리를 삭제했습니다. `) + translations[currentLang].authNotReplayed);
+                } else if (errors.length > 0) {
                     showCleanupResult(currentLang === 'en'
                         ? `Deleted ${deleted} directories. Errors: ${errors.length} failed.`
                         : `${deleted}개의 디렉토리를 삭제했습니다. 오류: ${errors.length}개 실패.`);

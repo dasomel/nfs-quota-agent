@@ -14,7 +14,11 @@ helm install nfs-quota-agent ./charts/nfs-quota-agent \
   --set webUI.addr=":8080"
 ```
 
-Access the UI at `http://<node-ip>:8080`
+For the CLI, open `http://<host>:8080`. The chart does not use `hostNetwork` or a `hostPort`; it exposes the UI through a `ClusterIP` Service (port `service.uiPort`, default 8080), so forward it and open `http://localhost:8080`:
+
+```bash
+kubectl -n <namespace> port-forward svc/nfs-quota-agent 8080:8080
+```
 
 ## Authentication
 
@@ -34,9 +38,11 @@ helm upgrade --install nfs-quota-agent ./charts/nfs-quota-agent -n <namespace> \
   --set webUI.auth.existingSecret=nfs-quota-agent-ui
 ```
 
-`webUI.auth.secretKey` (default `token`) names the key in the Secret. If the Secret or key is missing, the agent container does not start; an empty value leaves authentication off. The token is read at startup, so restart the DaemonSet after changing it.
+`webUI.auth.secretKey` (default `token`) names the key in the Secret. If the Secret or key is missing, the agent container does not start. If the variable is set but empty or only whitespace, the process exits with an error instead of running without authentication; with `run --enable-ui` that stops the whole agent, quota enforcement included. Leave the variable unset to run without authentication. The token is read at startup, so restart the DaemonSet after changing it.
 
-When the API answers `401`, the page shows a token form and retries after you submit. It keeps the token in `sessionStorage` for that tab only. The dashboard serves plain HTTP, so put TLS in front of it if the network is not trusted.
+When the API answers `401`, the page hides its content and shows a token form. After you sign in it repeats the pending reads; an action such as a delete or cleanup is not repeated, so run it again yourself. It keeps the token in `sessionStorage` for that tab only. The dashboard serves plain HTTP, so put TLS in front of it if the network is not trusted.
+
+With or without a token, the server answers `403` to a browser request other than `GET`, `HEAD` or `OPTIONS` that comes from another origin. Requests without `Origin` and `Sec-Fetch-Site` headers, such as `curl`, are not affected. A reverse proxy in front of the UI should preserve the `Host` header. The page also forbids being framed.
 
 ---
 

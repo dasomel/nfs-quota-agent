@@ -165,7 +165,7 @@ func StartServer(opts Options) error {
 }
 
 // routes registers the page and the API handlers.
-func (ui *Server) routes() *http.ServeMux {
+func (ui *Server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", ui.handleIndex)
 	mux.HandleFunc("/api/status", ui.authMiddleware(ui.handleAPIStatus))
@@ -184,11 +184,18 @@ func (ui *Server) routes() *http.ServeMux {
 	mux.HandleFunc("/api/quota-policies", ui.authMiddleware(ui.handleAPIQuotaPolicies))
 	mux.HandleFunc("/api/files", ui.authMiddleware(ui.handleAPIFiles))
 
-	return mux
+	// D7: refuse cross-origin browser writes (CSRF). Without a token, any page
+	// the operator visits could otherwise POST a cleanup or delete. GET, HEAD,
+	// OPTIONS and non-browser clients (no Origin/Sec-Fetch-Site) pass.
+	return http.NewCrossOriginProtection().Handler(mux)
 }
 
 func (ui *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	// D10: no framing (clickjacking of the delete buttons). Only frame-ancestors,
+	// because the page relies on inline script and style.
+	w.Header().Set("X-Frame-Options", "DENY")
+	w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
 	fmt.Fprint(w, dashboardHTML)
 }
 
@@ -931,6 +938,8 @@ func (ui *Server) authMiddleware(next http.HandlerFunc) http.HandlerFunc {
 		// token. The 401 declares its body type and the expected scheme.
 		token, isBearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if !isBearer || subtle.ConstantTimeCompare([]byte(token), []byte(ui.authToken)) != 1 {
+			// D9: make rejections visible; never log the header or token.
+			slog.Warn("Rejected unauthenticated API request", "remote", r.RemoteAddr, "method", r.Method, "path", r.URL.Path)
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			w.WriteHeader(http.StatusUnauthorized)

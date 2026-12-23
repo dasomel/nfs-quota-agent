@@ -14,7 +14,11 @@ helm install nfs-quota-agent ./charts/nfs-quota-agent \
   --set webUI.addr=":8080"
 ```
 
-`http://<node-ip>:8080`으로 접속
+CLI로 실행한 경우 `http://<host>:8080`으로 접속합니다. 차트는 `hostNetwork`나 `hostPort`를 쓰지 않고 `ClusterIP` Service(포트 `service.uiPort`, 기본값 8080)로 UI를 노출하므로, 포트 포워딩 후 `http://localhost:8080`으로 접속합니다:
+
+```bash
+kubectl -n <namespace> port-forward svc/nfs-quota-agent 8080:8080
+```
 
 ## 인증
 
@@ -34,9 +38,11 @@ helm upgrade --install nfs-quota-agent ./charts/nfs-quota-agent -n <namespace> \
   --set webUI.auth.existingSecret=nfs-quota-agent-ui
 ```
 
-`webUI.auth.secretKey`(기본값 `token`)는 Secret의 키 이름입니다. Secret이나 키가 없으면 에이전트 컨테이너가 시작되지 않고, 값이 비어 있으면 인증이 꺼집니다. 토큰은 시작할 때 읽으므로 변경 후 DaemonSet을 재시작하세요.
+`webUI.auth.secretKey`(기본값 `token`)는 Secret의 키 이름입니다. Secret이나 키가 없으면 에이전트 컨테이너가 시작되지 않습니다. 환경 변수가 설정되어 있는데 비어 있거나 공백뿐이면 인증 없이 실행하지 않고 오류로 종료합니다. `run --enable-ui`에서는 쿼터 적용을 포함한 에이전트 전체가 멈춥니다. 인증 없이 실행하려면 변수를 설정하지 마세요. 토큰은 시작할 때 읽으므로 변경 후 DaemonSet을 재시작하세요.
 
-API가 `401`을 반환하면 페이지에 토큰 입력 폼이 나타나고, 입력하면 요청을 다시 보냅니다. 토큰은 해당 탭의 `sessionStorage`에만 보관됩니다. 대시보드는 평문 HTTP이므로 신뢰할 수 없는 네트워크에서는 앞단에 TLS를 두세요.
+API가 `401`을 반환하면 페이지는 내용을 가리고 토큰 입력 폼을 보여 줍니다. 로그인하면 대기 중인 조회 요청만 다시 보냅니다. 삭제나 정리 같은 작업은 다시 보내지 않으므로 직접 다시 실행하세요. 토큰은 해당 탭의 `sessionStorage`에만 보관됩니다. 대시보드는 평문 HTTP이므로 신뢰할 수 없는 네트워크에서는 앞단에 TLS를 두세요.
+
+토큰 설정과 관계없이, 다른 출처(origin)의 브라우저가 보낸 `GET`, `HEAD`, `OPTIONS` 외의 요청에는 `403`을 반환합니다. `curl`처럼 `Origin`과 `Sec-Fetch-Site` 헤더가 없는 요청은 영향받지 않습니다. UI 앞에 리버스 프록시를 둔다면 `Host` 헤더를 유지해야 합니다. 페이지는 프레임에 넣을 수 없습니다.
 
 ---
 
