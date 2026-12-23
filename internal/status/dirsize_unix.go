@@ -78,3 +78,11 @@ func GetDirAllocatedSize(path string) uint64 {
 	})
 	return size
 }
+
+// AllocatedBytes is the space info's file occupies on disk.
+func AllocatedBytes(info os.FileInfo) uint64 {
+	if st, ok := info.Sys().(*syscall.Stat_t); ok {
+		return uint64(st.Blocks) * 512
+	}
+	return uint64(info.Size())
+}

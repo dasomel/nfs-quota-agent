@@ -180,6 +180,12 @@ func AppendToFile(filename, entry, searchKey string) (err error) {
 		}
 	}
 
+	// A hand-edited file may lack its final newline; appending as-is would glue
+	// the entry onto the last line and lose both.
+	if len(data) > 0 && data[len(data)-1] != '\n' {
+		entry = "\n" + entry
+	}
+
 	// Append entry
 	f, err := os.OpenFile(filename, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 	if err != nil {

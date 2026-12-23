@@ -65,6 +65,7 @@ A directory is never listed or deleted if it is a PersistentVolume's directory, 
 
 - If a PV covers the exported base path or a directory above it, no orphans are reported and the agent logs a warning. A CSI PV that sets `share` but no `subDir` mounts the whole share, so everything under that share is protected. PVs on other NFS servers and `local` or `hostPath` PVs on other nodes count too, because the agent does not compare servers or nodes.
 - The agent does not rely on `--nfs-server-path` alone. For a PV path such as `/srv/nfs/team/data`, it also protects `nfs/team/data`, `team/data` and `data` under the base path. An orphan that happens to share such a name is kept.
+- A directory being deleted is first renamed to `.nqa-delete-<id>` next to its old place. If the agent is interrupted, it logs what is left at startup, and the next automatic cleanup with dry-run off deletes it.
 - If a PV cannot be located with certainty, nothing is reported or deleted. This applies when its path goes through a symlink below the base path or contains `..`, or when a CSI volume of the configured provisioner has no `share`. The agent logs a warning.
 
 The agent only knows the PVs of its own cluster. Before turning dry-run off, make sure that:

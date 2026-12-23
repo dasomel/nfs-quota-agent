@@ -69,6 +69,7 @@ type enforceFixture struct {
 	runner *fakeRunner
 	state  *xfsQuotaState
 	rec    *warnRecorder
+	oldID  string
 	mu     sync.Mutex
 	mode   string
 }

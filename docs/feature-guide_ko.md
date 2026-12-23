@@ -65,6 +65,7 @@ PersistentVolume의 디렉토리이거나, 그 안에 있거나, 그것을 포�
 
 - PV가 export된 base path나 그 상위 디렉토리를 포함하면 고아가 보고되지 않으며, 에이전트는 경고 로그를 남깁니다. `share`만 있고 `subDir`가 없는 CSI PV는 share 전체를 마운트하므로 그 아래가 모두 보호됩니다. 에이전트는 서버나 노드를 비교하지 않으므로 다른 NFS 서버의 PV와 다른 노드의 `local`, `hostPath` PV도 똑같이 적용됩니다.
 - 에이전트는 `--nfs-server-path`만 믿지 않습니다. PV 경로가 `/srv/nfs/team/data`이면 base path 아래의 `nfs/team/data`, `team/data`, `data`도 보호합니다. 우연히 같은 이름을 가진 고아는 남습니다.
+- 삭제할 디렉토리는 먼저 같은 위치에서 `.nqa-delete-<id>`로 이름을 바꿉니다. 도중에 중단되면 에이전트가 시작할 때 남은 디렉토리를 로그로 알리고, dry-run이 꺼진 다음 자동 정리에서 삭제합니다.
 - PV의 위치를 확신할 수 없으면 아무것도 보고하거나 삭제하지 않습니다. PV 경로가 base path 아래의 심볼릭 링크를 지나거나 `..`를 포함하는 경우, 설정된 provisioner의 CSI 볼륨에 `share`가 없는 경우가 해당합니다. 에이전트는 경고 로그를 남깁니다.
 
 에이전트는 자기 클러스터의 PV만 알 수 있습니다. Dry-run을 끄기 전에 다음을 확인하십시오.

@@ -115,6 +115,9 @@ type appliedQuota struct {
 	// resync means an attempt without the policy touched this path, so the
 	// next one with it writes status and policy decision again.
 	resync bool
+	// project is the project name the limit was applied under; a PV with
+	// another one is not served by this entry.
+	project string
 }
 
 // QuotaAgent manages filesystem quotas for NFS PVs
@@ -815,6 +818,11 @@ func (a *QuotaAgent) Run(ctx context.Context) error {
 		a.recordSyncResult(err)
 	} else {
 		a.recordSyncResult(nil)
+	}
+
+	// Harmless, but worth knowing about where auto-cleanup is off.
+	for _, path := range a.leftovers() {
+		slog.Warn("Directory left by an interrupted orphan removal", "path", path)
 	}
 
 	// Start watching PVs. watchWG lets shutdown below wait for watchPVs to
@@ -1789,7 +1797,12 @@ func (a *QuotaAgent) ensureQuotaMutatedWith(ctx context.Context, pv *v1.Persiste
 		policyProv = nil
 	}
 
-	if entry, exists := a.appliedQuotas[localPath]; exists && entry.enforcedBytes == enforcedBytes && !entry.reapply && !unproven {
+	// Another PV's entry serves this one only once this one was applied too:
+	// the path may have been recreated since, and nothing else would ever give
+	// a PV that took it over its status.
+	if entry, exists := a.appliedQuotas[localPath]; exists && entry.enforcedBytes == enforcedBytes && !entry.reapply && !unproven &&
+		(entry.pvName == pv.Name || pv.Annotations[AnnotationQuotaStatus] == QuotaStatusApplied) &&
+		(a.fsType == quota.FSTypeBtrfs || entry.project == a.getProjectName(pv)) {
 		decisionChanged := policyDecision != policyDecisionPreserve && policyDecision != entry.decision
 		resync := entry.resync && policyDecision != policyDecisionPreserve
 		if decisionChanged || entry.statusPending || resync {
@@ -2004,6 +2017,13 @@ func (a *QuotaAgent) ensureQuotaMutatedWith(ctx context.Context, pv *v1.Persiste
 
 	applyStart := phases.start()
 	err = a.applyQuota(localPath, projectName, projectID, sizeBytes)
+	if errors.Is(err, quota.ErrProjectConflict) {
+		if refused := a.retireStaleMapping(ctx, pv, localPath, projectName, projectID, enforcedBytes, reassert); refused != nil {
+			err = fmt.Errorf("%w (not taking over: %w)", err, refused)
+		} else {
+			err = a.applyQuota(localPath, projectName, projectID, sizeBytes)
+		}
+	}
 	phases.end(phaseApply, applyStart)
 	if err != nil {
 		a.eventRecorder.Event(pv, events.TypeWarning, events.QuotaApplyFailed,
@@ -2060,7 +2080,11 @@ func (a *QuotaAgent) ensureQuotaMutatedWith(ctx context.Context, pv *v1.Persiste
 	if err != nil {
 		// The limit on disk is unknown now, so returning to the cached size
 		// has to apply again.
-		a.requireReapply(localPath)
+		// A conflict is refused before anything is written, so what another
+		// PV has on this path still stands.
+		if !errors.Is(err, quota.ErrProjectConflict) {
+			a.requireReapply(localPath)
+		}
 		a.markFailed(ctx, pv, localPath, correlationID, err)
 		return false, err
 	}
@@ -2076,7 +2100,7 @@ func (a *QuotaAgent) ensureQuotaMutatedWith(ctx context.Context, pv *v1.Persiste
 	// opinion and the existing decision (if any) must survive this apply
 	// unchanged.
 	previous := a.appliedQuotas[localPath]
-	newEntry := appliedQuota{enforcedBytes: enforcedBytes, pvName: pv.Name,
+	newEntry := appliedQuota{enforcedBytes: enforcedBytes, pvName: pv.Name, project: projectName,
 		resync: unknown || (previous.resync && policyDecision == policyDecisionPreserve)}
 	if policyDecision != policyDecisionPreserve {
 		newEntry.decision = policyDecision
@@ -2375,6 +2399,9 @@ func (a *QuotaAgent) nfsPathToLocalResult(nfsPath string) pvpath.LocalPath {
 	return result
 }
 
+// derivedProjectPrefix marks the project names derived from a PV name.
+const derivedProjectPrefix = "pv_"
+
 // getProjectName gets or generates project name for a PV
 func (a *QuotaAgent) getProjectName(pv *v1.PersistentVolume) string {
 	if pv.Annotations != nil {
@@ -2386,7 +2413,7 @@ func (a *QuotaAgent) getProjectName(pv *v1.PersistentVolume) string {
 	if len(name) > 32 {
 		name = name[:32]
 	}
-	return "pv_" + name
+	return derivedProjectPrefix + name
 }
 
 // maxProjectIDProbe bounds how many consecutive IDs generateProjectID will
@@ -2658,8 +2685,8 @@ func (a *QuotaAgent) markFailed(ctx context.Context, pv *v1.PersistentVolume, lo
 		_ = a.updateQuotaStatus(ctx, pv, QuotaStatusFailed, 0, correlationID, "", reason)
 	}
 	// Also after an error: the write may have arrived and only the reply been
-	// lost.
-	if ok {
+	// lost. Another PV's entry is owed no rewrite.
+	if ok && entry.pvName == pv.Name {
 		entry.statusPending = true
 		a.appliedQuotas[localPath] = entry
 	}
