@@ -118,7 +118,7 @@ Releases up to v0.6.0 always refuse, so such a volume has no working quota there
 
 ## Compatibility
 
-| Component | Tested in the Air-Gap E2E | Not tested |
+| Component | Tested in the Air-Gap E2E | Not tested there |
 |---|---|---|
 | Kubernetes | kind 1.32 (XFS, ext4, btrfs), kind 1.37 and k3s 1.34 (XFS only) | 1.38 and later. Versions tried in other ways are in [`hack/compatibility-matrix.json`](../hack/compatibility-matrix.json) |
 | Volumes | Static native NFS PVs, NFSv4 | CSI-provisioned PVs and NFSv3; both were [checked once by hand](#csi-provisioned-volumes) on XFS |
@@ -135,7 +135,7 @@ Checked by hand on 2026-12-23 with the agent built from commit `a3bd77d`, not in
 |---|---|
 | New PVC, NFSv3 with `Retain` and NFSv4.1 with `Delete` | `applied`; a write past the limit fails with "No space left on device" |
 | Agent pod replaced (NFSv3) | The limit still holds |
-| PVC expanded from 100Mi to 200Mi (NFSv4.1) | The limit follows; the running pod can use the new space |
+| PVC expanded from 100Mi to 200Mi (NFSv4.1) | The limit follows; the running pod can use the new space, and a write past the new limit fails |
 | PVC deleted and created again under the same name, both policies | The new PV is `applied` with its own limit. With `Retain`, the data left by the old PV counts towards it |
 | The same, but smaller than the retained data | `failed` with `UnsafeShrinkRejected` |
 | Orphan clean-up, dry run and real | Only directories without a PV were listed and removed; those of bound and `Released` PVs stayed |
@@ -148,7 +148,7 @@ Read from the Narwhal repository at commit `da2a4837` (2026-12-23), not from a r
 |---|---|---|
 | Agent | Image `v0.6.0`, chart from its offline bundle, on the node labelled `nfs-server=true` | Fits |
 | Paths | `nfsBasePath=/export`, `nfsServerPath` and `nfsExport.hostPath` both `/srv/nfs/k8s` | Fits |
-| StorageClass | `nfs-csi`, csi-driver-nfs 4.13.6, `subDir` `<namespace>/<pvc>`, `Retain`, NFSv3, no volume expansion | Fits. Checked by hand with the same driver version, `subDir`, reclaim policy and NFS version, not in CI; see [CSI-provisioned volumes](#csi-provisioned-volumes) |
+| StorageClass | `nfs-csi`, csi-driver-nfs 4.13.6, `subDir` `<namespace>/<pvc>`, `Retain`, NFSv3, no volume expansion | Fits for an agent built from `a3bd77d` or later: checked by hand with the same driver version, `subDir`, reclaim policy and NFS version, not in CI; see [CSI-provisioned volumes](#csi-provisioned-volumes). Narwhal's `v0.6.0` was not run in that check; by [the rule above](#a-path-used-again-by-another-pv) it gives no working quota to a PVC that is created again under the same name |
 | Filesystem | XFS with `prjquota` when a data device is configured | Fits. Without one, limits are not enforced |
 | Export | `root_squash` | Fits |
 | Kubernetes | 1.38 | Not tested |
