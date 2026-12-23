@@ -1,0 +1,70 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-release-v0.7.0-rc1",
+  "task": "Prepare release v0.7.0-rc1: align charts/nfs-quota-agent Chart.yaml version and appVersion to 0.7.0-rc1 for pre-release verification.",
+  "changeContext": {
+    "paths": [
+      "charts/nfs-quota-agent/Chart.yaml",
+      ".agents/evals/traces/2026-12-release-v0.7.0-rc1.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "external_input",
+      "summary": "Docker Hub registry manifest digests for alpine:3.24 and golang:1.27-alpine3.24 checked against the Dockerfile base digests on 2026-12-23; both are equal.",
+      "provenance": "registry-1.docker.io, checked 2026-12-23",
+      "reviewed": true
+    },
+    {
+      "id": "e2",
+      "type": "scope_check",
+      "summary": "Scoped strictly to aligning charts/nfs-quota-agent/Chart.yaml version and appVersion to 0.7.0-rc1, plus this trace. No changes to Go logic, Dockerfile, Helm templates, values.yaml, RBAC, workflows or documentation."
+    },
+    {
+      "id": "e3",
+      "type": "reproduction",
+      "summary": "v0.6.0 (tag 2026-11-13) is the latest release. main (5f0523c) carries 92 unreleased non-merge commits, among them: orphan clean-up no longer lists data of live PVs (#285); the agent checks whether the filesystem enforces limits, is not Ready and marks PVs failed when it does not (#289); PV annotation nfs.io/quota-status-reason and the integration contract (#290); limits kept when the policy list fails (#292); a PV that takes over the path of a deleted volume gets its quota (#295); the dashboard API can require a bearer token and refuses cross-origin writes (#297). `make release-preflight TAG=v0.7.0-rc1` cannot pass while Chart.yaml says 0.6.0."
+    },
+    {
+      "id": "e4",
+      "type": "bug_fix",
+      "summary": "Set Chart version/appVersion to 0.7.0-rc1 in charts/nfs-quota-agent/Chart.yaml so an RC tag exercises the release workflow before the stable v0.7.0; release actions and the release job's egress allowlist (#287) changed since v0.6.0 and have not run on a tag."
+    },
+    {
+      "id": "e5",
+      "type": "verification",
+      "status": "passed",
+      "summary": "All 22 checks, including the Air-Gap E2E on xfs, ext4, btrfs, Kubernetes 1.37, k3s and NFS-Ganesha, passed on pull request #297 head 03b6449, whose tree equals the merge commit 5f0523c on main; Dockerfile base digests equal the current alpine:3.24 and golang:1.27-alpine3.24 tags (checked against Docker Hub on 2026-12-23).",
+      "scope": "Pull request #297 head 03b6449 checks and Docker Hub base image digest currency. The workflows on main 5f0523c itself are confirmed before the tag is pushed, not by this trace.",
+      "evidence": [
+        "ci:pr-297-head-03b6449-22-checks-passed",
+        "ci:airgap-e2e-passed-pr-297-head-03b6449",
+        "registry:dockerhub-base-digests-current"
+      ]
+    },
+    {
+      "id": "e6",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "`make release-preflight TAG=v0.7.0-rc1` passed; `helm lint charts/nfs-quota-agent` passed.",
+      "scope": "Chart metadata, release-preflight tag and chart version matching, and Helm linting.",
+      "evidence": [
+        "runtime:make-release-preflight-tag-v0.7.0-rc1-exit-0",
+        "ci:helm-lint-charts-nfs-quota-agent"
+      ]
+    },
+    {
+      "id": "e7",
+      "type": "completion_claim",
+      "summary": "Chart.yaml version and appVersion aligned to 0.7.0-rc1; make release-preflight TAG=v0.7.0-rc1 and helm lint pass."
+    },
+    {
+      "id": "e8",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Release v0.7.0-rc1 preparation complete; the tag follows after the merge and a green main."
+    }
+  ]
+}
