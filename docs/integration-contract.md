@@ -67,7 +67,7 @@ Rules for a consumer:
 | Metrics on `:9090` (`/metrics`, `/health`, `/ready`) | on, no authentication | Usage per directory (`nfs_quota_used_bytes`, `nfs_quota_limit_bytes`), agent health and alerts | Per-PV success or failure; the `directory` label is only the last path element, so equal names in two namespaces collide |
 | Events on PVs, in namespace `default` | off (`events.enabled`) | History of failures and rejections | Current state; they expire |
 | `QuotaPolicy` status | off (`quotaPolicy.enabled`) | Policy-level roll-up. Written only with `quotaPolicy.singleWriter`, which needs exactly one agent node | Per-PV state |
-| Web UI and its API on `:8080` | off (`webUI.enabled`) | Operators | **Not an integration interface.** It has no authentication setting and includes endpoints that delete directories. If enabled, put it behind an authenticating proxy and a NetworkPolicy |
+| Web UI and its API on `:8080` | off (`webUI.enabled`) | Operators | **Not an integration interface.** Its API can require a bearer token (environment variable `NFS_QUOTA_UI_AUTH_TOKEN`, chart `webUI.auth.existingSecret`); this is off unless set. It serves plain HTTP and includes endpoints that delete directories. If enabled, set the token, restrict access with a NetworkPolicy, and terminate TLS in front of it on untrusted networks |
 
 ### Access for a reader
 

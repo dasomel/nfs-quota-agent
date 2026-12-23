@@ -20,10 +20,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1535,5 +1542,372 @@ func TestHandleAPIOrphansCleanup_SkipsGracePeriod(t *testing.T) {
 	}
 	if resp["cleaned"].(float64) != 1 {
 		t.Errorf("cleaned = %v, want 1", resp["cleaned"])
+	}
+}
+
+func TestAuthMiddlewareRequiresBearerScheme(t *testing.T) {
+	tests := []struct {
+		name   string
+		header string
+		want   int
+	}{
+		{"no header", "", http.StatusUnauthorized},
+		{"wrong token", "Bearer nope", http.StatusUnauthorized},
+		{"bare token without scheme", "secret", http.StatusUnauthorized},
+		{"other scheme", "Basic secret", http.StatusUnauthorized},
+		{"correct bearer token", "Bearer secret", http.StatusOK},
+	}
+	srv := &Server{authToken: "secret"}
+	handler := srv.authMiddleware(func(w http.ResponseWriter, r *http.Request) {})
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+			if tc.header != "" {
+				req.Header.Set("Authorization", tc.header)
+			}
+			w := httptest.NewRecorder()
+			handler(w, req)
+			if w.Code != tc.want {
+				t.Fatalf("status = %d, want %d", w.Code, tc.want)
+			}
+			if tc.want != http.StatusUnauthorized {
+				return
+			}
+			if got := w.Header().Get("Content-Type"); got != "application/json" {
+				t.Errorf("Content-Type = %q, want application/json", got)
+			}
+			if got := w.Header().Get("WWW-Authenticate"); got != "Bearer" {
+				t.Errorf("WWW-Authenticate = %q, want Bearer", got)
+			}
+			var body map[string]string
+			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body["error"] != "unauthorized" {
+				t.Errorf("body = %q, want {\"error\":\"unauthorized\"}", w.Body.String())
+			}
+		})
+	}
+}
+
+// registeredPatterns reads every Handle/HandleFunc pattern from the package
+// sources, so a route added later is covered without editing this test.
+func registeredPatterns(t *testing.T) []string {
+	t.Helper()
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var patterns []string
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(parsed, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok || len(call.Args) != 2 {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || (sel.Sel.Name != "Handle" && sel.Sel.Name != "HandleFunc") {
+				return true
+			}
+			lit, ok := call.Args[0].(*ast.BasicLit)
+			if !ok {
+				t.Fatalf("%s: route pattern must be a string literal", file)
+			}
+			pattern, err := strconv.Unquote(lit.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			patterns = append(patterns, pattern)
+			return true
+		})
+	}
+	return patterns
+}
+
+func TestEveryRouteExceptIndexRequiresToken(t *testing.T) {
+	mux := (&Server{authToken: "secret"}).routes()
+	apiRoutes := 0
+	for _, pattern := range registeredPatterns(t) {
+		// "/" is the page itself and must load without a token to show the form.
+		if pattern == "/" {
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, pattern, nil))
+			if w.Code != http.StatusOK {
+				t.Errorf("GET / = %d, want 200", w.Code)
+			}
+			continue
+		}
+		apiRoutes++
+		for _, method := range []string{http.MethodGet, http.MethodPost} {
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, httptest.NewRequest(method, pattern, nil))
+			if w.Code != http.StatusUnauthorized {
+				t.Errorf("%s %s without token = %d, want 401", method, pattern, w.Code)
+			}
+		}
+	}
+	if apiRoutes == 0 {
+		t.Fatal("found no API routes in package sources")
+	}
+}
+
+func TestCrossOriginRequestsAreRejected(t *testing.T) {
+	// httptest.NewRequest sets Host to example.com.
+	tests := []struct {
+		name    string
+		method  string
+		headers map[string]string
+		blocked bool
+	}{
+		{"POST with another Origin", http.MethodPost, map[string]string{"Origin": "http://evil.test"}, true},
+		{"POST cross-site fetch", http.MethodPost, map[string]string{"Sec-Fetch-Site": "cross-site"}, true},
+		{"POST same-site fetch", http.MethodPost, map[string]string{"Sec-Fetch-Site": "same-site"}, true},
+		{"POST same Origin", http.MethodPost, map[string]string{"Origin": "http://example.com"}, false},
+		{"POST same-origin fetch", http.MethodPost, map[string]string{"Sec-Fetch-Site": "same-origin"}, false},
+		{"POST without browser headers", http.MethodPost, nil, false},
+		{"GET cross-site", http.MethodGet, map[string]string{"Sec-Fetch-Site": "cross-site", "Origin": "http://evil.test"}, false},
+		{"HEAD cross-site", http.MethodHead, map[string]string{"Sec-Fetch-Site": "cross-site"}, false},
+	}
+	for _, token := range []string{"", "secret"} {
+		handler := (&Server{authToken: token}).routes()
+		for _, path := range []string{"/api/orphans/cleanup", "/api/orphans/delete"} {
+			for _, tc := range tests {
+				t.Run(fmt.Sprintf("token=%t %s %s", token != "", path, tc.name), func(t *testing.T) {
+					req := httptest.NewRequest(tc.method, path, strings.NewReader("{}"))
+					for k, v := range tc.headers {
+						req.Header.Set(k, v)
+					}
+					if token != "" {
+						req.Header.Set("Authorization", "Bearer "+token)
+					}
+					w := httptest.NewRecorder()
+					handler.ServeHTTP(w, req)
+					if got := w.Code == http.StatusForbidden; got != tc.blocked {
+						t.Fatalf("status = %d, blocked = %v, want %v", w.Code, got, tc.blocked)
+					}
+					if w.Code == http.StatusUnauthorized {
+						t.Fatalf("status = 401 with a valid or unneeded token")
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestRejectedRequestIsLoggedWithoutCredentials(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(previous)
+
+	handler := (&Server{authToken: "right-token"}).routes()
+	req := httptest.NewRequest(http.MethodPost, "/api/orphans/delete?access_token=query-secret", strings.NewReader("body-secret"))
+	req.Header.Set("Authorization", "Bearer presented-token")
+	req.RemoteAddr = "192.0.2.7:4321"
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+
+	out := logs.String()
+	if n := strings.Count(out, "level=WARN"); n != 1 {
+		t.Fatalf("WARN lines = %d, want 1; logs: %s", n, out)
+	}
+	for _, want := range []string{"192.0.2.7:4321", "method=POST", "path=/api/orphans/delete"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log is missing %q: %s", want, out)
+		}
+	}
+	for _, secret := range []string{"presented-token", "right-token", "query-secret", "body-secret", "Bearer"} {
+		if strings.Contains(out, secret) {
+			t.Errorf("log contains %q: %s", secret, out)
+		}
+	}
+}
+
+func TestRejectionWarningsAreRateLimited(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(previous)
+
+	clock := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	handler := (&Server{authToken: "right-token", now: func() time.Time { return clock }}).routes()
+	reject := func() {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/status", nil))
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("status = %d, want 401", w.Code)
+		}
+	}
+
+	for i := 0; i < 500; i++ {
+		reject()
+	}
+	if n := strings.Count(logs.String(), "level=WARN"); n != 1 {
+		t.Fatalf("WARN lines after 500 rejections = %d, want 1", n)
+	}
+
+	logs.Reset()
+	clock = clock.Add(rejectLogInterval)
+	reject()
+	if out := logs.String(); strings.Count(out, "level=WARN") != 1 || !strings.Contains(out, "suppressed=499") {
+		t.Errorf("want one line reporting suppressed=499, got: %s", out)
+	}
+
+	logs.Reset()
+	clock = clock.Add(rejectLogInterval)
+	reject()
+	if out := logs.String(); !strings.Contains(out, "suppressed=0") {
+		t.Errorf("suppressed count was not reset: %s", out)
+	}
+}
+
+func TestRejectionWarningTruncatesMethodAndPath(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(previous)
+
+	handler := (&Server{authToken: "right-token"}).routes()
+	req := httptest.NewRequest(http.MethodGet, "/api/files", nil)
+	req.Method = strings.Repeat("M", 900000)
+	req.URL.Path = "/api/files"
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+	long := httptest.NewRequest(http.MethodGet, "/api/files", nil)
+	long.URL.Path = "/" + strings.Repeat("p", 900000)
+	// Call the middleware directly: the mux would not route a made-up path.
+	(&Server{authToken: "right-token"}).authMiddleware(nil)(httptest.NewRecorder(), long)
+
+	out := logs.String()
+	if n := strings.Count(out, "level=WARN"); n != 2 {
+		t.Fatalf("WARN lines = %d, want 2", n)
+	}
+	if len(out) > 1000 {
+		t.Errorf("log is %d bytes, want it bounded", len(out))
+	}
+}
+
+func TestCrossOriginRefusalIsJSON(t *testing.T) {
+	handler := (&Server{}).routes()
+	req := httptest.NewRequest(http.MethodPost, "/api/orphans/cleanup", nil)
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", w.Code)
+	}
+	if got := w.Header().Get("Content-Type"); got != "application/json" {
+		t.Errorf("Content-Type = %q, want application/json", got)
+	}
+	var body map[string]string
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("body is not JSON: %v: %q", err, w.Body.String())
+	}
+	if body["error"] != "cross-origin request refused" {
+		t.Errorf("error = %q", body["error"])
+	}
+}
+
+// Text check only: updateLanguage replaces a translated element's text, which
+// removes any child element unless it is preserved. It proves the markup and the
+// preserving branch are present; it does not execute the script, so it cannot
+// show that the DOM ends up right after a language switch.
+func TestDashboardTranslationKeepsChildElements(t *testing.T) {
+	// A data-i18n element whose next tag is an opening one has a child element.
+	for _, m := range regexp.MustCompile(`<(\w+)\s[^\n]*?data-i18n="([^"]+)"[^>]*>([^<\n]*)<(\w+)([^>]*)>`).FindAllStringSubmatch(dashboardHTML, -1) {
+		tag, key, text, child, attrs := m[1], m[2], m[3], m[4], m[5]
+		if tag != "th" || child != "span" || !strings.Contains(attrs, `class="sort-icon"`) || strings.TrimSpace(text) == "" {
+			t.Errorf("data-i18n=%q on <%s> has a child <%s%s> that translation would damage", key, tag, child, attrs)
+		}
+	}
+	if !strings.Contains(dashboardHTML, `<span data-i18n="btnDeleteSelected">🗑️ Delete Selected</span> (<span id="selectedCount">0</span>)`) {
+		t.Error("the selected count must sit outside the translated label")
+	}
+	if !strings.Contains(dashboardHTML, "if (el.firstElementChild) el.firstChild.nodeValue") {
+		t.Error("updateLanguage must keep child elements such as the sort icon")
+	}
+}
+
+func TestPageForbidsFraming(t *testing.T) {
+	w := httptest.NewRecorder()
+	(&Server{}).routes().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+	if got := w.Header().Get("X-Frame-Options"); got != "DENY" {
+		t.Errorf("X-Frame-Options = %q, want DENY", got)
+	}
+	if got := w.Header().Get("Content-Security-Policy"); got != "frame-ancestors 'none'" {
+		t.Errorf("Content-Security-Policy = %q, want frame-ancestors 'none'", got)
+	}
+}
+
+// Text check only: every request the page makes must go through sendRequest
+// (apiFetch and the sign-in check), the one place that adds the Authorization header. It does not execute the
+// script, so it cannot show that the header reaches the server.
+func TestDashboardSendsRequestsThroughOneWrapper(t *testing.T) {
+	if n := len(regexp.MustCompile(`\bfetch\(`).FindAllString(dashboardHTML, -1)); n != 1 {
+		t.Errorf("raw fetch( calls = %d, want only the one inside sendRequest", n)
+	}
+	start := strings.Index(dashboardHTML, "async function apiFetch(")
+	end := strings.Index(dashboardHTML, "function requestAuthToken(")
+	if start < 0 || end < start {
+		t.Fatal("apiFetch wrapper not found")
+	}
+	for _, want := range []string{
+		"headers['Authorization'] = 'Bearer ' + sentToken",
+		"await fetch(url, { ...options, headers })",
+	} {
+		if !strings.Contains(dashboardHTML[start:end], want) {
+			t.Errorf("apiFetch is missing %q", want)
+		}
+	}
+	submit := strings.Index(dashboardHTML, "async function submitAuthToken(")
+	if submit < 0 {
+		t.Fatal("submitAuthToken not found")
+	}
+	check := strings.Index(dashboardHTML[submit:], "await sendRequest('/api/config', {}, value)")
+	store := strings.Index(dashboardHTML[submit:], "sessionStorage.setItem(")
+	if check < 0 || store < check {
+		t.Error("the token must be checked with a GET before it is stored")
+	}
+	for _, other := range []string{"XMLHttpRequest", "sendBeacon", "EventSource", "WebSocket"} {
+		if strings.Contains(dashboardHTML, other) {
+			t.Errorf("page uses %s, which bypasses apiFetch", other)
+		}
+	}
+}
+
+func TestStartServerWarnsWhenUnauthenticated(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		token    string
+		wantWarn bool
+	}{
+		{"no token", "", true},
+		{"token set", "s3cret-value", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			defer slog.SetDefault(previous)
+
+			// An unparsable address makes StartServer return instead of serving.
+			if err := StartServer(Options{Addr: "invalid", AuthToken: tc.token}); err == nil {
+				t.Fatal("expected a listen error")
+			}
+
+			out := logs.String()
+			warned := strings.Contains(out, "level=WARN") &&
+				strings.Contains(out, "NFS_QUOTA_UI_AUTH_TOKEN") &&
+				strings.Contains(out, "webUI.auth.existingSecret")
+			if warned != tc.wantWarn {
+				t.Errorf("warned = %v, want %v; logs: %s", warned, tc.wantWarn, out)
+			}
+			if tc.token != "" && strings.Contains(out, tc.token) {
+				t.Errorf("token value was logged: %s", out)
+			}
+		})
 	}
 }

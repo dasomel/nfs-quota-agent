@@ -185,6 +185,8 @@ helm uninstall nfs-quota-agent -n nfs-quota-agent
 | `config.metricsAddr` | `:9090` | Metrics server address |
 | `webUI.enabled` | `false` | Enable web UI dashboard |
 | `webUI.addr` | `:8080` | Web UI listen address |
+| `webUI.auth.existingSecret` | `""` | Existing Secret holding the dashboard API bearer token; empty leaves the API unauthenticated |
+| `webUI.auth.secretKey` | `token` | Key in that Secret |
 | `audit.enabled` | `false` | Enable audit logging |
 | `audit.logPath` | `/var/log/nfs-quota-agent/audit.log` | Audit log file path |
 | `cleanup.enabled` | `false` | Enable auto orphan cleanup |

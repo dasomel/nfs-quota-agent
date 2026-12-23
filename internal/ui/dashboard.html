@@ -411,8 +411,6 @@
             opacity: 0.3;
             margin-left: 4px;
         }
-        .sortable.asc .sort-icon::after { content: '↑'; }
-        .sortable.desc .sort-icon::after { content: '↓'; }
         .sortable.asc .sort-icon, .sortable.desc .sort-icon { opacity: 1; }
         
         .loading {
@@ -432,6 +430,40 @@
             border-radius: var(--rounding-md);
             margin-bottom: 20px;
             font-size: 14px;
+        }
+        .auth-panel {
+            display: flex;
+            gap: 12px;
+            align-items: center;
+            flex-wrap: wrap;
+            background: var(--color-surface-card);
+            border: 1px solid var(--color-border-strong);
+            border-radius: var(--rounding-md);
+            padding: 16px;
+            max-width: 100%;
+            box-sizing: border-box;
+        }
+        /* D13: sized from the viewport, not inset: 0. On a phone the header
+           overflows and widens the layout, which a fixed box would follow. */
+        .auth-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            height: 100dvh;
+            padding: 16px;
+            box-sizing: border-box;
+            z-index: 1000;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: var(--color-surface);
+        }
+        /* D8: while signed out nothing behind the form is readable, clickable
+           or focusable, including tooltips appended to body. */
+        body.auth-locked > :not(#authOverlay) {
+            visibility: hidden !important;
         }
         .audit-filters {
             display: flex;
@@ -725,7 +757,7 @@
                         <span id="orphanInfo" style="color: #64748b; font-size: 0.875rem;"></span>
                         <button onclick="scanOrphans()" class="theme-toggle" style="background: #3b82f6; color: white; border: none; padding: 6px 12px; border-radius: 8px; cursor: pointer; font-size: 0.875rem;" data-i18n="btnScanNow">🔍 Scan Now</button>
                         <button onclick="showCleanupConfirmPanel()" class="theme-toggle" style="background: #eab308; color: black; border: none; padding: 6px 12px; border-radius: 8px; cursor: pointer; font-size: 0.875rem;" data-i18n="btnCleanUp">🧹 Clean Up</button>
-                        <button id="deleteSelectedBtn" onclick="deleteSelectedOrphans()" style="display:none; background:#ef4444; color:white; border:none; padding:8px 16px; border-radius:8px; cursor:pointer; font-size:0.875rem;" data-i18n="btnDeleteSelected">🗑️ Delete Selected (<span id="selectedCount">0</span>)</button>
+                        <button id="deleteSelectedBtn" onclick="deleteSelectedOrphans()" style="display:none; background:#ef4444; color:white; border:none; padding:8px 16px; border-radius:8px; cursor:pointer; font-size:0.875rem;"><span data-i18n="btnDeleteSelected">🗑️ Delete Selected</span> (<span id="selectedCount">0</span>)</button>
                     </div>
                 </div>
                 <div id="cleanupConfirmPanel" style="display: none; padding: 16px; background: rgba(234, 179, 8, 0.1); border-bottom: 1px solid #eab308; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap;">
@@ -950,6 +982,17 @@
         </div>
     </div>
 
+    <div id="authOverlay" class="auth-overlay" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="authTokenLabel">
+        <form id="authPanel" class="auth-panel" onsubmit="submitAuthToken(event)">
+            <label class="filter-label" id="authTokenLabel" for="authTokenInput" data-i18n="authTokenLabel">API token</label>
+            <input type="password" class="filter-select" id="authTokenInput" autocomplete="off" required>
+            <button type="submit" class="theme-toggle" data-i18n="authSubmit">Sign in</button>
+            <span id="authError" class="audit-error" role="alert" style="display: none;" data-i18n="authRejected">Token rejected. Try again.</span>
+            <span id="authUnverified" class="audit-error" role="alert" style="display: none;" data-i18n="authUnverified">Could not check the token. Try again.</span>
+            <span id="authNotice" class="audit-error" role="alert" style="display: none;" data-i18n="authNotReplayed">The action was not performed. Sign in, then repeat it.</span>
+        </form>
+    </div>
+
     <script>
         function esc(v) { return String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
         let allQuotas = [];
@@ -971,6 +1014,112 @@
         let currentTab = 'quotas';
         let currentLang = 'en';
         let orphanDeleteEnabled = false;
+
+        // D4: the API token lives in sessionStorage only (not localStorage, a
+        // cookie or the URL), so it is gone when the tab closes.
+        const AUTH_TOKEN_KEY = 'nfsQuotaAuthToken';
+        let authToken = sessionStorage.getItem(AUTH_TOKEN_KEY) || '';
+        let authPending = null; // shared by every request waiting on the form
+        let authResolve = null;
+        let authChecking = false;
+        let authStatusWaiting = false; // a whole refresh is queued behind the form
+
+        // D8: only a GET is repeated after sign-in. Replaying a delete or cleanup
+        // confirmed earlier (perhaps clicked several times) is not safe.
+        async function apiFetch(url, options = {}) {
+            const isGet = (options.method || 'GET').toUpperCase() === 'GET';
+            for (;;) {
+                const sentToken = authToken;
+                const response = await sendRequest(url, options, sentToken);
+                if (response.status !== 401) return response;
+                // A token entered while this request was in flight is not asked for again.
+                const signedIn = sentToken === authToken ? requestAuthToken(sentToken !== '') : null;
+                if (!isGet) throw notReplayed();
+                if (signedIn && url === '/api/status') authStatusWaiting = true;
+                await signedIn;
+            }
+        }
+
+        function notReplayed() {
+            const message = translations[currentLang].authNotReplayed;
+            if (authPending) document.getElementById('authNotice').style.display = '';
+            showCleanupResult(message, true); // still there after sign-in
+            const err = new Error(message);
+            err.authRequired = true;
+            return err;
+        }
+
+        async function sendRequest(url, options, sentToken) {
+            const headers = { ...options.headers };
+            if (sentToken) headers['Authorization'] = 'Bearer ' + sentToken;
+            return await fetch(url, { ...options, headers });
+        }
+
+        function requestAuthToken(rejected) {
+            if (!authPending) {
+                sessionStorage.removeItem(AUTH_TOKEN_KEY);
+                authPending = new Promise(resolve => { authResolve = resolve; });
+                document.getElementById('authError').style.display = rejected ? '' : 'none';
+                document.getElementById('authUnverified').style.display = 'none';
+                document.getElementById('authNotice').style.display = 'none';
+                document.getElementById('authOverlay').style.display = 'flex';
+                document.body.classList.add('auth-locked');
+                document.getElementById('authTokenInput').focus();
+            }
+            return authPending;
+        }
+
+        // D16: a token is checked with a real GET before it is stored or the
+        // page unlocks; after a refused POST no queued read would check it.
+        // Cost: one extra request per sign-in.
+        async function submitAuthToken(event) {
+            event.preventDefault();
+            const input = document.getElementById('authTokenInput');
+            const rejected = document.getElementById('authError');
+            const unverified = document.getElementById('authUnverified');
+            const value = input.value.trim();
+            if (!value || !authResolve || authChecking) return;
+            rejected.style.display = unverified.style.display = 'none';
+            // Header values outside ISO-8859-1 make the request throw, so such a
+            // token could never be sent; reject it here and keep the form open.
+            if (!/^[\x20-\x7e]+$/.test(value)) {
+                input.value = '';
+                rejected.style.display = '';
+                return;
+            }
+            authChecking = true;
+            let response = null;
+            try {
+                response = await sendRequest('/api/config', {}, value);
+            } catch (err) {
+                console.error('Failed to check the token:', err);
+            }
+            authChecking = false;
+            if (!response || !response.ok) {
+                if (response && response.status === 401) {
+                    input.value = '';
+                    rejected.style.display = '';
+                } else {
+                    unverified.style.display = '';
+                }
+                return;
+            }
+            authToken = value;
+            sessionStorage.setItem(AUTH_TOKEN_KEY, value);
+            input.value = '';
+            document.getElementById('authOverlay').style.display = 'none';
+            document.body.classList.remove('auth-locked');
+            const resolve = authResolve;
+            authPending = authResolve = null;
+            resolve();
+            // Queued reads reload themselves. Unless they were a whole refresh,
+            // the rest of the page still shows what it loaded before.
+            if (!authStatusWaiting) {
+                fetchConfig();
+                refreshData();
+            }
+            authStatusWaiting = false;
+        }
 
         const translations = {
             en: {
@@ -1104,6 +1253,11 @@
                 qpNoClaimIssues: "No failing or drifted claims",
                 qpFailingClaims: "Failing Claims",
                 qpDriftedClaims: "Drifted Claims",
+                authTokenLabel: "API token",
+                authSubmit: "Sign in",
+                authRejected: "Token rejected. Try again.",
+                authNotReplayed: "The action was not performed. Sign in, then repeat it.",
+                authUnverified: "Could not check the token. Try again.",
                 haStandbyBadge: "⏸️ HA Standby — quota mutations refused",
 
                 // Audit Logs
@@ -1256,6 +1410,11 @@
                 qpNoClaimIssues: "실패하거나 드리프트된 클레임이 없습니다",
                 qpFailingClaims: "실패한 클레임",
                 qpDriftedClaims: "드리프트된 클레임",
+                authTokenLabel: "API 토큰",
+                authSubmit: "로그인",
+                authRejected: "토큰이 거부되었습니다. 다시 입력하세요.",
+                authNotReplayed: "작업이 실행되지 않았습니다. 로그인한 뒤 다시 실행하세요.",
+                authUnverified: "토큰을 확인하지 못했습니다. 다시 시도하세요.",
                 haStandbyBadge: "⏸️ HA 대기 상태 — 쿼터 변경이 거부됩니다",
 
                 // Audit Logs
@@ -1291,7 +1450,10 @@
             document.querySelectorAll('[data-i18n]').forEach(el => {
                 const key = el.dataset.i18n;
                 if (dict[key]) {
-                    el.textContent = dict[key];
+                    // D14: textContent would delete child elements (the sort
+                    // icon after a column label), so only replace the label text.
+                    if (el.firstElementChild) el.firstChild.nodeValue = dict[key] + ' ';
+                    else el.textContent = dict[key];
                 }
             });
             document.querySelectorAll('[data-i18n-placeholder]').forEach(el => {
@@ -1349,11 +1511,13 @@
             table.querySelectorAll('.sortable').forEach(th => {
                 th.classList.remove('asc', 'desc');
                 th.setAttribute('aria-sort', 'none');
+                th.querySelector('.sort-icon').textContent = '↕';
             });
             const activeHeader = table.querySelector(`.sortable[onclick*="${field}"]`);
             if (activeHeader) {
                 activeHeader.classList.add(order);
                 activeHeader.setAttribute('aria-sort', order === 'asc' ? 'ascending' : 'descending');
+                activeHeader.querySelector('.sort-icon').textContent = order === 'asc' ? '↑' : '↓';
             }
         }
 
@@ -1398,6 +1562,8 @@
             if (!autoRefreshEnabled) return;
 
             autoRefreshTimer = setInterval(() => {
+                if (authPending) return; // don't queue more requests behind the form
+
                 fetchStatus();
                 fetchQuotas();
 
@@ -1428,6 +1594,7 @@
         }
 
         document.addEventListener('keydown', (e) => {
+            if (authPending) return; // signed out: no refresh or tab switching
             const tag = document.activeElement.tagName;
             if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') {
                 return;
@@ -1554,7 +1721,7 @@
 
         async function fetchStatus() {
             try {
-                const response = await fetch('/api/status');
+                const response = await apiFetch('/api/status');
                 const data = await response.json();
 
                 if (data.error) {
@@ -1626,7 +1793,7 @@
 
         async function fetchQuotas() {
             try {
-                const response = await fetch('/api/quotas');
+                const response = await apiFetch('/api/quotas');
                 const data = await response.json();
 
                 if (data && data.error) {
@@ -1805,7 +1972,7 @@
                 if (typeof rowOrRowId !== 'string') rowOrRowId.setAttribute('aria-expanded', 'true');
 
                 try {
-                    const response = await fetch('/api/files?path=' + encodeURIComponent(targetPath));
+                    const response = await apiFetch('/api/files?path=' + encodeURIComponent(targetPath));
                     const data = await response.json();
 
                     if (data.error) {
@@ -1933,7 +2100,7 @@
             if (failsOnly) url += '&fails_only=true';
 
             try {
-                const response = await fetch(url);
+                const response = await apiFetch(url);
                 const data = await response.json();
 
                 if (data.error) {
@@ -2022,7 +2189,7 @@
 
         async function fetchConfig() {
             try {
-                const response = await fetch('/api/config');
+                const response = await apiFetch('/api/config');
                 const config = await response.json();
 
                 if (!config.auditEnabled) {
@@ -2048,7 +2215,7 @@
 
         async function fetchOrphans() {
             try {
-                const response = await fetch('/api/orphans');
+                const response = await apiFetch('/api/orphans');
                 const data = await response.json();
 
                 if (data.error) {
@@ -2082,6 +2249,10 @@
             const tbody = document.getElementById('orphanTable');
             const dict = translations[currentLang];
             const colCount = orphanDeleteEnabled ? 7 : 6;
+
+            // The header checkbox and count outlive the rows: clear them with the rows.
+            tbody.innerHTML = '';
+            updateSelectedCount();
 
             if (globalFsType === 'btrfs') {
                 tbody.innerHTML = `<tr><td colspan="${colCount}"><div class="empty-state"><div class="empty-state-icon">ℹ️</div><div style="font-weight: 500; margin-bottom: 8px;">Btrfs uses qgroup quotas; projects/projid-based orphan cleanup is not applicable</div></div></td></tr>`;
@@ -2169,10 +2340,11 @@
                 hideCleanupConfirmPanel();
                 let deleted = 0;
                 let errors = [];
+                let signedOut = false;
 
                 for (const path of selectedPaths) {
                     try {
-                        const response = await fetch('/api/orphans/delete', {
+                        const response = await apiFetch('/api/orphans/delete', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify({ path: path })
@@ -2185,14 +2357,23 @@
                             errors.push(path + ': ' + (data.error || 'Unknown error'));
                         }
                     } catch (err) {
+                        if (err.authRequired) {
+                            signedOut = true;
+                            break; // do not send the remaining deletes
+                        }
                         errors.push(path + ': ' + err.message);
                     }
                 }
 
-                if (errors.length > 0) {
-                    showCleanupResult(currentLang === 'en'
+                if (signedOut) {
+                    showCleanupResult((currentLang === 'en'
+                        ? `Deleted ${deleted} directories before signing out. `
+                        : `로그아웃되기 전에 ${deleted}개의 디렉토리를 삭제했습니다. `) + translations[currentLang].authNotReplayed, true);
+                } else if (errors.length > 0) {
+                    // The first reason, so a refusal (403, 409) is readable here.
+                    showCleanupResult((currentLang === 'en'
                         ? `Deleted ${deleted} directories. Errors: ${errors.length} failed.`
-                        : `${deleted}개의 디렉토리를 삭제했습니다. 오류: ${errors.length}개 실패.`);
+                        : `${deleted}개의 디렉토리를 삭제했습니다. 오류: ${errors.length}개 실패.`) + ' ' + errors[0], true);
                 } else {
                     showCleanupResult(currentLang === 'en'
                         ? `Successfully deleted ${deleted} directories.`
@@ -2207,7 +2388,7 @@
 
         async function scanOrphans() {
             try {
-                const response = await fetch('/api/orphans/scan', { method: 'POST' });
+                const response = await apiFetch('/api/orphans/scan', { method: 'POST' });
                 const data = await response.json();
                 if (data.error) {
                     showError(data.error);
@@ -2224,7 +2405,7 @@
 
         async function showCleanupConfirmPanel() {
             try {
-                const response = await fetch('/api/orphans/cleanup', {
+                const response = await apiFetch('/api/orphans/cleanup', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ dryRun: true })
@@ -2247,7 +2428,7 @@
                 if (!orphanDeleteEnabled) {
                     showCleanupResult(summary + (currentLang === 'en'
                         ? ' Nothing was deleted: cleanup is disabled or the agent is in dry-run mode.'
-                        : ' 정리가 꺼져 있거나 시뮬레이션 모드라서 아무것도 삭제하지 않았습니다.'));
+                        : ' 정리가 꺼져 있거나 시뮬레이션 모드라서 아무것도 삭제하지 않았습니다.'), true);
                     return;
                 }
                 if (eligible === 0) {
@@ -2276,7 +2457,7 @@
         async function executeCleanup() {
             hideCleanupConfirmPanel();
             try {
-                const response = await fetch('/api/orphans/cleanup', {
+                const response = await apiFetch('/api/orphans/cleanup', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ dryRun: false })
@@ -2301,9 +2482,16 @@
         function hideCleanupConfirmPanel() {
             document.getElementById('cleanupConfirmPanel').style.display = 'none';
         }
-        function showCleanupResult(msg) {
-            document.getElementById('cleanupResultMessage').textContent = msg;
-            document.getElementById('cleanupResultPanel').style.display = 'flex';
+        // D15: an action that was refused or only partly done is not shown as success.
+        function showCleanupResult(msg, warning = false) {
+            const message = document.getElementById('cleanupResultMessage');
+            const panel = document.getElementById('cleanupResultPanel');
+            const color = warning ? 'var(--color-status-warning)' : '#22c55e';
+            message.textContent = msg;
+            message.style.color = color;
+            panel.style.background = warning ? `color-mix(in srgb, ${color} 12%, transparent)` : 'rgba(34, 197, 94, 0.1)';
+            panel.style.borderBottom = '1px solid ' + color;
+            panel.style.display = 'flex';
         }
         function hideCleanupResultPanel() {
             document.getElementById('cleanupResultPanel').style.display = 'none';
@@ -2311,7 +2499,7 @@
 
         async function fetchTrends() {
             try {
-                const response = await fetch('/api/trends');
+                const response = await apiFetch('/api/trends');
                 const data = await response.json();
 
                 if (data.error) {
@@ -2329,7 +2517,7 @@
                 document.getElementById('trends-range-controls').style.display = 'flex';
                 document.getElementById('trendInfo').textContent = (data.count || 0) + translations[currentLang].infoPathsTracked;
 
-                const statsResponse = await fetch('/api/history/stats');
+                const statsResponse = await apiFetch('/api/history/stats');
                 const statsData = await statsResponse.json();
                 if (statsData.stats) {
                     document.getElementById('historyEntries').textContent = statsData.stats.entries || 0;
@@ -2415,7 +2603,7 @@
                 const merged = await Promise.all(allTrends.map(async (t) => {
                     const url = '/api/history?path=' + encodeURIComponent(t.path) +
                         '&start=' + encodeURIComponent(startIso) + '&end=' + encodeURIComponent(endIso);
-                    const resp = await fetch(url);
+                    const resp = await apiFetch(url);
                     const data = await resp.json();
                     return { ...t, history: data.history || [] };
                 }));
@@ -2829,7 +3017,7 @@
 
         async function fetchQuotaPolicies() {
             try {
-                const response = await fetch('/api/quota-policies');
+                const response = await apiFetch('/api/quota-policies');
                 const data = await response.json();
 
                 if (data.error) {
@@ -2977,8 +3165,8 @@
         async function fetchPolicies() {
             try {
                 const [policiesRes, violationsRes] = await Promise.all([
-                    fetch('/api/policies'),
-                    fetch('/api/violations')
+                    apiFetch('/api/policies'),
+                    apiFetch('/api/violations')
                 ]);
 
                 const policiesData = await policiesRes.json();

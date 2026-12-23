@@ -31,6 +31,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	v1 "k8s.io/api/core/v1"
@@ -137,7 +138,24 @@ type Server struct {
 	agent         AgentInterface
 	historyStore  *history.Store
 	dynamicClient dynamic.Interface
+
+	now func() time.Time // test clock for the rejection log; nil means time.Now
+
+	rejectMu         sync.Mutex
+	lastRejectLog    time.Time
+	rejectSuppressed int
 }
+
+// D11: unauthenticated callers control how often a rejection happens and how
+// long its method and path are, so both are bounded: one line per interval (the
+// next one reports how many were left out) and truncated values. Cost: the
+// remote and path of a suppressed rejection are not logged, and the count waits
+// for the next rejection.
+const (
+	rejectLogInterval  = 10 * time.Second
+	rejectLogMethodMax = 16
+	rejectLogPathMax   = 128
+)
 
 // StartServer starts the web UI server with the given options
 func StartServer(opts Options) error {
@@ -153,6 +171,19 @@ func StartServer(opts Options) error {
 		dynamicClient: opts.DynamicClient,
 	}
 
+	// D2: no token still means no authentication (compatibility with existing
+	// installs); say so once instead of failing. Never log the token itself.
+	if ui.authToken == "" {
+		slog.Warn("Dashboard API is unauthenticated; set NFS_QUOTA_UI_AUTH_TOKEN (chart: webUI.auth.existingSecret) to require a bearer token")
+	}
+
+	slog.Info("Starting Web UI", "addr", opts.Addr, "url", fmt.Sprintf("http://localhost%s", opts.Addr))
+	server := util.NewHTTPServer(opts.Addr, ui.routes())
+	return server.ListenAndServe()
+}
+
+// routes registers the page and the API handlers.
+func (ui *Server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", ui.handleIndex)
 	mux.HandleFunc("/api/status", ui.authMiddleware(ui.handleAPIStatus))
@@ -171,13 +202,26 @@ func StartServer(opts Options) error {
 	mux.HandleFunc("/api/quota-policies", ui.authMiddleware(ui.handleAPIQuotaPolicies))
 	mux.HandleFunc("/api/files", ui.authMiddleware(ui.handleAPIFiles))
 
-	slog.Info("Starting Web UI", "addr", opts.Addr, "url", fmt.Sprintf("http://localhost%s", opts.Addr))
-	server := util.NewHTTPServer(opts.Addr, mux)
-	return server.ListenAndServe()
+	// D7: refuse cross-origin browser writes (CSRF). Without a token, any page
+	// the operator visits could otherwise POST a cleanup or delete. GET, HEAD,
+	// OPTIONS and non-browser clients (no Origin/Sec-Fetch-Site) pass.
+	protection := http.NewCrossOriginProtection()
+	// D12: the page parses every API reply as JSON, so the refusal is JSON too,
+	// in the same shape as the 401. Not logged.
+	protection.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "cross-origin request refused"})
+	}))
+	return protection.Handler(mux)
 }
 
 func (ui *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	// D10: no framing (clickjacking of the delete buttons). Only frame-ancestors,
+	// because the page relies on inline script and style.
+	w.Header().Set("X-Frame-Options", "DENY")
+	w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
 	fmt.Fprint(w, dashboardHTML)
 }
 
@@ -916,14 +960,48 @@ func (ui *Server) authMiddleware(next http.HandlerFunc) http.HandlerFunc {
 			next(w, r)
 			return
 		}
-		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if subtle.ConstantTimeCompare([]byte(token), []byte(ui.authToken)) != 1 {
+		// D5: require the "Bearer " scheme; TrimPrefix also accepted a bare
+		// token. The 401 declares its body type and the expected scheme.
+		token, isBearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !isBearer || subtle.ConstantTimeCompare([]byte(token), []byte(ui.authToken)) != 1 {
+			ui.logRejected(r)
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("WWW-Authenticate", "Bearer")
 			w.WriteHeader(http.StatusUnauthorized)
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": "unauthorized"})
 			return
 		}
 		next(w, r)
 	}
+}
+
+// logRejected records a rejected request.
+// D9: make rejections visible; never log the header or token.
+func (ui *Server) logRejected(r *http.Request) {
+	ui.rejectMu.Lock()
+	defer ui.rejectMu.Unlock()
+
+	now := time.Now
+	if ui.now != nil {
+		now = ui.now
+	}
+	at := now()
+	if !ui.lastRejectLog.IsZero() && at.Sub(ui.lastRejectLog) < rejectLogInterval {
+		ui.rejectSuppressed++
+		return
+	}
+	slog.Warn("Rejected unauthenticated API request", "remote", r.RemoteAddr,
+		"method", truncate(r.Method, rejectLogMethodMax), "path", truncate(r.URL.Path, rejectLogPathMax),
+		"suppressed", ui.rejectSuppressed)
+	ui.lastRejectLog, ui.rejectSuppressed = at, 0
+}
+
+// truncate bounds s to max bytes, marking a cut with "...".
+func truncate(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return s[:max] + "..."
 }
 
 func (ui *Server) handleAPIOrphansScan(w http.ResponseWriter, r *http.Request) {

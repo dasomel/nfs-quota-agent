@@ -266,7 +266,7 @@ spec:
 
 ## API 참조
 
-대시보드의 모든 데이터는 REST API로 접근 가능합니다:
+대시보드의 모든 데이터는 REST API로 접근 가능합니다. 토큰을 설정했다면([Web UI 인증](web-ui_ko.md#인증)) 각 명령에 `-H "Authorization: Bearer $TOKEN"`을 추가하세요:
 
 ```bash
 # 상태 요약

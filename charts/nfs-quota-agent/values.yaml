@@ -56,6 +56,13 @@ kubeAPI:
 webUI:
   enabled: false
   addr: ":8080"
+  # Bearer-token authentication for the dashboard API (/api/*). Without it the
+  # API is unauthenticated. The chart does not create the Secret.
+  auth:
+    # Name of an existing Secret in the release namespace ("" disables auth)
+    existingSecret: ""
+    # Key in that Secret holding the token
+    secretKey: token
 
 # Audit logging configuration
 audit:
