@@ -165,6 +165,8 @@ helm uninstall nfs-quota-agent -n nfs-quota-agent
 | `config.metricsAddr` | `:9090` | 메트릭 서버 주소 |
 | `webUI.enabled` | `false` | 웹 UI 대시보드 활성화 |
 | `webUI.addr` | `:8080` | 웹 UI 리슨 주소 |
+| `webUI.auth.existingSecret` | `""` | 대시보드 API 베어러 토큰을 담은 기존 Secret. 비어 있으면 API에 인증 없음 |
+| `webUI.auth.secretKey` | `token` | 해당 Secret의 키 |
 | `audit.enabled` | `false` | 감사 로깅 활성화 |
 | `audit.logPath` | `/var/log/nfs-quota-agent/audit.log` | 감사 로그 파일 경로 |
 | `cleanup.enabled` | `false` | 고아 디렉토리 자동 정리 활성화 |

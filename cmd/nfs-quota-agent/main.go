@@ -27,6 +27,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -48,6 +49,15 @@ import (
 
 // version is set via ldflags at build time
 var version = "dev"
+
+// D1: the dashboard token comes only from the environment; a flag would expose
+// it in `ps` output and in the pod spec.
+const uiAuthEnvVar = "NFS_QUOTA_UI_AUTH_TOKEN"
+
+// uiAuthToken returns the trimmed dashboard bearer token, "" when unset.
+func uiAuthToken() string {
+	return strings.TrimSpace(os.Getenv(uiAuthEnvVar))
+}
 
 func printUsage() {
 	fmt.Printf(`nfs-quota-agent %s - NFS Quota Management for Kubernetes
@@ -398,6 +408,7 @@ func runAgent(args []string) {
 				BasePath:      nfsBasePath,
 				NfsServerPath: nfsServerPath,
 				AuditLogPath:  actualAuditPath,
+				AuthToken:     uiAuthToken(),
 				Client:        client,
 				Agent:         ag,
 				HistoryStore:  historyStore,
@@ -535,6 +546,7 @@ func runUI(args []string) {
 		BasePath:      path,
 		NfsServerPath: nfsServerPath,
 		AuditLogPath:  auditLogPath,
+		AuthToken:     uiAuthToken(),
 	}); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)

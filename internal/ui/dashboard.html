@@ -433,6 +433,17 @@
             margin-bottom: 20px;
             font-size: 14px;
         }
+        .auth-panel {
+            display: flex;
+            gap: 12px;
+            align-items: center;
+            flex-wrap: wrap;
+            background: var(--color-surface-card);
+            border: 1px solid var(--color-border-strong);
+            border-radius: var(--rounding-md);
+            padding: 16px;
+            margin-bottom: 20px;
+        }
         .audit-filters {
             display: flex;
             gap: 12px;
@@ -594,6 +605,13 @@
         </header>
 
         <div id="error" class="error" role="alert" style="display: none;"></div>
+
+        <form id="authPanel" class="auth-panel" style="display: none;" onsubmit="submitAuthToken(event)">
+            <label class="filter-label" for="authTokenInput" data-i18n="authTokenLabel">API token</label>
+            <input type="password" class="filter-select" id="authTokenInput" autocomplete="off" required>
+            <button type="submit" class="theme-toggle" data-i18n="authSubmit">Sign in</button>
+            <span id="authError" class="audit-error" role="alert" style="display: none;" data-i18n="authRejected">Token rejected. Try again.</span>
+        </form>
 
         <div class="tabs">
             <button class="tab active" onclick="switchTab('quotas')" id="tab-btn-quotas" data-i18n="tabQuotas">📊 Quotas</button>
@@ -972,6 +990,56 @@
         let currentLang = 'en';
         let orphanDeleteEnabled = false;
 
+        // D4: the API token lives in sessionStorage only (not localStorage, a
+        // cookie or the URL), so it is gone when the tab closes.
+        const AUTH_TOKEN_KEY = 'nfsQuotaAuthToken';
+        let authToken = sessionStorage.getItem(AUTH_TOKEN_KEY) || '';
+        let authPending = null; // shared by every request waiting on the form
+        let authResolve = null;
+
+        async function apiFetch(url, options = {}) {
+            for (;;) {
+                const sentToken = authToken;
+                const headers = { ...options.headers };
+                if (sentToken) headers['Authorization'] = 'Bearer ' + sentToken;
+                const response = await fetch(url, { ...options, headers });
+                if (response.status !== 401) return response;
+                // A token entered while this request was in flight is retried as is.
+                if (sentToken === authToken) await requestAuthToken(sentToken !== '');
+            }
+        }
+
+        function requestAuthToken(rejected) {
+            if (!authPending) {
+                sessionStorage.removeItem(AUTH_TOKEN_KEY);
+                authPending = new Promise(resolve => { authResolve = resolve; });
+                document.getElementById('authError').style.display = rejected ? '' : 'none';
+                document.getElementById('authPanel').style.display = 'flex';
+                document.getElementById('authTokenInput').focus();
+            }
+            return authPending;
+        }
+
+        function submitAuthToken(event) {
+            event.preventDefault();
+            const input = document.getElementById('authTokenInput');
+            const value = input.value.trim();
+            if (!value || !authResolve) return;
+            // fetch() throws on header values outside ISO-8859-1, so such a token
+            // could never be sent; reject it here and keep the form open.
+            if (!/^[\x20-\x7e]+$/.test(value)) {
+                document.getElementById('authError').style.display = '';
+                return;
+            }
+            authToken = value;
+            sessionStorage.setItem(AUTH_TOKEN_KEY, value);
+            input.value = '';
+            document.getElementById('authPanel').style.display = 'none';
+            const resolve = authResolve;
+            authPending = authResolve = null;
+            resolve();
+        }
+
         const translations = {
             en: {
                 title: "📊 NFS Quota Dashboard",
@@ -1104,6 +1172,9 @@
                 qpNoClaimIssues: "No failing or drifted claims",
                 qpFailingClaims: "Failing Claims",
                 qpDriftedClaims: "Drifted Claims",
+                authTokenLabel: "API token",
+                authSubmit: "Sign in",
+                authRejected: "Token rejected. Try again.",
                 haStandbyBadge: "⏸️ HA Standby — quota mutations refused",
 
                 // Audit Logs
@@ -1256,6 +1327,9 @@
                 qpNoClaimIssues: "실패하거나 드리프트된 클레임이 없습니다",
                 qpFailingClaims: "실패한 클레임",
                 qpDriftedClaims: "드리프트된 클레임",
+                authTokenLabel: "API 토큰",
+                authSubmit: "로그인",
+                authRejected: "토큰이 거부되었습니다. 다시 입력하세요.",
                 haStandbyBadge: "⏸️ HA 대기 상태 — 쿼터 변경이 거부됩니다",
 
                 // Audit Logs
@@ -1398,6 +1472,8 @@
             if (!autoRefreshEnabled) return;
 
             autoRefreshTimer = setInterval(() => {
+                if (authPending) return; // don't queue more requests behind the form
+
                 fetchStatus();
                 fetchQuotas();
 
@@ -1554,7 +1630,7 @@
 
         async function fetchStatus() {
             try {
-                const response = await fetch('/api/status');
+                const response = await apiFetch('/api/status');
                 const data = await response.json();
 
                 if (data.error) {
@@ -1626,7 +1702,7 @@
 
         async function fetchQuotas() {
             try {
-                const response = await fetch('/api/quotas');
+                const response = await apiFetch('/api/quotas');
                 const data = await response.json();
 
                 if (data && data.error) {
@@ -1805,7 +1881,7 @@
                 if (typeof rowOrRowId !== 'string') rowOrRowId.setAttribute('aria-expanded', 'true');
 
                 try {
-                    const response = await fetch('/api/files?path=' + encodeURIComponent(targetPath));
+                    const response = await apiFetch('/api/files?path=' + encodeURIComponent(targetPath));
                     const data = await response.json();
 
                     if (data.error) {
@@ -1933,7 +2009,7 @@
             if (failsOnly) url += '&fails_only=true';
 
             try {
-                const response = await fetch(url);
+                const response = await apiFetch(url);
                 const data = await response.json();
 
                 if (data.error) {
@@ -2022,7 +2098,7 @@
 
         async function fetchConfig() {
             try {
-                const response = await fetch('/api/config');
+                const response = await apiFetch('/api/config');
                 const config = await response.json();
 
                 if (!config.auditEnabled) {
@@ -2048,7 +2124,7 @@
 
         async function fetchOrphans() {
             try {
-                const response = await fetch('/api/orphans');
+                const response = await apiFetch('/api/orphans');
                 const data = await response.json();
 
                 if (data.error) {
@@ -2172,7 +2248,7 @@
 
                 for (const path of selectedPaths) {
                     try {
-                        const response = await fetch('/api/orphans/delete', {
+                        const response = await apiFetch('/api/orphans/delete', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify({ path: path })
@@ -2207,7 +2283,7 @@
 
         async function scanOrphans() {
             try {
-                const response = await fetch('/api/orphans/scan', { method: 'POST' });
+                const response = await apiFetch('/api/orphans/scan', { method: 'POST' });
                 const data = await response.json();
                 if (data.error) {
                     showError(data.error);
@@ -2224,7 +2300,7 @@
 
         async function showCleanupConfirmPanel() {
             try {
-                const response = await fetch('/api/orphans/cleanup', {
+                const response = await apiFetch('/api/orphans/cleanup', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ dryRun: true })
@@ -2276,7 +2352,7 @@
         async function executeCleanup() {
             hideCleanupConfirmPanel();
             try {
-                const response = await fetch('/api/orphans/cleanup', {
+                const response = await apiFetch('/api/orphans/cleanup', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ dryRun: false })
@@ -2311,7 +2387,7 @@
 
         async function fetchTrends() {
             try {
-                const response = await fetch('/api/trends');
+                const response = await apiFetch('/api/trends');
                 const data = await response.json();
 
                 if (data.error) {
@@ -2329,7 +2405,7 @@
                 document.getElementById('trends-range-controls').style.display = 'flex';
                 document.getElementById('trendInfo').textContent = (data.count || 0) + translations[currentLang].infoPathsTracked;
 
-                const statsResponse = await fetch('/api/history/stats');
+                const statsResponse = await apiFetch('/api/history/stats');
                 const statsData = await statsResponse.json();
                 if (statsData.stats) {
                     document.getElementById('historyEntries').textContent = statsData.stats.entries || 0;
@@ -2415,7 +2491,7 @@
                 const merged = await Promise.all(allTrends.map(async (t) => {
                     const url = '/api/history?path=' + encodeURIComponent(t.path) +
                         '&start=' + encodeURIComponent(startIso) + '&end=' + encodeURIComponent(endIso);
-                    const resp = await fetch(url);
+                    const resp = await apiFetch(url);
                     const data = await resp.json();
                     return { ...t, history: data.history || [] };
                 }));
@@ -2829,7 +2905,7 @@
 
         async function fetchQuotaPolicies() {
             try {
-                const response = await fetch('/api/quota-policies');
+                const response = await apiFetch('/api/quota-policies');
                 const data = await response.json();
 
                 if (data.error) {
@@ -2977,8 +3053,8 @@
         async function fetchPolicies() {
             try {
                 const [policiesRes, violationsRes] = await Promise.all([
-                    fetch('/api/policies'),
-                    fetch('/api/violations')
+                    apiFetch('/api/policies'),
+                    apiFetch('/api/violations')
                 ]);
 
                 const policiesData = await policiesRes.json();

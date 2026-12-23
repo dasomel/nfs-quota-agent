@@ -153,6 +153,19 @@ func StartServer(opts Options) error {
 		dynamicClient: opts.DynamicClient,
 	}
 
+	// D2: no token still means no authentication (compatibility with existing
+	// installs); say so once instead of failing. Never log the token itself.
+	if ui.authToken == "" {
+		slog.Warn("Dashboard API is unauthenticated; set NFS_QUOTA_UI_AUTH_TOKEN (chart: webUI.auth.existingSecret) to require a bearer token")
+	}
+
+	slog.Info("Starting Web UI", "addr", opts.Addr, "url", fmt.Sprintf("http://localhost%s", opts.Addr))
+	server := util.NewHTTPServer(opts.Addr, ui.routes())
+	return server.ListenAndServe()
+}
+
+// routes registers the page and the API handlers.
+func (ui *Server) routes() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", ui.handleIndex)
 	mux.HandleFunc("/api/status", ui.authMiddleware(ui.handleAPIStatus))
@@ -171,9 +184,7 @@ func StartServer(opts Options) error {
 	mux.HandleFunc("/api/quota-policies", ui.authMiddleware(ui.handleAPIQuotaPolicies))
 	mux.HandleFunc("/api/files", ui.authMiddleware(ui.handleAPIFiles))
 
-	slog.Info("Starting Web UI", "addr", opts.Addr, "url", fmt.Sprintf("http://localhost%s", opts.Addr))
-	server := util.NewHTTPServer(opts.Addr, mux)
-	return server.ListenAndServe()
+	return mux
 }
 
 func (ui *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
@@ -916,8 +927,12 @@ func (ui *Server) authMiddleware(next http.HandlerFunc) http.HandlerFunc {
 			next(w, r)
 			return
 		}
-		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if subtle.ConstantTimeCompare([]byte(token), []byte(ui.authToken)) != 1 {
+		// D5: require the "Bearer " scheme; TrimPrefix also accepted a bare
+		// token. The 401 declares its body type and the expected scheme.
+		token, isBearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !isBearer || subtle.ConstantTimeCompare([]byte(token), []byte(ui.authToken)) != 1 {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("WWW-Authenticate", "Bearer")
 			w.WriteHeader(http.StatusUnauthorized)
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": "unauthorized"})
 			return

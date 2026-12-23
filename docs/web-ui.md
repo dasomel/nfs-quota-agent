@@ -16,6 +16,28 @@ helm install nfs-quota-agent ./charts/nfs-quota-agent \
 
 Access the UI at `http://<node-ip>:8080`
 
+## Authentication
+
+By default the dashboard API (`/api/*`) is unauthenticated, and the agent logs a warning at startup. Set a bearer token to require `Authorization: Bearer <token>` on every `/api/` request. The page itself (`/`) stays public.
+
+The token is read from the `NFS_QUOTA_UI_AUTH_TOKEN` environment variable (surrounding whitespace is trimmed); there is no flag. It applies to `run --enable-ui` and `ui`. Use printable ASCII.
+
+With Helm, create the Secret in the release namespace and reference it:
+
+```bash
+openssl rand -hex 32 | tr -d '\n' > token
+kubectl -n <namespace> create secret generic nfs-quota-agent-ui --from-file=token=token
+rm token
+
+helm upgrade --install nfs-quota-agent ./charts/nfs-quota-agent -n <namespace> \
+  --set webUI.enabled=true \
+  --set webUI.auth.existingSecret=nfs-quota-agent-ui
+```
+
+`webUI.auth.secretKey` (default `token`) names the key in the Secret. If the Secret or key is missing, the agent container does not start; an empty value leaves authentication off. The token is read at startup, so restart the DaemonSet after changing it.
+
+When the API answers `401`, the page shows a token form and retries after you submit. It keeps the token in `sessionStorage` for that tab only. The dashboard serves plain HTTP, so put TLS in front of it if the network is not trusted.
+
 ---
 
 ## Dashboard Overview

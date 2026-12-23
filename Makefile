@@ -23,7 +23,7 @@ CHART_FILE?=charts/$(BINARY_NAME)/Chart.yaml
 .PHONY: all build build-linux clean test test-coverage bench fmt fmt-check vet tidy lint verify ci-selftest \
 	license sbom generate compat-matrix compat-matrix-validate verify-release verify-published-digests \
 	docker-build docker-push docker-buildx \
-	helm-lint helm-rbac-check helm-package helm-install helm-uninstall update-chart-digest \
+	helm-lint helm-rbac-check helm-auth-check helm-package helm-install helm-uninstall update-chart-digest \
 	release-bundle release-manifest-local release-preflight
 
 # values.yaml to write image.digest into -- see update-chart-digest below.
@@ -376,6 +376,16 @@ helm-rbac-check:
 	@test "$$(helm template ./charts/$(BINARY_NAME) | grep -c storageclasses)" -eq 0
 	@test "$$(helm template ./charts/$(BINARY_NAME) --set quotaPolicy.enabled=true | grep -c storageclasses)" -eq 0
 
+# The dashboard token env var renders only with webUI.enabled and
+# webUI.auth.existingSecret, and always as a secretKeyRef.
+helm-auth-check:
+	@test "$$(helm template ./charts/$(BINARY_NAME) --set webUI.enabled=true | grep -c NFS_QUOTA_UI_AUTH_TOKEN)" -eq 0
+	@test "$$(helm template ./charts/$(BINARY_NAME) --set webUI.auth.existingSecret=ui-token | grep -c NFS_QUOTA_UI_AUTH_TOKEN)" -eq 0
+	@out="$$(helm template ./charts/$(BINARY_NAME) --set webUI.enabled=true --set webUI.auth.existingSecret=ui-token --set webUI.auth.secretKey=k1)" && \
+		echo "$$out" | grep -A4 'name: NFS_QUOTA_UI_AUTH_TOKEN' | tr -d ' \n' | \
+		grep -qF 'valueFrom:secretKeyRef:name:"ui-token"key:"k1"'
+	@echo "helm-auth-check OK"
+
 # Package Helm chart
 helm-package:
 	@mkdir -p .helm-releases
@@ -441,6 +451,7 @@ help:
 	@echo "  docker-push      - Build and push Docker image"
 	@echo "  docker-buildx    - Build and push multi-arch image"
 	@echo "  helm-lint        - Lint Helm chart"
+	@echo "  helm-auth-check  - Check the dashboard token wiring in the rendered chart"
 	@echo "  helm-rbac-check  - Ensure rendered chart has no StorageClass RBAC"
 	@echo "  helm-package     - Package Helm chart"
 	@echo "  helm-install     - Install using Helm"

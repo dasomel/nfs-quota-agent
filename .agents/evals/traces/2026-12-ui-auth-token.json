@@ -1,0 +1,66 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-ui-auth-token",
+  "task": "Make the dashboard API's existing bearer-token check usable end to end: environment variable, chart value and dashboard page.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-ui-auth-token.json",
+      ".github/workflows/ci.yaml",
+      "Makefile",
+      "README-ko.md",
+      "README.md",
+      "charts/nfs-quota-agent/templates/daemonset.yaml",
+      "charts/nfs-quota-agent/values.yaml",
+      "cmd/nfs-quota-agent/main.go",
+      "cmd/nfs-quota-agent/ui_auth_test.go",
+      "docs/web-ui.md",
+      "docs/web-ui_ko.md",
+      "internal/ui/dashboard.html",
+      "internal/ui/server.go",
+      "internal/ui/server_test.go"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Token from an environment variable, a secretKeyRef chart value, a token form in the page, and a stricter Bearer check. Not touched: internal/quota, internal/agent, RBAC, flags, the metrics and health server, and the default of no authentication."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "On the previous code the new tests showed that a bare token without the Bearer scheme was accepted, the 401 carried no Content-Type or WWW-Authenticate, and starting without a token logged no warning."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "The token is read from NFS_QUOTA_UI_AUTH_TOKEN for both UI entry points, the chart wires it from an existing Secret, the page sends it, and the middleware requires the Bearer prefix."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "Go tests, chart checks and a local run of the ui subcommand with curl behaved as required.",
+      "scope": "macOS arm64. Page script run in Node with a stubbed DOM and fetch; the page was not rendered in a browser. The chart was rendered, not installed on a cluster.",
+      "evidence": [
+        "test:go-test-race-all-ok",
+        "test:make-fmt-check-vet-ok",
+        "test:make-ci-selftest-ok",
+        "test:make-helm-lint-and-auth-check-ok",
+        "test:curl-ui-401-without-200-with-token"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "An operator can turn on dashboard API authentication with a Secret and use the dashboard with it."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Implementation, tests and documentation in place; browser rendering and cluster install are not verified."
+    }
+  ]
+}

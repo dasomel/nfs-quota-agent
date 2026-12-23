@@ -20,10 +20,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1535,5 +1540,145 @@ func TestHandleAPIOrphansCleanup_SkipsGracePeriod(t *testing.T) {
 	}
 	if resp["cleaned"].(float64) != 1 {
 		t.Errorf("cleaned = %v, want 1", resp["cleaned"])
+	}
+}
+
+func TestAuthMiddlewareRequiresBearerScheme(t *testing.T) {
+	tests := []struct {
+		name   string
+		header string
+		want   int
+	}{
+		{"no header", "", http.StatusUnauthorized},
+		{"wrong token", "Bearer nope", http.StatusUnauthorized},
+		{"bare token without scheme", "secret", http.StatusUnauthorized},
+		{"other scheme", "Basic secret", http.StatusUnauthorized},
+		{"correct bearer token", "Bearer secret", http.StatusOK},
+	}
+	srv := &Server{authToken: "secret"}
+	handler := srv.authMiddleware(func(w http.ResponseWriter, r *http.Request) {})
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+			if tc.header != "" {
+				req.Header.Set("Authorization", tc.header)
+			}
+			w := httptest.NewRecorder()
+			handler(w, req)
+			if w.Code != tc.want {
+				t.Fatalf("status = %d, want %d", w.Code, tc.want)
+			}
+			if tc.want != http.StatusUnauthorized {
+				return
+			}
+			if got := w.Header().Get("Content-Type"); got != "application/json" {
+				t.Errorf("Content-Type = %q, want application/json", got)
+			}
+			if got := w.Header().Get("WWW-Authenticate"); got != "Bearer" {
+				t.Errorf("WWW-Authenticate = %q, want Bearer", got)
+			}
+			var body map[string]string
+			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body["error"] != "unauthorized" {
+				t.Errorf("body = %q, want {\"error\":\"unauthorized\"}", w.Body.String())
+			}
+		})
+	}
+}
+
+// registeredPatterns reads every Handle/HandleFunc pattern from the package
+// sources, so a route added later is covered without editing this test.
+func registeredPatterns(t *testing.T) []string {
+	t.Helper()
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var patterns []string
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(parsed, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok || len(call.Args) != 2 {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || (sel.Sel.Name != "Handle" && sel.Sel.Name != "HandleFunc") {
+				return true
+			}
+			lit, ok := call.Args[0].(*ast.BasicLit)
+			if !ok {
+				t.Fatalf("%s: route pattern must be a string literal", file)
+			}
+			pattern, err := strconv.Unquote(lit.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			patterns = append(patterns, pattern)
+			return true
+		})
+	}
+	return patterns
+}
+
+func TestEveryRouteExceptIndexRequiresToken(t *testing.T) {
+	mux := (&Server{authToken: "secret"}).routes()
+	apiRoutes := 0
+	for _, pattern := range registeredPatterns(t) {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, pattern, nil))
+		// "/" is the page itself and must load without a token to show the form.
+		if pattern == "/" {
+			if w.Code != http.StatusOK {
+				t.Errorf("GET / = %d, want 200", w.Code)
+			}
+			continue
+		}
+		apiRoutes++
+		if w.Code != http.StatusUnauthorized {
+			t.Errorf("GET %s without token = %d, want 401", pattern, w.Code)
+		}
+	}
+	if apiRoutes == 0 {
+		t.Fatal("found no API routes in package sources")
+	}
+}
+
+func TestStartServerWarnsWhenUnauthenticated(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		token    string
+		wantWarn bool
+	}{
+		{"no token", "", true},
+		{"token set", "s3cret-value", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			defer slog.SetDefault(previous)
+
+			// An unparsable address makes StartServer return instead of serving.
+			if err := StartServer(Options{Addr: "invalid", AuthToken: tc.token}); err == nil {
+				t.Fatal("expected a listen error")
+			}
+
+			out := logs.String()
+			warned := strings.Contains(out, "level=WARN") &&
+				strings.Contains(out, "NFS_QUOTA_UI_AUTH_TOKEN") &&
+				strings.Contains(out, "webUI.auth.existingSecret")
+			if warned != tc.wantWarn {
+				t.Errorf("warned = %v, want %v; logs: %s", warned, tc.wantWarn, out)
+			}
+			if tc.token != "" && strings.Contains(out, tc.token) {
+				t.Errorf("token value was logged: %s", out)
+			}
+		})
 	}
 }

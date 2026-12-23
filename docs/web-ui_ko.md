@@ -16,6 +16,28 @@ helm install nfs-quota-agent ./charts/nfs-quota-agent \
 
 `http://<node-ip>:8080`으로 접속
 
+## 인증
+
+기본값에서는 대시보드 API(`/api/*`)에 인증이 없으며, 에이전트가 시작할 때 경고를 남깁니다. 베어러 토큰을 설정하면 모든 `/api/` 요청에 `Authorization: Bearer <token>`이 필요합니다. 페이지 자체(`/`)는 인증 없이 열립니다.
+
+토큰은 `NFS_QUOTA_UI_AUTH_TOKEN` 환경 변수에서 읽으며(앞뒤 공백 제거) 플래그는 없습니다. `run --enable-ui`와 `ui`에 모두 적용됩니다. 출력 가능한 ASCII 문자를 사용하세요.
+
+Helm에서는 릴리스 네임스페이스에 Secret을 만든 뒤 참조합니다:
+
+```bash
+openssl rand -hex 32 | tr -d '\n' > token
+kubectl -n <namespace> create secret generic nfs-quota-agent-ui --from-file=token=token
+rm token
+
+helm upgrade --install nfs-quota-agent ./charts/nfs-quota-agent -n <namespace> \
+  --set webUI.enabled=true \
+  --set webUI.auth.existingSecret=nfs-quota-agent-ui
+```
+
+`webUI.auth.secretKey`(기본값 `token`)는 Secret의 키 이름입니다. Secret이나 키가 없으면 에이전트 컨테이너가 시작되지 않고, 값이 비어 있으면 인증이 꺼집니다. 토큰은 시작할 때 읽으므로 변경 후 DaemonSet을 재시작하세요.
+
+API가 `401`을 반환하면 페이지에 토큰 입력 폼이 나타나고, 입력하면 요청을 다시 보냅니다. 토큰은 해당 탭의 `sessionStorage`에만 보관됩니다. 대시보드는 평문 HTTP이므로 신뢰할 수 없는 네트워크에서는 앞단에 TLS를 두세요.
+
 ---
 
 ## 대시보드 개요

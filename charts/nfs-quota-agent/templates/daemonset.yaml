@@ -116,6 +116,16 @@ spec:
             {{- if .Values.events.enabled }}
             - --enable-events
             {{- end }}
+          {{- /* D3: secretKeyRef only, never a plain value; kubelet resolves it, so no RBAC.
+                 The parentheses tolerate --reuse-values from a release without webUI.auth. */}}
+          {{- if and .Values.webUI.enabled (.Values.webUI.auth).existingSecret }}
+          env:
+            - name: NFS_QUOTA_UI_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.webUI.auth.existingSecret | quote }}
+                  key: {{ .Values.webUI.auth.secretKey | default "token" | quote }}
+          {{- end }}
           ports:
             {{- if .Values.config.metricsAddr }}
             - name: metrics

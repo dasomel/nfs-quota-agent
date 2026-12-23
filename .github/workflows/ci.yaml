@@ -345,6 +345,9 @@ jobs:
       - name: Lint Helm chart
         run: helm lint ./charts/nfs-quota-agent
 
+      - name: Check the rendered chart's guarded wiring
+        run: make helm-rbac-check helm-auth-check
+
       - name: Template Helm chart (smoke test)
         run: helm template ./charts/nfs-quota-agent --set metrics.serviceMonitor.enabled=true --set metrics.prometheusRule.enabled=true --set podDisruptionBudget.enabled=true --set dashboard.enabled=true
 
