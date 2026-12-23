@@ -148,7 +148,7 @@ Read from the Narwhal repository at commit `da2a4837` (2026-12-23), not from a r
 |---|---|---|
 | Agent | Image `v0.6.0`, chart from its offline bundle, on the node labelled `nfs-server=true` | Fits |
 | Paths | `nfsBasePath=/export`, `nfsServerPath` and `nfsExport.hostPath` both `/srv/nfs/k8s` | Fits |
-| StorageClass | `nfs-csi`, csi-driver-nfs 4.13.6, `subDir` `<namespace>/<pvc>`, `Retain`, NFSv3, no volume expansion | Fits. Checked by hand with these six properties, not in CI; see [CSI-provisioned volumes](#csi-provisioned-volumes) |
+| StorageClass | `nfs-csi`, csi-driver-nfs 4.13.6, `subDir` `<namespace>/<pvc>`, `Retain`, NFSv3, no volume expansion | Fits. Checked by hand with the same driver version, `subDir`, reclaim policy and NFS version, not in CI; see [CSI-provisioned volumes](#csi-provisioned-volumes) |
 | Filesystem | XFS with `prjquota` when a data device is configured | Fits. Without one, limits are not enforced |
 | Export | `root_squash` | Fits |
 | Kubernetes | 1.38 | Not tested |
