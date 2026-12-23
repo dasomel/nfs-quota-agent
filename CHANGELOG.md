@@ -2,6 +2,122 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.7.0-rc1] - 2026-12-23
+
+### Bug Fixes
+
+- **e2e:** Address critic findings on the restart-recovery stage by @dasomel
+- **e2e:** Give the D4 writer pod time to terminate by @dasomel
+- **ui:** Make Clean Up honour dry-run, cleanup switch and grace period by @dasomel
+- **status:** Print EXCEEDED for directories at or over their quota by @dasomel
+- **security:** Clear gosec G304 and bump golang.org/x/net to v0.64.0 by @dasomel
+- **docker:** Move the Go builder to 1.27.5 by @dasomel
+- **docker:** Keep the Go 1.27.5 builder on Alpine 3.24 by @dasomel
+- **ui:** Refuse Delete Selected for orphans still in grace period by @dasomel
+- **security-check:** Report unknown NFS and listener state as unknown by @dasomel
+- **security-check:** Reject malformed rows and state the namespace limit by @dasomel
+- **agent:** Never delete live PV data in orphan cleanup by @dasomel
+- **agent:** Stop orphan cleanup when a PV cannot be located by @dasomel
+- **agent:** Protect local and hostPath PVs from orphan cleanup by @dasomel
+- **agent:** Treat a PV at or above the base path as covering it by @dasomel
+- **agent:** Keep orphan cleanup away from lost+found by @dasomel
+- **agent:** Skip lost+found at both scan levels and tighten Stage D5 by @dasomel
+- **agent:** Do not report quotas as applied while they are not enforced by @dasomel
+- **agent,chart:** Keep an unenforced agent running and scope its reports by @dasomel
+- **agent:** Recheck the active marker under the lock and give the first sync time by @dasomel
+- **agent,docs:** Write failures from stale PVs and correct the contract by @dasomel
+- **agent:** Keep policy limits when QuotaPolicy cannot be read by @dasomel
+- **agent:** Re-apply the live limit when a volume's policy is unknown by @dasomel
+- **agent:** Do not read a missing project mapping as "no limit" by @dasomel
+- **agent:** Let a new PV take over the path of a deleted volume by @dasomel
+- **agent,quota:** Harden path takeover and orphan removal after review by @dasomel
+- **agent:** Give a directory recreated during orphan removal its grace period by @dasomel
+- **agent:** Apply a PV that takes over a path between two passes by @dasomel
+- **ui:** Close the gaps found in review of the dashboard token by @dasomel
+- **ui:** Bound the rejection log, answer refusals in JSON, repair the page by @dasomel
+- **ui:** Check a dashboard token before keeping it by @dasomel
+
+### Build
+
+- Move the k8s.io module set to v0.37.4 and controller-tools to v0.23.0 by @claude
+
+### CI/CD
+
+- **e2e:** Add a k3s leg to the Air-Gap E2E by @dasomel
+- **e2e:** Pull busybox before the k3s server starts by @dasomel
+- **e2e:** Add an NFS-Ganesha leg to the Air-Gap E2E by @dasomel
+- **e2e:** Allow Docker Hub's S3 blob host in the air-gap allowlists by @dasomel
+- Bump sigstore/cosign-installer from 4.1.2 to 4.1.3 by @dependabot[bot]
+- Bump actions/dependency-review-action from 5.0.0 to 5.0.1 by @dependabot[bot]
+- Bump ossf/scorecard-action from 2.5.0 to 2.6.0 by @dependabot[bot]
+- Bump step-security/harden-runner from 2.22.4 to 2.23.0 by @dependabot[bot]
+- Bump azure/setup-helm from 5.0.1 to 5.1.0 by @dependabot[bot]
+- **e2e:** Retry the docker restart after a start-limit hit by @dasomel
+- Fold Dependabot action bumps (#266, #267, #268, #269, #272) by @claude
+- **e2e:** Add a Kubernetes 1.37 Air-Gap E2E lane next to the 1.32 lane by @claude
+- Bump the codeql-action group with 4 updates by @dependabot[bot]
+- Bump softprops/action-gh-release from 3.0.5 to 3.0.6 by @dependabot[bot]
+- Bump step-security/harden-runner from 2.23.0 to 2.24.0 by @dependabot[bot]
+- Allow Docker Hub's S3 blob host in the image-build and release jobs by @dasomel
+- Bump the OpenForge status publisher to 3bd88fa by @dasomel
+- Pin the OpenForge status publisher to b6ef722 by @dasomel
+
+### Documentation
+
+- Update CHANGELOG.md for v0.6.0 by @github-actions[bot]
+- **agents:** The btrfs path is verified end-to-end by the Air-Gap E2E by @dasomel
+- Bring documentation up to date with v0.5.1 and v0.6.0 by @dasomel
+- **evidence:** Record the restart-recovery run 43774470530 by @dasomel
+- **evidence:** Record k3s E2E run 43851640987 and update readiness by @dasomel
+- **evidence:** Record NFS-Ganesha E2E run 43877137487 and update readiness by @dasomel
+- **readiness:** Follow the ganesha-provider.sh line range by @dasomel
+- **agents:** Refresh agent instructions by @dasomel
+- **evidence:** Record Stage D4 export-loss run 45483093957 by @dasomel
+- **security:** Add NFS2ROOT operator guidance by @dasomel
+- **security:** Add Korean NFS2ROOT host guidance by @dasomel
+- **readme:** Sync prerequisites, hostPID and QuotaPolicy example with the code by @dasomel
+- **cncf:** Add comparison table, quota-exceeded semantics and unsupported combinations by @dasomel
+- State per-backend over-quota errors and unsupported combinations where users read by @dasomel
+- Correct how project quota is enabled and checked by @dasomel
+- Add the integration contract for platforms by @dasomel
+- Record a hand check of CSI-provisioned volumes and NFSv3 (#270) by @dasomel
+- Name the settings that the hand check shares with Narwhal by @dasomel
+- Limit the Narwhal fit to builds after v0.6.0 and add the post-expansion check by @dasomel
+
+### Features
+
+- **cli:** Add read-only NFS host security preflight by @dasomel
+- **agent:** Say why a PV's quota status is failed by @dasomel
+- **ui:** Let the dashboard API require a bearer token by @dasomel
+
+### Miscellaneous
+
+- **evals:** Add trace for the restart-recovery stage by @dasomel
+- **research:** Backfill GitHub Actions evidence by @github-actions[bot]
+- **evals:** Add trace for the k3s E2E leg by @dasomel
+- **evals:** Record the D4 cleanup timeout as reproduction and fix by @dasomel
+- **agents:** Add operational trace for the status EXCEEDED fix by @dasomel
+- **license:** Regenerate THIRD_PARTY_LICENSES for the x/ module bumps by @dasomel
+- **agent-evals:** Record the compatibility-matrix fix in the upgrade trace by @claude
+- **agent-evals:** Record the btrfs finding of Stage D7 by @dasomel
+
+### Refactoring
+
+- **e2e:** Dedupe the NFS server check and trim k3s/ganesha setup by @dasomel
+
+### Styling
+
+- **cmd:** Gofmt the NFS security checker by @dasomel
+
+### Testing
+
+- **e2e:** Kill the agent mid-burst and verify recovery (Stage D3) by @dasomel
+- **e2e:** Add Stage D4 for NFS export loss and recovery by @dasomel
+- **security:** Cover NFS host preflight findings by @dasomel
+- **e2e:** Prove orphan cleanup and enforcement after agent replacement by @dasomel
+- **e2e:** Turn enforcement off and on under a running agent by @dasomel
+- **e2e:** Prove quotas on reused volume paths by @dasomel
+
 ## [0.6.0] - 2026-11-13
 
 ### Documentation
