@@ -1,0 +1,53 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-ci-release-docker-s3-allowlist",
+  "task": "Allow Docker Hub's S3 blob host in the egress allowlists of the CI image-build job and the release job.",
+  "changeContext": {
+    "paths": [
+      ".github/workflows/ci.yaml",
+      ".github/workflows/release.yaml",
+      ".agents/evals/traces/2026-12-ci-release-docker-s3-allowlist.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "One exact host added to two harden-runner allowlists, one comment and this trace. Egress policy stays block; no wildcard, permission or step changes. tuf-repo-cdn.sigstore.dev was also blocked in the same job without failing it and is left as is."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "CI run 51134536448 on main (4dac5ca) failed in Image Build at Set up Docker Buildx: five attempts to fetch a layer from docker-images-prod.s3.dualstack.us-east-1.amazonaws.com ended in connection refused, and harden-runner logged 'domain not allowed' for that host. The preceding runs of the job passed."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Added docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443 to the Image Build allowlist in ci.yaml and to the Docker Hub-pulling job in release.yaml, as b6e5343 did for the Air-Gap E2E."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "Both workflow files parse as YAML and both allowlists contain the host exactly once.",
+      "scope": "Static check only. Docker Hub uses this host for some pulls only, so a passing CI run does not prove that the redirect occurred, and the release job was not run.",
+      "evidence": [
+        "test:workflow-yaml-parses",
+        "test:allowlist-host-present-once-per-file",
+        "policy:egress-policy-still-block"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The two remaining Docker Hub allowlists include the S3 blob host that caused the failure."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Change prepared for maintainer approval, because it widens the release job's egress allowlist."
+    }
+  ]
+}

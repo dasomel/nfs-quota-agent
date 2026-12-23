@@ -366,7 +366,8 @@ jobs:
           # the golang:1.27-alpine and alpine:3.24 base image pulls from
           # Docker Hub (registry-1.docker.io, auth.docker.io, index.docker.io,
           # production.cloudflare.docker.com, production.cloudfront.docker.com,
-          # docker.io), the Alpine apk
+          # docker.io, and Docker Hub's S3 blob host, which some pulls are
+          # redirected to instead of the CDN), the Alpine apk
           # index the pinned package versions resolve against
           # (dl-cdn.alpinelinux.org), and the Go module proxy/sumdb the
           # builder stage's `go mod download` reaches (proxy.golang.org,
@@ -384,6 +385,7 @@ jobs:
             index.docker.io:443
             production.cloudflare.docker.com:443
             production.cloudfront.docker.com:443
+            docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443
             docker.io:443
             dl-cdn.alpinelinux.org:443
             proxy.golang.org:443
