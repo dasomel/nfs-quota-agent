@@ -1842,12 +1842,12 @@ func TestPageForbidsFraming(t *testing.T) {
 	}
 }
 
-// Text check only: every request the page makes must go through apiFetch, which
-// is the one place that adds the Authorization header. It does not execute the
+// Text check only: every request the page makes must go through sendRequest
+// (apiFetch and the sign-in check), the one place that adds the Authorization header. It does not execute the
 // script, so it cannot show that the header reaches the server.
 func TestDashboardSendsRequestsThroughOneWrapper(t *testing.T) {
 	if n := len(regexp.MustCompile(`\bfetch\(`).FindAllString(dashboardHTML, -1)); n != 1 {
-		t.Errorf("raw fetch( calls = %d, want only the one inside apiFetch", n)
+		t.Errorf("raw fetch( calls = %d, want only the one inside sendRequest", n)
 	}
 	start := strings.Index(dashboardHTML, "async function apiFetch(")
 	end := strings.Index(dashboardHTML, "function requestAuthToken(")
@@ -1861,6 +1861,15 @@ func TestDashboardSendsRequestsThroughOneWrapper(t *testing.T) {
 		if !strings.Contains(dashboardHTML[start:end], want) {
 			t.Errorf("apiFetch is missing %q", want)
 		}
+	}
+	submit := strings.Index(dashboardHTML, "async function submitAuthToken(")
+	if submit < 0 {
+		t.Fatal("submitAuthToken not found")
+	}
+	check := strings.Index(dashboardHTML[submit:], "await sendRequest('/api/config', {}, value)")
+	store := strings.Index(dashboardHTML[submit:], "sessionStorage.setItem(")
+	if check < 0 || store < check {
+		t.Error("the token must be checked with a GET before it is stored")
 	}
 	for _, other := range []string{"XMLHttpRequest", "sendBeacon", "EventSource", "WebSocket"} {
 		if strings.Contains(dashboardHTML, other) {

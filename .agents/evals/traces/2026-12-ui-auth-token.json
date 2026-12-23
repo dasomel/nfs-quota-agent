@@ -39,7 +39,7 @@
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "The token is read from NFS_QUOTA_UI_AUTH_TOKEN for both UI entry points and a set but blank value stops startup; the chart wires it from an existing Secret; the page sends it, hides content while signed out and never replays a non-GET; the middleware requires the Bearer prefix and logs rejections at a bounded rate with truncated fields; the mux is wrapped in http.CrossOriginProtection with a JSON refusal. In the page, translating a label keeps its child elements."
+      "summary": "The token is read from NFS_QUOTA_UI_AUTH_TOKEN for both UI entry points and a set but blank value stops startup; the chart wires it from an existing Secret; the page sends it, hides content while signed out and never replays a non-GET; the middleware requires the Bearer prefix and logs rejections at a bounded rate with truncated fields; the mux is wrapped in http.CrossOriginProtection with a JSON refusal. In the page, translating a label keeps its child elements. The sign-in form checks the token with a GET before storing it; a sorted header shows one arrow; re-rendering the orphan list clears the selection."
     },
     {
       "id": "e4",

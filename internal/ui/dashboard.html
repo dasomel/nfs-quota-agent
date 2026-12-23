@@ -411,8 +411,6 @@
             opacity: 0.3;
             margin-left: 4px;
         }
-        .sortable.asc .sort-icon::after { content: '↑'; }
-        .sortable.desc .sort-icon::after { content: '↓'; }
         .sortable.asc .sort-icon, .sortable.desc .sort-icon { opacity: 1; }
         
         .loading {
@@ -990,6 +988,7 @@
             <input type="password" class="filter-select" id="authTokenInput" autocomplete="off" required>
             <button type="submit" class="theme-toggle" data-i18n="authSubmit">Sign in</button>
             <span id="authError" class="audit-error" role="alert" style="display: none;" data-i18n="authRejected">Token rejected. Try again.</span>
+            <span id="authUnverified" class="audit-error" role="alert" style="display: none;" data-i18n="authUnverified">Could not check the token. Try again.</span>
             <span id="authNotice" class="audit-error" role="alert" style="display: none;" data-i18n="authNotReplayed">The action was not performed. Sign in, then repeat it.</span>
         </form>
     </div>
@@ -1022,6 +1021,8 @@
         let authToken = sessionStorage.getItem(AUTH_TOKEN_KEY) || '';
         let authPending = null; // shared by every request waiting on the form
         let authResolve = null;
+        let authChecking = false;
+        let authStatusWaiting = false; // a whole refresh is queued behind the form
 
         // D8: only a GET is repeated after sign-in. Replaying a delete or cleanup
         // confirmed earlier (perhaps clicked several times) is not safe.
@@ -1029,13 +1030,12 @@
             const isGet = (options.method || 'GET').toUpperCase() === 'GET';
             for (;;) {
                 const sentToken = authToken;
-                const headers = { ...options.headers };
-                if (sentToken) headers['Authorization'] = 'Bearer ' + sentToken;
-                const response = await fetch(url, { ...options, headers });
+                const response = await sendRequest(url, options, sentToken);
                 if (response.status !== 401) return response;
                 // A token entered while this request was in flight is not asked for again.
                 const signedIn = sentToken === authToken ? requestAuthToken(sentToken !== '') : null;
                 if (!isGet) throw notReplayed();
+                if (signedIn && url === '/api/status') authStatusWaiting = true;
                 await signedIn;
             }
         }
@@ -1049,11 +1049,18 @@
             return err;
         }
 
+        async function sendRequest(url, options, sentToken) {
+            const headers = { ...options.headers };
+            if (sentToken) headers['Authorization'] = 'Bearer ' + sentToken;
+            return await fetch(url, { ...options, headers });
+        }
+
         function requestAuthToken(rejected) {
             if (!authPending) {
                 sessionStorage.removeItem(AUTH_TOKEN_KEY);
                 authPending = new Promise(resolve => { authResolve = resolve; });
                 document.getElementById('authError').style.display = rejected ? '' : 'none';
+                document.getElementById('authUnverified').style.display = 'none';
                 document.getElementById('authNotice').style.display = 'none';
                 document.getElementById('authOverlay').style.display = 'flex';
                 document.body.classList.add('auth-locked');
@@ -1062,16 +1069,39 @@
             return authPending;
         }
 
-        function submitAuthToken(event) {
+        // D16: a token is checked with a real GET before it is stored or the
+        // page unlocks; after a refused POST no queued read would check it.
+        // Cost: one extra request per sign-in.
+        async function submitAuthToken(event) {
             event.preventDefault();
             const input = document.getElementById('authTokenInput');
+            const rejected = document.getElementById('authError');
+            const unverified = document.getElementById('authUnverified');
             const value = input.value.trim();
-            if (!value || !authResolve) return;
+            if (!value || !authResolve || authChecking) return;
+            rejected.style.display = unverified.style.display = 'none';
             // Header values outside ISO-8859-1 make the request throw, so such a
             // token could never be sent; reject it here and keep the form open.
             if (!/^[\x20-\x7e]+$/.test(value)) {
                 input.value = '';
-                document.getElementById('authError').style.display = '';
+                rejected.style.display = '';
+                return;
+            }
+            authChecking = true;
+            let response = null;
+            try {
+                response = await sendRequest('/api/config', {}, value);
+            } catch (err) {
+                console.error('Failed to check the token:', err);
+            }
+            authChecking = false;
+            if (!response || !response.ok) {
+                if (response && response.status === 401) {
+                    input.value = '';
+                    rejected.style.display = '';
+                } else {
+                    unverified.style.display = '';
+                }
                 return;
             }
             authToken = value;
@@ -1082,6 +1112,13 @@
             const resolve = authResolve;
             authPending = authResolve = null;
             resolve();
+            // Queued reads reload themselves. Unless they were a whole refresh,
+            // the rest of the page still shows what it loaded before.
+            if (!authStatusWaiting) {
+                fetchConfig();
+                refreshData();
+            }
+            authStatusWaiting = false;
         }
 
         const translations = {
@@ -1220,6 +1257,7 @@
                 authSubmit: "Sign in",
                 authRejected: "Token rejected. Try again.",
                 authNotReplayed: "The action was not performed. Sign in, then repeat it.",
+                authUnverified: "Could not check the token. Try again.",
                 haStandbyBadge: "⏸️ HA Standby — quota mutations refused",
 
                 // Audit Logs
@@ -1376,6 +1414,7 @@
                 authSubmit: "로그인",
                 authRejected: "토큰이 거부되었습니다. 다시 입력하세요.",
                 authNotReplayed: "작업이 실행되지 않았습니다. 로그인한 뒤 다시 실행하세요.",
+                authUnverified: "토큰을 확인하지 못했습니다. 다시 시도하세요.",
                 haStandbyBadge: "⏸️ HA 대기 상태 — 쿼터 변경이 거부됩니다",
 
                 // Audit Logs
@@ -1472,11 +1511,13 @@
             table.querySelectorAll('.sortable').forEach(th => {
                 th.classList.remove('asc', 'desc');
                 th.setAttribute('aria-sort', 'none');
+                th.querySelector('.sort-icon').textContent = '↕';
             });
             const activeHeader = table.querySelector(`.sortable[onclick*="${field}"]`);
             if (activeHeader) {
                 activeHeader.classList.add(order);
                 activeHeader.setAttribute('aria-sort', order === 'asc' ? 'ascending' : 'descending');
+                activeHeader.querySelector('.sort-icon').textContent = order === 'asc' ? '↑' : '↓';
             }
         }
 
@@ -2208,6 +2249,10 @@
             const tbody = document.getElementById('orphanTable');
             const dict = translations[currentLang];
             const colCount = orphanDeleteEnabled ? 7 : 6;
+
+            // The header checkbox and count outlive the rows: clear them with the rows.
+            tbody.innerHTML = '';
+            updateSelectedCount();
 
             if (globalFsType === 'btrfs') {
                 tbody.innerHTML = `<tr><td colspan="${colCount}"><div class="empty-state"><div class="empty-state-icon">ℹ️</div><div style="font-weight: 500; margin-bottom: 8px;">Btrfs uses qgroup quotas; projects/projid-based orphan cleanup is not applicable</div></div></td></tr>`;
