@@ -1,0 +1,60 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-ui-trend-window-coverage",
+  "task": "Say on the dashboard when a trend comparison window is shorter than asked (issue #303).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-ui-trend-window-coverage.json",
+      "docs/feature-guide.md",
+      "docs/feature-guide_ko.md",
+      "docs/web-ui.md",
+      "docs/web-ui_ko.md",
+      "internal/ui/dashboard.html",
+      "internal/ui/trends_test.go"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Dashboard page, its node tests and Trends documentation only. No Go production code, API, internal/history, charts or workflows."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "New node tests failed before the change: the Trends table rendered a change over 2d 3h as a bare 7d and 30d figure, and the custom range had no coverage note."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Incomplete windows show the covered span or a dash, a measured zero reads 0 B, a notice says some directories have less history than a window without claiming one extent, and a custom chart range says from when data is available in the page language."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "Go tests, CI self-tests, lint and a headless browser run with stubbed API data behaved as required.",
+      "scope": "macOS arm64. Headless browser with API responses stubbed over CDP at 1440x900, English light and Korean dark; no cluster, real history file or quota filesystem.",
+      "evidence": [
+        "test:go-test-race-ui-ok",
+        "test:go-test-all-ok",
+        "test:make-fmt-check-vet-ok",
+        "test:make-ci-selftest-ok",
+        "test:golangci-lint-linux-0-issues",
+        "test:headless-chromium-stubbed-api"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The Trends tab says when a comparison window is shorter than asked."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Implementation, tests and documentation in place; behaviour against a real agent's history is not verified."
+    }
+  ]
+}
