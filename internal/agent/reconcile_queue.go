@@ -272,7 +272,8 @@ func (q *pvReconcileQueue) worker(ctx context.Context) {
 // watchPVsWithBackoff was given: that's deliberate, not an oversight --
 // ensureQuota's actual filesystem quota mutation goes through
 // quota.CommandRunner, which takes no context and always runs to
-// completion regardless of ctx's state. Only the trailing Kubernetes
+// completion regardless of ctx's state, and the PV list an apply needs
+// (listVolumeDirs) is not cancelled with ctx either. Only the trailing Kubernetes
 // status-annotation write (updateQuotaStatus) can be cut short by a
 // canceled ctx, which is the same already-tolerated, logged-not-fatal
 // failure mode that call has always had (a transient API error there

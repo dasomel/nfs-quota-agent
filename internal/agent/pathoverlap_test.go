@@ -22,10 +22,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	v1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/dasomel/nfs-quota-agent/internal/apis/quota/v1alpha1"
 	"github.com/dasomel/nfs-quota-agent/internal/pvpath"
@@ -135,7 +133,6 @@ func TestPathOverlap_Message(t *testing.T) {
 
 // Volumes the rule allows.
 func TestPathOverlap_Allowed(t *testing.T) {
-	deleted := metav1.NewTime(time.Unix(1, 0))
 	with := func(pv *v1.PersistentVolume, change func(*v1.PersistentVolume)) *v1.PersistentVolume {
 		change(pv)
 		return pv
@@ -149,16 +146,12 @@ func TestPathOverlap_Allowed(t *testing.T) {
 		"same guess":            {newBoundPV("mine", "/x/pvc-fb", 1), newBoundPV("other", "/y/pvc-fb", 1)},
 		"guess alone":           {newBoundPV("mine", "/elsewhere/pvc-fb", 1), nil},
 		"other released":        {newBoundPV("mine", "/data/ns", 1), child(func(pv *v1.PersistentVolume) { pv.Status.Phase = v1.VolumeReleased })},
-		"other being deleted":   {newBoundPV("mine", "/data/ns", 1), child(func(pv *v1.PersistentVolume) { pv.DeletionTimestamp = &deleted })},
 		"other not on the node": {newBoundPV("mine", "/data/ns", 1), newBoundPV("other", "/data/ns/elsewhere", 1)},
 		"other is a file":       {newBoundPV("mine", "/data/ns", 1), newBoundPV("other", "/data/ns/afile", 1)},
 		"other below a file":    {newBoundPV("mine", "/data/ns", 1), newBoundPV("other", "/data/ns/afile/x", 1)},
 		"other climbs":          {newBoundPV("mine", "/data/ns", 1), newBoundPV("other", "/data/ns/x/../pvc", 1)},
 		"other is the export":   {newBoundPV("mine", "/elsewhere/pvc-fb", 1), newBoundPV("other", "/data", 1)},
-		"other is not NFS": {newBoundPV("mine", "/data/ns", 1), child(func(pv *v1.PersistentVolume) {
-			pv.Spec.NFS = nil
-			pv.Spec.HostPath = &v1.HostPathVolumeSource{Path: "/data/ns/pvc"}
-		})},
+		"other has no path":     {newBoundPV("mine", "/data/ns", 1), child(func(pv *v1.PersistentVolume) { pv.Spec.NFS = nil })},
 	} {
 		for _, fsType := range overlapBackends {
 			t.Run(fsType+"/"+name, func(t *testing.T) {
@@ -178,11 +171,17 @@ func TestPathOverlap_Allowed(t *testing.T) {
 	}
 }
 
-// Volumes of other drivers, and ones this agent does not manage, count.
+// Volumes of other drivers and sources, and ones this agent does not manage,
+// count.
 func TestPathOverlap_UnmanagedAndCSIVolumesCount(t *testing.T) {
 	for name, other := range map[string]*v1.PersistentVolume{
 		"csi share and subDir": csiPV("other", map[string]string{"share": "/data", "subDir": "ns/pvc"}),
 		"unannotated native":   newBoundPV("other", "/data/ns/pvc", 1),
+		"hostPath": func() *v1.PersistentVolume {
+			pv := newBoundPV("other", "", 1)
+			pv.Spec.NFS, pv.Spec.HostPath = nil, &v1.HostPathVolumeSource{Path: "/data/ns/pvc"}
+			return pv
+		}(),
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, _ := newGuardFixture(t, quota.FSTypeXFS, "/data")
@@ -210,6 +209,9 @@ func TestPathOverlap_ChildAppearsAndGoes(t *testing.T) {
 			f.sync(t)
 			f.statusOf(t, "parent", QuotaStatusFailed, v1alpha1.ReasonPathOverlap)
 			f.statusOf(t, "child", QuotaStatusApplied, "")
+			// The child is applied once more, in case the parent had been
+			// applied over it; after that nothing runs.
+			f.sync(t)
 			applied, updates := commands(), f.pvUpdates()
 			f.sync(t)
 			if commands() != applied || f.pvUpdates() != updates {

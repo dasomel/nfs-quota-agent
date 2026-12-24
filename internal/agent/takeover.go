@@ -99,6 +99,11 @@ func (a *QuotaAgent) retireStaleMapping(ctx context.Context, pv *v1.PersistentVo
 			listed = true
 			continue
 		}
+		// The rule of checkPathOverlap: a volume that names the directory
+		// goes before one that only reaches it by basename, which is refused.
+		if !a.mapPV(pv).Fallback && a.reachesByBasenameOnly(other, paths[0]) {
+			continue
+		}
 		if slices.Contains(claim.Names, a.getProjectName(other)) || slices.Contains(paths, otherPath) {
 			return fmt.Errorf("PV %s still uses the mapping", other.Name)
 		}

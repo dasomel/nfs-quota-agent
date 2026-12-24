@@ -16,7 +16,10 @@
       "internal/agent/pathguard.go",
       "internal/agent/pathoverlap.go",
       "internal/agent/pathoverlap_apply_test.go",
+      "internal/agent/pathoverlap_bench_test.go",
+      "internal/agent/pathoverlap_review_test.go",
       "internal/agent/pathoverlap_test.go",
+      "internal/agent/pathoverlap_watch_test.go",
       "internal/agent/policy.go",
       "internal/agent/reconcile_queue.go",
       "internal/agent/takeover.go",
@@ -40,7 +43,7 @@
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "ensureQuota refuses a PV whose directory strictly contains another bound PV's, or whose basename mapping is at or above a directly mapped one, as failed/PathOverlap, before the cache lookup and again before each apply and before a takeover rewrite. A PV created after the list an apply uses is not seen until the next full sync."
+      "summary": "ensureQuota refuses a PV whose directory strictly contains another bound PV's, or whose basename mapping is at or above a directly mapped one, as failed/PathOverlap, in every full sync before the cache lookup, on the watch path only once it is about to apply, again before each apply and before a takeover rewrite. Bound PVs being deleted count; other volumes are read with pvpath.MountPaths. A PV created after the list an apply uses is not seen until the next full sync, which applies the volumes under a newly refused one again."
     },
     {
       "id": "e4",
@@ -55,6 +58,11 @@
         "test:make-ci-selftest",
         "policy:no-change-to-argv-or-project-id-derivation"
       ]
+    },
+    {
+      "id": "e4b",
+      "type": "bug_fix",
+      "summary": "After review: terminating PVs count, the watch path lists only to apply and during shutdown drain, the list is indexed, takeover no longer treats a basename-only volume as a user against a direct claimant, newly refused volumes re-apply the cached volumes under them, share-only, templated and differently spelled CSI attributes count, and an unreadable directory at the re-check is retried. Reproduction tests for the reviewed faults failed before the change; tests for the list timeout, the takeover refusal routing and those added after the mutation checks did not run against the earlier code."
     },
     {
       "id": "e5",

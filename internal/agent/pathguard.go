@@ -78,8 +78,8 @@ func (a *QuotaAgent) checkPVPath(pv *v1.PersistentVolume, localPath string) erro
 	return nil
 }
 
-// refusePath records that checkPVPath or checkPathOverlap refused pv's path and returns the error
-// for the caller to pass on. Caller holds mu.
+// refusePath records that checkPVPath or checkPathOverlap refused pv's path
+// and returns the error for the caller to pass on. Caller holds mu.
 func (a *QuotaAgent) refusePath(ctx context.Context, pv *v1.PersistentVolume, nfsPath, localPath, correlationID string, err error) error {
 	// Only this PV's own entry: another PV may rightly own the same path.
 	if a.appliedQuotas[localPath].pvName == pv.Name {
@@ -91,6 +91,9 @@ func (a *QuotaAgent) refusePath(ctx context.Context, pv *v1.PersistentVolume, nf
 	}
 	if _, warned := warnedPVs[pv.Name]; !warned {
 		warnedPVs[pv.Name] = struct{}{}
+		if errors.Is(err, errPathOverlap) {
+			a.requireReapplyOverlapped(pv, localPath)
+		}
 		slog.Warn("Not applying quota: PV path refused",
 			"pv", pv.Name, "nfsPath", nfsPath, "path", localPath, "error", err, "correlation_id", correlationID)
 		a.eventRecorder.Event(pv, events.TypeWarning, events.QuotaApplyFailed,

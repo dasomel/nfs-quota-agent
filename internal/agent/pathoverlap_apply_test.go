@@ -28,6 +28,7 @@ import (
 	"time"
 
 	v1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/runtime"
 	k8stesting "k8s.io/client-go/testing"
 
@@ -47,7 +48,7 @@ func processOne(t *testing.T, f *enforceFixture, pv *v1.PersistentVolume) int {
 
 // Without a list nothing is applied or decided, and the watch path retries.
 func TestPathOverlap_ListFailureIsRetried(t *testing.T) {
-	for name, applied := range map[string]bool{"new volume": false, "applied volume": true} {
+	for name, applied := range map[string]bool{"new volume": false, "resized volume": true} {
 		t.Run(name, func(t *testing.T) {
 			f, commands := newGuardFixture(t, quota.FSTypeXFS, "/data")
 			f.create(t, newBoundPV("pv1", "/data/ns/pvc", 1))
@@ -58,6 +59,9 @@ func TestPathOverlap_ListFailureIsRetried(t *testing.T) {
 			}
 			before, updates := commands(), f.pvUpdates()
 			pv := f.pv(t, "pv1")
+			if applied {
+				pv.Spec.Capacity[v1.ResourceStorage] = resource.MustParse("2Gi")
+			}
 			f.client.PrependReactor("list", "persistentvolumes", func(k8stesting.Action) (bool, runtime.Object, error) {
 				return true, nil, errors.New("apiserver down")
 			})
@@ -131,17 +135,19 @@ func TestPathOverlap_WarnedOnce(t *testing.T) {
 	refusals(3)
 }
 
-// A refused guess says nothing about the direct volume's limit.
+// A refused guess leaves the direct volume's limit, applied again once in case
+// the guess had been applied over it.
 func TestPathOverlap_KeepsTheOtherVolumesEntry(t *testing.T) {
 	f, commands := newGuardFixture(t, quota.FSTypeBtrfs, "/data")
 	f.create(t, newBoundPV("direct", "/data/pvc-fb", 1))
 	f.sync(t)
 	applied := commands()
 	f.create(t, newBoundPV("fb", "/elsewhere/pvc-fb", 2))
-	f.sync(t)
-	f.sync(t)
-	if n := commands(); n != applied {
-		t.Errorf("limits set again: %d -> %d", applied, n)
+	for range 3 {
+		f.sync(t)
+	}
+	if n := commands(); n != applied+1 {
+		t.Errorf("limits set: %d -> %d, want one more", applied, n)
 	}
 	f.statusOf(t, "direct", QuotaStatusApplied, "")
 }
@@ -166,16 +172,18 @@ func TestPathOverlap_UnreadableOtherDirectory(t *testing.T) {
 	assertUntouched(t, f)
 }
 
-// The child's directory shows up after the first check, while the live limit is
-// read: the check before the apply sees it.
+// The child's directory shows up after the check that follows the list, while
+// the live limit is read: the check before the apply sees it.
 func TestPathOverlap_DirectoryAppearsBeforeApply(t *testing.T) {
 	f, commands := newGuardFixture(t, quota.FSTypeXFS, "/data")
 	f.create(t, newBoundPV("child", "/data/ns/late", 1))
 	mine := f.create(t, newBoundPV("mine", "/data/ns", 1))
 	inner := f.runner.fn
 	f.runner.fn = func(name string, args ...string) ([]byte, error) {
-		if err := os.MkdirAll(filepath.Join(f.a.nfsBasePath, "ns", "late"), 0o755); err != nil {
-			t.Error(err)
+		if f.pvLists() > 0 {
+			if err := os.MkdirAll(filepath.Join(f.a.nfsBasePath, "ns", "late"), 0o755); err != nil {
+				t.Error(err)
+			}
 		}
 		return inner(name, args...)
 	}
