@@ -135,7 +135,10 @@ func (a *QuotaAgent) retireStaleMapping(ctx context.Context, pv *v1.PersistentVo
 	if !a.HAActive() {
 		return ErrHAStandby
 	}
-	if err := quota.RetireProjects(claim, a.projectsFile, a.projidFile, a.stateDir); err != nil {
+	mapped := a.mappedPaths()
+	err = quota.RetireProjects(claim, a.projectsFile, a.projidFile, a.stateDir)
+	a.recordRetired(claim, mapped, localPath, pv.Name, err)
+	if err != nil {
 		return err
 	}
 	// What was cached for a retired path is no proof of anything now; the

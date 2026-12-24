@@ -120,6 +120,25 @@ The **Trends** tab tracks storage usage over time for capacity planning.
 | **TRACKED PATHS** | Number of monitored directories | 6 |
 | **RETENTION** | How long history is kept | 720h (30 days) |
 
+### Retention and Resolution
+
+A snapshot is taken every `--history-interval` (default 5m). Older samples are thinned to the last one of each period:
+
+| Sample age | Kept |
+|------------|------|
+| up to 25 hours | every snapshot |
+| up to 8 days | one an hour |
+| up to 30 days | one every 6 hours |
+| older | with the default `--history-retention` (720h) or shorter, only the one sample each directory's longest comparison is measured from. A longer retention keeps one every 6 hours up to 31 days and one a day beyond |
+
+So at these periods the 7-day change is measured from a sample up to 1 hour older than 7 days, and the 30-day change from one up to 6 hours older than 30 days. A removed directory's samples are dropped within 4 days after the retention.
+
+The store holds at most 400,000 samples. At the defaults about 700 directories fit at the periods above. With more, the periods double, up to 8 times, so the 30-day baseline can be up to 4 days older than 30 days. **A 30-day baseline is guaranteed for 5,000 directories** that have existed that long (5m interval, 720h retention). Above that the store cannot hold them all: the samples in between are dropped first, oldest first, then the 30-day baselines, and the newest samples last. The 30-day change is then, sooner or later, measured over less than 30 days and reported as incomplete. One `/api/trends` response carries at most about 50,000 samples across all directories.
+
+When there is less history than a window asks for, the change is measured from the oldest sample: `changeWindows` in `/api/trends` gives the time really covered (`spanSeconds`) and `complete: false`, and `/api/history` gives the same in `coverage`.
+
+The history file of v0.7.0 is read and rewritten in the new layout on the first snapshot. v0.7.0 cannot read the new layout, so a downgrade starts with an empty history. A file whose content cannot be understood is renamed to `<history path>.unreadable.<UTC time>`; the newest 3 such copies are kept. If the file cannot be opened or read (a permission or disk error), it is left as it is, nothing is recorded, and the agent tries again every interval.
+
 ### Usage Trends Table
 
 | Column | Description |
@@ -216,7 +235,7 @@ spec:
 
 ![Audit Logs Tab](screenshots/05-audit-logs.png)
 
-The **Audit Logs** tab records a complete history of all quota operations.
+The **Audit Logs** tab shows the audit log of quota operations (`--enable-audit`).
 
 ### Filters
 
@@ -240,10 +259,24 @@ The **Audit Logs** tab records a complete history of all quota operations.
 
 ### Audit Trail Benefits
 
-- Track all quota CREATE/UPDATE/DELETE events
+- Track quota CREATE/UPDATE/DELETE and orphan CLEANUP events
 - Identify failed operations and troubleshoot issues
 - Compliance and change management documentation
 - Filter by action type to focus on specific operations
+
+### What Is Recorded
+
+| Action | When | Notes |
+|--------|------|-------|
+| CREATE / UPDATE | The agent applies a limit, successfully or not | |
+| DELETE `pv_deleted` | A PV the agent had applied a limit for is deleted | PV name, path, project. It records that the PV went away, not that a limit was removed: the limit and project mapping stay on the host |
+| DELETE `path_taken_over` | A deleted volume's mapping is removed because another PV uses its path or project | `replaced_by_pv` names that PV; the old PV's name is not known here |
+| DELETE `orphan_removed` | The project mapping of an orphan directory is removed | No PV name |
+| CLEANUP | An orphan directory, or what an interrupted clean-up left behind, is deleted | A failed or refused orphan removal is recorded as failed with its error. For leftovers only real deletion attempts are recorded, the same failure of the same directory once until it changes (or the agent restarts). Only directories named `.nqa-delete-<32 hex digits>`, as the agent names them, are leftovers |
+
+The reason is in the `reason` field of the log file and the API, and the `audit` command prints it after the entry; the table in the tab does not show it. Other entries are `ALLOCATE`, `VERIFY_FAILED`, `binding_rejected` and `decision_updated`, all about applying a limit.
+
+Not recorded: a PV deleted while the agent was not running, or before the agent had applied its limit; a standby instance's refusals; and deletions made by the `cleanup` command line tool. A failing audit write is logged and does not stop the operation.
 
 ---
 

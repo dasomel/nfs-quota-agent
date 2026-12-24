@@ -40,6 +40,18 @@ const (
 	ActionDecisionUpdated Action = "decision_updated"
 )
 
+// Reasons of a DELETE entry.
+const (
+	// ReasonPVDeleted means the PV is gone. Its limit and mapping stay on disk
+	// until one of the two below.
+	ReasonPVDeleted = "pv_deleted"
+	// ReasonPathTakenOver means a deleted volume's mapping was removed because
+	// ReplacedByPV uses its path or project.
+	ReasonPathTakenOver = "path_taken_over"
+	// ReasonOrphanRemoved means the mapping went with an orphan directory.
+	ReasonOrphanRemoved = "orphan_removed"
+)
+
 // Entry represents a single audit log entry
 type Entry struct {
 	Timestamp time.Time `json:"timestamp"`
@@ -63,6 +75,8 @@ type Entry struct {
 	Namespace     string `json:"namespace,omitempty"`
 	PVCName       string `json:"pvc_name,omitempty"`
 	Path          string `json:"path"`
+	Reason        string `json:"reason,omitempty"`
+	ReplacedByPV  string `json:"replaced_by_pv,omitempty"`
 	ProjectID     uint32 `json:"project_id,omitempty"`
 	ProjectName   string `json:"project_name,omitempty"`
 	OldQuota      int64  `json:"old_quota_bytes,omitempty"`

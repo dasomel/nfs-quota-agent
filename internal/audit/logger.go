@@ -99,6 +99,11 @@ func NewLogger(config Config) (*Logger, error) {
 	return logger, nil
 }
 
+// NewWriterLogger returns a logger writing to w, without a file or rotation.
+func NewWriterLogger(w io.Writer) *Logger {
+	return &Logger{writer: w, enabled: true}
+}
+
 // Log writes an audit entry
 func (l *Logger) Log(entry Entry) error {
 	if !l.enabled {
@@ -294,8 +299,16 @@ func (l *Logger) LogDecisionUpdated(pvName, namespace, pvcName, path string, new
 	}
 }
 
+// Removal says why a quota or its mapping was removed.
+type Removal struct {
+	Reason       string
+	ReplacedByPV string
+	OldQuota     int64
+	FSType       string
+}
+
 // LogQuotaDelete logs quota deletion
-func (l *Logger) LogQuotaDelete(pvName, path, projectName string, projectID uint32, err error) {
+func (l *Logger) LogQuotaDelete(pvName, path, projectName string, projectID uint32, err error, removal ...Removal) {
 	entry := Entry{
 		Action:      ActionDelete,
 		PVName:      pvName,
@@ -303,6 +316,10 @@ func (l *Logger) LogQuotaDelete(pvName, path, projectName string, projectID uint
 		ProjectID:   projectID,
 		ProjectName: projectName,
 		Success:     err == nil,
+	}
+	for _, r := range removal {
+		entry.Reason, entry.ReplacedByPV = r.Reason, r.ReplacedByPV
+		entry.OldQuota, entry.FSType = r.OldQuota, r.FSType
 	}
 	if err != nil {
 		entry.Error = err.Error()
