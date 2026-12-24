@@ -182,7 +182,7 @@ Policies are derived from two sources (priority order):
 | Namespace | Kubernetes namespace |
 | Source | Policy source (LimitRange badge) |
 | Min | Minimum allowed PVC size |
-| Default | Default PVC size if not specified |
+| Default | Default size from the LimitRange (`default`, else `defaultRequest`) or the `nfs.io/default-quota` annotation. Display only: the agent never applies it to a volume |
 | Max | Maximum allowed PVC size |
 | ResourceQuota | Namespace storage quota usage (e.g., 300Mi / 1Gi = 29%) |
 

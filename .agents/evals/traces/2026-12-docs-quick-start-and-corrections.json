@@ -1,0 +1,95 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-docs-quick-start-and-corrections",
+  "task": "Issue #300: one quick start from the published chart, correct wrong statements, document every chart value, fix NOTES.txt, add upgrade/uninstall sections and a docs index. Documentation only.",
+  "changeContext": {
+    "paths": [
+      "README.md",
+      "README-ko.md",
+      "charts/nfs-quota-agent/templates/NOTES.txt",
+      "docs/README.md",
+      "docs/ADOPTION-GUIDE.md",
+      "docs/IMPLEMENTATION-STATUS.md",
+      "docs/feature-guide.md",
+      "docs/feature-guide_ko.md",
+      "docs/web-ui.md",
+      "docs/web-ui_ko.md",
+      "docs/cncf-readiness-draft.md",
+      "docs/README.tmp",
+      "docs/internal/README.tmp",
+      "docs/04-report/quota.report.md",
+      "docs/internal/04-report/quota.report.md",
+      "docs/rust-adoption-assessment.md",
+      "docs/internal/rust-adoption-assessment.md",
+      "docs/rust-adoption-assessment-2.md",
+      "docs/internal/rust-adoption-assessment-2.md",
+      "docs/rust-adoption-assessment-3.md",
+      "docs/internal/rust-adoption-assessment-3.md",
+      "docs/rust-adoption-assessment-issue.md",
+      "docs/internal/rust-adoption-assessment-issue.md",
+      "docs/rust-adoption-summary.md",
+      "docs/internal/rust-adoption-summary.md",
+      ".agents/evals/traces/2026-12-docs-quick-start-and-corrections.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "external_input",
+      "summary": "Issue #300 and lead-supplied measurements of 2026-12-24 (OCI chart 0.7.0 on one k3s 1.35 node with XFS prjquota: agent Ready, 100Mi PV applied with 104857600 enforced bytes, over-limit write refused; cosign verify identity).",
+      "provenance": "GitHub issue dasomel/nfs-quota-agent#300 and the lead agent's task brief; statements checked against the repository at 66abe59 where the repository can show them",
+      "reviewed": true
+    },
+    {
+      "id": "e2",
+      "type": "scope_check",
+      "summary": "Documentation and NOTES.txt only. No Go, dashboard, values.yaml, other templates, workflows or Makefile changes. Audit-log CREATE/UPDATE/DELETE and Trends retention text left for another lane."
+    },
+    {
+      "id": "e3",
+      "type": "reproduction",
+      "summary": "At 66abe59 the READMEs showed PodDisruptionBudget defaults false/minAvailable while values.yaml has enabled true/maxUnavailable, omitted the published OCI chart and several chart values, and NOTES.txt printed a Deployment-to-DaemonSet warning on every upgrade."
+    },
+    {
+      "id": "e4",
+      "type": "bug_fix",
+      "summary": "Rewrote the install path and corrected the statements; NOTES.txt now shows readiness and PV reason commands."
+    },
+    {
+      "id": "e5",
+      "type": "verification",
+      "status": "passed",
+      "summary": "helm show values compared with both values tables, client dry-run renders of NOTES.txt, relative link and anchor check, citation checker. The quick start was not run on a cluster.",
+      "scope": "Documentation consistency with the repository; not runtime behavior.",
+      "evidence": [
+        "runtime:helm-show-values-table-diff",
+        "runtime:helm-install-dry-run-client-notes",
+        "runtime:relative-link-check-0-broken",
+        "runtime:check-doc-citations-234-valid"
+      ]
+    },
+    {
+      "id": "e6",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "make helm-lint helm-rbac-check helm-auth-check and make ci-selftest passed.",
+      "scope": "Chart rendering, RBAC and auth checks, CI governance self-tests.",
+      "evidence": [
+        "runtime:make-helm-lint-rbac-auth-exit-0",
+        "runtime:make-ci-selftest-exit-0"
+      ]
+    },
+    {
+      "id": "e7",
+      "type": "completion_claim",
+      "summary": "Documentation changes complete; the cluster run of the quick start remains with the lead."
+    },
+    {
+      "id": "e8",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Issue #300 documentation changes made and checked statically."
+    }
+  ]
+}

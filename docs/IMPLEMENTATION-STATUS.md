@@ -19,7 +19,7 @@ Kubernetes PVC/PV capacity for NFS-backed storage does not itself enforce a file
 - NFS PV discovery and provisioner filtering
 - CSI NFS and native NFS path mapping
 - stable project-ID generation
-- PV annotation status (`pending`, `applied`, `failed`) and the actual enforced hard limit (`nfs.io/enforced-limit-bytes`)
+- PV annotation status (`applied`, `failed`; no annotation until processed) and the actual enforced hard limit (`nfs.io/enforced-limit-bytes`)
 - DaemonSet deployment on NFS server nodes
 - nodeSelector guardrails and RollingUpdate strategy
 

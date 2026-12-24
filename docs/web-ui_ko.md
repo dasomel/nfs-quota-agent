@@ -96,7 +96,7 @@ API가 `401`을 반환하면 페이지는 내용을 가리고 토큰 입력 폼�
 | Quota | 설정된 쿼터 한도 |
 | Remaining | 쿼터 남은 용량 (Quota - Used) |
 | Usage | 퍼센트 바 및 수치 |
-| Quota Status | 쿼터 동기화 상태: `Applied` (적용됨 - 녹색), `Pending` (대기 중 - 노란색), `Failed` (실패 - 빨간색) |
+| Quota Status | 쿼터 동기화 상태: `Applied` (적용됨 - 녹색), `Failed` (실패 - 빨간색). 아직 상태가 없으면 `-` |
 | Status | OK / Warning / Exceeded / No Quota |
 
 #### 파일 브라우저
@@ -266,7 +266,7 @@ API가 `401`을 반환하면 페이지는 내용을 가리고 토큰 입력 폼�
 
 1. NFS 경로가 올바르게 마운트되었는지 확인
 2. 파일시스템에 프로젝트 쿼터가 활성화되었는지 확인
-3. 에이전트 로그 확인: `kubectl logs -n nfs-quota-agent deploy/nfs-quota-agent`
+3. 에이전트 로그 확인: `kubectl logs -n nfs-quota-agent daemonset/nfs-quota-agent`
 
 ### 삭제 버튼이 보이지 않는 경우
 

@@ -181,7 +181,7 @@ v0.7.0의 히스토리 파일은 그대로 읽으며 첫 스냅샷에서 새 형
 | Namespace | Kubernetes 네임스페이스 |
 | Source | 정책 소스 (LimitRange 뱃지) |
 | Min | 최소 허용 PVC 크기 |
-| Default | 미지정 시 기본 PVC 크기 |
+| Default | LimitRange(`default`, 없으면 `defaultRequest`) 또는 `nfs.io/default-quota` 어노테이션의 기본 크기. 표시 전용이며 에이전트는 볼륨에 적용하지 않음 |
 | Max | 최대 허용 PVC 크기 |
 | ResourceQuota | 네임스페이스 스토리지 쿼터 사용량 (예: 300Mi / 1Gi = 29%) |
 
