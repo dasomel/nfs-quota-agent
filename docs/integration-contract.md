@@ -55,6 +55,7 @@ Rules for a consumer:
 | `EnforcementFailed` | Setting the limit or reading it back failed | Unknown | Administrator: agent log |
 | `FilesystemUnavailable` | The volume's directory is gone | No | Administrator |
 | `UnsafePath` | The PV's path has a `..`, is the export itself or outside it, goes through a symbolic link, or is not a directory | This refusal sets none; one set earlier stays | Administrator: point the PV at a real directory inside the export |
+| `PathOverlap` | The PV's directory contains another bound PV's, or its path is outside `config.nfsServerPath` and its basename mapping lands on one | This refusal sets none; one set earlier stays | Administrator: give the volumes directories that do not overlap, or fix `config.nfsServerPath` |
 | `PolicyUnavailable` | The agent could not read the `QuotaPolicy` objects or PVC labels that decide this volume, and the size it would request differs from the limit in force, or that limit could not be read | Yes, the one already on the path, unchanged. Unknown if it could not be read | Usually clears by itself. Administrator: API access and RBAC of the agent |
 | `ProjectIDExhausted` | No free project ID was found | The previous one, if there was one | Administrator |
 | `StorageClassBindingPathFallbackRejected` | A `QuotaPolicy` restricted by StorageClass applies, but the PV path is not under `config.nfsServerPath` | The previous one, if there was one | Administrator: `config.nfsServerPath` |

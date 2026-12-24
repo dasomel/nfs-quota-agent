@@ -139,6 +139,9 @@ func (a *QuotaAgent) retireStaleMapping(ctx context.Context, pv *v1.PersistentVo
 	if err := a.checkPVPath(pv, localPath); err != nil {
 		return err
 	}
+	if err := a.checkPathOverlap(pv, a.volumeDirs(pvs.Items)); err != nil {
+		return err
+	}
 	mapped := a.mappedPaths()
 	err = quota.RetireProjects(claim, a.projectsFile, a.projidFile, a.stateDir)
 	a.recordRetired(claim, mapped, localPath, pv.Name, err)

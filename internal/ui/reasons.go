@@ -81,6 +81,13 @@ var reasonCatalogue = map[string]reasonEntry{
 		KO: reasonText{"PV 경로가 export를 벗어나거나, export 자체이거나, 심볼릭 링크를 거치거나, 디렉토리가 아닙니다. 에이전트는 그런 경로에 쿼터를 적용하지 않습니다. 이전 한도가 있었다면 그대로 유지됩니다.",
 			"관리자: PV가 export 안의 실제 디렉토리를 가리키게 하세요."},
 	},
+	v1alpha1.ReasonPathOverlap: {
+		LimitInForce: limitPrevious,
+		EN: reasonText{"The PV's directory contains another volume's, or its path is outside the server path and maps onto one by name; the agent does not apply a quota there. The previous limit stays if there was one.",
+			"Administrator: give each volume its own directory, not above another's, and check the server path setting."},
+		KO: reasonText{"PV 디렉토리가 다른 볼륨의 디렉토리를 포함하거나, 서버 경로 밖의 경로가 이름만으로 그 디렉토리에 매핑됩니다. 에이전트는 그런 경로에 쿼터를 적용하지 않습니다. 이전 한도가 있었다면 그대로 유지됩니다.",
+			"관리자: 볼륨마다 다른 볼륨을 포함하지 않는 자체 디렉토리를 주고, 서버 경로 설정을 확인하세요."},
+	},
 	v1alpha1.ReasonFilesystemUnavailable: {
 		LimitInForce: limitNone,
 		EN: reasonText{"The volume's directory is gone, so no limit is in force.",

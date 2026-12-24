@@ -352,7 +352,7 @@ func (q *pvReconcileQueue) process(ctx context.Context, key string) {
 		// Nothing failed to be enforced and only a successful list changes
 		// this, which the periodic sync brings to every PV.
 		q.queue.Forget(key)
-	case errors.Is(err, quota.ErrNotEnforced), errors.Is(err, errUnsafePath):
+	case errors.Is(err, quota.ErrNotEnforced), errors.Is(err, errUnsafePath), errors.Is(err, errPathOverlap):
 		// No retry: nothing changes until the periodic sync rechecks, and it
 		// reconciles every PV.
 		q.agent.recordReconcileResult(time.Since(start), err)

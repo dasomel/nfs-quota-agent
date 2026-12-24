@@ -162,6 +162,9 @@ type QuotaAgent struct {
 	// unsafePathWarned holds the PV names already warned that their path is
 	// refused. Guarded by mu.
 	unsafePathWarned map[string]struct{}
+	// overlapWarned is the same for a path refused over another volume.
+	// Guarded by mu.
+	overlapWarned map[string]struct{}
 	// enforcementChecked is false from the moment this instance is seen as
 	// HA standby until it has asked the kernel again.
 	enforcementChecked atomic.Bool
@@ -449,6 +452,7 @@ func NewQuotaAgent(client kubernetes.Interface, nfsBasePath, nfsServerPath, prov
 		shrinkGuardRejectWarned:         make(map[string]struct{}),
 		notEnforcedWarned:               make(map[string]struct{}),
 		unsafePathWarned:                make(map[string]struct{}),
+		overlapWarned:                   make(map[string]struct{}),
 		policyUnavailableWarned:         make(map[string]struct{}),
 		storageClassBindingRejectWarned: make(map[string]struct{}),
 		storageClassBindingRejections:   make(map[string]int64),
@@ -1157,7 +1161,7 @@ func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 	// in the report always still gets ensureQuotaMutatedWith's own live
 	// currentUsageBytes read, so no approving decision's freshness
 	// changes.
-	usageSnap := &passUsageSnapshot{}
+	usageSnap := &passUsageSnapshot{volumes: a.volumeDirs(pvList.Items)}
 
 	syncedCount := 0
 	haSkippedCount := 0
@@ -1314,7 +1318,8 @@ func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 			// would otherwise repeat once per PV every syncInterval for
 			// as long as this node stays standby.
 			haSkippedCount++
-		case errors.Is(err, quota.ErrNotEnforced), errors.Is(err, errPolicyUnavailable), errors.Is(err, errUnsafePath):
+		case errors.Is(err, quota.ErrNotEnforced), errors.Is(err, errPolicyUnavailable), errors.Is(err, errUnsafePath),
+			errors.Is(err, errPathOverlap):
 			// Warned once per transition inside ensureQuota.
 		case err != nil:
 			slog.Error("Failed to ensure quota for PV", "pv", pv.Name, "error", err)
@@ -1402,6 +1407,11 @@ func (a *QuotaAgent) pruneAppliedQuotas(live map[string]struct{}, liveNames map[
 	for name := range a.unsafePathWarned {
 		if _, ok := liveNames[name]; !ok {
 			delete(a.unsafePathWarned, name)
+		}
+	}
+	for name := range a.overlapWarned {
+		if _, ok := liveNames[name]; !ok {
+			delete(a.overlapWarned, name)
 		}
 	}
 	for name := range a.notEnforcedWarned {
@@ -1580,6 +1590,9 @@ func newCorrelationID() string {
 // more (self-correcting, same as before this memo existed) rather than
 // silently trusted. See usageForGuard.
 type passUsageSnapshot struct {
+	// volumes is the pass's PV list for the overlap check (D15).
+	volumes *volumeDirs
+
 	fetched bool
 	known   map[string]struct{}
 	err     error
@@ -1750,6 +1763,15 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		a.refreshEnforcement()
 	}
 
+	// Listed before the lock, unless the pass already has a list (D15).
+	var others *volumeDirs
+	if snap != nil {
+		others = snap.volumes
+	}
+	if others == nil {
+		others = a.listVolumeDirs(ctx)
+	}
+
 	phases, _ := ctx.Value(reconcilePhasesKey{}).(*reconcilePhases)
 	lockStart := phases.start()
 	a.mu.Lock()
@@ -1835,6 +1857,17 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		return false, a.refusePath(ctx, pv, nfsPath, localPath, correlationID, err)
 	}
 	delete(a.unsafePathWarned, pv.Name)
+	// Before the cache lookup, so an applied PV is judged again every time.
+	if err := a.checkPathOverlap(pv, others); err != nil {
+		// D16: without a verdict nothing is applied and no status is written:
+		// the limit in force stays and the attempt is retried. Cost: a new PV
+		// shows no status meanwhile. Escape hatch: the logged error.
+		if !errors.Is(err, errPathOverlap) {
+			return false, err
+		}
+		return false, a.refusePath(ctx, pv, nfsPath, localPath, correlationID, err)
+	}
+	delete(a.overlapWarned, pv.Name)
 
 	if cause := a.enforcementError(); cause != nil {
 		a.requireReapply(localPath)
@@ -2226,10 +2259,14 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	}
 
 	applyStart := phases.start()
-	// The path is asked about again right before each apply (D3, checkPVPath).
+	// The path is asked about again right before each apply (D3, checkPVPath),
+	// and the directories of the same PV list with it (D15).
 	var pathErr error
 	apply := func() error {
 		if pathErr = a.checkPVPath(pv, localPath); pathErr != nil {
+			return pathErr
+		}
+		if pathErr = a.checkPathOverlap(pv, others); pathErr != nil {
 			return pathErr
 		}
 		return a.applyQuota(localPath, projectName, projectID, sizeBytes)
@@ -2237,7 +2274,7 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	err = apply()
 	if errors.Is(err, quota.ErrProjectConflict) {
 		switch refused := a.retireStaleMapping(ctx, pv, localPath, projectName, projectID, enforcedBytes, reassert); {
-		case errors.Is(refused, errUnsafePath):
+		case errors.Is(refused, errUnsafePath), errors.Is(refused, errPathOverlap):
 			pathErr = refused
 		case refused != nil:
 			err = fmt.Errorf("%w (not taking over: %w)", err, refused)

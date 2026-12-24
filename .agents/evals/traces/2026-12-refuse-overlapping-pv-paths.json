@@ -1,0 +1,71 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-refuse-overlapping-pv-paths",
+  "task": "Refuse to apply a quota to a PV directory that holds another volume's, or that a basename mapping puts on one.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-refuse-overlapping-pv-paths.json",
+      "README-ko.md",
+      "README.md",
+      "charts/nfs-quota-agent/crds/quota.nfs.io_quotapolicies.yaml",
+      "docs/cncf-readiness-draft.md",
+      "docs/integration-contract.md",
+      "docs/security.md",
+      "internal/agent/agent.go",
+      "internal/agent/pathguard.go",
+      "internal/agent/pathoverlap.go",
+      "internal/agent/pathoverlap_apply_test.go",
+      "internal/agent/pathoverlap_test.go",
+      "internal/agent/policy.go",
+      "internal/agent/reconcile_queue.go",
+      "internal/agent/takeover.go",
+      "internal/agent/takeover_test.go",
+      "internal/apis/quota/v1alpha1/types.go",
+      "internal/ui/reasons.go",
+      "internal/ui/reasons_test.go"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "An overlap check next to the path check, the PathOverlap reason, tests and documents. Not touched: argv construction, validateQuotaArg, how mapping files are written, project ID derivation, existing limits and mappings, E2E scripts, RBAC, chart values."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "In unit tests on main (a757a17), on XFS and btrfs, a PV above another PV's directory was applied, and a basename mapping was applied over a directly mapped PV's directory."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "ensureQuota refuses a PV whose directory strictly contains another bound PV's, or whose basename mapping is at or above a directly mapped one, as failed/PathOverlap, before the cache lookup and again before each apply and before a takeover rewrite. A PV created after the list an apply uses is not seen until the next full sync."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "The reproduction tests failed before the change and pass after it. One existing takeover test now fails only the takeover's own PV list, since a failed first list withholds the apply.",
+      "scope": "Unit tests with fake Kubernetes clients and a stubbed command runner on macOS arm64. No run on a real quota filesystem and no Air-Gap E2E.",
+      "evidence": [
+        "test:go-test-race-all-ok",
+        "test:go-test-count10-agent-overlap-ok",
+        "test:golangci-lint-linux",
+        "test:make-ci-selftest",
+        "policy:no-change-to-argv-or-project-id-derivation"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "In the unit tests a PV refused for overlap runs no apply command and writes no mapping line."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Fix, tests and documentation in place; review and real-filesystem verification are not part of this trace."
+    }
+  ]
+}
