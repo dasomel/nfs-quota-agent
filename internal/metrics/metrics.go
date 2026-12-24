@@ -395,7 +395,7 @@ func writeUsage(sb *strings.Builder, dirUsages []status.DirUsage, volumes map[st
 	}
 	keys := slices.Sorted(maps.Keys(series))
 
-	const source = "; pv, pvc and namespace come from the PVs of the last completed full sync\n"
+	const source = "; pv, pvc and namespace follow the last successful full sync\n"
 	sb.WriteString("# HELP nfs_quota_used_bytes Used space by directory in bytes" + source)
 	sb.WriteString("# TYPE nfs_quota_used_bytes gauge\n")
 	for _, k := range keys {

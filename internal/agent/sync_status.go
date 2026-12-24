@@ -83,37 +83,53 @@ func (a *QuotaAgent) PVStatusCounts() status.PVStatusCounts {
 }
 
 // volumeLabels maps each local directory to the PV and claim that name it in
-// the usage metrics. Every PV counts, managed here or not, as in the dashboard.
+// the usage metrics. others is the index of pvs; refused is the PVs this pass
+// rejected for a reason that only the apply knows.
 //
-// D3 (#302): the dashboard's order (pvpath.Precedes) picks among several PVs,
-// except that basename mappings name a directory only when there is a single
-// one: two of them are two guesses, and the wrong one would charge a tenant for
-// another's data. Cost: the dashboard still shows the first of them by name.
-// Escape hatch: set nfsServerPath so that the paths map directly.
-func (a *QuotaAgent) volumeLabels(pvs []v1.PersistentVolume) map[string]status.VolumeLabels {
+// D3 (#302): a PV names a directory only if this agent would limit it: managed,
+// and its path not refused. Phase is the exception: a released claim keeps the
+// name of data that no Bound PV uses. pvpath.Precedes picks among several,
+// except that two basename mappings of one phase class name none: they are two
+// guesses, and the wrong one would charge a tenant for another's data. Cost:
+// the dashboard names PVs this leaves out. As for quotas, the NFS server of a
+// PV is not compared, so another server's PV with the same path is not told
+// apart. Escape hatch: processAllNFS=false, or distinct export paths.
+func (a *QuotaAgent) volumeLabels(pvs []v1.PersistentVolume, others *volumeDirs, refused map[string]bool) map[string]status.VolumeLabels {
 	type pick struct {
-		pv       *v1.PersistentVolume
-		fallback bool
-		n        int
+		pv              *v1.PersistentVolume
+		bound, fallback bool
+		n               int // candidates in the winner's phase class
 	}
 	picks := make(map[string]pick, len(pvs))
 	for i := range pvs {
 		pv := &pvs[i]
-		local := a.mapPV(pv)
-		if local.Path == "" || !pvpath.Contains(a.nfsBasePath, local.Path) {
+		if !a.managesPV(pv) || refused[pv.Name] {
 			continue
 		}
+		local := a.mapPV(pv)
+		if local.Path == "" || a.checkPVPath(pv, local.Path) != nil || a.checkPathOverlap(pv, others) != nil {
+			continue
+		}
+		bound := pv.Status.Phase == v1.VolumeBound
 		best := picks[local.Path]
-		if best.pv == nil || pvpath.Precedes(local.Fallback, pv.Name, best.fallback, best.pv.Name) {
-			best.pv, best.fallback = pv, local.Fallback
+		if best.pv != nil && best.bound && !bound {
+			continue
+		}
+		if best.bound != bound {
+			best.n = 0
 		}
 		best.n++
+		if best.pv == nil || pvpath.Precedes(bound, local.Fallback, pv.Name, best.bound, best.fallback, best.pv.Name) {
+			best.pv, best.bound, best.fallback = pv, bound, local.Fallback
+		}
 		picks[local.Path] = best
 	}
 
 	out := make(map[string]status.VolumeLabels, len(picks))
 	for path, best := range picks {
-		if best.fallback && best.n > 1 {
+		// A Bound PV of somebody else on the directory ends the released
+		// claim's hold on it, without giving that PV a name here.
+		if best.fallback && best.n > 1 || !best.bound && len(others.named[path]) > 0 {
 			continue
 		}
 		labels := status.VolumeLabels{PV: best.pv.Name}
@@ -125,13 +141,15 @@ func (a *QuotaAgent) volumeLabels(pvs []v1.PersistentVolume) map[string]status.V
 	return out
 }
 
-// VolumeLabels returns the last completed full sync's directory names, nil
+// VolumeLabels returns the last successful full sync's directory names, nil
 // before the first. The map is never written after it is published.
 //
 // D4 (#302): a snapshot, so that a scrape makes no API call and takes no a.mu.
-// Cost: a PV that appeared, or changed claim, since that sync is unnamed or
-// named as before until the next one, and nothing is named until the first
-// sync of a process ends. Escape hatch: a shorter syncInterval.
+// Cost: a PV that appeared, changed or was deleted since that sync is unnamed
+// or named as before until the next one (without limit while syncs fail: an
+// empty snapshot on a failed PV list would split every series), and nothing is
+// named until the first sync of a process ends. Escape hatch: a shorter
+// syncInterval; NFSQuotaSyncStale reports failing syncs.
 func (a *QuotaAgent) VolumeLabels() map[string]status.VolumeLabels {
 	if m := a.volumeLabelSnapshot.Load(); m != nil {
 		return *m

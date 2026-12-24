@@ -23,7 +23,8 @@
       "internal/pvpath/precedes_test.go",
       "internal/pvpath/pvpath.go",
       "internal/status/types.go",
-      "internal/ui/server.go"
+      "internal/ui/server.go",
+      "internal/ui/server_rows_test.go"
     ]
   },
   "events": [
@@ -58,12 +59,37 @@
       ]
     },
     {
-      "id": "e5",
+      "id": "e7",
+      "type": "reproduction",
+      "summary": "Review of the first commit: on it, new tests showed a Released PV naming a directory a Bound PV uses, unmanaged, refused and policy-rejected PVs supplying labels, and a sum to max mutant of the limit recording rule passing the rule tests."
+    },
+    {
+      "id": "e8",
+      "type": "bug_fix",
+      "summary": "Labels come only from PVs the agent would limit (managed, path not refused), Bound before other phases, none from a released PV whose directory a Bound PV uses; the dashboard shares the phase order. The limit rule test has two series in one namespace. Staleness bound, multi-server limit and basename collapse documented."
+    },
+    {
+      "id": "e9",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "Go tests with race, vet, Linux vet and lint, CI self-tests, helm checks, promtool rule tests, dashboard and citation checks passed; 12 of 12 hand-made mutants of the new conditions and the dashboard phase mutant failed a test.",
+      "scope": "macOS arm64 with stubbed quota commands, local helm and promtool; no cluster or quota filesystem.",
+      "evidence": [
+        "test:go-test-race-all-ok",
+        "test:make-fmt-check-vet-ok",
+        "test:make-ci-selftest-ok",
+        "test:golangci-lint-linux-0-issues",
+        "test:make-helm-checks-ok",
+        "test:promtool-test-rules-success"
+      ]
+    },
+    {
+      "id": "e10",
       "type": "completion_claim",
       "summary": "Usage series say which volume and tenant they belong to, with namespace totals."
     },
     {
-      "id": "e6",
+      "id": "e11",
       "type": "task_outcome",
       "state": "A",
       "summary": "Implementation, tests and documentation in place; behaviour in a cluster with prometheus-operator and a real filesystem is not verified."

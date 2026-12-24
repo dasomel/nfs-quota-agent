@@ -167,6 +167,8 @@ tests:
         values: '100x10'
       - series: 'nfs_quota_limit_bytes{instance="a",directory="data",pv="pv-2",pvc="data",namespace="ns2"}'
         values: '200x10'
+      - series: 'nfs_quota_limit_bytes{instance="b",directory="logs",pv="pv-3",pvc="logs",namespace="ns1"}'
+        values: '50x10'
       - series: 'nfs_quota_limit_bytes{instance="a",directory="stray",namespace="agent-ns"}'
         values: '999x10'
     promql_expr_test:
@@ -181,7 +183,7 @@ tests:
         eval_time: 5m
         exp_samples:
           - labels: 'namespace:nfs_quota_limit_bytes:sum{namespace="ns1"}'
-            value: 100
+            value: 150
           - labels: 'namespace:nfs_quota_limit_bytes:sum{namespace="ns2"}'
             value: 200
 

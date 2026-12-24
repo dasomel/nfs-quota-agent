@@ -125,6 +125,18 @@ func TestPVsSharingAPathDoNotHideEachOther(t *testing.T) {
 	}
 }
 
+// A directory re-used by a new claim is shown as that claim's.
+func TestRowNamesTheBoundPVOfAReusedDirectory(t *testing.T) {
+	base := t.TempDir()
+	mustMkdir(t, filepath.Join(base, "reused"))
+	old, bound := appliedPV("a-old", "/export/reused"), appliedPV("b-new", "/export/reused")
+	old.Status.Phase, bound.Status.Phase = v1.VolumeReleased, v1.VolumeBound
+	srv := &Server{basePath: base, nfsServerPath: "/export", client: fake.NewSimpleClientset(old, bound)}
+	if rows := apiRows(t, srv); len(rows) != 1 || rows[0]["pvName"] != "b-new" {
+		t.Fatalf("rows = %v, want b-new", rows)
+	}
+}
+
 // The agent's mapping (pvpath.ToLocal) is used as is; a result outside the
 // base path is never shown or joined.
 func TestRowsNeverPointOutsideTheBasePath(t *testing.T) {

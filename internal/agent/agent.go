@@ -1207,6 +1207,7 @@ func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 
 	syncedCount := 0
 	haSkippedCount := 0
+	unlabelled := make(map[string]bool) // see volumeLabels
 	var counts status.PVStatusCounts
 	live := make(map[string]struct{}, len(pvList.Items))
 	liveNames := make(map[string]struct{}, len(pvList.Items))
@@ -1283,6 +1284,9 @@ func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 			pa.winner = independent
 		}
 		mutated, err := a.ensureQuotaMutatedWith(ctx, &pv, effectiveBytes, usageSnap, pa)
+		if errors.Is(err, errStorageClassBindingPathFallback) {
+			unlabelled[pv.Name] = true
+		}
 		annotated := pv.Annotations[AnnotationQuotaStatus]
 		addSyncOutcome(&counts, err, missingDir, annotated)
 		if err == nil && missingDir {
@@ -1401,7 +1405,7 @@ func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 	// A sync cut short by shutdown is not a completed one.
 	if ctx.Err() == nil {
 		a.pvStatusCounts.Store(&counts)
-		labels := a.volumeLabels(pvList.Items)
+		labels := a.volumeLabels(pvList.Items, usageSnap.volumes, unlabelled)
 		a.volumeLabelSnapshot.Store(&labels)
 	}
 
@@ -1486,10 +1490,12 @@ func (a *QuotaAgent) pruneAppliedQuotas(live map[string]struct{}, liveNames map[
 
 // shouldProcessPV checks if this PV should be processed by the agent
 func (a *QuotaAgent) shouldProcessPV(pv *v1.PersistentVolume) bool {
-	if pv.Status.Phase != v1.VolumeBound {
-		return false
-	}
+	return pv.Status.Phase == v1.VolumeBound && a.managesPV(pv)
+}
 
+// managesPV is shouldProcessPV without the phase: whether pv is this agent's.
+// The NFS server a PV names is not looked at.
+func (a *QuotaAgent) managesPV(pv *v1.PersistentVolume) bool {
 	isNativeNFS := pv.Spec.NFS != nil
 	isCSINFS := pv.Spec.CSI != nil && pv.Spec.CSI.Driver == a.provisionerName
 

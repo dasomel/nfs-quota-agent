@@ -485,7 +485,8 @@ func (ui *Server) fetchPVInfo(ctx context.Context) (map[string][]*PVInfo, error)
 
 	for _, infos := range byPath {
 		sort.Slice(infos, func(i, j int) bool {
-			return pvpath.Precedes(infos[i].Fallback, infos[i].PVName, infos[j].Fallback, infos[j].PVName)
+			return pvpath.Precedes(infos[i].IsBound, infos[i].Fallback, infos[i].PVName,
+				infos[j].IsBound, infos[j].Fallback, infos[j].PVName)
 		})
 	}
 

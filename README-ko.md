@@ -327,7 +327,7 @@ kubectl -n nfs-quota-agent rollout status daemonset/nfs-quota-agent
 - v0.7.0 이후 릴리스는 PV 경로가 어디를 가리키는지 확인합니다. export 전체를 가리키는 PV에는 더 이상 쿼터를 적용하지 않으며, 경로에 `..`가 있거나 export 아래에 심볼릭 링크가 있는 PV(볼륨 디렉토리 자체가 링크인 경우 포함)도 마찬가지입니다. 해당 PV는 원인 `UnsafePath`로 `failed`가 됩니다. `config.nfsServerPath`와 문자열 앞부분만 같은 경로(`/data`에 대한 `/data-other/...`)는 이제 그 밖의 다른 경로처럼 마지막 요소로 매핑됩니다. 이전에 설정한 리밋과 매핑은 남습니다([목록 확인 방법](#에이전트의-모든-리밋-제거-xfs와-ext4)). `cleanup`이 예전 접두사 매칭으로 만든 매핑을 고아로 보고할 수 있으므로 dry-run 결과를 먼저 확인하십시오.
 - v0.7.0 이후 릴리스는 다른 PV의 디렉토리를 포함하는 PV(예: 볼륨이 `<export>/team/...`에 있는데 `<export>/team`을 가리키는 PV)와, `config.nfsServerPath` 밖의 경로가 basename 매핑으로 다른 PV가 직접 지정한 디렉토리 자체나 그 상위에 놓이는 PV에 쿼터를 적용하지 않습니다. 해당 PV는 원인 `PathOverlap`으로 `failed`가 됩니다. 이전 버전이 그런 PV에 설정한 리밋은 남고, XFS / ext4에서는 디렉토리의 프로젝트 ID와 매핑 줄도 남으므로 직접 제거해야 합니다([XFS / ext4](#에이전트의-모든-리밋-제거-xfs와-ext4), [Btrfs](#btrfs의-리밋-제거)).
 - v0.7.0 이후 릴리스는 경보 시간을 `config.syncInterval`에서 계산합니다. `metrics.prometheusRule.enabled=true`인 경우, 정수 h/m/s로 쓰지 않은 값(`1.5m`, `500ms`)은 이제 렌더에 실패합니다. `90s`처럼 쓰거나 `metrics.prometheusRule.syncStaleSeconds`를 설정하십시오.
-- v0.7.0 이후 릴리스는 `nfs_quota_used_bytes`, `nfs_quota_limit_bytes`, `nfs_quota_used_percent`에 `pv`, `pvc`, `namespace` 라벨을 추가합니다. 제거되는 라벨이나 메트릭은 없지만 Prometheus에는 새 시계열이므로, 업그레이드 시점에 이력이 나뉘고 대기 중인 `for:` 타이머가 다시 시작됩니다. 차트의 ServiceMonitor를 쓰면 claim이 있는 볼륨 시계열의 `namespace`가 에이전트의 것에서 claim의 것으로 바뀌므로, 이를 선택 조건으로 쓰는 쿼리, 대시보드, Alertmanager 라우트를 확인하십시오([자세히](#prometheus-메트릭)).
+- v0.7.0 이후 릴리스는 `nfs_quota_used_bytes`, `nfs_quota_limit_bytes`, `nfs_quota_used_percent`에 `pv`, `pvc`, `namespace` 라벨을 추가합니다. 제거되는 라벨이나 메트릭은 없지만 Prometheus에는 새 시계열이므로, 업그레이드 시점에 이력이 나뉘고 대기 중인 `for:` 타이머가 다시 시작됩니다. 차트의 ServiceMonitor를 쓰면 claim이 있는 볼륨 시계열의 `namespace`가 에이전트의 것에서 claim의 것으로 바뀌므로, 이를 선택 조건으로 쓰는 쿼리, 대시보드, Alertmanager 라우트를 확인하십시오. 어느 PV도 지정하지 않고 basename이 같은 디렉토리들은 시계열 하나로 대표됩니다. 리밋이 있는 것, 그다음 사용률, 사용 바이트, 경로 순서로 고릅니다([자세히](#prometheus-메트릭)).
 - v0.4.0 이전 릴리스(`Deployment`로 실행)에서 업그레이드하면, Helm이 `Deployment`를 삭제하고 `DaemonSet`(`nodeSelector`에 맞는 노드당 파드 1개)을 만듭니다. 롤링 업데이트가 아닙니다.
 
 ### 삭제
@@ -1058,18 +1058,33 @@ nfs_quota_agent_last_full_sync_timestamp_seconds 1798128000
 ```
 
 디렉토리별 시계열 3개는 볼륨과 테넌트를 알려 줍니다. `pv`는 디렉토리가 속한
-PV이고, `pvc`와 `namespace`는 그 PV의 claim입니다. 여러 PV가 한 디렉토리에
-매핑되면 대시보드와 같이 직접 매핑이 basename 매핑보다 우선하고 그다음 PV
-이름순입니다. basename 매핑만 둘 이상이면 어느 PV도 지정하지 않습니다. 값이
-없으면 `pv`와 `pvc`는 빈 값이고 `namespace`는 노출하지 않습니다.
+PV이고, `pvc`와 `namespace`는 그 PV의 claim입니다. 에이전트가 리밋을 걸 PV만
+셉니다. 즉 관리 대상(`provisionerName` / `processAllNFS`)이고 경로가 거부되지 않은
+PV입니다. Bound PV가 다른 phase의 PV보다 우선하므로 다시 쓰는 디렉토리에는 새
+claim의 이름이 붙습니다. Released PV는 관리 여부와 무관하게 어떤 Bound PV가 그
+디렉토리를 쓰기 전까지 이름을 유지합니다. 같은 phase 안에서는 직접 매핑이
+basename 매핑보다 우선하고 그다음 PV 이름순이며, basename 매핑만 둘 이상이면 어느
+PV도 지정하지 않습니다. 값이 없으면 `pv`와 `pvc`는 빈 값이고 `namespace`는
+노출하지 않습니다.
 
-이름은 마지막으로 완료한 전체 동기화가 조회한 PV에서 가져옵니다. 새 PV나
-claim은 다음 동기화(와 30초 메트릭 캐시) 이후에 반영되며, 에이전트를 재시작하면
-첫 동기화가 끝날 때까지 이름이 없습니다.
+쿼터 적용과 마찬가지로 PV가 가리키는 NFS 서버는 비교하지 않습니다. NFS 서버가 둘
+이상이면, 이 에이전트가 관리하는 다른 서버의 PV가 같은 export 경로를 쓰거나
+basename이 로컬 디렉토리에 매핑될 때 로컬 PV와 구분하지 못합니다. export 경로를
+서로 다르게 하고 `config.nfsServerPath`를 설정하거나, `processAllNFS`를 끄고
+서버별 provisioner 이름을 다르게 하십시오.
 
-PV가 없고 basename이 같은 디렉토리(`a/data`, `b/data`)는 하나의 시계열이 됩니다.
-그중 하나만 보고합니다. 리밋이 있는 것 가운데 사용률이 가장 높은 디렉토리입니다.
-`nfs_quota_directories_total`과 warning, exceeded 개수는 모두를 셉니다.
+이름은 마지막으로 성공한 전체 동기화가 조회한 PV에서 가져오며, 여기에 메트릭
+캐시 최대 30초가 더해집니다. PV나 claim을 새로 만들거나 바꾸거나 삭제하면 다음
+동기화 뒤에야 반영되고, 동기화가 계속 실패하면(예: PV를 조회하지 못함) 이전 이름이
+시간 제한 없이 남습니다.
+`nfs_quota_agent_last_full_sync_timestamp_seconds`(`NFSQuotaSyncStale` 알림)를
+확인하십시오. 에이전트를 재시작하면 첫 동기화가 끝날 때까지 이름이 없습니다.
+
+어느 PV도 지정하지 않고 basename이 같은 디렉토리(`a/data`, `b/data`, 또는 볼륨
+안의 `data`, `logs` 같은 애플리케이션 디렉토리)는 하나의 시계열이 됩니다. 그중
+하나만 보고합니다. 리밋이 있는 것이 먼저이고, 그다음 사용률, 사용 바이트가 큰 것,
+마지막으로 경로 순서가 앞선 것입니다. `nfs_quota_directories_total`과 warning,
+exceeded 개수는 모두를 셉니다.
 
 `namespace`는 Prometheus가 타깃에 붙이는 라벨이기도 합니다. 차트의
 ServiceMonitor는 `honorLabels: true`

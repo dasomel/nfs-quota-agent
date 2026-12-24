@@ -180,9 +180,13 @@ func ToLocal(nfsPath, nfsServerPath, nfsBasePath string) LocalPath {
 }
 
 // Precedes orders the PVs that map to one directory, for whoever has to name a
-// single one (the dashboard, the usage metric labels): a direct mapping before
-// a basename one (LocalPath.Fallback), then PV name.
-func Precedes(aFallback bool, aName string, bFallback bool, bName string) bool {
+// single one (the dashboard, the usage metric labels): a Bound PV before one in
+// any other phase, then a direct mapping before a basename one
+// (LocalPath.Fallback), then PV name.
+func Precedes(aBound, aFallback bool, aName string, bBound, bFallback bool, bName string) bool {
+	if aBound != bBound {
+		return aBound
+	}
 	if aFallback != bFallback {
 		return !aFallback
 	}
