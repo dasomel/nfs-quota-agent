@@ -208,14 +208,14 @@ kubectl get pv -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.phas
 |---|---|---|
 | `PV <name> still uses the mapping` | `Bound` PV가 그 경로나 프로젝트를 사용 중 | 매핑 파일을 건드리지 마십시오. 두 PV 중 하나를 삭제하거나 다른 경로 또는 프로젝트 이름으로 다시 만듭니다. 한쪽이 마지막 요소만으로 그 디렉토리에 도달한 경우(`config.nfsServerPath` 밖의 경로)에는 그 PV를 삭제하거나 다시 지정합니다 |
 | `project "<name>" was not derived by this agent` | 이름이 `pv_`로 시작하지 않음: 사용자 지정 `nfs.io/project-name` 또는 관리자의 프로젝트. 이 검사가 먼저이므로 사용하는 PV가 없다는 뜻은 **아닙니다** | `Bound` PV를 확인합니다(위 명령). 경로나 이름을 쓰는 PV가 있으면 위 행과 같이 처리합니다. 사라진 내 PV의 사용자 지정 이름이었다면 [a path used again by another PV](integration-contract.md#a-path-used-again-by-another-pv)의 두 가지 방법 중 하나를 씁니다. 그 밖에는 관리자의 프로젝트이므로 소유자에게 문의합니다. 에이전트에서 고칠 것은 없습니다 |
-| `is not one this agent derives`, `is not inside`, `has more than one path`, `has more than one name`, `has a path and no name`, `is also mapped to id`, `unusable`, `no mapping entry explains` | 에이전트가 쓰는 형식의 줄이 아님 | 그 줄의 소유자에게 문의합니다. 에이전트를 위해 임의로 제거하지 마십시오 |
+| `is not one this agent derives`, `is not inside`, `has more than one path`, `has more than one name`, `has a path and no name`, `is also mapped to id`, `unusable`, `unfinished entry`, `no mapping entry explains` | 에이전트가 쓰는 형식의 줄이 아님 | 그 줄의 소유자에게 문의합니다. 에이전트를 위해 임의로 제거하지 마십시오 |
 | `list PVs:`, `is no longer listed as it was on this path` | 이전 볼륨이 사라졌는지 확인하지 못함 | 재시도합니다. 계속되면 API 접근을 확인합니다 |
 | `read usage:`, `measure <path>:` | 사용 중인 용량을 알 수 없음 | 표시된 리포트 명령 또는 디렉토리 오류를 해결합니다 |
 | `remove project id`, `remove project name` | 매핑 파일 쓰기 실패 | 표시된 오류를 해결합니다 |
 
 디렉토리에 요청값보다 많은 데이터가 있어 넘겨받기를 거부한 경우는 [`UnsafeShrinkRejected`](#unsafeshrinkrejected)로 표시됩니다.
 
-매핑 파일을 편집하기 전에: 에이전트는 파일을 잠그지 않으므로 볼륨 프로비저닝이 없을 때 작업하고, 파드에 단일 파일로 마운트되므로 제자리에서 편집합니다(`sed -i`나 `mv`가 아니라 `cp`로 덮어쓰기). 명령은 [퀵 스타트 테스트 볼륨의 리밋 제거](../README-ko.md#빠른-시작-테스트-볼륨의-리밋-제거), 주의 사항은 [에이전트의 리밋 제거](../README-ko.md#에이전트의-모든-리밋-제거-xfs와-ext4)를 참고하십시오. 삭제된 PV의 남은 매핑은 [`cleanup` 명령](../README-ko.md#cleanup-명령어)(기본이 dry run)으로 확인할 수 있습니다.
+매핑 파일을 편집하기 전에: 에이전트는 파일을 잠그지 않으므로 볼륨 프로비저닝이 없을 때 작업하고, 파드에 단일 파일로 마운트되므로 제자리에서 편집합니다(`sed -i`나 `mv`가 아니라 `cp`로 덮어쓰기). 명령은 [퀵 스타트 테스트 볼륨의 리밋 제거](../README-ko.md#빠른-시작-테스트-볼륨의-리밋-제거)(퀵 스타트의 프로젝트와 `/srv/nfs/k8s`가 적혀 있으니 자신의 프로젝트와 export로 바꿔 쓰십시오), 주의 사항은 [에이전트의 리밋 제거](../README-ko.md#에이전트의-모든-리밋-제거-xfs와-ext4)를 참고하십시오. 삭제된 PV의 남은 매핑은 [`cleanup` 명령](../README-ko.md#cleanup-명령어)(기본이 dry run)으로 확인할 수 있습니다.
 
 #### 재시도와 해제
 
