@@ -22,8 +22,10 @@ package metrics
 import (
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -83,6 +85,12 @@ type AgentInfo interface {
 	// UsageAboveLimit returns the cumulative count of applies whose read-back
 	// showed more usage than the limit just applied (#311).
 	UsageAboveLimit() int64
+	// PVStatusCounts returns how many PVs the last completed full sync left
+	// in each outcome (#302).
+	PVStatusCounts() status.PVStatusCounts
+	// LimitsEnforcement returns whether the export enforces limits; checked
+	// is false while that is not known.
+	LimitsEnforcement() (enforced, checked bool)
 	// LastSuccessfulFullSync returns when the periodic full reconciliation
 	// last completed without error, or the zero Time if it never has.
 	LastSuccessfulFullSync() time.Time
@@ -325,6 +333,9 @@ func (c *Collector) updateMetrics() {
 	sb.WriteString("# TYPE nfs_quota_agent_usage_above_limit_total counter\n")
 	fmt.Fprintf(&sb, "nfs_quota_agent_usage_above_limit_total %d\n\n", c.agent.UsageAboveLimit())
 
+	c.writePVStatus(&sb)
+	c.writeEnforcement(&sb)
+
 	sb.WriteString("# HELP nfs_quota_agent_last_full_sync_timestamp_seconds Unix timestamp of the last successful periodic full reconciliation (syncAllQuotas); 0 if none has succeeded yet\n")
 	sb.WriteString("# TYPE nfs_quota_agent_last_full_sync_timestamp_seconds gauge\n")
 	var lastFullSyncUnix int64
@@ -377,6 +388,46 @@ func (c *Collector) updateMetrics() {
 
 	c.metrics = sb.String()
 	c.lastUpdate = time.Now()
+}
+
+// writePVStatus writes all three statuses every time, so an expression on
+// failed never meets a missing series; reasons only when they have PVs.
+func (c *Collector) writePVStatus(sb *strings.Builder) {
+	counts := c.agent.PVStatusCounts()
+	sb.WriteString("# HELP nfs_quota_agent_pv_status PVs by the outcome this agent reached in its last completed full sync (changes in between show at the next one); PVs it skips (not managed, no directory here, HA standby) are not counted\n")
+	sb.WriteString("# TYPE nfs_quota_agent_pv_status gauge\n")
+	const series = "nfs_quota_agent_pv_status{status=\"%s\",reason=\"%s\"} %d\n"
+	fmt.Fprintf(sb, series, "pending", "", counts.Pending)
+	fmt.Fprintf(sb, series, "applied", "", counts.Applied)
+	fmt.Fprintf(sb, series, "failed", "", 0)
+	for _, reason := range slices.Sorted(maps.Keys(counts.Failed)) {
+		if counts.Failed[reason] > 0 {
+			fmt.Fprintf(sb, series, "failed", reason, counts.Failed[reason])
+		}
+	}
+	sb.WriteString("\n")
+}
+
+// writeEnforcement follows shrink_guard_primed in saying whether the state is
+// known at all, and has no limits_enforced sample until it is.
+func (c *Collector) writeEnforcement(sb *strings.Builder) {
+	enforced, checked := c.agent.LimitsEnforcement()
+	sb.WriteString("# HELP nfs_quota_agent_limits_enforcement_checked Whether the kernel has answered if limits are enforced on the export (1) or not yet (0, also on an HA standby)\n")
+	sb.WriteString("# TYPE nfs_quota_agent_limits_enforcement_checked gauge\n")
+	fmt.Fprintf(sb, "nfs_quota_agent_limits_enforcement_checked %d\n\n", boolGauge(checked))
+	sb.WriteString("# HELP nfs_quota_agent_limits_enforced Whether the last enforcement check says limits are enforced on the export (1) or not (0); no sample while not checked\n")
+	sb.WriteString("# TYPE nfs_quota_agent_limits_enforced gauge\n")
+	if checked {
+		fmt.Fprintf(sb, "nfs_quota_agent_limits_enforced %d\n", boolGauge(enforced))
+	}
+	sb.WriteString("\n")
+}
+
+func boolGauge(v bool) int {
+	if v {
+		return 1
+	}
+	return 0
 }
 
 // handleHealth serves the liveness probe: is the process wedged? It never

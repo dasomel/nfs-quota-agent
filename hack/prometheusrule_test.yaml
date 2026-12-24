@@ -1,0 +1,114 @@
+# promtool unit tests for charts/nfs-quota-agent/templates/prometheusrule.yaml,
+# run by `make helm-rules-test`, which writes rules.yaml from the rendered chart
+# (default values: syncInterval 30s, so stale after 300s).
+rule_files:
+  - rules.yaml
+evaluation_interval: 1m
+
+tests:
+  - name: a failed PV fires, by reason
+    interval: 1m
+    input_series:
+      - series: 'nfs_quota_agent_pv_status{instance="a",status="failed",reason=""}'
+        values: '0x20'
+      - series: 'nfs_quota_agent_pv_status{instance="a",status="failed",reason="UnsafePath"}'
+        values: '1x20'
+      - series: 'nfs_quota_agent_pv_status{instance="b",status="failed",reason="UnsafePath"}'
+        values: '2x20'
+      - series: 'nfs_quota_agent_pv_status{instance="a",status="applied",reason=""}'
+        values: '5x20'
+    promql_expr_test:
+      - expr: ALERTS{alertname="NFSQuotaPVFailed",alertstate="firing"}
+        eval_time: 4m
+        exp_samples: []
+      - expr: ALERTS{alertname="NFSQuotaPVFailed",alertstate="firing"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="NFSQuotaPVFailed",alertstate="firing",reason="UnsafePath",severity="warning"}'
+            value: 1
+
+  - name: limits not enforced fires
+    interval: 1m
+    input_series:
+      - series: 'nfs_quota_agent_limits_enforced{instance="off"}'
+        values: '0x20'
+      - series: 'nfs_quota_agent_limits_enforced{instance="on"}'
+        values: '1x20'
+    promql_expr_test:
+      - expr: ALERTS{alertname="NFSQuotaLimitsNotEnforced",alertstate="firing"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="NFSQuotaLimitsNotEnforced",alertstate="firing",instance="off",severity="critical"}'
+            value: 1
+
+  - name: stale and never-synced fire, a fresh sync and a standby do not
+    interval: 1m
+    input_series:
+      - series: 'nfs_quota_agent_last_full_sync_timestamp_seconds{instance="stale"}'
+        values: '1x30'
+      - series: 'nfs_quota_agent_ha_active{instance="stale"}'
+        values: '1x30'
+      - series: 'nfs_quota_agent_last_full_sync_timestamp_seconds{instance="never"}'
+        values: '0x30'
+      - series: 'nfs_quota_agent_ha_active{instance="never"}'
+        values: '1x30'
+      - series: 'nfs_quota_agent_last_full_sync_timestamp_seconds{instance="fresh"}'
+        values: '1+60x30'
+      - series: 'nfs_quota_agent_ha_active{instance="fresh"}'
+        values: '1x30'
+      - series: 'nfs_quota_agent_last_full_sync_timestamp_seconds{instance="standby-stale"}'
+        values: '1x30'
+      - series: 'nfs_quota_agent_ha_active{instance="standby-stale"}'
+        values: '0x30'
+      - series: 'nfs_quota_agent_last_full_sync_timestamp_seconds{instance="standby-never"}'
+        values: '0x30'
+      - series: 'nfs_quota_agent_ha_active{instance="standby-never"}'
+        values: '0x30'
+    promql_expr_test:
+      # Not yet: 300s of age, then 5m of it.
+      - expr: ALERTS{alertname="NFSQuotaSyncStale",alertstate="firing",instance="stale"}
+        eval_time: 9m
+        exp_samples: []
+      - expr: ALERTS{alertname="NFSQuotaSyncStale",alertstate="firing"}
+        eval_time: 20m
+        exp_samples:
+          - labels: 'ALERTS{alertname="NFSQuotaSyncStale",alertstate="firing",instance="never",severity="warning"}'
+            value: 1
+          - labels: 'ALERTS{alertname="NFSQuotaSyncStale",alertstate="firing",instance="stale",severity="warning"}'
+            value: 1
+
+  # What a standby exports: every status at 0, no limits_enforced sample.
+  - name: a standby fires nothing
+    interval: 1m
+    input_series:
+      - series: 'nfs_quota_agent_info{version="x"}'
+        values: '1x30'
+      - series: 'nfs_quota_agent_ha_active'
+        values: '0x30'
+      - series: 'nfs_quota_agent_pv_status{status="failed",reason=""}'
+        values: '0x30'
+      - series: 'nfs_quota_agent_limits_enforcement_checked'
+        values: '0x30'
+      - series: 'nfs_quota_agent_last_full_sync_timestamp_seconds'
+        values: '1x30'
+      - series: 'nfs_quota_agent_verification_failures_total'
+        values: '0x30'
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 20m
+        exp_samples: []
+
+  - name: a read-back verification failure fires
+    interval: 1m
+    input_series:
+      - series: 'nfs_quota_agent_verification_failures_total{instance="a"}'
+        values: '0x5 1x20'
+    promql_expr_test:
+      - expr: ALERTS{alertname="NFSQuotaVerificationFailing",alertstate="firing"}
+        eval_time: 5m
+        exp_samples: []
+      - expr: ALERTS{alertname="NFSQuotaVerificationFailing",alertstate="firing"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="NFSQuotaVerificationFailing",alertstate="firing",instance="a",severity="warning"}'
+            value: 1

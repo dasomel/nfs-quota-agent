@@ -23,7 +23,7 @@ CHART_FILE?=charts/$(BINARY_NAME)/Chart.yaml
 .PHONY: all build build-linux clean test test-coverage bench fmt fmt-check vet tidy lint verify ci-selftest \
 	license sbom generate compat-matrix compat-matrix-validate verify-release verify-published-digests \
 	docker-build docker-push docker-buildx \
-	helm-lint helm-rbac-check helm-auth-check helm-package helm-install helm-uninstall update-chart-digest \
+	helm-lint helm-rbac-check helm-auth-check helm-alerts-check helm-rules-test helm-package helm-install helm-uninstall update-chart-digest \
 	release-bundle release-manifest-local release-preflight
 
 # values.yaml to write image.digest into -- see update-chart-digest below.
@@ -387,6 +387,29 @@ helm-auth-check:
 	@echo "helm-auth-check OK"
 
 # Package Helm chart
+# The sync alerts' thresholds, derived from config.syncInterval (helm only).
+RULE_RENDER=helm template ./charts/$(BINARY_NAME) --set metrics.prometheusRule.enabled=true --show-only templates/prometheusrule.yaml
+helm-alerts-check:
+	@out="$$($(RULE_RENDER) --set config.syncInterval=1h1m30s)" && \
+		echo "$$out" | grep -q '> 36900$$' && echo "$$out" | grep -q 'for: 7380s'
+	@$(RULE_RENDER) --set config.syncInterval=500ms >/dev/null 2>&1 && { echo "500ms rendered without syncStaleSeconds"; exit 1; } || true
+	@$(RULE_RENDER) --set config.syncInterval=500ms --set metrics.prometheusRule.syncStaleSeconds=600 | grep -q '> 600$$'
+	@echo "helm-alerts-check OK"
+
+# promtool unit tests over the rules the chart renders. Skipped without
+# promtool unless REQUIRE_PROMTOOL is set, as CI sets it.
+helm-rules-test:
+	@if ! command -v promtool >/dev/null 2>&1; then \
+		if [ -n "$(REQUIRE_PROMTOOL)" ]; then echo "helm-rules-test: promtool not found"; exit 1; fi; \
+		echo "helm-rules-test SKIPPED: promtool not found"; \
+	else \
+		tmp="$$(mktemp -d)" && trap 'rm -rf "$$tmp"' EXIT && \
+		$(RULE_RENDER) > "$$tmp/chart.yaml" && \
+		awk 'f { sub(/^  /, ""); print } /^spec:$$/ { f = 1 }' "$$tmp/chart.yaml" > "$$tmp/rules.yaml" && \
+		cp hack/prometheusrule_test.yaml "$$tmp/" && \
+		promtool test rules "$$tmp/prometheusrule_test.yaml"; \
+	fi
+
 helm-package:
 	@mkdir -p .helm-releases
 	helm package ./charts/$(BINARY_NAME) -d .helm-releases
@@ -453,6 +476,8 @@ help:
 	@echo "  helm-lint        - Lint Helm chart"
 	@echo "  helm-auth-check  - Check the dashboard token wiring in the rendered chart"
 	@echo "  helm-rbac-check  - Ensure rendered chart has no StorageClass RBAC"
+	@echo "  helm-alerts-check - Check the alert thresholds derived from syncInterval"
+	@echo "  helm-rules-test  - promtool unit tests for the chart's alert rules"
 	@echo "  helm-package     - Package Helm chart"
 	@echo "  helm-install     - Install using Helm"
 	@echo "  helm-uninstall   - Uninstall Helm release"

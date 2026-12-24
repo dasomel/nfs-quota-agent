@@ -25,6 +25,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/dasomel/nfs-quota-agent/internal/status"
 )
 
 // fakeAgent implements AgentInfo for tests.
@@ -51,6 +53,9 @@ type fakeAgent struct {
 	// existing test literal that doesn't set this field silently reading
 	// as standby.
 	haActive *bool
+
+	pvStatus                     status.PVStatusCounts
+	enforced, enforcementChecked bool
 
 	shrinkGuardPrimed             bool
 	shrinkGuardPrimeFailures      int64
@@ -92,6 +97,9 @@ func (f *fakeAgent) VerificationFailures() int64 { return f.verificationFailures
 func (f *fakeAgent) UsageAboveLimit() int64      { return f.usageAboveLimit }
 
 func (f *fakeAgent) LastSuccessfulFullSync() time.Time { return f.lastSuccessfulFullSync }
+
+func (f *fakeAgent) PVStatusCounts() status.PVStatusCounts { return f.pvStatus }
+func (f *fakeAgent) LimitsEnforcement() (bool, bool)       { return f.enforced, f.enforcementChecked }
 
 func (f *fakeAgent) ShrinkGuardPrimed() bool         { return f.shrinkGuardPrimed }
 func (f *fakeAgent) ShrinkGuardPrimeFailures() int64 { return f.shrinkGuardPrimeFailures }
@@ -429,5 +437,69 @@ func TestHandleReady_NotReady(t *testing.T) {
 	}
 	if !strings.Contains(w.Body.String(), "initial quota sync") {
 		t.Fatalf("body = %q, want it to name the failing check", w.Body.String())
+	}
+}
+
+func TestUpdateMetrics_PVStatusAlwaysHasEveryStatus(t *testing.T) {
+	c := &Collector{agent: &fakeAgent{basePath: t.TempDir()}}
+	c.updateMetrics()
+	for _, want := range []string{
+		"# TYPE nfs_quota_agent_pv_status gauge\n",
+		`nfs_quota_agent_pv_status{status="pending",reason=""} 0` + "\n",
+		`nfs_quota_agent_pv_status{status="applied",reason=""} 0` + "\n",
+		`nfs_quota_agent_pv_status{status="failed",reason=""} 0` + "\n",
+	} {
+		if !strings.Contains(c.metrics, want) {
+			t.Errorf("missing %q in:\n%s", want, c.metrics)
+		}
+	}
+	if n := strings.Count(c.metrics, "nfs_quota_agent_pv_status{"); n != 3 {
+		t.Errorf("series = %d, want 3", n)
+	}
+}
+
+func TestUpdateMetrics_PVStatusCounts(t *testing.T) {
+	c := &Collector{agent: &fakeAgent{basePath: t.TempDir(), pvStatus: status.PVStatusCounts{
+		Pending: 1, Applied: 4,
+		Failed: map[string]int{"UnsafePath": 2, "EnforcementFailed": 3, "PathOverlap": 0},
+	}}}
+	c.updateMetrics()
+	want := `nfs_quota_agent_pv_status{status="pending",reason=""} 1
+nfs_quota_agent_pv_status{status="applied",reason=""} 4
+nfs_quota_agent_pv_status{status="failed",reason=""} 0
+nfs_quota_agent_pv_status{status="failed",reason="EnforcementFailed"} 3
+nfs_quota_agent_pv_status{status="failed",reason="UnsafePath"} 2
+
+`
+	if !strings.Contains(c.metrics, want) {
+		t.Errorf("missing %q in:\n%s", want, c.metrics)
+	}
+}
+
+func TestUpdateMetrics_LimitsEnforced(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		enforced, checked bool
+		wantChecked       string
+		wantSample        string // "" means no sample
+	}{
+		{"not checked yet", false, false, "0", ""},
+		{"enforced", true, true, "1", "nfs_quota_agent_limits_enforced 1"},
+		{"not enforced", false, true, "1", "nfs_quota_agent_limits_enforced 0"},
+	} {
+		c := &Collector{agent: &fakeAgent{basePath: t.TempDir(), enforced: tc.enforced, enforcementChecked: tc.checked}}
+		c.updateMetrics()
+		if want := "\nnfs_quota_agent_limits_enforcement_checked " + tc.wantChecked + "\n"; !strings.Contains(c.metrics, want) {
+			t.Errorf("%s: missing %q", tc.name, want)
+		}
+		var sample string
+		for _, line := range strings.Split(c.metrics, "\n") {
+			if strings.HasPrefix(line, "nfs_quota_agent_limits_enforced ") {
+				sample = line
+			}
+		}
+		if sample != tc.wantSample {
+			t.Errorf("%s: sample = %q, want %q", tc.name, sample, tc.wantSample)
+		}
 	}
 }

@@ -1,0 +1,70 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-pv-status-metrics-alerts",
+  "task": "Metrics and alerts for failed, unenforced, stale and unverified quota enforcement (issue #302, first bullet group).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-pv-status-metrics-alerts.json",
+      ".github/workflows/ci.yaml",
+      "CONTRIBUTING.md",
+      "Makefile",
+      "README-ko.md",
+      "README.md",
+      "charts/nfs-quota-agent/templates/prometheusrule.yaml",
+      "charts/nfs-quota-agent/values.yaml",
+      "docs/cncf-readiness-draft.md",
+      "docs/integration-contract.md",
+      "hack/prometheusrule_test.yaml",
+      "internal/agent/agent.go",
+      "internal/agent/sync_status.go",
+      "internal/agent/sync_status_test.go",
+      "internal/metrics/metrics.go",
+      "internal/metrics/metrics_test.go",
+      "internal/status/types.go"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Status, enforcement and alert surface only: metrics, a per-sync tally, PrometheusRule, its promtool test and CI step, docs. No argv, validateQuotaArg, mapping files, RBAC or chart privilege change. Usage labels, recording rule, cached scrapes and usage events are left to later changes."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "New metrics and agent tests did not compile against the unchanged production code: PVStatusCounts, LimitsEnforcement and addSyncOutcome did not exist."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Added nfs_quota_agent_pv_status, limits_enforcement_checked and limits_enforced, and four alerts over them, the sync timestamp and the verification counter."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "Go tests with race, vet, Linux vet and lint, CI self-tests, helm checks, promtool rule tests, dashboard and citation checks passed; 20 of 21 hand-made mutants failed a test, the survivor being equivalent.",
+      "scope": "macOS arm64 with stubbed quota commands, local helm and promtool 3.17.0; no cluster, Prometheus server or quota filesystem, and the CI workflow step has not run on a runner.",
+      "evidence": [
+        "test:go-test-race-all-ok",
+        "test:make-fmt-check-vet-ok",
+        "test:make-ci-selftest-ok",
+        "test:golangci-lint-linux-0-issues",
+        "test:make-helm-checks-ok",
+        "test:promtool-test-rules-success"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Failed PVs, unenforced limits, stale sync and verification failures now have series and alerts."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Implementation, tests and documentation in place; behaviour against a running Prometheus and real filesystem is not verified."
+    }
+  ]
+}

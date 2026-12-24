@@ -519,6 +519,7 @@ kubectl delete crd quotapolicies.quota.nfs.io
 | `metrics.serviceMonitor.labels` | `{}` | ServiceMonitor labels |
 | `metrics.prometheusRule.enabled` | `false` | Enable PrometheusRule alerting |
 | `metrics.prometheusRule.labels` | `{}` | PrometheusRule labels |
+| `metrics.prometheusRule.syncStaleSeconds` | unset | Age at which `NFSQuotaSyncStale` fires. Unset: 10 × `config.syncInterval`; required if that is not written in whole h/m/s |
 | `dashboard.enabled` | `false` | Deploy Grafana dashboard ConfigMap |
 | `dashboard.labels` | `{}` | Additional labels for dashboard ConfigMap |
 | `dashboard.annotations` | `{}` | Annotations for dashboard ConfigMap |
@@ -1059,7 +1060,37 @@ nfs_quota_used_percent{directory="prod-data-xyz789"} 98.01
 nfs_quota_directories_total 45
 nfs_quota_warning_count 3
 nfs_quota_exceeded_count 1
+
+# Enforcement and sync health
+nfs_quota_agent_pv_status{status="applied",reason=""} 44
+nfs_quota_agent_pv_status{status="failed",reason="UnsafePath"} 1
+nfs_quota_agent_limits_enforcement_checked 1
+nfs_quota_agent_limits_enforced 1
+nfs_quota_agent_last_full_sync_timestamp_seconds 1798128000
 ```
+
+`nfs_quota_agent_pv_status{status,reason}` counts PVs by the outcome this agent
+itself reached in its last completed full sync, so a change seen by the watch
+shows at the next sync. `applied`: the limit is in force. `failed`: the attempt
+ended in an error, with the reason of `nfs.io/quota-status-reason`, or a volume
+this agent had limited lost its directory. `pending`: no verdict in that pass
+(overlapping paths could not be checked, or a directory is not measured yet).
+PVs that are not managed, have no directory on this node, or are seen by an HA
+standby are not counted. The three statuses are always present; a reason only
+while it has PVs. `nfs_quota_agent_limits_enforced` has no sample until
+`nfs_quota_agent_limits_enforcement_checked` is 1.
+
+With `metrics.prometheusRule.enabled=true` the chart defines these alerts:
+
+| Alert | Fires when | For | Severity |
+|---|---|---|---|
+| `NFSQuotaUsageHigh` | a directory is above 90% of its limit | 5m | warning |
+| `NFSQuotaUsageExceeded` | a directory is at or above 100% | 5m | critical |
+| `NFSQuotaAgentDown` | no agent reports | 1m | critical |
+| `NFSQuotaPVFailed` | PVs are `failed`, per reason | the larger of 300s and 2 sync intervals | warning |
+| `NFSQuotaLimitsNotEnforced` | the export does not enforce limits | 5m | critical |
+| `NFSQuotaSyncStale` | no full sync succeeded for 10 sync intervals, or none yet (not on an HA standby) | 5m | warning |
+| `NFSQuotaVerificationFailing` | a read-back did not match in the last 15m | 1m | warning |
 
 `nfs_quota_agent_reconcile_phase_duration_seconds{phase}` is a histogram with
 1ms–5s buckets (plus +Inf), `_sum` and `_count`. Fixed phases are `lock_wait`

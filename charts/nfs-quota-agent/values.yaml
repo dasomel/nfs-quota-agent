@@ -316,6 +316,10 @@ metrics:
     enabled: false
     # labels:
     #   role: alert-rules
+    # Age of the last successful full sync at which NFSQuotaSyncStale fires.
+    # Unset: 10 x config.syncInterval (300 at the default 30s). Required when
+    # syncInterval is not written in whole h/m/s.
+    # syncStaleSeconds: 300
 
 # Grafana dashboard configuration
 # Ships a curated Grafana 10+ dashboard ConfigMap with the `grafana_dashboard: "1"`

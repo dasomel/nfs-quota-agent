@@ -519,6 +519,7 @@ kubectl delete crd quotapolicies.quota.nfs.io
 | `metrics.serviceMonitor.labels` | `{}` | ServiceMonitor 라벨 |
 | `metrics.prometheusRule.enabled` | `false` | 프로메테우스 경보 룰 활성화 |
 | `metrics.prometheusRule.labels` | `{}` | PrometheusRule 라벨 |
+| `metrics.prometheusRule.syncStaleSeconds` | 미설정 | `NFSQuotaSyncStale`이 발생하는 경과 시간(초). 미설정이면 `config.syncInterval`의 10배이며, 주기를 정수 h/m/s로 쓰지 않았다면 필수 |
 | `dashboard.enabled` | `false` | Grafana 대시보드 ConfigMap 배포 |
 | `dashboard.labels` | `{}` | 대시보드 ConfigMap 추가 라벨 |
 | `dashboard.annotations` | `{}` | 대시보드 ConfigMap 어노테이션 |
@@ -1044,7 +1045,36 @@ nfs_quota_used_percent{directory="prod-data-xyz789"} 98.01
 nfs_quota_directories_total 45
 nfs_quota_warning_count 3
 nfs_quota_exceeded_count 1
+
+# 쿼타 적용 및 동기화 상태
+nfs_quota_agent_pv_status{status="applied",reason=""} 44
+nfs_quota_agent_pv_status{status="failed",reason="UnsafePath"} 1
+nfs_quota_agent_limits_enforcement_checked 1
+nfs_quota_agent_limits_enforced 1
+nfs_quota_agent_last_full_sync_timestamp_seconds 1798128000
 ```
+
+`nfs_quota_agent_pv_status{status,reason}`는 이 에이전트가 마지막으로 완료한
+전체 동기화에서 직접 도달한 결과별 PV 수입니다. watch가 본 변경은 다음
+동기화에 반영됩니다. `applied`: 제한이 적용 중. `failed`: 시도가 오류로
+끝났거나(`reason`은 `nfs.io/quota-status-reason` 값), 이 에이전트가 제한했던
+볼륨의 디렉토리가 사라짐. `pending`: 해당 회차에 판정 없음(경로 겹침을 확인할
+수 없거나 디렉토리를 아직 측정하지 않음). 관리 대상이 아니거나, 이 노드에
+디렉토리가 없거나, HA standby가 본 PV는 세지 않습니다. 세 상태는 항상 노출되고,
+reason은 해당 PV가 있을 때만 나타납니다. `nfs_quota_agent_limits_enforced`는
+`nfs_quota_agent_limits_enforcement_checked`가 1이 될 때까지 샘플이 없습니다.
+
+`metrics.prometheusRule.enabled=true`이면 차트가 다음 경보를 정의합니다:
+
+| 경보 | 발생 조건 | 지속 시간 | 심각도 |
+|---|---|---|---|
+| `NFSQuotaUsageHigh` | 디렉토리가 제한의 90% 초과 | 5m | warning |
+| `NFSQuotaUsageExceeded` | 디렉토리가 100% 이상 | 5m | critical |
+| `NFSQuotaAgentDown` | 보고하는 에이전트가 없음 | 1m | critical |
+| `NFSQuotaPVFailed` | `failed` PV가 있음(reason별) | 300초와 동기화 주기 2회 중 큰 값 | warning |
+| `NFSQuotaLimitsNotEnforced` | export가 제한을 강제하지 않음 | 5m | critical |
+| `NFSQuotaSyncStale` | 동기화 주기 10회 동안 성공한 전체 동기화가 없거나 아직 한 번도 없음(HA standby 제외) | 5m | warning |
+| `NFSQuotaVerificationFailing` | 최근 15분 내 read-back 불일치 | 1m | warning |
 
 `nfs_quota_agent_reconcile_phase_duration_seconds{phase}`는 1ms–5s 버킷(+Inf 포함), `_sum`, `_count`를 제공하는 히스토그램입니다. 고정 phase는 `lock_wait`(전역 뮤텍스 대기), `apply`(프로젝트 파일 쓰기/fsync와 쿼터 명령), `verify`(read-back 명령), `status_update`(클라이언트 제한 대기를 포함한 PV 어노테이션 GET/UPDATE와 기존 오류 처리), `other`(감사 로그·이벤트 큐 등록 등 잠금 안의 나머지 작업)입니다. 성공·실패한 watch reconcile마다 모든 phase를 한 번 기록하며, 캐시 적중 등으로 생략한 phase는 0입니다. HA 대기와 전체 동기화는 제외합니다. 큐가 등록 시각을 저장하지 않아 큐 대기 시간은 제공하지 않습니다. 비동기 Event 전송과 잠금 획득 전 작업도 제외합니다. 이 히스토그램은 scrape마다 갱신되며 다른 메트릭의 30초 캐시는 유지됩니다.
 

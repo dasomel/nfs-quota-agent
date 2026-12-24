@@ -346,7 +346,26 @@ jobs:
         run: helm lint ./charts/nfs-quota-agent
 
       - name: Check the rendered chart's guarded wiring
-        run: make helm-rbac-check helm-auth-check
+        run: make helm-rbac-check helm-auth-check helm-alerts-check
+
+      # Pinned release, checked against the sha256 it publishes. The download
+      # redirects to *.githubusercontent.com, already allowed above.
+      - name: Install promtool
+        env:
+          PROMETHEUS_VERSION: '3.17.0'
+          PROMETHEUS_SHA256: 9a73a05033c76ccec9dba2285eabdd897d347186908fa79417356f915fdb9427
+        run: |
+          set -euo pipefail
+          name="prometheus-${PROMETHEUS_VERSION}.linux-amd64"
+          dir="$(mktemp -d)"
+          curl -fsSL -o "$dir/prometheus.tar.gz" \
+            "https://github.com/prometheus/prometheus/releases/download/v${PROMETHEUS_VERSION}/${name}.tar.gz"
+          echo "${PROMETHEUS_SHA256}  $dir/prometheus.tar.gz" | sha256sum -c -
+          tar -xzf "$dir/prometheus.tar.gz" -C "$dir" --strip-components=1 "${name}/promtool"
+          echo "$dir" >> "$GITHUB_PATH"
+
+      - name: Test alert rules
+        run: make helm-rules-test REQUIRE_PROMTOOL=1
 
       - name: Template Helm chart (smoke test)
         run: helm template ./charts/nfs-quota-agent --set metrics.serviceMonitor.enabled=true --set metrics.prometheusRule.enabled=true --set podDisruptionBudget.enabled=true --set dashboard.enabled=true

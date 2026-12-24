@@ -1,4 +1,16 @@
 {{- if .Values.metrics.prometheusRule.enabled }}
+{{- /* D2 (#302): the sync alerts' timing follows config.syncInterval, read as
+whole h/m/s (30s, 1m30s): stale after 10 intervals. Cost: another duration form
+(1.5m, 500ms) fails the render. Escape hatch: syncStaleSeconds. */}}
+{{- $interval := toString .Values.config.syncInterval }}
+{{- $seconds := 0 }}
+{{- if regexMatch "^([0-9]+h)?([0-9]+m)?([0-9]+s)?$" $interval }}
+{{- $seconds = add (mul (regexFind "[0-9]+h" $interval | trimSuffix "h" | atoi) 3600) (mul (regexFind "[0-9]+m" $interval | trimSuffix "m" | atoi) 60) (regexFind "[0-9]+s" $interval | trimSuffix "s" | atoi) }}
+{{- end }}
+{{- $stale := int (.Values.metrics.prometheusRule.syncStaleSeconds | default (mul $seconds 10)) }}
+{{- if le $stale 0 }}
+{{- fail (printf "set metrics.prometheusRule.syncStaleSeconds: no threshold can be derived from config.syncInterval %q" $interval) }}
+{{- end }}
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
@@ -37,4 +49,44 @@ spec:
           annotations:
             summary: "NFS Quota Agent is down"
             description: "The NFS Quota Agent has been down for more than 1 minute."
+        - alert: NFSQuotaPVFailed
+          expr: sum by (reason) (nfs_quota_agent_pv_status{status="failed"}) > 0
+          # Two sync intervals at the default threshold, so one retry can clear it.
+          for: {{ max 300 (div $stale 5) }}s
+          labels:
+            severity: warning
+          annotations:
+            summary: "NFS Quota failed for PVs: {{ `{{ $labels.reason }}` }}"
+            description: "{{ `{{ $value }}` }} PV(s) have no confirmed quota, reason {{ `{{ $labels.reason }}` }}. Find them by their nfs.io/quota-status annotation and check their Events and the agent log."
+        - alert: NFSQuotaLimitsNotEnforced
+          # A standby and an agent that has no answer yet have no such series.
+          expr: nfs_quota_agent_limits_enforced == 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "NFS Quota limits are not enforced on {{ `{{ $labels.instance }}` }}"
+            description: "The export has project quota enforcement off, so no limit holds. Check its mount options (prjquota; btrfs quota enable) and the agent log."
+        - alert: NFSQuotaSyncStale
+          # The second branch is an agent that has never completed a sync.
+          expr: |
+            (
+              time() - (nfs_quota_agent_last_full_sync_timestamp_seconds > 0) > {{ $stale }}
+              or nfs_quota_agent_last_full_sync_timestamp_seconds == 0
+            )
+            and nfs_quota_agent_ha_active == 1
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "NFS Quota full sync is stale on {{ `{{ $labels.instance }}` }}"
+            description: "No full sync has succeeded for over {{ $stale }}s, or none since the agent started. Check the agent log for sync errors and its /ready response."
+        - alert: NFSQuotaVerificationFailing
+          expr: increase(nfs_quota_agent_verification_failures_total[15m]) > 0
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: "NFS Quota read-back verification is failing on {{ `{{ $labels.instance }}` }}"
+            description: "A quota command succeeded but the filesystem did not report the requested limit. Check the agent log and the audit log for the PV and the mismatch."
 {{- end }}
