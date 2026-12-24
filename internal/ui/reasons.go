@@ -50,8 +50,9 @@ type reasonEntry struct {
 // D18: one catalogue, served by /api/quota-reasons so the page does not keep a second
 // copy. The text follows the reason table in docs/integration-contract.md; the
 // page treats an unknown or missing reason as EnforcementFailed, as that
-// document says. HAStandby is not in the table: the classifier can return it,
-// although ensureQuota returns before writing it to a PV.
+// document says. HAStandby is not in the table: ensureQuota normally returns it
+// without writing it to a PV, but a takeover (retireStaleMapping) that finds the
+// node on standby mid-apply does write it.
 var reasonCatalogue = map[string]reasonEntry{
 	v1alpha1.ReasonLimitsNotEnforced: {
 		LimitInForce: limitNone,

@@ -75,6 +75,32 @@ func headed(text, prefix string) (titles []string, bodies map[string]string) {
 	return titles, bodies
 }
 
+var shellComment = regexp.MustCompile(`(?:^|\s+)#(?:\s.*)?$`)
+
+// codeBlocks returns the fenced blocks of markdown, comments stripped.
+func codeBlocks(text string) []string {
+	var blocks []string
+	var block strings.Builder
+	fenced := false
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(line, "```") {
+			if fenced {
+				blocks = append(blocks, block.String())
+				block.Reset()
+			}
+			fenced = !fenced
+			continue
+		}
+		if !fenced {
+			continue
+		}
+		if code := shellComment.ReplaceAllString(line, ""); code != "" {
+			block.WriteString(code + "\n")
+		}
+	}
+	return blocks
+}
+
 // Every status reason, alert and event needs its entry in both guides (#304).
 // The reasons are the dashboard catalogue's, which
 // TestReasonCatalogueCoversAgentClassifier holds to the agent's classifier.
@@ -93,6 +119,7 @@ func TestTroubleshootingGuideIsComplete(t *testing.T) {
 		t.Fatalf("nothing to check: %d reasons, %d alerts, %d events", len(reasons), len(alerts), len(events))
 	}
 
+	var english []string
 	for _, guide := range []struct {
 		file, reasons, alerts, events string
 		parts                         []string
@@ -105,6 +132,18 @@ func TestTroubleshootingGuideIsComplete(t *testing.T) {
 		doc, err := os.ReadFile("../../docs/" + guide.file)
 		if err != nil {
 			t.Fatal(err)
+		}
+		// A command changed in one guide must change in the other.
+		if blocks := codeBlocks(string(doc)); english == nil {
+			english = blocks
+		} else if len(blocks) != len(english) {
+			t.Errorf("%s has %d code blocks, the English guide %d", guide.file, len(blocks), len(english))
+		} else {
+			for i := range blocks {
+				if blocks[i] != english[i] {
+					t.Errorf("%s: code block %d differs from the English guide:\n%s\nEnglish:\n%s", guide.file, i+1, blocks[i], english[i])
+				}
+			}
 		}
 		_, chapters := headed(string(doc), "## ")
 		for chapter, want := range map[string][]string{guide.reasons: reasons, guide.alerts: alerts, guide.events: events} {
@@ -138,6 +177,10 @@ func TestTroubleshootingGuideIsComplete(t *testing.T) {
 				if strings.TrimSpace(bodies[part]) == "" {
 					t.Errorf("%s: %s: %q is empty", guide.file, reason, part)
 				}
+			}
+			// parts[2] is how to confirm.
+			if len(codeBlocks(bodies[parts[2]])) == 0 {
+				t.Errorf("%s: %s: %q has no command block", guide.file, reason, parts[2])
 			}
 			if want := "`limitInForce`: `" + entry.LimitInForce + "`"; !strings.Contains(bodies[parts[0]], want) {
 				t.Errorf("%s: %s must state %s", guide.file, reason, want)

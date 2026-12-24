@@ -14,10 +14,14 @@ POD=$(kubectl -n $NS get pod -l app.kubernetes.io/name=nfs-quota-agent -o jsonpa
 PV=<pv-name>   # 클레임의 PV: kubectl get pvc <claim> -n <namespace> -o jsonpath='{.spec.volumeName}'
 ```
 
-NFS 서버 노드에서 실행하는 명령(호스트 명령)용:
+NFS 서버 노드에서 실행하는 명령(호스트 명령)에는 그 노드의 export 디렉토리가 필요합니다. 차트 값 `nfsExport.hostPath`(기본값 `/data`)이며, 릴리스에서 읽을 수 있습니다.
 
 ```bash
-EXPORT=/srv/nfs/k8s                        # 노드의 export 디렉토리 (차트 값 nfsExport.hostPath)
+kubectl -n $NS get daemonset nfs-quota-agent -o jsonpath='{.spec.template.spec.volumes[?(@.name=="nfs-export")].hostPath.path}{"\n"}'
+```
+
+```bash
+EXPORT=<export-directory-on-the-node>      # 위에서 읽은 차트 값 nfsExport.hostPath
 MNT=$(findmnt -no TARGET -T "$EXPORT")     # 그 마운트 지점
 DIR=$EXPORT/<directory-of-the-volume>
 ```
@@ -86,10 +90,17 @@ kubectl get events -n default --field-selector involvedObject.name=$PV
 kubectl -n $NS logs $POD | grep -F "limits are not enforced"
 # NFS 서버 노드에서
 findmnt -T "$EXPORT" -o TARGET,FSTYPE,OPTIONS
-sudo xfs_quota -x -f -c 'state -p' "$MNT"   # XFS / ext4: "Enforcement: ON"이어야 함
+sudo xfs_quota -x -f -c 'state -p' "$MNT"   # XFS / ext4: "Project quota state" 아래가 "Enforcement: ON"이어야 함
 sudo btrfs qgroup show "$MNT"               # btrfs: 꺼져 있으면 "quotas not enabled"로 실패
-modinfo quota_tree && modinfo quota_v2      # ext4: 둘 다 있어야 함
 sudo dmesg | grep -i quota
+```
+
+`state -p` 출력에서 중요한 줄은 `Project quota state on ...` 아래의 `Enforcement: ON`입니다. 그 위의 `Accounting: ON`만으로는 충분하지 않습니다. 에이전트는 ext4에도 이 명령을 씁니다([`enforcement.go`](../internal/quota/enforcement.go)).
+
+커널 모듈 확인은 **ext4 export에만** 해당합니다. XFS나 btrfs 호스트에서 `Module quota_tree not found`가 나와도 문제와 관계없습니다.
+
+```bash
+modinfo quota_tree && modinfo quota_v2      # ext4 전용: 둘 다 있어야 함
 ```
 
 #### 해결 방법
@@ -116,7 +127,8 @@ sudo dmesg | grep -i quota
 2. 에이전트 시작 시 이미 한도보다 많은 데이터가 있었고 아직 한도가 없는 디렉토리입니다. 이런 데이터는 디렉토리를 순회해 측정합니다.
 3. 쿼타 리포트가 실패했거나 해당 경로의 행이 없어 현재 사용량을 알 수 없습니다.
 4. 디렉토리를 측정하지 못했습니다. 순회가 실패했거나 큰 트리가 제한 시간(최대 1분, `syncInterval`이 짧으면 더 짧음) 안에 끝나지 않았습니다.
-5. 같은 경로에 남은 데이터보다 작은 크기로 PVC를 다시 만들었습니다(XFS / ext4).
+5. 같은 경로에 남은 데이터보다 작은 크기로 PVC를 다시 만들었습니다(XFS / ext4). 에이전트가 이전 매핑을 넘겨받으려던 경우에는 로그에 `already holds ... more than the ... requested`가 남습니다.
+6. 큰 데이터가 발견된 것이 아니라 디렉토리를 **아직 측정하지 않은** 경우입니다. 한도를 적용하기 전에 디렉토리를 측정해야 하는데 이번 전체 동기화의 측정 시간이 소진되면, `applied`였던 PV가 `UnsafeShrinkRejected`가 됩니다. 로그 줄은 `Failed to ensure quota for PV`이며 오류에 `not measured yet: this sync pass's walk time is spent, a later pass measures it`가 들어 있습니다. 이 경우에는 `current usage is unsafe or unknown` 줄이 남지 않습니다. 디렉토리를 측정해 한도에 맞으면 저절로 해소됩니다. 전체 동기화 한 번의 측정은 하나의 시간 예산(최대 1분, `syncInterval`이 짧으면 더 짧음)을 나눠 쓰고 대기 중인 디렉토리는 도착한 순서로 처리하므로, 대기가 많으면 여러 번의 동기화가 걸립니다.
 
 XFS와 ext4는 KiB 단위로 강제하므로 요청값을 내림한 뒤 비교합니다.
 
@@ -124,6 +136,8 @@ XFS와 ext4는 KiB 단위로 강제하므로 요청값을 내림한 뒤 비교�
 
 ```bash
 kubectl -n $NS logs $POD | grep -F "current usage is unsafe or unknown"
+kubectl -n $NS logs $POD | grep -F "not measured yet"
+kubectl -n $NS logs $POD | grep -E "already holds .* requested for PV"
 kubectl get pv $PV -o jsonpath='{.spec.capacity.storage}{"\t"}{.metadata.annotations.nfs\.io/enforced-limit-bytes}{"\n"}'
 kubectl exec -n $NS $POD -- /nfs-quota-agent audit --pv=$PV --fails-only   # audit.enabled일 때만
 # NFS 서버 노드에서
@@ -135,7 +149,7 @@ sudo btrfs qgroup show -re "$MNT"               # btrfs
 
 #### 해결 방법
 
-볼륨의 공간을 비우거나 더 큰 용량을 요청하십시오. PV 용량을 늘리거나(StorageClass가 허용하면 PVC 확장, 아니면 관리자가 PV 변경) `QuotaPolicy` 한도를 조정합니다. 사용량을 읽지 못하면 먼저 리포트 명령 문제를 해결합니다(로그에 오류가 있음). [data already in the directory](integration-contract.md#data-already-in-the-directory) 참고.
+로그에 `not measured yet`이 있으면 기다리십시오. 그 밖에는 볼륨의 공간을 비우거나 더 큰 용량을 요청하십시오. PV 용량을 늘리거나(StorageClass가 허용하면 PVC 확장, 아니면 관리자가 PV 변경) `QuotaPolicy` 한도를 조정합니다. 사용량을 읽지 못하면 먼저 리포트 명령 문제를 해결합니다(로그에 오류가 있음). [data already in the directory](integration-contract.md#data-already-in-the-directory) 참고.
 
 #### 재시도와 해제
 
@@ -153,11 +167,11 @@ sudo btrfs qgroup show -re "$MNT"               # btrfs
 
 PV의 로그 줄에 어느 것인지 나옵니다.
 
-1. `project identity conflict`: `/etc/projects` 또는 `/etc/projid`가 경로, 프로젝트 이름, ID를 이미 다른 것에 할당했고 에이전트가 넘겨받지 않습니다(사용자 지정 `nfs.io/project-name`, 다른 Bound PV가 사용 중, 관리자의 프로젝트).
+1. `project identity conflict`(XFS / ext4): `/etc/projects` 또는 `/etc/projid`가 경로, 프로젝트 이름, ID를 이미 다른 것에 할당했고 에이전트가 넘겨받지 않았습니다. `(not taking over:` 뒤의 문구가 이유입니다. 해결 방법을 참고하십시오.
 2. `project identity conflict` 없는 `failed to add project`: 매핑 파일을 갱신하지 못했습니다.
 3. `failed to set quota limit` / `failed to initialize project`(XFS), `failed to set quota limit`(ext4), `failed to set btrfs quota limit`: 쿼타 명령이 실패했습니다.
 4. btrfs: `is not a btrfs subvolume`. 볼륨 디렉토리는 subvolume이어야 하고 쿼타가 활성화되어 있어야 합니다.
-5. `invalid path` / `invalid projectName`: 경로나 이름의 공백, 따옴표, 제어 문자 또는 프로젝트 이름의 `:`.
+5. `invalid path` / `invalid projectName`: 경로나 이름에 공백, 작은따옴표 또는 큰따옴표, 제어 문자가 있습니다. XFS와 ext4에서는 프로젝트 이름(`nfs.io/project-name`)에 `:`가 있거나, 정확히 `Project`이거나, `#` 또는 `-`로 시작해도 거부합니다([`validate.go`](../internal/quota/validate.go)).
 6. `read-back verification failed`: 명령은 성공했지만 리포트를 읽지 못했거나 행이 없거나 다른 값이 나옵니다. XFS와 ext4는 요청값을 KiB 단위로 내림하며, 그것만으로는 불일치가 아닙니다.
 7. `check path`: 디렉토리를 검사하지 못했습니다(예: I/O 또는 권한 오류).
 
@@ -170,17 +184,38 @@ kubectl -n $NS logs $POD | grep -F "$PV"
 kubectl exec -n $NS $POD -- /nfs-quota-agent audit --pv=$PV --fails-only   # audit.enabled일 때만
 # NFS 서버 노드에서
 ls -ld "$DIR"
-sudo grep -F "$(basename "$DIR")" /etc/projects
-sudo grep pv_ /etc/projid
+sudo cat /etc/projects                       # id:경로 (에이전트가 보는 경로, /export/...)
+sudo cat /etc/projid                         # 이름:id, 사용자 지정 이름과 관리자의 항목 포함
 sudo xfs_quota -x -c 'report -p -h' "$MNT"   # XFS
 sudo repquota -P -s "$MNT"                   # ext4
 sudo btrfs subvolume show "$DIR"             # btrfs
 sudo btrfs qgroup show -re "$MNT"            # btrfs
 ```
 
+충돌이면 그 경로나 프로젝트 이름을 쓰는 `Bound` PV도 확인합니다(어노테이션이 없으면 이름은 `pv_`에 PV 이름을 붙이고 `-`를 `_`로 바꾼 뒤 `pv_` 다음 32자까지 자른 것입니다).
+
+```bash
+kubectl get pv -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.phase}{"\t"}{.spec.nfs.path}{.spec.csi.volumeAttributes}{.spec.local.path}{.spec.hostPath.path}{"\t"}{.metadata.annotations.nfs\.io/project-name}{"\n"}{end}'
+```
+
 #### 해결 방법
 
-로그가 가리키는 것을 고칩니다. 충돌이면 새 PV에 같은 `nfs.io/project-name`을 설정하거나 `/etc/projects`와 `/etc/projid`에서 이전 줄을 제거합니다. 먼저 [에이전트의 리밋 제거](../README-ko.md#에이전트의-모든-리밋-제거-xfs와-ext4)의 주의 사항을 읽으십시오. 파일은 관리자와 공유하고 에이전트는 잠그지 않으며 파드에 단일 파일로 마운트되므로 제자리에서 편집합니다(`sed -i`나 `mv`가 아니라 `cp`로 덮어쓰기). 삭제된 PV의 남은 매핑은 [`cleanup` 명령](../README-ko.md#cleanup-명령어)(기본이 dry run)으로 확인할 수 있습니다. btrfs: 볼륨을 subvolume으로 만듭니다.
+로그가 가리키는 것을 고칩니다. btrfs: 볼륨을 subvolume으로 만듭니다.
+
+`project identity conflict`는 `(not taking over:` 뒤의 문구에 따라 처리합니다. **누구의 줄인지 확인하기 전에는 매핑 줄을 제거하지 마십시오.** 에이전트가 거부하는 것은 사용 중인 볼륨이나 관리자의 매핑을 보호하기 위해서입니다.
+
+| 로그 문구 | 의미 | 조치 |
+|---|---|---|
+| `PV <name> still uses the mapping` | `Bound` PV가 그 경로나 프로젝트를 사용 중 | 매핑 파일을 건드리지 마십시오. 두 PV 중 하나를 삭제하거나 다른 경로 또는 프로젝트 이름으로 다시 만듭니다. 한쪽이 마지막 요소만으로 그 디렉토리에 도달한 경우(`config.nfsServerPath` 밖의 경로)에는 그 PV를 삭제하거나 다시 지정합니다 |
+| `project "<name>" was not derived by this agent` | 이름이 `pv_`로 시작하지 않음: 사용자 지정 `nfs.io/project-name` 또는 관리자의 프로젝트. 이 검사가 먼저이므로 사용하는 PV가 없다는 뜻은 **아닙니다** | `Bound` PV를 확인합니다(위 명령). 경로나 이름을 쓰는 PV가 있으면 위 행과 같이 처리합니다. 사라진 내 PV의 사용자 지정 이름이었다면 [a path used again by another PV](integration-contract.md#a-path-used-again-by-another-pv)의 두 가지 방법 중 하나를 씁니다. 그 밖에는 관리자의 프로젝트이므로 소유자에게 문의합니다. 에이전트에서 고칠 것은 없습니다 |
+| `is not one this agent derives`, `is not inside`, `has more than one path`, `has more than one name`, `has a path and no name`, `is also mapped to id`, `unusable`, `no mapping entry explains` | 에이전트가 쓰는 형식의 줄이 아님 | 그 줄의 소유자에게 문의합니다. 에이전트를 위해 임의로 제거하지 마십시오 |
+| `list PVs:`, `is no longer listed as it was on this path` | 이전 볼륨이 사라졌는지 확인하지 못함 | 재시도합니다. 계속되면 API 접근을 확인합니다 |
+| `read usage:`, `measure <path>:` | 사용 중인 용량을 알 수 없음 | 표시된 리포트 명령 또는 디렉토리 오류를 해결합니다 |
+| `remove project id`, `remove project name` | 매핑 파일 쓰기 실패 | 표시된 오류를 해결합니다 |
+
+디렉토리에 요청값보다 많은 데이터가 있어 넘겨받기를 거부한 경우는 [`UnsafeShrinkRejected`](#unsafeshrinkrejected)로 표시됩니다.
+
+매핑 파일을 편집하기 전에: 에이전트는 파일을 잠그지 않으므로 볼륨 프로비저닝이 없을 때 작업하고, 파드에 단일 파일로 마운트되므로 제자리에서 편집합니다(`sed -i`나 `mv`가 아니라 `cp`로 덮어쓰기). 명령은 [퀵 스타트 테스트 볼륨의 리밋 제거](../README-ko.md#빠른-시작-테스트-볼륨의-리밋-제거), 주의 사항은 [에이전트의 리밋 제거](../README-ko.md#에이전트의-모든-리밋-제거-xfs와-ext4)를 참고하십시오. 삭제된 PV의 남은 매핑은 [`cleanup` 명령](../README-ko.md#cleanup-명령어)(기본이 dry run)으로 확인할 수 있습니다.
 
 #### 재시도와 해제
 
@@ -292,12 +327,16 @@ kubectl get pv -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.phas
 
 1. 목록 조회 중 일시적인 API 서버 오류.
 2. 에이전트의 ServiceAccount가 `quotapolicies` 또는 `persistentvolumeclaims`를 list할 수 없습니다(차트는 `quotaPolicy.enabled`일 때만 부여).
-3. CRD가 설치되지 않았거나 오래되었습니다(`helm upgrade`는 CRD를 갱신하지 않음).
+
+CRD가 없는 것은 이 원인이 되지 않습니다. 에이전트는 `QuotaPolicy CRD not installed`를 한 번 기록하고 정책이 없는 것처럼 동작하므로 PV 용량이 적용됩니다. 해석할 수 없는 객체는 건너뜁니다(`Failed to convert QuotaPolicy`). `quotaPolicy.enabled=false`이면 에이전트는 이 원인을 설정하지 않습니다.
 
 #### 확인 방법
 
+`can-i` 확인은 `quotaPolicy.enabled`가 true일 때만 의미가 있으며, DaemonSet에는 `--enable-quota-policy`로 나타납니다. 그 줄의 출력이 없으면 기능이 꺼져 있고 차트가 두 권한을 모두 부여하지 않으므로 `no`가 정상입니다.
+
 ```bash
-kubectl -n $NS logs $POD | grep -E "Cannot read QuotaPolicy|Failed to list PersistentVolumeClaims|governing policy is unknown"
+kubectl -n $NS logs $POD | grep -E "Cannot read QuotaPolicy|Failed to list PersistentVolumeClaims|governing policy is unknown|QuotaPolicy CRD not installed|Failed to convert QuotaPolicy"
+kubectl -n $NS get daemonset nfs-quota-agent -o jsonpath='{.spec.template.spec.containers[0].args}{"\n"}' | grep -F -- --enable-quota-policy
 kubectl get crd quotapolicies.quota.nfs.io
 kubectl auth can-i list quotapolicies.quota.nfs.io --as=system:serviceaccount:$NS:nfs-quota-agent
 kubectl auth can-i list persistentvolumeclaims --all-namespaces --as=system:serviceaccount:$NS:nfs-quota-agent
@@ -305,7 +344,7 @@ kubectl auth can-i list persistentvolumeclaims --all-namespaces --as=system:serv
 
 #### 해결 방법
 
-API 접근이나 RBAC를 복구하거나(`quotaPolicy.enabled=true`로 릴리스 업그레이드), CRD를 적용합니다: `kubectl apply -f charts/nfs-quota-agent/crds/`.
+API 접근을 복구하거나, `quotaPolicy.enabled=true`로 릴리스를 업그레이드해 RBAC 권한을 복구합니다.
 
 #### 재시도와 해제
 
@@ -375,7 +414,7 @@ kubectl get quotapolicy -A -o yaml | grep -B8 -A4 storageClassNames
 
 #### 의미
 
-이 에이전트 인스턴스는 HA 대기 상태라 아무것도 바꾸지 않았습니다. 대기 인스턴스는 보통 PV 상태를 쓰지 않습니다. 이 원인은 `QuotaPolicy` 상태에서 보이며, 드물게 적용 도중 대기로 바뀐 경우 PV에도 보일 수 있습니다(에이전트 코드 기준).
+이 에이전트 인스턴스는 HA 대기 상태라 아무것도 바꾸지 않았습니다. 대기 인스턴스는 보통 PV 상태를 쓰지 않으며, 이 원인은 `QuotaPolicy` 상태에서 보입니다. PV에 남는 경우는 하나입니다(XFS / ext4). 삭제된 볼륨이 남긴 매핑을 에이전트가 넘겨받는 도중에 노드가 대기로 바뀐 경우이며, 활성 에이전트가 한도를 적용할 때까지 PV에 남습니다.
 
 `limitInForce`: `previous`
 
@@ -395,7 +434,7 @@ curl -s http://localhost:9090/metrics | grep nfs_quota_agent_ha_active   # port-
 
 #### 해결 방법
 
-활성 인스턴스를 확인합니다. 마커 파일은 HA 도구를 통해서만 만들거나 지우고, `ha.activeFile`은 컨테이너 안의 경로로 설정합니다([HA and DR](ha-dr.md)).
+활성 인스턴스를 확인합니다. 마커 파일은 HA 도구를 통해서만 만들거나 지우고, `ha.activeFile`은 `state.path`(기본값 `/var/lib/nfs-quota-agent`) 아래의 경로로 설정합니다. 에이전트는 컨테이너 안에서 읽고, 호스트의 HA 도구는 `state.hostPath` 아래에서 접근합니다([HA and DR](ha-dr.md#2-the-signal-a-file-not-a-protocol)).
 
 #### 재시도와 해제
 
@@ -461,11 +500,11 @@ export의 프로젝트 쿼타 강제가 5분 동안 꺼져 있습니다. [`Limit
 
 ### NFSQuotaSyncStale
 
-기본값으로 동기화 간격의 10배 동안 성공한 전체 동기화가 없거나, 시작 이후 한 번도 없습니다. 상태가 갱신되지 않습니다. 로그의 `quota sync failed`와 `/ready` 본문을 확인합니다.
+기본값으로 동기화 간격의 10배 동안 성공한 전체 동기화가 없거나, 시작 이후 한 번도 없습니다. 이 상태가 5분 지속되면 알림이 발생합니다. 상태가 갱신되지 않습니다. 로그의 `quota sync failed`와 `/ready` 본문을 확인합니다.
 
 ### NFSQuotaUsageSampleStale
 
-같은 시간 동안 완료된 사용량 샘플이 없어 사용량 메트릭, 알림, 사용량 이벤트가 오래된 값입니다. 쿼타 리포트나 디렉토리 순회가 멈췄거나 느립니다. 멈춘 명령은 에이전트를 재시작할 때까지 샘플링을 중단시킵니다.
+같은 시간 동안 완료된 사용량 샘플이 없어(알림은 5분을 더 기다립니다) 사용량 메트릭, 알림, 사용량 이벤트가 오래된 값입니다. 쿼타 리포트나 디렉토리 순회가 멈췄거나 느립니다. 멈춘 명령은 에이전트를 재시작할 때까지 샘플링을 중단시킵니다.
 
 ### NFSQuotaVerificationFailing
 
@@ -509,8 +548,8 @@ Warning: 한도는 적용 중이지만 적용 시점에 디렉토리에 이미 �
 
 ### QuotaNearLimit
 
-Normal: 샘플된 사용량이 한도의 90%를 넘었습니다. 공간을 비우거나 용량을 늘립니다. 최대 하루 한 번 반복됩니다.
+Normal: 샘플된 사용량이 한도의 90%를 넘고 100% 미만입니다. 공간을 비우거나 용량을 늘립니다. 그 상태가 유지되면 24시간 뒤에 반복하며, 사용량이 85% 아래로 내려갔다가 다시 넘으면 바로 알립니다. 사용량 샘플 한 번은 사용량 이벤트를 최대 50개 남기고 나머지는 다음 샘플에서 남깁니다. 재시작이나 failover 뒤에는 다시 알립니다.
 
 ### QuotaExceeded
 
-Warning: 샘플된 사용량이 한도 이상이며 쓰기가 실패합니다. 공간을 비우거나 용량을 늘립니다. 최대 하루 한 번 반복됩니다.
+Warning: 샘플된 사용량이 한도 이상이며 쓰기가 실패합니다(ext4의 root는 예외). 공간을 비우거나 용량을 늘립니다. `QuotaNearLimit` 직후라도 한도에 도달하면 알리고 그 뒤 24시간마다 반복합니다. 85% 아래 해제와 샘플당 50개 제한은 [`QuotaNearLimit`](#quotanearlimit)과 같습니다.

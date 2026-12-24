@@ -14,10 +14,14 @@ POD=$(kubectl -n $NS get pod -l app.kubernetes.io/name=nfs-quota-agent -o jsonpa
 PV=<pv-name>   # the PV of a claim: kubectl get pvc <claim> -n <namespace> -o jsonpath='{.spec.volumeName}'
 ```
 
-For commands run on the NFS server node (host commands):
+For commands run on the NFS server node (host commands), you need the export directory on that node. It is the chart value `nfsExport.hostPath` (default `/data`); read it from the release:
 
 ```bash
-EXPORT=/srv/nfs/k8s                        # the export directory on the node (chart value nfsExport.hostPath)
+kubectl -n $NS get daemonset nfs-quota-agent -o jsonpath='{.spec.template.spec.volumes[?(@.name=="nfs-export")].hostPath.path}{"\n"}'
+```
+
+```bash
+EXPORT=<export-directory-on-the-node>      # the chart value nfsExport.hostPath, read above
 MNT=$(findmnt -no TARGET -T "$EXPORT")     # its mount point
 DIR=$EXPORT/<directory-of-the-volume>
 ```
@@ -86,10 +90,17 @@ From the agent's check (`xfs_quota state -p` on XFS and ext4, `btrfs qgroup show
 kubectl -n $NS logs $POD | grep -F "limits are not enforced"
 # on the NFS server node
 findmnt -T "$EXPORT" -o TARGET,FSTYPE,OPTIONS
-sudo xfs_quota -x -f -c 'state -p' "$MNT"   # XFS / ext4: expect "Enforcement: ON"
+sudo xfs_quota -x -f -c 'state -p' "$MNT"   # XFS / ext4: expect "Enforcement: ON" under "Project quota state"
 sudo btrfs qgroup show "$MNT"               # btrfs: fails with "quotas not enabled" if off
-modinfo quota_tree && modinfo quota_v2      # ext4: both must be found
 sudo dmesg | grep -i quota
+```
+
+In the `state -p` output the line that matters is `Enforcement: ON` under `Project quota state on ...`; `Accounting: ON` above it is not enough. The agent runs this command for ext4 too ([`enforcement.go`](../internal/quota/enforcement.go)).
+
+For **ext4 exports only**, check the kernel modules. On an XFS or btrfs host `Module quota_tree not found` says nothing about the problem.
+
+```bash
+modinfo quota_tree && modinfo quota_v2      # ext4 only: both must be found
 ```
 
 #### Fix
@@ -116,7 +127,8 @@ From the agent's shrink guard:
 2. A directory that already held more than the limit when the agent started, and had no limit yet. Such data is measured by walking the directory.
 3. The quota report failed, or has no row for the path, so current usage is unknown.
 4. The directory could not be measured: the walk failed, or a large tree did not finish within its time limit (at most one minute, shorter with a short `syncInterval`).
-5. A PVC was recreated on the same path with a smaller size than the retained data (XFS / ext4).
+5. A PVC was recreated on the same path with a smaller size than the retained data (XFS / ext4). When the agent was about to take over the old mapping, the log says `already holds ... more than the ... requested`.
+6. Nothing was found to be too large: the directory is **not measured yet**. A PV that said `applied` turns `UnsafeShrinkRejected` when its directory must be measured before the limit is applied and this full sync's time for measuring is spent. The log line is `Failed to ensure quota for PV`, its error containing `not measured yet: this sync pass's walk time is spent, a later pass measures it`; the `current usage is unsafe or unknown` line does not appear for it. It resolves by itself once the directory is measured and fits the limit. The measurements of one full sync share one time budget (at most one minute, shorter with a short `syncInterval`) and waiting directories are served in the order they arrived, so with many of them it takes several syncs.
 
 XFS and ext4 enforce whole KiB: a request is rounded down before it is compared.
 
@@ -124,6 +136,8 @@ XFS and ext4 enforce whole KiB: a request is rounded down before it is compared.
 
 ```bash
 kubectl -n $NS logs $POD | grep -F "current usage is unsafe or unknown"
+kubectl -n $NS logs $POD | grep -F "not measured yet"
+kubectl -n $NS logs $POD | grep -E "already holds .* requested for PV"
 kubectl get pv $PV -o jsonpath='{.spec.capacity.storage}{"\t"}{.metadata.annotations.nfs\.io/enforced-limit-bytes}{"\n"}'
 kubectl exec -n $NS $POD -- /nfs-quota-agent audit --pv=$PV --fails-only   # only with audit.enabled
 # on the NFS server node
@@ -135,7 +149,7 @@ sudo btrfs qgroup show -re "$MNT"               # btrfs
 
 #### Fix
 
-Free space in the volume, or ask for more: raise the PV capacity (expand the PVC where the StorageClass allows it, otherwise an administrator changes the PV) or the `QuotaPolicy` bound. If usage cannot be read, fix the report command first (the log names the error). See [data already in the directory](integration-contract.md#data-already-in-the-directory).
+If the log says `not measured yet`, wait. Otherwise free space in the volume, or ask for more: raise the PV capacity (expand the PVC where the StorageClass allows it, otherwise an administrator changes the PV) or the `QuotaPolicy` bound. If usage cannot be read, fix the report command first (the log names the error). See [data already in the directory](integration-contract.md#data-already-in-the-directory).
 
 #### Retry and clearing
 
@@ -153,11 +167,11 @@ Setting the limit or reading it back failed, or something not covered by another
 
 The log line of the PV names which one:
 
-1. `project identity conflict`: `/etc/projects` or `/etc/projid` already give the path, the project name or the ID to something else, and the agent will not take it over (a custom `nfs.io/project-name`, another bound PV using it, an administrator's project).
+1. `project identity conflict` (XFS / ext4): `/etc/projects` or `/etc/projid` already give the path, the project name or the ID to something else, and the agent did not take it over. The text after `(not taking over:` says why; see Fix.
 2. `failed to add project` without `project identity conflict`: the mapping files could not be updated.
 3. `failed to set quota limit` / `failed to initialize project` (XFS), `failed to set quota limit` (ext4), `failed to set btrfs quota limit`: the quota command failed.
 4. btrfs: `is not a btrfs subvolume`. The volume directory must be a subvolume and quotas must be enabled.
-5. `invalid path` / `invalid projectName`: whitespace, quotes or control characters in the path or name, or a `:` in the project name.
+5. `invalid path` / `invalid projectName`: the path or name has whitespace, a single or double quote, or a control character. On XFS and ext4 a project name (`nfs.io/project-name`) is also refused if it contains `:`, is exactly `Project`, or starts with `#` or `-` ([`validate.go`](../internal/quota/validate.go)).
 6. `read-back verification failed`: the command succeeded but the report could not be read, has no row, or shows another value. XFS and ext4 round the request down to whole KiB; that alone is not a mismatch.
 7. `check path`: the directory could not be inspected (for example an I/O or permission error).
 
@@ -170,17 +184,38 @@ kubectl -n $NS logs $POD | grep -F "$PV"
 kubectl exec -n $NS $POD -- /nfs-quota-agent audit --pv=$PV --fails-only   # only with audit.enabled
 # on the NFS server node
 ls -ld "$DIR"
-sudo grep -F "$(basename "$DIR")" /etc/projects
-sudo grep pv_ /etc/projid
+sudo cat /etc/projects                       # id:path (paths as the agent sees them, /export/...)
+sudo cat /etc/projid                         # name:id, including custom names and an administrator's
 sudo xfs_quota -x -c 'report -p -h' "$MNT"   # XFS
 sudo repquota -P -s "$MNT"                   # ext4
 sudo btrfs subvolume show "$DIR"             # btrfs
 sudo btrfs qgroup show -re "$MNT"            # btrfs
 ```
 
+For a conflict, also see which PVs are `Bound` on the path or with the project name (without the annotation the name is `pv_` plus the PV name, `-` as `_`, cut to 32 characters after `pv_`):
+
+```bash
+kubectl get pv -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.phase}{"\t"}{.spec.nfs.path}{.spec.csi.volumeAttributes}{.spec.local.path}{.spec.hostPath.path}{"\t"}{.metadata.annotations.nfs\.io/project-name}{"\n"}{end}'
+```
+
 #### Fix
 
-Fix what the log names. For a conflict, either set the same `nfs.io/project-name` on the new PV, or remove the old lines from `/etc/projects` and `/etc/projid`. Read the cautions in [remove the agent's limits](../README.md#remove-all-the-agents-limits-xfs-and-ext4) first: the files are shared with the administrator, the agent does not lock them, and they are mounted into the pod as single files, so edit them in place (`cp` over them, not `sed -i` or `mv`). Unused mappings of deleted PVs can be listed with the [`cleanup` command](../README.md#cleanup-command), which is a dry run by default. btrfs: create the volume as a subvolume.
+Fix what the log names. btrfs: create the volume as a subvolume.
+
+For a `project identity conflict`, act on the text after `(not taking over:`. **Do not remove mapping lines before you know whose they are**: the agent refuses exactly to protect a live volume's or an administrator's mapping.
+
+| The log says | Meaning | What to do |
+|---|---|---|
+| `PV <name> still uses the mapping` | A `Bound` PV uses the path or the project | Do not touch the mapping files. Delete one of the two PVs, or recreate it with another path or project name. If one of them reaches the directory only by its last element (path outside `config.nfsServerPath`), delete or re-point that one |
+| `project "<name>" was not derived by this agent` | The name does not start with `pv_`: a custom `nfs.io/project-name`, or an administrator's project. This is checked first, so it does **not** say that no PV uses it | Check the `Bound` PVs (command above). One uses the path or the name: as in the row above. It was the custom name of a PV of yours that is gone: use one of the two remedies in [a path used again by another PV](integration-contract.md#a-path-used-again-by-another-pv). Otherwise it is an administrator's project: ask its owner; there is nothing to fix in the agent |
+| `is not one this agent derives`, `is not inside`, `has more than one path`, `has more than one name`, `has a path and no name`, `is also mapped to id`, `unusable`, `no mapping entry explains` | The lines are not in the form the agent writes | Ask whoever owns those lines. Do not remove them on the agent's behalf |
+| `list PVs:`, `is no longer listed as it was on this path` | The agent could not confirm that the old volume is gone | It retries; if it persists, check API access |
+| `read usage:`, `measure <path>:` | The space in use could not be determined | Fix the report command or directory error named |
+| `remove project id`, `remove project name` | Writing a mapping file failed | Fix the error named |
+
+A takeover refused because the directory already holds more than requested shows as [`UnsafeShrinkRejected`](#unsafeshrinkrejected).
+
+Before you edit a mapping file: the agent has no lock on them, so do it while no volumes are being provisioned, and they are mounted into the pod as single files, so edit them in place (`cp` over them, not `sed -i` or `mv`). See [remove the quick-start test volume's limit](../README.md#remove-the-quick-start-test-volumes-limit) for the commands and [remove all the agent's limits](../README.md#remove-all-the-agents-limits-xfs-and-ext4) for the cautions. Unused mappings of deleted PVs can be listed with the [`cleanup` command](../README.md#cleanup-command), which is a dry run by default.
 
 #### Retry and clearing
 
@@ -292,12 +327,16 @@ The agent could not read the `QuotaPolicy` objects or PVC labels that decide thi
 
 1. A temporary API server error while listing.
 2. The agent's ServiceAccount may not list `quotapolicies` or `persistentvolumeclaims` (the chart grants both only with `quotaPolicy.enabled`).
-3. The CRD is not installed or is outdated (`helm upgrade` never updates CRDs).
+
+A missing CRD does not cause this reason: the agent logs `QuotaPolicy CRD not installed` once and behaves as if no policy exists, so the PV capacity is applied. An object it cannot decode is skipped (`Failed to convert QuotaPolicy`). The agent never sets this reason with `quotaPolicy.enabled=false`.
 
 #### Confirm
 
+The `can-i` checks apply only when `quotaPolicy.enabled` is true, which the DaemonSet shows as `--enable-quota-policy`. With no output from that line the feature is off, the chart grants neither permission, and `no` is expected.
+
 ```bash
-kubectl -n $NS logs $POD | grep -E "Cannot read QuotaPolicy|Failed to list PersistentVolumeClaims|governing policy is unknown"
+kubectl -n $NS logs $POD | grep -E "Cannot read QuotaPolicy|Failed to list PersistentVolumeClaims|governing policy is unknown|QuotaPolicy CRD not installed|Failed to convert QuotaPolicy"
+kubectl -n $NS get daemonset nfs-quota-agent -o jsonpath='{.spec.template.spec.containers[0].args}{"\n"}' | grep -F -- --enable-quota-policy
 kubectl get crd quotapolicies.quota.nfs.io
 kubectl auth can-i list quotapolicies.quota.nfs.io --as=system:serviceaccount:$NS:nfs-quota-agent
 kubectl auth can-i list persistentvolumeclaims --all-namespaces --as=system:serviceaccount:$NS:nfs-quota-agent
@@ -305,7 +344,7 @@ kubectl auth can-i list persistentvolumeclaims --all-namespaces --as=system:serv
 
 #### Fix
 
-Restore API access or RBAC (upgrade the release with `quotaPolicy.enabled=true`), or apply the CRD: `kubectl apply -f charts/nfs-quota-agent/crds/`.
+Restore API access, or the RBAC grants by upgrading the release with `quotaPolicy.enabled=true`.
 
 #### Retry and clearing
 
@@ -375,7 +414,7 @@ Retried with a growing delay and by every full sync; it clears once the path map
 
 #### Meaning
 
-This agent instance is on HA standby and changed nothing. A standby normally writes no PV status; you see the reason in `QuotaPolicy` status, or rarely on a PV when the node turned standby during an apply (from the agent's code).
+This agent instance is on HA standby and changed nothing. A standby normally writes no PV status: you see the reason in `QuotaPolicy` status. It reaches a PV in one case (XFS / ext4): the node turned standby while the agent was taking over the mappings a deleted volume left. The PV then keeps the reason until an active agent applies the limit.
 
 `limitInForce`: `previous`
 
@@ -395,7 +434,7 @@ curl -s http://localhost:9090/metrics | grep nfs_quota_agent_ha_active   # after
 
 #### Fix
 
-Check the active instance. Create or remove the marker only through your HA tool; set `ha.activeFile` to a path inside the container ([HA and DR](ha-dr.md)).
+Check the active instance. Create or remove the marker only through your HA tool; set `ha.activeFile` to a path under `state.path` (`/var/lib/nfs-quota-agent` by default), which the agent reads in the container and the host's HA tool reaches under `state.hostPath` ([HA and DR](ha-dr.md#2-the-signal-a-file-not-a-protocol)).
 
 #### Retry and clearing
 
@@ -461,11 +500,11 @@ The active agent has had no decided enforcement check. The log says why (`Could 
 
 ### NFSQuotaSyncStale
 
-No full sync has succeeded for 10 sync intervals by default, or none since the agent started. Statuses are then not refreshed. Check the log for `quota sync failed` and the `/ready` body.
+No full sync has succeeded for 10 sync intervals by default, or none since the agent started; the alert fires once that has lasted 5 minutes. Statuses are then not refreshed. Check the log for `quota sync failed` and the `/ready` body.
 
 ### NFSQuotaUsageSampleStale
 
-No usage sample has completed for the same time, so usage metrics, their alerts and the usage events are out of date: a quota report or a directory walk is hung or slow. A hung command stops sampling until the agent restarts.
+No usage sample has completed for the same time (the alert also waits 5 minutes), so usage metrics, their alerts and the usage events are out of date: a quota report or a directory walk is hung or slow. A hung command stops sampling until the agent restarts.
 
 ### NFSQuotaVerificationFailing
 
@@ -509,8 +548,8 @@ Warning: the limit is in force, but the directory already held more when it was 
 
 ### QuotaNearLimit
 
-Normal: sampled usage is above 90% of the limit. Free space or raise the capacity. Repeated at most daily.
+Normal: sampled usage is above 90% and below 100% of the limit. Free space or raise the capacity. While it stays there it is repeated after 24 hours; once usage has dropped below 85%, the next crossing is announced at once. One usage sample emits at most 50 usage events, the rest follow with later samples; a restart or failover announces again.
 
 ### QuotaExceeded
 
-Warning: sampled usage is at or above the limit; writes fail. Free space or raise the capacity. Repeated at most daily.
+Warning: sampled usage is at or above the limit; writes fail (on ext4, not for root). Free space or raise the capacity. Announced when the limit is reached, even shortly after a `QuotaNearLimit`, then repeated after 24 hours; dropping below 85% and the cap of 50 events per sample work as for [`QuotaNearLimit`](#quotanearlimit).
