@@ -327,6 +327,7 @@ kubectl -n nfs-quota-agent rollout status daemonset/nfs-quota-agent
 - v0.7.0 이후 릴리스는 PV 경로가 어디를 가리키는지 확인합니다. export 전체를 가리키는 PV에는 더 이상 쿼터를 적용하지 않으며, 경로에 `..`가 있거나 export 아래에 심볼릭 링크가 있는 PV(볼륨 디렉토리 자체가 링크인 경우 포함)도 마찬가지입니다. 해당 PV는 원인 `UnsafePath`로 `failed`가 됩니다. `config.nfsServerPath`와 문자열 앞부분만 같은 경로(`/data`에 대한 `/data-other/...`)는 이제 그 밖의 다른 경로처럼 마지막 요소로 매핑됩니다. 이전에 설정한 리밋과 매핑은 남습니다([목록 확인 방법](#에이전트의-모든-리밋-제거-xfs와-ext4)). `cleanup`이 예전 접두사 매칭으로 만든 매핑을 고아로 보고할 수 있으므로 dry-run 결과를 먼저 확인하십시오.
 - v0.7.0 이후 릴리스는 다른 PV의 디렉토리를 포함하는 PV(예: 볼륨이 `<export>/team/...`에 있는데 `<export>/team`을 가리키는 PV)와, `config.nfsServerPath` 밖의 경로가 basename 매핑으로 다른 PV가 직접 지정한 디렉토리 자체나 그 상위에 놓이는 PV에 쿼터를 적용하지 않습니다. 해당 PV는 원인 `PathOverlap`으로 `failed`가 됩니다. 이전 버전이 그런 PV에 설정한 리밋은 남고, XFS / ext4에서는 디렉토리의 프로젝트 ID와 매핑 줄도 남으므로 직접 제거해야 합니다([XFS / ext4](#에이전트의-모든-리밋-제거-xfs와-ext4), [Btrfs](#btrfs의-리밋-제거)).
 - v0.7.0 이후 릴리스는 경보 시간을 `config.syncInterval`에서 계산합니다. `metrics.prometheusRule.enabled=true`인 경우, 정수 h/m/s로 쓰지 않은 값(`1.5m`, `500ms`)은 이제 렌더에 실패합니다. `90s`처럼 쓰거나 `metrics.prometheusRule.syncStaleSeconds`를 설정하십시오.
+- v0.7.0 이후 릴리스는 `nfs_quota_used_bytes`, `nfs_quota_limit_bytes`, `nfs_quota_used_percent`에 `pv`, `pvc`, `namespace` 라벨을 추가합니다. 제거되는 라벨이나 메트릭은 없지만 Prometheus에는 새 시계열이므로, 업그레이드 시점에 이력이 나뉘고 대기 중인 `for:` 타이머가 다시 시작됩니다. 차트의 ServiceMonitor를 쓰면 claim이 있는 볼륨 시계열의 `namespace`가 에이전트의 것에서 claim의 것으로 바뀌므로, 이를 선택 조건으로 쓰는 쿼리, 대시보드, Alertmanager 라우트를 확인하십시오([자세히](#prometheus-메트릭)).
 - v0.4.0 이전 릴리스(`Deployment`로 실행)에서 업그레이드하면, Helm이 `Deployment`를 삭제하고 `DaemonSet`(`nodeSelector`에 맞는 노드당 파드 1개)을 만듭니다. 롤링 업데이트가 아닙니다.
 
 ### 삭제
@@ -518,6 +519,7 @@ kubectl delete crd quotapolicies.quota.nfs.io
 | `metrics.serviceMonitor.interval` | `""` | 메트릭 수집 주기 |
 | `metrics.serviceMonitor.scrapeTimeout` | `""` | 메트릭 수집 타임아웃 |
 | `metrics.serviceMonitor.labels` | `{}` | ServiceMonitor 라벨 |
+| `metrics.serviceMonitor.honorLabels` | `true` | 타깃 라벨보다 수집한 `namespace`(claim의 것)를 유지 |
 | `metrics.prometheusRule.enabled` | `false` | 프로메테우스 경보 룰 활성화 |
 | `metrics.prometheusRule.labels` | `{}` | PrometheusRule 라벨 |
 | `metrics.prometheusRule.syncStaleSeconds` | 미설정 | `NFSQuotaSyncStale`이 발생하는 경과 시간(초). 미설정이면 `config.syncInterval`의 10배이며, 주기를 정수 h/m/s로 쓰지 않았다면 필수 |
@@ -1038,9 +1040,9 @@ nfs_disk_used_bytes{path="/data"} 698488954880
 nfs_disk_available_bytes{path="/data"} 401022672896
 
 # 디렉토리별 쿼타 메트릭
-nfs_quota_used_bytes{directory="prod-data-xyz789"} 10523566080
-nfs_quota_limit_bytes{directory="prod-data-xyz789"} 10737418240
-nfs_quota_used_percent{directory="prod-data-xyz789"} 98.01
+nfs_quota_used_bytes{directory="prod-data-xyz789",pv="pvc-0b6f2c1e",pvc="data",namespace="prod"} 10523566080
+nfs_quota_limit_bytes{directory="prod-data-xyz789",pv="pvc-0b6f2c1e",pvc="data",namespace="prod"} 10737418240
+nfs_quota_used_percent{directory="prod-data-xyz789",pv="pvc-0b6f2c1e",pvc="data",namespace="prod"} 98.01
 
 # 요약 메트릭
 nfs_quota_directories_total 45
@@ -1054,6 +1056,34 @@ nfs_quota_agent_limits_enforcement_checked 1
 nfs_quota_agent_limits_enforced 1
 nfs_quota_agent_last_full_sync_timestamp_seconds 1798128000
 ```
+
+디렉토리별 시계열 3개는 볼륨과 테넌트를 알려 줍니다. `pv`는 디렉토리가 속한
+PV이고, `pvc`와 `namespace`는 그 PV의 claim입니다. 여러 PV가 한 디렉토리에
+매핑되면 대시보드와 같이 직접 매핑이 basename 매핑보다 우선하고 그다음 PV
+이름순입니다. basename 매핑만 둘 이상이면 어느 PV도 지정하지 않습니다. 값이
+없으면 `pv`와 `pvc`는 빈 값이고 `namespace`는 노출하지 않습니다.
+
+이름은 마지막으로 완료한 전체 동기화가 조회한 PV에서 가져옵니다. 새 PV나
+claim은 다음 동기화(와 30초 메트릭 캐시) 이후에 반영되며, 에이전트를 재시작하면
+첫 동기화가 끝날 때까지 이름이 없습니다.
+
+PV가 없고 basename이 같은 디렉토리(`a/data`, `b/data`)는 하나의 시계열이 됩니다.
+그중 하나만 보고합니다. 리밋이 있는 것 가운데 사용률이 가장 높은 디렉토리입니다.
+`nfs_quota_directories_total`과 warning, exceeded 개수는 모두를 셉니다.
+
+`namespace`는 Prometheus가 타깃에 붙이는 라벨이기도 합니다. 차트의
+ServiceMonitor는 `honorLabels: true`
+(`metrics.serviceMonitor.honorLabels`)를 설정하므로, claim이 있는 볼륨의
+시계열에는 claim의 네임스페이스가 붙고 나머지 시계열은 에이전트의 네임스페이스를
+유지합니다. 직접 작성한 scrape job에도 같은 결과를 얻으려면 `honor_labels: true`가
+필요합니다. 없으면 claim의 네임스페이스는 `exported_namespace`가 되고
+`namespace`는 에이전트의 것으로 남으며, 아래 recording rule은 모든 값을 그
+네임스페이스로 합산합니다.
+
+`metrics.prometheusRule.enabled=true`이면 claim 네임스페이스별 합계도 기록합니다.
+claim이 없는 디렉토리는 제외합니다:
+`namespace:nfs_quota_used_bytes:sum`, `namespace:nfs_quota_limit_bytes:sum`
+(`sum by (namespace) (...{pvc!=""})`).
 
 `nfs_quota_agent_pv_status{status,reason}`는 이 에이전트가 마지막으로 완료한
 전체 동기화에서 직접 도달한 결과별 PV 수입니다. watch가 본 변경은 다음

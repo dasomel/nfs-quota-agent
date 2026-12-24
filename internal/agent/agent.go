@@ -428,6 +428,8 @@ type QuotaAgent struct {
 
 	// pvStatusCounts is the last completed full sync's per-status PV count.
 	pvStatusCounts atomic.Pointer[status.PVStatusCounts]
+	// volumeLabelSnapshot is the same sync's directory -> PV and claim.
+	volumeLabelSnapshot atomic.Pointer[map[string]status.VolumeLabels]
 }
 
 // livenessStallMultiplier controls how many syncInterval periods may pass
@@ -1399,6 +1401,8 @@ func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 	// A sync cut short by shutdown is not a completed one.
 	if ctx.Err() == nil {
 		a.pvStatusCounts.Store(&counts)
+		labels := a.volumeLabels(pvList.Items)
+		a.volumeLabelSnapshot.Store(&labels)
 	}
 
 	slog.Debug("Quota sync completed", "synced", syncedCount, "total", len(pvList.Items))

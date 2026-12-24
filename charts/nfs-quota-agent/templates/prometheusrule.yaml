@@ -32,6 +32,17 @@ metadata:
     {{- end }}
 spec:
   groups:
+    # D7 (#302): totals per claim namespace. pvc!="" leaves out directories with
+    # no claim, whose namespace label is the agent's own target label. Cost: a
+    # scrape without honor_labels puts the claim's namespace in
+    # exported_namespace, and these then total everything under the agent's.
+    # Escape hatch: metrics.serviceMonitor.honorLabels, honor_labels: true.
+    - name: nfs-quota-agent.recording
+      rules:
+        - record: namespace:nfs_quota_used_bytes:sum
+          expr: sum by (namespace) (nfs_quota_used_bytes{pvc!=""})
+        - record: namespace:nfs_quota_limit_bytes:sum
+          expr: sum by (namespace) (nfs_quota_limit_bytes{pvc!=""})
     - name: nfs-quota-agent
       rules:
         - alert: NFSQuotaUsageHigh

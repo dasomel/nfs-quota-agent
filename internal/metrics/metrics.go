@@ -20,6 +20,7 @@ limitations under the License.
 package metrics
 
 import (
+	"cmp"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -88,6 +89,9 @@ type AgentInfo interface {
 	// PVStatusCounts returns how many PVs the last completed full sync left
 	// in each outcome (#302).
 	PVStatusCounts() status.PVStatusCounts
+	// VolumeLabels returns, by local directory, the PV and claim the last
+	// completed full sync found for it (#302). The map is read only.
+	VolumeLabels() map[string]status.VolumeLabels
 	// LimitsEnforcement returns whether the export enforces limits; checked
 	// is false while that is not known.
 	LimitsEnforcement() (enforced, checked bool)
@@ -209,33 +213,7 @@ func (c *Collector) updateMetrics() {
 	// Get directory quotas
 	dirUsages, err := status.GetDirUsages(basePath, fsType, c.agent.ProjectsFile(), c.agent.ProjidFile())
 	if err == nil && len(dirUsages) > 0 {
-		sb.WriteString("# HELP nfs_quota_used_bytes Used space by directory in bytes\n")
-		sb.WriteString("# TYPE nfs_quota_used_bytes gauge\n")
-		for _, du := range dirUsages {
-			dirName := filepath.Base(du.Path)
-			fmt.Fprintf(&sb, "nfs_quota_used_bytes{directory=\"%s\"} %d\n", dirName, du.Used)
-		}
-		sb.WriteString("\n")
-
-		sb.WriteString("# HELP nfs_quota_limit_bytes Quota limit by directory in bytes\n")
-		sb.WriteString("# TYPE nfs_quota_limit_bytes gauge\n")
-		for _, du := range dirUsages {
-			if du.Quota > 0 {
-				dirName := filepath.Base(du.Path)
-				fmt.Fprintf(&sb, "nfs_quota_limit_bytes{directory=\"%s\"} %d\n", dirName, du.Quota)
-			}
-		}
-		sb.WriteString("\n")
-
-		sb.WriteString("# HELP nfs_quota_used_percent Quota usage percentage by directory\n")
-		sb.WriteString("# TYPE nfs_quota_used_percent gauge\n")
-		for _, du := range dirUsages {
-			if du.Quota > 0 {
-				dirName := filepath.Base(du.Path)
-				fmt.Fprintf(&sb, "nfs_quota_used_percent{directory=\"%s\"} %.2f\n", dirName, du.QuotaPct)
-			}
-		}
-		sb.WriteString("\n")
+		writeUsage(&sb, dirUsages, c.agent.VolumeLabels())
 
 		// Summary metrics
 		var totalDirs, warningCount, exceededCount int
@@ -388,6 +366,78 @@ func (c *Collector) updateMetrics() {
 
 	c.metrics = sb.String()
 	c.lastUpdate = time.Now()
+}
+
+// writeUsage writes the per-directory series, one set for each label set.
+//
+// D5 (#302): an empty namespace is left out, not written as namespace="". With
+// honor_labels Prometheus treats that as the scraped value and drops the
+// target's namespace label from the series; an absent label keeps it. pv and
+// pvc collide with no target label and are always written.
+//
+// D6 (#302): directories with no PV and one basename share a label set, and a
+// scrape keeps only one sample of a series. The one written has a limit, then
+// the highest percentage, usage and path, so a usage alert sees the fullest.
+// Cost: the others are not reported, and the series can move from one directory
+// to another. Escape hatch: give each directory a PV, or rename it.
+func writeUsage(sb *strings.Builder, dirUsages []status.DirUsage, volumes map[string]status.VolumeLabels) {
+	series := make(map[string]status.DirUsage, len(dirUsages))
+	for _, du := range dirUsages {
+		v := volumes[du.Path]
+		labels := fmt.Sprintf(`directory="%s",pv="%s",pvc="%s"`,
+			escapeLabel(filepath.Base(du.Path)), escapeLabel(v.PV), escapeLabel(v.PVC))
+		if v.Namespace != "" {
+			labels += fmt.Sprintf(`,namespace="%s"`, escapeLabel(v.Namespace))
+		}
+		if other, taken := series[labels]; !taken || fuller(du, other) {
+			series[labels] = du
+		}
+	}
+	keys := slices.Sorted(maps.Keys(series))
+
+	const source = "; pv, pvc and namespace come from the PVs of the last completed full sync\n"
+	sb.WriteString("# HELP nfs_quota_used_bytes Used space by directory in bytes" + source)
+	sb.WriteString("# TYPE nfs_quota_used_bytes gauge\n")
+	for _, k := range keys {
+		fmt.Fprintf(sb, "nfs_quota_used_bytes{%s} %d\n", k, series[k].Used)
+	}
+	sb.WriteString("\n")
+
+	sb.WriteString("# HELP nfs_quota_limit_bytes Quota limit by directory in bytes" + source)
+	sb.WriteString("# TYPE nfs_quota_limit_bytes gauge\n")
+	for _, k := range keys {
+		if du := series[k]; du.Quota > 0 {
+			fmt.Fprintf(sb, "nfs_quota_limit_bytes{%s} %d\n", k, du.Quota)
+		}
+	}
+	sb.WriteString("\n")
+
+	sb.WriteString("# HELP nfs_quota_used_percent Quota usage percentage by directory" + source)
+	sb.WriteString("# TYPE nfs_quota_used_percent gauge\n")
+	for _, k := range keys {
+		if du := series[k]; du.Quota > 0 {
+			fmt.Fprintf(sb, "nfs_quota_used_percent{%s} %.2f\n", k, du.QuotaPct)
+		}
+	}
+	sb.WriteString("\n")
+}
+
+// fuller says which of two directories sharing a label set is reported (D6).
+func fuller(a, b status.DirUsage) bool {
+	return cmp.Or(
+		cmp.Compare(boolGauge(a.Quota > 0), boolGauge(b.Quota > 0)),
+		cmp.Compare(a.QuotaPct, b.QuotaPct),
+		cmp.Compare(a.Used, b.Used),
+		cmp.Compare(b.Path, a.Path),
+	) > 0
+}
+
+var labelEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)
+
+// escapeLabel makes a directory name, which may hold any byte but '/' and NUL,
+// a valid label value: one invalid one fails the whole scrape.
+func escapeLabel(v string) string {
+	return labelEscaper.Replace(strings.ToValidUTF8(v, "\uFFFD"))
 }
 
 // writePVStatus writes all three statuses every time, so an expression on

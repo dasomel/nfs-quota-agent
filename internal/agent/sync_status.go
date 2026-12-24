@@ -19,7 +19,10 @@ package agent
 import (
 	"errors"
 
+	v1 "k8s.io/api/core/v1"
+
 	"github.com/dasomel/nfs-quota-agent/internal/apis/quota/v1alpha1"
+	"github.com/dasomel/nfs-quota-agent/internal/pvpath"
 	"github.com/dasomel/nfs-quota-agent/internal/status"
 )
 
@@ -77,6 +80,63 @@ func (a *QuotaAgent) PVStatusCounts() status.PVStatusCounts {
 		return *c
 	}
 	return status.PVStatusCounts{}
+}
+
+// volumeLabels maps each local directory to the PV and claim that name it in
+// the usage metrics. Every PV counts, managed here or not, as in the dashboard.
+//
+// D3 (#302): the dashboard's order (pvpath.Precedes) picks among several PVs,
+// except that basename mappings name a directory only when there is a single
+// one: two of them are two guesses, and the wrong one would charge a tenant for
+// another's data. Cost: the dashboard still shows the first of them by name.
+// Escape hatch: set nfsServerPath so that the paths map directly.
+func (a *QuotaAgent) volumeLabels(pvs []v1.PersistentVolume) map[string]status.VolumeLabels {
+	type pick struct {
+		pv       *v1.PersistentVolume
+		fallback bool
+		n        int
+	}
+	picks := make(map[string]pick, len(pvs))
+	for i := range pvs {
+		pv := &pvs[i]
+		local := a.mapPV(pv)
+		if local.Path == "" || !pvpath.Contains(a.nfsBasePath, local.Path) {
+			continue
+		}
+		best := picks[local.Path]
+		if best.pv == nil || pvpath.Precedes(local.Fallback, pv.Name, best.fallback, best.pv.Name) {
+			best.pv, best.fallback = pv, local.Fallback
+		}
+		best.n++
+		picks[local.Path] = best
+	}
+
+	out := make(map[string]status.VolumeLabels, len(picks))
+	for path, best := range picks {
+		if best.fallback && best.n > 1 {
+			continue
+		}
+		labels := status.VolumeLabels{PV: best.pv.Name}
+		if claim := best.pv.Spec.ClaimRef; claim != nil {
+			labels.PVC, labels.Namespace = claim.Name, claim.Namespace
+		}
+		out[path] = labels
+	}
+	return out
+}
+
+// VolumeLabels returns the last completed full sync's directory names, nil
+// before the first. The map is never written after it is published.
+//
+// D4 (#302): a snapshot, so that a scrape makes no API call and takes no a.mu.
+// Cost: a PV that appeared, or changed claim, since that sync is unnamed or
+// named as before until the next one, and nothing is named until the first
+// sync of a process ends. Escape hatch: a shorter syncInterval.
+func (a *QuotaAgent) VolumeLabels() map[string]status.VolumeLabels {
+	if m := a.volumeLabelSnapshot.Load(); m != nil {
+		return *m
+	}
+	return nil
 }
 
 // LimitsEnforcement returns the latest enforcement check's answer. checked is

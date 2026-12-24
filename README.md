@@ -327,6 +327,7 @@ kubectl -n nfs-quota-agent rollout status daemonset/nfs-quota-agent
 - Releases after v0.7.0 check where a PV path leads. A PV for the whole export no longer gets a quota, and neither does one whose path has `..` or a symbolic link below the export (including a volume directory that is a link): it is `failed` with reason `UnsafePath`. A path that only shares a string prefix with `config.nfsServerPath` (`/data-other/...` for `/data`) is now mapped by its last element, like any other path outside it. Limits and mappings set earlier stay ([how to list them](#remove-all-the-agents-limits-xfs-and-ext4)); `cleanup` can report a mapping made by the old prefix match as orphaned, so read its dry-run first.
 - Releases after v0.7.0 refuse a quota for a PV whose directory is above other PVs' directories (a PV for `<export>/team` while volumes live in `<export>/team/...`), and for a PV outside `config.nfsServerPath` whose basename mapping lands on, or above, a directory another PV names exactly: it is `failed` with reason `PathOverlap`. A limit an earlier version set on such a PV stays, and on XFS / ext4 so do its directory's project IDs and mapping lines; remove them yourself ([XFS / ext4](#remove-all-the-agents-limits-xfs-and-ext4), [Btrfs](#remove-limits-on-btrfs)).
 - Releases after v0.7.0 derive alert timing from `config.syncInterval`. With `metrics.prometheusRule.enabled=true`, a value not written in whole h/m/s (`1.5m`, `500ms`) now fails the render: write it as `90s`, or set `metrics.prometheusRule.syncStaleSeconds`.
+- Releases after v0.7.0 add `pv`, `pvc` and `namespace` labels to `nfs_quota_used_bytes`, `nfs_quota_limit_bytes` and `nfs_quota_used_percent`. No label or metric is removed, but the series are new ones to Prometheus: history splits at the upgrade and pending `for:` timers restart. With the chart's ServiceMonitor the `namespace` of a claimed volume's series changes from the agent's to the claim's, so check queries, dashboards and Alertmanager routes that select on it ([details](#prometheus-metrics)).
 - Upgrading from a release older than v0.4.0 (which ran a `Deployment`): Helm deletes the `Deployment` and creates a `DaemonSet`, one pod per node matching `nodeSelector`. It is not a rolling update.
 
 ### Uninstall
@@ -518,6 +519,7 @@ kubectl delete crd quotapolicies.quota.nfs.io
 | `metrics.serviceMonitor.interval` | `""` | Scrape interval |
 | `metrics.serviceMonitor.scrapeTimeout` | `""` | Scrape timeout |
 | `metrics.serviceMonitor.labels` | `{}` | ServiceMonitor labels |
+| `metrics.serviceMonitor.honorLabels` | `true` | Keep the scraped `namespace` (the claim's) over the target's |
 | `metrics.prometheusRule.enabled` | `false` | Enable PrometheusRule alerting |
 | `metrics.prometheusRule.labels` | `{}` | PrometheusRule labels |
 | `metrics.prometheusRule.syncStaleSeconds` | unset | Age at which `NFSQuotaSyncStale` fires. Unset: 10 × `config.syncInterval`; required if that is not written in whole h/m/s |
@@ -1053,9 +1055,9 @@ nfs_disk_used_bytes{path="/data"} 698488954880
 nfs_disk_available_bytes{path="/data"} 401022672896
 
 # Per-directory quota metrics
-nfs_quota_used_bytes{directory="prod-data-xyz789"} 10523566080
-nfs_quota_limit_bytes{directory="prod-data-xyz789"} 10737418240
-nfs_quota_used_percent{directory="prod-data-xyz789"} 98.01
+nfs_quota_used_bytes{directory="prod-data-xyz789",pv="pvc-0b6f2c1e",pvc="data",namespace="prod"} 10523566080
+nfs_quota_limit_bytes{directory="prod-data-xyz789",pv="pvc-0b6f2c1e",pvc="data",namespace="prod"} 10737418240
+nfs_quota_used_percent{directory="prod-data-xyz789",pv="pvc-0b6f2c1e",pvc="data",namespace="prod"} 98.01
 
 # Summary metrics
 nfs_quota_directories_total 45
@@ -1069,6 +1071,34 @@ nfs_quota_agent_limits_enforcement_checked 1
 nfs_quota_agent_limits_enforced 1
 nfs_quota_agent_last_full_sync_timestamp_seconds 1798128000
 ```
+
+The three per-directory series name the volume and tenant: `pv` is the PV the
+directory belongs to, `pvc` and `namespace` are its claim. When several PVs map to
+one directory, a direct mapping beats a basename one, then PV name, as in the
+dashboard; two or more basename mappings alone name none. `pv` and `pvc` are
+empty, and `namespace` is not written, where there is no such value.
+
+The names come from the PVs listed by the last completed full sync. A new PV or
+claim shows after the next sync (plus the 30s metrics cache), and after an agent
+restart the series are unnamed until the first sync completes.
+
+Directories that have no PV and share a basename (`a/data`, `b/data`) would be one
+series. Only one of them is reported: one with a limit, at the highest usage
+percentage. `nfs_quota_directories_total` and the warning and exceeded counts
+still count all of them.
+
+`namespace` is also a label Prometheus attaches to a target. The chart's
+ServiceMonitor sets `honorLabels: true`
+(`metrics.serviceMonitor.honorLabels`), so a series of a claimed volume carries
+the claim's namespace and every other series keeps the agent's. A scrape job of
+your own needs `honor_labels: true` for the same result; without it the claim's
+namespace arrives as `exported_namespace`, `namespace` stays the agent's, and the
+recording rules below total everything under it.
+
+With `metrics.prometheusRule.enabled=true` the chart also records totals per claim
+namespace, leaving out directories without a claim:
+`namespace:nfs_quota_used_bytes:sum` and `namespace:nfs_quota_limit_bytes:sum`
+(`sum by (namespace) (...{pvc!=""})`).
 
 `nfs_quota_agent_pv_status{status,reason}` counts PVs by the outcome this agent
 itself reached in its last completed full sync, so a change seen by the watch

@@ -309,6 +309,12 @@ metrics:
     # scrapeTimeout: 10s
     # labels:
     #   release: prometheus
+    # Keep a scraped label that collides with a target label. Only `namespace`
+    # does: on the usage series of a claimed volume it is the claim's namespace,
+    # which replaces the agent's. Series without it keep the agent's. With false
+    # Prometheus stores the claim's as `exported_namespace`, and the recording
+    # rules namespace:nfs_quota_*:sum no longer total per claim namespace.
+    honorLabels: true
     # The ServiceMonitor always promotes __meta_kubernetes_pod_node_name to a `node`
     # label (nfs_quota_agent_info itself only carries `version`), so the Grafana
     # dashboard's "Agent Status per Node" panel can group by node.
