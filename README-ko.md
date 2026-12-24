@@ -328,7 +328,7 @@ kubectl -n nfs-quota-agent rollout status daemonset/nfs-quota-agent
 - v0.7.0 이후 릴리스는 다른 PV의 디렉토리를 포함하는 PV(예: 볼륨이 `<export>/team/...`에 있는데 `<export>/team`을 가리키는 PV)와, `config.nfsServerPath` 밖의 경로가 basename 매핑으로 다른 PV가 직접 지정한 디렉토리 자체나 그 상위에 놓이는 PV에 쿼터를 적용하지 않습니다. 해당 PV는 원인 `PathOverlap`으로 `failed`가 됩니다. 이전 버전이 그런 PV에 설정한 리밋은 남고, XFS / ext4에서는 디렉토리의 프로젝트 ID와 매핑 줄도 남으므로 직접 제거해야 합니다([XFS / ext4](#에이전트의-모든-리밋-제거-xfs와-ext4), [Btrfs](#btrfs의-리밋-제거)).
 - v0.7.0 이후 릴리스는 경보 시간을 `config.syncInterval`에서 계산합니다. `metrics.prometheusRule.enabled=true`인 경우, 정수 h/m/s로 쓰지 않은 값(`1.5m`, `500ms`)은 이제 렌더에 실패합니다. `90s`처럼 쓰거나 `metrics.prometheusRule.syncStaleSeconds`를 설정하십시오.
 - v0.7.0 이후 릴리스는 `nfs_quota_used_bytes`, `nfs_quota_limit_bytes`, `nfs_quota_used_percent`에 `pv`, `pvc`, `namespace` 라벨을 추가합니다. 제거되는 라벨이나 메트릭은 없지만 Prometheus에는 새 시계열이므로, 업그레이드 시점에 이력이 나뉘고 대기 중인 `for:` 타이머가 다시 시작됩니다. 차트의 ServiceMonitor를 쓰면 claim이 있는 볼륨 시계열의 `namespace`가 에이전트의 것에서 claim의 것으로 바뀌므로, 이를 선택 조건으로 쓰는 쿼리, 대시보드, Alertmanager 라우트를 확인하십시오. 어느 PV도 지정하지 않고 basename이 같은 디렉토리들은 시계열 하나로 대표됩니다. 리밋이 있는 것, 그다음 사용률, 사용 바이트, 경로 순서로 고릅니다([자세히](#prometheus-메트릭)).
-- v0.7.0 이후 릴리스는 사용량을 scrape마다 수집하지 않고 `config.syncInterval`마다 백그라운드에서 한 번 수집합니다. 시작 후 첫 샘플이 끝나기 전에는 디스크·디렉토리 사용량 시계열이 없으며, scrape는 더 이상 수집을 일으키지 않습니다([자세히](#prometheus-메트릭)). `events.enabled=true`이면 리밋에 가깝거나 도달한 볼륨에 `QuotaNearLimit`, `QuotaExceeded` Event가 새로 발행되며, 시작 직후에는 동기화 주기당 최대 50건입니다.
+- v0.7.0 이후 릴리스는 사용량을 scrape마다 수집하지 않고 `config.syncInterval`마다 백그라운드에서 한 번 수집합니다. 이전에는 scrape할 때만 수집했지만 이제는 scrape 여부와 관계없이 주기마다 수집합니다. 수집 1회당 명령 2개(`df`와 쿼터 리포트, 30초 주기면 시간당 240개)와 디렉토리 읽기가 실행됩니다. 시작 후 첫 샘플이 끝나기 전에는 디스크·디렉토리 사용량 시계열이 없으며, scrape는 더 이상 수집을 일으키지 않습니다([자세히](#prometheus-메트릭)). `events.enabled=true`이면 리밋에 가깝거나 도달한 볼륨에 `QuotaNearLimit`, `QuotaExceeded` Event가 새로 발행되며, 시작 직후에는 동기화 주기당 최대 50건입니다.
 - v0.4.0 이전 릴리스(`Deployment`로 실행)에서 업그레이드하면, Helm이 `Deployment`를 삭제하고 `DaemonSet`(`nodeSelector`에 맞는 노드당 파드 1개)을 만듭니다. 롤링 업데이트가 아닙니다.
 
 ### 삭제
@@ -523,7 +523,7 @@ kubectl delete crd quotapolicies.quota.nfs.io
 | `metrics.serviceMonitor.honorLabels` | `true` | 타깃 라벨보다 수집한 `namespace`(claim의 것)를 유지 |
 | `metrics.prometheusRule.enabled` | `false` | 프로메테우스 경보 룰 활성화 |
 | `metrics.prometheusRule.labels` | `{}` | PrometheusRule 라벨 |
-| `metrics.prometheusRule.syncStaleSeconds` | 미설정 | `NFSQuotaSyncStale`, `NFSQuotaUsageSampleStale`이 발생하는 경과 시간(초). 미설정이면 `config.syncInterval`의 10배이며, 주기를 정수 h/m/s로 쓰지 않았다면 필수 |
+| `metrics.prometheusRule.syncStaleSeconds` | 미설정 | `NFSQuotaSyncStale`이 발생하는 마지막 전체 동기화의 경과 시간(초)이며, `NFSQuotaUsageSampleStale`은 이 시간 동안 완료된 사용량 샘플이 없으면 발생합니다. 미설정이면 `config.syncInterval`의 10배이며, 주기를 정수 h/m/s로 쓰지 않았다면 필수 |
 | `dashboard.enabled` | `false` | Grafana 대시보드 ConfigMap 배포 |
 | `dashboard.labels` | `{}` | 대시보드 ConfigMap 추가 라벨 |
 | `dashboard.annotations` | `{}` | 대시보드 ConfigMap 어노테이션 |
@@ -1061,16 +1061,18 @@ nfs_quota_agent_limits_enforced 1
 nfs_quota_agent_last_full_sync_timestamp_seconds 1798128000
 ```
 
-디스크, 디렉토리별, 요약 값은 scrape가 읽지 않습니다. 백그라운드 sampler가 시작할
-때와 이후 동기화 주기(`config.syncInterval` / `--sync-interval`)마다 수집하고, scrape는
-마지막 샘플을 출력만 합니다. `nfs_quota_usage_sample_timestamp_seconds`는 그 샘플이
-완료된 시각입니다(첫 샘플 전에는 0이며 사용량 시계열이 없음). 값은 최대 주기 1회와
-수집 1회만큼 오래된 것입니다. 다음 tick에도 수집이 진행 중이면 그 tick은 건너뛰므로,
-수집이 주기보다 길면 값이 약 주기 1회와 수집 2회만큼 오래될 수 있습니다. 주기 5회보다
-오래 걸린 수집은 버리고 이전 샘플을 유지합니다. 멈춘 쿼터 리포트나 디렉토리 walk는
-취소할 수 없어 재시작 전까지 샘플링이 중단됩니다(두 경우 모두
-`NFSQuotaUsageSampleStale`이 알립니다). HA standby도 active 노드처럼 사용량을
-수집해 노출합니다.
+디스크, 디렉토리별, 요약 값은 scrape가 읽지 않습니다. 백그라운드 sampler가
+수집하고 scrape는 마지막 샘플을 출력만 합니다. 수집은 시작할 때, 이후 동기화
+주기(`config.syncInterval` / `--sync-interval`)마다 시작되며, 이전 수집이 아직
+진행 중이면 시작하지 않습니다. 값은 `nfs_quota_usage_sample_timestamp_seconds`,
+즉 그 샘플의 수집이 시작된 시각 기준입니다(첫 샘플 전에는 0이며 사용량 시계열이
+없음). 수집이 주기보다 짧으면 값은 최대 주기 1회와 수집 1회만큼 오래된 것이고,
+그렇지 않으면 수집이 느린 만큼 오래됩니다. 느린 수집도 그대로 반영하며, 주기
+5회보다 오래 걸렸으면 `WARN` 로그를 최대 1시간에 한 번 남깁니다. 멈춘 쿼터
+리포트나 디렉토리 walk는 취소할 수 없어 에이전트 재시작 전까지 샘플링이 중단되며
+`NFSQuotaUsageSampleStale`이 알립니다. 수집 중 panic은 로그에 남기고 실패한 수집으로
+처리하며 이전 샘플을 유지합니다. HA standby도 active 노드처럼 사용량을 수집해
+노출합니다.
 
 디렉토리별 시계열 3개는 볼륨과 테넌트를 알려 줍니다. `pv`는 디렉토리가 속한
 PV이고, `pvc`와 `namespace`는 그 PV의 claim입니다. 에이전트가 리밋을 걸 PV만
@@ -1166,7 +1168,9 @@ PV(위 참조)에 사용량을 Event로도 알립니다. 그런 PV가 없거나 
 
 볼륨이 한 단계에 진입할 때 Event가 한 번 발행되고, 머무는 동안에는 발행되지
 않습니다. 사용량이 85% 아래로 내려간 뒤에만 다시 발행 대상이 되므로 임계값 근처를
-오르내려도 반복되지 않습니다. 임계값을 계속 넘고 있으면 그 시점의 단계에 해당하는
+오르내려도 반복되지 않습니다. 리밋을 제거해도 다시 발행 대상이 됩니다. 임계값
+근처에서 다시 100%에 도달한 볼륨은 최근 24시간 안에 `QuotaExceeded`를 보낸 적이
+없으면 `QuotaExceeded`를 받습니다. 임계값을 계속 넘고 있으면 그 시점의 단계에 해당하는
 Event를 24시간에 한 번 다시 발행합니다. 상태는 메모리에만 있어 재시작이나 HA
 failover 뒤에는 여전히 임계값을 넘는 볼륨이 한 번 더 보고되며, 샘플당 최대 50건을
 초과(exceeded) 볼륨부터 발행합니다. 같은 메시지를 동기화 주기 2회 안에 다시 넘으면

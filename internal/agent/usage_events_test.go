@@ -137,7 +137,47 @@ func TestUsageEvent_RepeatsAfterPeriod(t *testing.T) {
 	wantAt(50*time.Hour, 88)
 	// The repeat says what is so now, and returning to the limit is not news.
 	wantAt(50*time.Hour+time.Minute, 95, near)
-	wantAt(51*time.Hour, 100)
+	// The last QuotaExceeded is over a period old: a full volume is said so,
+	// not left at "above 90".
+	wantAt(50*time.Hour+2*time.Minute, 100, over)
+	wantAt(51*time.Hour, 95)
+	wantAt(52*time.Hour, 100)
+}
+
+// Entering exceeded from near is announced unless it was within the period.
+func TestUsageEvent_ReexceedingAfterANearRepeat(t *testing.T) {
+	f := newUsageEventFixture("pv")
+	start := f.now
+	const near, over = "pv QuotaNearLimit", "pv QuotaExceeded"
+	for _, step := range []struct {
+		after time.Duration
+		pct   float64
+		want  []string
+	}{
+		{0, 100, []string{over}},
+		{24*time.Hour - time.Minute, 100, []string{}},
+		{25 * time.Hour, 95, []string{near}},
+		{25*time.Hour + time.Minute, 100, []string{over}},
+		{25*time.Hour + 2*time.Minute, 95, []string{}},
+		{25*time.Hour + 3*time.Minute, 100, []string{}},
+		{49*time.Hour + time.Minute - time.Second, 100, []string{}},
+		{49*time.Hour + time.Minute, 100, []string{over}},
+	} {
+		f.now = start.Add(step.after - 2*time.Minute)
+		if got := f.sample(at("pv", step.pct)); !reflect.DeepEqual(got, step.want) {
+			t.Errorf("after %v at %v%%: %q, want %q", step.after, step.pct, got, step.want)
+		}
+	}
+}
+
+// A volume whose limit was removed is forgotten: the next limit starts afresh.
+func TestUsageEvent_RemovedLimitIsForgotten(t *testing.T) {
+	f := newUsageEventFixture("pv")
+	f.sample(at("pv", 100))
+	f.sample(status.DirUsage{Path: "/e/pv", Used: usageLimit})
+	if got := f.sample(at("pv", 100)); !reflect.DeepEqual(got, []string{"pv QuotaExceeded"}) {
+		t.Errorf("after a limit was set again: %q", got)
+	}
 }
 
 func TestUsageEvent_NoneWithoutAManagedPVOrALimit(t *testing.T) {
@@ -147,9 +187,7 @@ func TestUsageEvent_NoneWithoutAManagedPVOrALimit(t *testing.T) {
 	}
 	f.sample(at("pv", 95))
 	// A failed quota report shows no limit: it must not re-arm.
-	if got := f.sample(status.DirUsage{Path: "/e/pv"}); len(got) != 0 {
-		t.Errorf("events without a limit: %q", got)
-	}
+	f.a.publishUsageSample(&status.UsageSample{At: f.now, Dirs: []status.DirUsage{{Path: "/e/pv"}}, ReportFailed: true})
 	if got := f.sample(at("pv", 95)); len(got) != 0 {
 		t.Errorf("announced again after a sample without a limit: %q", got)
 	}

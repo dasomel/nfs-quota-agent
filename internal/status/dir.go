@@ -35,22 +35,27 @@ import (
 // empty/wrong usage under a non-default --projects-file/--projid-file --
 // exactly the gap this parameterization exists to close.
 func GetDirUsages(basePath, fsType, projectsFile, projidFile string) ([]DirUsage, error) {
-	var usages []DirUsage
+	usages, _, err := dirUsages(basePath, fsType, projectsFile, projidFile)
+	return usages, err
+}
+
+// dirUsages is GetDirUsages that also returns the quota report's error, which
+// leaves every directory without a limit.
+func dirUsages(basePath, fsType, projectsFile, projidFile string) (usages []DirUsage, reportErr, err error) {
 
 	// Get quota report based on filesystem type
 	quotaMap := make(map[string]uint64)
 	usageMap := make(map[string]uint64)
-	var err error
 
 	switch fsType {
 	case "xfs":
-		quotaMap, usageMap, err = quota.GetXFSQuotaReport(basePath, projectsFile, projidFile)
+		quotaMap, usageMap, reportErr = quota.GetXFSQuotaReport(basePath, projectsFile, projidFile)
 	case "ext4":
-		quotaMap, usageMap, err = quota.GetExt4QuotaReport(basePath, projectsFile, projidFile)
+		quotaMap, usageMap, reportErr = quota.GetExt4QuotaReport(basePath, projectsFile, projidFile)
 	case "btrfs":
-		quotaMap, usageMap, err = quota.GetBtrfsQuotaReport(basePath)
+		quotaMap, usageMap, reportErr = quota.GetBtrfsQuotaReport(basePath)
 	}
-	if err != nil {
+	if reportErr != nil {
 		// Continue without quota info
 		quotaMap = make(map[string]uint64)
 		usageMap = make(map[string]uint64)
@@ -66,7 +71,7 @@ func GetDirUsages(basePath, fsType, projectsFile, projidFile string) ([]DirUsage
 	// This handles both flat (pvc-xxx) and nested (namespace/pvc-name) patterns
 	entries, err := os.ReadDir(basePath)
 	if err != nil {
-		return nil, err
+		return nil, reportErr, err
 	}
 
 	for _, entry := range entries {
@@ -133,7 +138,7 @@ func GetDirUsages(basePath, fsType, projectsFile, projidFile string) ([]DirUsage
 		usages = append(usages, du)
 	}
 
-	return usages, nil
+	return usages, reportErr, nil
 }
 
 // GetReportedUsage returns the fsType-specific quota report's usage map

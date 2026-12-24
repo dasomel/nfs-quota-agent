@@ -328,7 +328,7 @@ kubectl -n nfs-quota-agent rollout status daemonset/nfs-quota-agent
 - Releases after v0.7.0 refuse a quota for a PV whose directory is above other PVs' directories (a PV for `<export>/team` while volumes live in `<export>/team/...`), and for a PV outside `config.nfsServerPath` whose basename mapping lands on, or above, a directory another PV names exactly: it is `failed` with reason `PathOverlap`. A limit an earlier version set on such a PV stays, and on XFS / ext4 so do its directory's project IDs and mapping lines; remove them yourself ([XFS / ext4](#remove-all-the-agents-limits-xfs-and-ext4), [Btrfs](#remove-limits-on-btrfs)).
 - Releases after v0.7.0 derive alert timing from `config.syncInterval`. With `metrics.prometheusRule.enabled=true`, a value not written in whole h/m/s (`1.5m`, `500ms`) now fails the render: write it as `90s`, or set `metrics.prometheusRule.syncStaleSeconds`.
 - Releases after v0.7.0 add `pv`, `pvc` and `namespace` labels to `nfs_quota_used_bytes`, `nfs_quota_limit_bytes` and `nfs_quota_used_percent`. No label or metric is removed, but the series are new ones to Prometheus: history splits at the upgrade and pending `for:` timers restart. With the chart's ServiceMonitor the `namespace` of a claimed volume's series changes from the agent's to the claim's, so check queries, dashboards and Alertmanager routes that select on it. Directories that no PV names and that share a basename are represented by one series: the one with a limit, then the highest percentage, bytes used and first path ([details](#prometheus-metrics)).
-- Releases after v0.7.0 collect usage in the background, once per `config.syncInterval`, instead of on each scrape. The disk and directory usage series are absent until the first sample completes after a start, and a scrape no longer triggers a collection ([details](#prometheus-metrics)). With `events.enabled=true`, volumes near or at their limit now get `QuotaNearLimit` and `QuotaExceeded` Events, up to 50 per sync interval after a start.
+- Releases after v0.7.0 collect usage in the background, once per `config.syncInterval`, instead of on each scrape. Collection now runs every interval whether or not anything scrapes, where before it ran only when scraped: two commands per collection (`df` and the quota report, 240 an hour at 30s) plus the directory reads. The disk and directory usage series are absent until the first sample completes after a start, and a scrape no longer triggers a collection ([details](#prometheus-metrics)). With `events.enabled=true`, volumes near or at their limit now get `QuotaNearLimit` and `QuotaExceeded` Events, up to 50 per sync interval after a start.
 - Upgrading from a release older than v0.4.0 (which ran a `Deployment`): Helm deletes the `Deployment` and creates a `DaemonSet`, one pod per node matching `nodeSelector`. It is not a rolling update.
 
 ### Uninstall
@@ -523,7 +523,7 @@ kubectl delete crd quotapolicies.quota.nfs.io
 | `metrics.serviceMonitor.honorLabels` | `true` | Keep the scraped `namespace` (the claim's) over the target's |
 | `metrics.prometheusRule.enabled` | `false` | Enable PrometheusRule alerting |
 | `metrics.prometheusRule.labels` | `{}` | PrometheusRule labels |
-| `metrics.prometheusRule.syncStaleSeconds` | unset | Age at which `NFSQuotaSyncStale` and `NFSQuotaUsageSampleStale` fire. Unset: 10 × `config.syncInterval`; required if that is not written in whole h/m/s |
+| `metrics.prometheusRule.syncStaleSeconds` | unset | Age of the last full sync at which `NFSQuotaSyncStale` fires, and time without a completed usage sample at which `NFSQuotaUsageSampleStale` does. Unset: 10 × `config.syncInterval`; required if that is not written in whole h/m/s |
 | `dashboard.enabled` | `false` | Deploy Grafana dashboard ConfigMap |
 | `dashboard.labels` | `{}` | Additional labels for dashboard ConfigMap |
 | `dashboard.annotations` | `{}` | Annotations for dashboard ConfigMap |
@@ -1077,16 +1077,18 @@ nfs_quota_agent_last_full_sync_timestamp_seconds 1798128000
 ```
 
 The disk, per-directory and summary values are not read by a scrape. A
-background sampler collects them at start and then every sync interval
-(`config.syncInterval` / `--sync-interval`), and a scrape formats its last
-sample. `nfs_quota_usage_sample_timestamp_seconds` is when that sample was
-completed (0 before the first, while the usage series are absent); the values are
-at most one interval plus one collection old. A collection still running at the
-next tick makes that tick be skipped, so one longer than the interval can let
-values age to about one interval plus two collections. A collection longer than
-five intervals is discarded and the previous sample stays; a hung quota report or
-directory walk cannot be cancelled and stops the sampling until a restart
-(`NFSQuotaUsageSampleStale` reports both). An HA standby samples and exports
+background sampler collects them, and a scrape formats its last sample. A
+collection starts at start-up and then every sync interval
+(`config.syncInterval` / `--sync-interval`) unless the previous one is still
+running. The values are as of `nfs_quota_usage_sample_timestamp_seconds`, when
+that sample's collection started (0 before the first, while the usage series are
+absent). With collections shorter than the interval they are at most one interval
+plus one collection old, otherwise as old as the collection is slow. A slow
+collection is still published, with a `WARN` log line at most hourly if it took
+more than five intervals. A hung quota report or directory walk cannot be
+cancelled: it stops the sampling until the agent restarts, and
+`NFSQuotaUsageSampleStale` reports it. A collection that panics is logged and
+counts as failed; the previous sample stays. An HA standby samples and exports
 usage like the active node.
 
 The three per-directory series name the volume and tenant: `pv` is the PV the
@@ -1186,7 +1188,9 @@ sampler, and so these Events, needs the metrics endpoint (on unless
 
 A volume gets one Event when it enters a level and none while it stays there. It
 is re-armed only after usage falls below 85%, so one hovering at a threshold does
-not repeat. While it is still over a threshold, the Event for where it is then is
+not repeat. Removing its limit also re-arms it. A volume that returns from near
+the limit to 100% gets `QuotaExceeded` unless one was sent for it in the last
+24h. While it is still over a threshold, the Event for where it is then is
 repeated once per 24h. The state is in memory: after a restart or an HA failover,
 every volume still over a threshold is reported once more, at most 50 Events per
 sample, exceeded ones first. A volume that crosses again within two sync

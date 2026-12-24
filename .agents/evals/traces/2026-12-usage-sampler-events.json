@@ -11,6 +11,7 @@
       "charts/nfs-quota-agent/templates/prometheusrule.yaml",
       "charts/nfs-quota-agent/values.yaml",
       "cmd/nfs-quota-agent/main.go",
+      "cmd/nfs-quota-agent/metrics_start_test.go",
       "docs/cncf-readiness-draft.md",
       "docs/integration-contract.md",
       "hack/prometheusrule_test.yaml",
@@ -29,6 +30,7 @@
       "internal/metrics/usage_sample_test.go",
       "internal/pvpath/precedes_test.go",
       "internal/pvpath/pvpath.go",
+      "internal/status/dir.go",
       "internal/status/sample.go",
       "internal/ui/server.go",
       "internal/ui/server_rows_test.go"
@@ -48,7 +50,12 @@
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "Collection moved to internal/status and run by one sampler per sync interval with a deadline; scrapes format the last sample; events on entry into near limit and exceeded with a re-arm margin, daily repeat, per-sample cap and standby silence; NFSQuotaUsageSampleStale; Released ranked above other non-Bound phases and refused for a StorageClass-bound basename mapping."
+      "summary": "Collection moved to internal/status and run by one sampler per sync interval, every completed collection published and stamped with its start; scrapes format the last sample; events on entry into near limit and exceeded with a re-arm margin, daily repeat, per-sample cap and standby silence; NFSQuotaUsageSampleStale; Released ranked above other non-Bound phases and refused for a StorageClass-bound basename mapping."
+    },
+    {
+      "id": "e3b",
+      "type": "bug_fix",
+      "summary": "Review fixes: late samples are published with a rate-limited warning; the stale alert also requires no new sample within its window; QuotaExceeded follows its own repeat period; a removed limit (not a failed report) clears event state; a collection panic is recovered; the sampler start in run is covered by tests."
     },
     {
       "id": "e4",

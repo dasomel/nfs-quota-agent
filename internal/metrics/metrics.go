@@ -183,7 +183,7 @@ func (c *Collector) usageMetrics() string {
 	if sample != nil {
 		sampledAt = sample.At.Unix()
 	}
-	sb.WriteString("# HELP nfs_quota_usage_sample_timestamp_seconds Unix time of the last completed usage sample, 0 before the first; disk and directory usage values are at most one sync interval plus one collection old\n")
+	sb.WriteString("# HELP nfs_quota_usage_sample_timestamp_seconds Unix time at which the collection of the last completed usage sample started, 0 before the first; disk and directory usage values are as of this time. A collection starts every sync interval unless the previous one is still running; with collections shorter than the interval the values are at most one interval plus one collection old, otherwise as old as the collection is slow; a hung command stops sampling until the agent restarts and NFSQuotaUsageSampleStale reports it\n")
 	sb.WriteString("# TYPE nfs_quota_usage_sample_timestamp_seconds gauge\n")
 	fmt.Fprintf(&sb, "nfs_quota_usage_sample_timestamp_seconds %d\n\n", sampledAt)
 	if sample == nil {

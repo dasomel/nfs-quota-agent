@@ -233,9 +233,24 @@ tests:
       - series: 'nfs_quota_agent_ha_active{instance="standby-never"}'
         values: '0x30'
     promql_expr_test:
-      - expr: ALERTS{alertname="NFSQuotaUsageSampleStale",alertstate="firing",instance="stale"}
-        eval_time: 9m
+      # never: true at once, then for: 5m, no longer.
+      - expr: ALERTS{alertname="NFSQuotaUsageSampleStale",alertstate="firing"}
+        eval_time: 4m
         exp_samples: []
+      - expr: ALERTS{alertname="NFSQuotaUsageSampleStale",alertstate="firing"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'ALERTS{alertname="NFSQuotaUsageSampleStale",alertstate="firing",instance="never",severity="warning"}'
+            value: 1
+      # stale: over 300s old from 6m, firing 5m later.
+      - expr: ALERTS{alertname="NFSQuotaUsageSampleStale",alertstate="firing",instance="stale"}
+        eval_time: 10m
+        exp_samples: []
+      - expr: ALERTS{alertname="NFSQuotaUsageSampleStale",alertstate="firing",instance="stale"}
+        eval_time: 11m
+        exp_samples:
+          - labels: 'ALERTS{alertname="NFSQuotaUsageSampleStale",alertstate="firing",instance="stale",severity="warning"}'
+            value: 1
       - expr: ALERTS{alertname="NFSQuotaUsageSampleStale",alertstate="firing"}
         eval_time: 20m
         exp_samples:
@@ -243,3 +258,18 @@ tests:
             value: 1
           - labels: 'ALERTS{alertname="NFSQuotaUsageSampleStale",alertstate="firing",instance="stale",severity="warning"}'
             value: 1
+
+  # Collections of 400s on a 30s interval: a sample arrives every 420s, stamped
+  # with its start, so it is never under 300s old. Asserted from the first one
+  # (7m); until then the agent has none, which is reported.
+  - name: a slow but completing usage collector does not fire
+    interval: 1m
+    input_series:
+      - series: 'nfs_quota_usage_sample_timestamp_seconds{instance="slow"}'
+        values: '0x6 1x6 421x6 841x6 1261x6 1681x6 2101x6'
+      - series: 'nfs_quota_agent_ha_active{instance="slow"}'
+        values: '1x48'
+    promql_expr_test:
+      - expr: count_over_time(ALERTS{alertname="NFSQuotaUsageSampleStale",alertstate="firing"}[38m])
+        eval_time: 45m
+        exp_samples: []

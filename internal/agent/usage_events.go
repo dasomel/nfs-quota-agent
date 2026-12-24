@@ -36,9 +36,9 @@ const (
 
 // usageEventState is what has been announced for a PV.
 type usageEventState struct {
-	uid   types.UID
-	level int
-	at    time.Time
+	uid types.UID
+	// at is the last event of either kind, exceededAt the last QuotaExceeded.
+	at, exceededAt time.Time
 }
 
 type usageEvent struct {
@@ -60,9 +60,9 @@ func usageLevel(pct float64) int {
 // emitUsageEvents announces the volumes of sample that are near or at their
 // limit. Only the sampler calls it, one sample at a time.
 //
-// D2 (#302): an event marks entry into a level higher than any announced, then
-// nothing until usageEventRepeat, or until usage fell below usageRearmPct and
-// rose again. The state is in memory. Cost: after a restart or a failover every
+// D2 (#302): QuotaExceeded is emitted at the limit unless one was within
+// usageEventRepeat; QuotaNearLimit, unless any event was. A volume is forgotten
+// below usageRearmPct and when its limit is removed. The state is in memory. Cost: after a restart or a failover every
 // volume still over a threshold is announced once more, and an event the
 // recorder or the API server drops is only repeated a period later. Escape
 // hatch: the usage metrics and their alerts do not depend on any of this.
@@ -82,8 +82,14 @@ func (a *QuotaAgent) emitUsageEvents(sample *status.UsageSample) {
 	var due []usageEvent
 	for _, du := range sample.Dirs {
 		pv := snap.objects[du.Path]
-		// No limit in the report is no verdict: a failed report reads that way.
-		if pv == nil || du.Quota == 0 {
+		if pv == nil {
+			continue
+		}
+		if du.Quota == 0 {
+			// A failed report shows no limit either: that is no verdict.
+			if !sample.ReportFailed {
+				delete(a.usageEventStates, pv.Name)
+			}
 			continue
 		}
 		state, known := a.usageEventStates[pv.Name]
@@ -97,7 +103,11 @@ func (a *QuotaAgent) emitUsageEvents(sample *status.UsageSample) {
 			continue
 		}
 		level := usageLevel(du.QuotaPct)
-		if level == usageBelow || level <= state.level && sample.At.Sub(state.at) < usageEventRepeat {
+		last := state.at
+		if level == usageExceeded {
+			last = state.exceededAt
+		}
+		if level == usageBelow || sample.At.Sub(last) < usageEventRepeat {
 			continue
 		}
 		due = append(due, usageEvent{pv: pv, level: level, limit: du.Quota})
@@ -119,7 +129,11 @@ func (a *QuotaAgent) emitUsageEvents(sample *status.UsageSample) {
 	})
 	for _, e := range due[:min(len(due), maxUsageEventsPerSample)] {
 		state := a.usageEventStates[e.pv.Name]
-		a.usageEventStates[e.pv.Name] = usageEventState{uid: e.pv.UID, level: max(e.level, state.level), at: sample.At}
+		state.uid, state.at = e.pv.UID, sample.At
+		if e.level == usageExceeded {
+			state.exceededAt = sample.At
+		}
+		a.usageEventStates[e.pv.Name] = state
 		// No live usage figure: the recorder compares messages to de-duplicate.
 		limit := util.FormatBytes(int64(min(e.limit, math.MaxInt64)))
 		if e.level == usageExceeded {

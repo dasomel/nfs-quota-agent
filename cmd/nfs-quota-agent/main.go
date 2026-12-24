@@ -421,12 +421,7 @@ func runAgent(args []string) {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
-	// Start metrics server if address is set
-	if metricsAddr != "" {
-		// Scrapes only format what the sampler collected.
-		ag.StartUsageSampler(ctx)
-		go metrics.StartServer(metricsAddr, ag, version)
-	}
+	startMetrics(ctx, ag, metricsAddr, version)
 
 	// Start UI server if enabled
 	if enableUI {
@@ -449,6 +444,18 @@ func runAgent(args []string) {
 		slog.Error("Agent failed", "error", err)
 		os.Exit(1)
 	}
+}
+
+// startMetrics serves the metrics endpoint at addr and samples usage for it,
+// since a scrape only formats the last sample. An empty addr does neither and
+// returns nil; otherwise the channel is the sampler's (StartUsageSampler).
+func startMetrics(ctx context.Context, ag *agent.QuotaAgent, addr, version string) <-chan struct{} {
+	if addr == "" {
+		return nil
+	}
+	sampling := ag.StartUsageSampler(ctx)
+	go metrics.StartServer(addr, ag, version)
+	return sampling
 }
 
 func runStatus(args []string) {

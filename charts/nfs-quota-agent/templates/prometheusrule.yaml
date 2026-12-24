@@ -112,10 +112,13 @@ spec:
             description: "No full sync has succeeded for over {{ $stale }}s, or none since the agent started. Check the agent log for sync errors and its /ready response."
         - alert: NFSQuotaUsageSampleStale
           # Same age as NFSQuotaSyncStale: the sampler runs on the same interval.
+          # The timestamp is when the sample's collection started, so a slow one
+          # is old on arrival; changes() keeps to samples not being completed.
           # The second branch is an agent that has never completed a sample.
           expr: |
             (
               time() - (nfs_quota_usage_sample_timestamp_seconds > 0) > {{ $stale }}
+              and changes(nfs_quota_usage_sample_timestamp_seconds[{{ $stale }}s]) == 0
               or nfs_quota_usage_sample_timestamp_seconds == 0
             )
             and nfs_quota_agent_ha_active == 1
