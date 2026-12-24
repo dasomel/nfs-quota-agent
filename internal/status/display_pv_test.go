@@ -17,8 +17,10 @@ limitations under the License.
 package status
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func table(dirs []DirUsage, pvs []PVStatus) string {
@@ -29,7 +31,7 @@ func table(dirs []DirUsage, pvs []PVStatus) string {
 
 func TestDirTableWithoutPVDataIsUnchanged(t *testing.T) {
 	got := table([]DirUsage{{Path: "/e/a", Used: 1, Quota: 10, QuotaPct: 10}}, nil)
-	if strings.Contains(got, "STATUS REASON") || strings.Contains(got, "ENFORCED") {
+	if strings.Contains(got, "FAILED") || strings.Contains(got, "ENFORCED") {
 		t.Errorf("table = %s", got)
 	}
 }
@@ -43,7 +45,7 @@ func TestDirTableShowsFailureReason(t *testing.T) {
 		{PVName: "pv-out", Failed: true, Reason: "EnforcementFailed"},
 	})
 	lines := strings.Split(strings.TrimSpace(got), "\n")
-	if len(lines) != 6 || !strings.Contains(lines[0], "STATUS REASON") || !strings.Contains(lines[0], "ENFORCED") {
+	if len(lines) != 6 || !strings.Contains(lines[0], "STATUS") || !strings.Contains(lines[0], "ENFORCED") {
 		t.Fatalf("table = %s", got)
 	}
 	for _, want := range [][]string{
@@ -67,5 +69,36 @@ func TestDirTableShowsFailureReason(t *testing.T) {
 	}
 	if strings.Contains(got, "\x1b") || !strings.HasPrefix(lines[len(lines)-1], "big") {
 		t.Errorf("failed rows come first and control bytes are removed:\n%q", got)
+	}
+}
+
+func TestDirTableFitsInHundredColumns(t *testing.T) {
+	var dirs []DirUsage
+	var pvs []PVStatus
+	for i, reason := range []string{"LimitsNotEnforced", "UnsafeShrinkRejected", "EnforcementFailed",
+		"FilesystemUnavailable", "PolicyUnavailable", "ProjectIDExhausted", "StorageClassBindingPathFallbackRejected"} {
+		path := fmt.Sprintf("/e/pvc-%d0000000-1111-2222-3333-444444444444", i)
+		dirs = append(dirs, DirUsage{Path: path, Used: 1023 << 20, Quota: 1 << 30, QuotaPct: 99.9})
+		pvs = append(pvs, PVStatus{PVName: fmt.Sprintf("pv-%d", i), Path: path, Failed: true, Reason: reason, EnforcedBytes: 512 << 20})
+	}
+	got := table(dirs, pvs)
+	for _, line := range strings.Split(got, "\n") {
+		if n := utf8.RuneCountInString(line); n > 100 {
+			t.Errorf("%d columns: %q", n, line)
+		}
+	}
+	for _, want := range []string{"ENFORCED", "512.0 MiB", "1023.0 MiB", "1.0 GiB", "99.9%", "FAILED StorageClassBindingPathFallbackRejected"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in\n%s", want, got)
+		}
+	}
+}
+
+// The enforced limit is worth a column only where it differs from the quota.
+func TestDirTableOmitsAnEnforcedLimitEqualToTheQuota(t *testing.T) {
+	dirs := []DirUsage{{Path: "/e/a", Used: 1, Quota: 1024, QuotaPct: 1}}
+	got := table(dirs, []PVStatus{{PVName: "pv", Path: "/e/a", EnforcedBytes: 1024}})
+	if strings.Contains(got, "ENFORCED") {
+		t.Errorf("table = %s", got)
 	}
 }

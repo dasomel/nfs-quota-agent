@@ -223,9 +223,9 @@ func TestAPIStatusWithoutClientSaysPVStatusUnavailable(t *testing.T) {
 func TestAPIServesReasonCatalogue(t *testing.T) {
 	w := httptest.NewRecorder()
 	(&Server{}).routes().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/quota-reasons", nil))
-	var resp map[string]map[string]map[string]string
+	var resp map[string]reasonEntry
 	decodeJSON(t, w.Body, &resp)
-	if resp["LimitsNotEnforced"]["ko"]["nextStep"] == "" || resp["EnforcementFailed"]["en"]["explanation"] == "" {
+	if resp["LimitsNotEnforced"].KO.NextStep == "" || resp["EnforcementFailed"].EN.Explanation == "" {
 		t.Errorf("catalogue = %v", resp)
 	}
 }
@@ -275,5 +275,27 @@ assert.ok(!hasModifier({shiftKey: true}));
 	// #nosec G204 -- node from PATH running a script this test just wrote
 	if out, err := exec.Command(node, file).CombinedOutput(); err != nil {
 		t.Fatalf("node: %v\n%s", err, out)
+	}
+}
+
+// The page groups failed volumes by this field, so every reason needs it.
+func TestEveryReasonSaysWhetherALimitIsInForce(t *testing.T) {
+	w := httptest.NewRecorder()
+	(&Server{}).routes().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/quota-reasons", nil))
+	var resp map[string]struct {
+		LimitInForce string `json:"limitInForce"`
+	}
+	decodeJSON(t, w.Body, &resp)
+	if len(resp) != len(reasonCatalogue) {
+		t.Fatalf("served %d of %d reasons", len(resp), len(reasonCatalogue))
+	}
+	// docs/integration-contract.md, column "Is a limit in force?".
+	want := map[string]string{"LimitsNotEnforced": "none", "FilesystemUnavailable": "none", "EnforcementFailed": "unknown",
+		"UnsafeShrinkRejected": "previous", "PolicyUnavailable": "previous", "ProjectIDExhausted": "previous",
+		"StorageClassBindingPathFallbackRejected": "previous", "HAStandby": "previous"}
+	for reason := range reasonCatalogue {
+		if got := resp[reason].LimitInForce; got != want[reason] || got == "" {
+			t.Errorf("%s: limitInForce = %q, want %q", reason, got, want[reason])
+		}
 	}
 }

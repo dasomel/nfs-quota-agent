@@ -52,7 +52,10 @@ const store = () => ({ getItem: () => null, setItem() {}, removeItem() {} });
 globalThis.localStorage = store();
 globalThis.sessionStorage = store();
 const api = { '/api/quotas': [], '/api/config': {}, '/api/quota-reasons': {
-    EnforcementFailed: { en: { explanation: 'generic-why', nextStep: 'generic-next' } } },
+    EnforcementFailed: { limitInForce: 'unknown', en: { explanation: 'generic-why', nextStep: 'generic-next' } },
+    LimitsNotEnforced: { limitInForce: 'none', en: { explanation: 'w', nextStep: 'n' } },
+    FilesystemUnavailable: { limitInForce: 'none', en: { explanation: 'w', nextStep: 'n' } },
+    StorageClassBindingPathFallbackRejected: { limitInForce: 'previous', en: { explanation: 'w', nextStep: 'n' } } },
   '/api/status': { disk: { usedPct: 1 }, summary: {}, pvStatusAvailable: true } };
 const requests = [];
 globalThis.fetch = async (url) => { requests.push(url); return { status: 200, ok: true, json: async () => structuredClone(api[url]) }; };
@@ -125,13 +128,15 @@ api['/api/quotas'] = [
   row({ pvName: 'warn', status: 'warning', usedPct: 95 }),
   row({ pvName: 'f-high', quotaStatus: 'failed', quotaStatusReason: 'EnforcementFailed', usedPct: 80 }),
   row({ pvName: 'f-nolimit', quotaStatus: 'failed', quotaStatusReason: 'LimitsNotEnforced', usedPct: 1 }),
-  row({ pvName: 'f-nodir', quotaStatus: 'failed', usageKnown: false, usedPct: 0 }),
-  row({ pvName: 'f-shared', quotaStatus: 'failed', usageKnown: false, sharedPath: true, usedPct: 0 }),
+  row({ pvName: 'f-nodir', quotaStatus: 'failed', quotaStatusReason: 'FilesystemUnavailable', usageKnown: false, usedPct: 0 }),
+  // No directory row, but the previous limit may still be in force.
+  row({ pvName: 'f-sc', quotaStatus: 'failed', quotaStatusReason: 'StorageClassBindingPathFallbackRejected',
+    usageKnown: false, usedPct: 0 }),
 ];
 await fetchQuotas();
 assert.strictEqual(text('attentionCounts'), ' (6): 4 failed, 1 exceeded, 1 warning');
 const order = [...html('attentionBody').matchAll(/class="truncate" title="(f-[a-z]+|ex|warn)"/g)].map(m => m[1]);
-assert.deepStrictEqual(order, ['f-nolimit', 'f-nodir', 'f-high', 'f-shared', 'ex', 'warn']);
+assert.deepStrictEqual(order, ['f-nolimit', 'f-nodir', 'f-high', 'f-sc', 'ex', 'warn']);
 `)
 }
 
@@ -209,4 +214,40 @@ assert.ok(html('namespace-summary-bars').includes('class="ns-bar-bg"'));
 	if !regexp.MustCompile(`\.ns-bar-bg\s*\{[^}]*height:\s*[1-9]`).MatchString(dashboardHTML) {
 		t.Error(".ns-bar-bg has no height, so namespace bars are invisible")
 	}
+}
+
+// A PV without a directory row must still be found, and a reason code may only
+// wrap between its words.
+func TestSearchFindsRowsWithoutADirectory(t *testing.T) {
+	runPage(t, `
+api['/api/quotas'] = [row({ directory: 'healthy', path: '/x/healthy' }),
+  row({ directory: '', path: '', pvName: 'pv-Outside', pvcName: 'claim-x', namespace: 'team-z', quotaStatus: 'failed',
+    quotaStatusReason: 'LimitsNotEnforced', usageKnown: false })];
+await fetchQuotas();
+const search = document.getElementById('searchInput');
+for (const query of ['pv-outside', 'claim-x', 'team-z', 'limitsnotenforced']) {
+  search.value = query;
+  applyQuotaView();
+  assert.ok(html('quotaTable').includes('pv-Outside') && !html('quotaTable').includes('healthy'), query);
+}
+search.value = '';
+applyQuotaView();
+for (const id of ['quotaTable', 'attentionBody']) {
+  assert.ok(html(id).includes('<span class="reason-code">Limits<wbr>Not<wbr>Enforced</span>'), id);
+}
+`)
+}
+
+// The list is cut where the screen ends, also when that leaves fewer than three
+// rows, and never through a row.
+func TestAttentionNeverCutsARow(t *testing.T) {
+	runPage(t, `
+const body = document.getElementById('attentionBody');
+api['/api/quotas'] = [row({ pvName: 'p1', quotaStatus: 'failed' })];
+await fetchQuotas();
+const items = [...Array(4)].map((_, i) => ({ hidden: false, getBoundingClientRect: () => ({ bottom: 600 + i * 200 }) }));
+body.firstElementChild.children.push(...items);
+fitAttention();
+assert.deepStrictEqual(items.map(li => li.hidden), [false, false, true, true]);
+`)
 }

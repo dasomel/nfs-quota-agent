@@ -292,13 +292,14 @@
             display: grid;
             grid-template-columns: minmax(0, 1fr) minmax(0, 2.2fr);
             column-gap: var(--spacing-md);
-            padding: 4px var(--spacing-md);
+            padding: 2px var(--spacing-md);
             border-top: 1px solid var(--color-border);
             font-size: 13px;
-            line-height: 1.4;
+            line-height: 1.35;
             overflow-wrap: anywhere;
         }
         .attention-list li[hidden] { display: none; }
+        .reason-code { overflow-wrap: normal; word-break: normal; }
         .attention-list li:first-child { border-top: none; }
         .att-line { display: flex; flex-wrap: wrap; gap: 2px var(--spacing-sm); align-items: center; min-width: 0; }
         .att-line .truncate, .att-line .name-line { max-width: 100%; }
@@ -1060,7 +1061,6 @@
         let allQuotas = [];
         let currentSort = { field: 'status', order: 'asc' };
         let stateFilter = '';
-        let reasonCatalogue = null;
         let pvStatusAvailable = true;
         let quotasLoaded = false;
         let allOrphans = [];
@@ -1619,11 +1619,21 @@
 
         const STATE_RANK = { failed: 0, exceeded: 1, warning: 2, ok: 3, no_quota: 4 };
 
-        // A failed volume with no limit in force at all: not enforced, or no
-        // directory to hold one.
+        // Served by /api/quota-reasons; null until the first load.
+        let reasonCatalogue = null;
+
+        // Unknown or missing reasons read as EnforcementFailed, as
+        // docs/integration-contract.md asks of consumers. Anyone who can
+        // annotate a PV chooses the reason: own keys only.
+        function reasonEntry(reason) {
+            if (!reasonCatalogue) return null;
+            return reasonCatalogue[Object.hasOwn(reasonCatalogue, reason) ? reason : 'EnforcementFailed'];
+        }
+
+        // A failed volume with no limit in force at all, by the catalogue.
         function noLimit(q) {
-            return rowState(q) === 'failed' && (q.quotaStatusReason === 'LimitsNotEnforced' ||
-                q.quotaStatusReason === 'FilesystemUnavailable' || (q.usageKnown === false && !q.sharedPath));
+            const entry = rowState(q) === 'failed' && reasonEntry(q.quotaStatusReason);
+            return Boolean(entry) && entry.limitInForce === 'none';
         }
 
         function compareSeverity(a, b) {
@@ -2031,13 +2041,19 @@
             }
         }
 
-        // Unknown or missing reasons read as EnforcementFailed, as
-        // docs/integration-contract.md asks of consumers.
         function reasonText(reason) {
-            if (!reasonCatalogue) return { explanation: '', nextStep: '' };
-            // Anyone who can annotate a PV chooses the reason: own keys only.
-            const entry = reasonCatalogue[Object.hasOwn(reasonCatalogue, reason) ? reason : 'EnforcementFailed'];
+            const entry = reasonEntry(reason);
+            if (!entry) return { explanation: '', nextStep: '' };
             return entry[currentLang] || entry.en;
+        }
+
+        // D30: a known reason code wraps only between its words (<wbr> adds no
+        // character, so a copied code stays intact), which works at any column
+        // width; a line of its own would still split the longest code. Anything
+        // else keeps the default wrapping so it cannot widen the page.
+        function reasonCode(code) {
+            if (!reasonCatalogue || !Object.hasOwn(reasonCatalogue, code)) return esc(code);
+            return '<span class="reason-code">' + esc(code).replace(/([a-z])([A-Z])/g, '$1<wbr>$2') + '</span>';
         }
 
         // The single entry point for what the table shows, so search, chip
@@ -2046,7 +2062,8 @@
             const query = document.getElementById('searchInput').value.toLowerCase();
             const rows = allQuotas.filter(q =>
                 (!stateFilter || rowState(q) === stateFilter) &&
-                (q.directory.toLowerCase().includes(query) || q.path.toLowerCase().includes(query)));
+                [q.directory, q.path, q.pvName, q.pvcName, q.namespace, q.quotaStatusReason]
+                    .some(v => String(v || '').toLowerCase().includes(query)));
             rows.sort((a, b) => sortCompare(a, b, currentSort.field, currentSort.order));
             renderQuotas(rows);
         }
@@ -2121,14 +2138,14 @@
             fitAttention();
         }
 
-        // Shows the rows that end inside the first screen (three at least), or all
-        // of them once expanded.
+        // Shows the rows that end inside the first screen, or all of them once
+        // expanded. A row is never cut; where not even one fits, the first stays.
         function fitAttention() {
             const list = document.getElementById('attentionBody').firstElementChild;
             const button = document.getElementById('attentionMore');
             const items = list && list.children ? Array.from(list.children) : [];
             items.forEach(li => { li.hidden = false; });
-            const cut = items.findIndex((li, i) => i >= 3 && li.getBoundingClientRect().bottom + window.scrollY > window.innerHeight);
+            const cut = items.findIndex((li, i) => i >= 1 && li.getBoundingClientRect().bottom + window.scrollY > window.innerHeight);
             if (cut >= 0 && !attentionExpanded) items.slice(cut).forEach(li => { li.hidden = true; });
             const dict = translations[currentLang];
             button.style.display = cut >= 0 ? '' : 'none';
@@ -2136,7 +2153,11 @@
             button.setAttribute('aria-expanded', String(attentionExpanded));
         }
 
-        window.addEventListener('resize', fitAttention);
+        let fitTimer;
+        window.addEventListener('resize', () => {
+            clearTimeout(fitTimer);
+            fitTimer = setTimeout(fitAttention, 150);
+        });
 
         function renderAttention() {
             const dict = translations[currentLang];
@@ -2174,7 +2195,7 @@
                 const pv = q.pvName ? nameLine(q.pvName) : '<span class="secondary">' + esc(dict.noPV) + '</span>';
                 return '<li class="attention-item ' + esc(state) + '">' +
                     '<div class="att-line">' + stateBadge(state) + '<strong class="truncate" title="' + esc(who) + '">' + esc(who) + '</strong></div>' +
-                    '<div>' + esc(why) + ' <span class="secondary">' + esc(code) + (q.sharedPath ? ' · ' + esc(dict.sharedPath) : '') + '</span></div>' +
+                    '<div>' + esc(why) + ' <span class="secondary">' + reasonCode(code) + (q.sharedPath ? ' · ' + esc(dict.sharedPath) : '') + '</span></div>' +
                     '<div class="att-line att-pv"><span>' + esc(q.usageKnown === false ? '-' : q.usedStr) + ' / ' + esc(limit) + '</span>' + pv + '</div>' +
                     '<div class="secondary"><strong>' + esc(dict.nextStep) + ':</strong> ' + esc(next) + '</div></li>';
             }).join('') + '</ul>';
@@ -2280,7 +2301,8 @@
                     const remainingBytes = q.quota - q.used;
                     remainingStr = remainingBytes <= 0 ? '<span class="badge exceeded">0</span>' : formatSize(remainingBytes);
                 }
-                if (q.sharedPath) note += (note ? ' · ' : '') + dict.sharedPath;
+                let noteHtml = state === 'failed' ? reasonCode(note) : esc(note);
+                if (q.sharedPath) noteHtml += (noteHtml ? ' · ' : '') + esc(dict.sharedPath);
                 const limitTip = q.enforcedLimitBytes > 0 ? dict.lastLimit + ': ' + q.enforcedLimitStr : '';
                 const expand = hasFiles
                     ? `class="expandable-row" tabindex="0" aria-expanded="false" onclick="toggleFileList(this)" data-row-id="${rowId}" data-path="${esc(q.path)}"`
@@ -2288,7 +2310,7 @@
 
                 return `
                     <tr ${expand}>
-                        <td title="${esc(tip)}">${stateBadge(state)}<div class="secondary">${esc(note)}</div></td>
+                        <td title="${esc(tip)}">${stateBadge(state)}<div class="secondary">${noteHtml}</div></td>
                         <td><div class="name-line"><span class="expand-icon" id="icon-${rowId}" aria-hidden="true">${hasFiles ? '▶' : ''}</span><span class="dir-name truncate" title="${esc(q.path)}">${esc(q.directory || '-')}</span>${q.directory ? copyButton(q.directory) : ''}</div></td>
                         <td>${pvcDisplay}</td>
                         <td>${pvDisplay}</td>

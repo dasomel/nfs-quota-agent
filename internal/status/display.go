@@ -177,10 +177,7 @@ func ShowTop(basePath string, count int, watch bool) error {
 
 		for i := 0; i < displayCount; i++ {
 			du := dirUsages[i]
-			dirName := filepath.Base(du.Path)
-			if len(dirName) > 35 {
-				dirName = dirName[:32] + "..."
-			}
+			dirName := truncate(Sanitize(filepath.Base(du.Path)), 35)
 
 			usedStr := util.FormatBytes(int64(du.Used))
 			quotaStr := "-"

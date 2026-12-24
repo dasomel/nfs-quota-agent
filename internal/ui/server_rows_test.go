@@ -173,7 +173,7 @@ func TestPVListingIsSharedAndShortLived(t *testing.T) {
 	}
 }
 
-func TestPVListFailureIsReportedAndNotCached(t *testing.T) {
+func TestPVListFailureIsReportedAndCachedBriefly(t *testing.T) {
 	client := fake.NewSimpleClientset(failedPV("a", "/export/pvc-a", "EnforcementFailed", ""))
 	fail := true
 	client.PrependReactor("list", "persistentvolumes", func(ktesting.Action) (bool, runtime.Object, error) {
@@ -182,11 +182,16 @@ func TestPVListFailureIsReportedAndNotCached(t *testing.T) {
 		}
 		return false, nil, nil
 	})
-	srv := &Server{basePath: t.TempDir(), nfsServerPath: "/export", client: client}
+	now := time.Unix(1000, 0)
+	srv := &Server{basePath: t.TempDir(), nfsServerPath: "/export", client: client, now: func() time.Time { return now }}
 	if got := apiStatus(t, srv)["pvStatusAvailable"]; got != false {
 		t.Errorf("pvStatusAvailable = %v, want false", got)
 	}
 	fail = false
+	if got := apiStatus(t, srv)["pvStatusAvailable"]; got != false {
+		t.Errorf("the failure was not cached: pvStatusAvailable = %v", got)
+	}
+	now = now.Add(pvListingErrorTTL)
 	if got := apiStatus(t, srv)["pvStatusAvailable"]; got != true {
 		t.Errorf("pvStatusAvailable after recovery = %v", got)
 	}

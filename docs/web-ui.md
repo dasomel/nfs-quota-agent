@@ -54,7 +54,7 @@ The first screen of the Quotas tab answers which volumes are in trouble, why, an
 
 1. A one-line disk summary: total, used, remaining, and the number of directories with a quota.
 2. State chips with counts: **Failed**, **Exceeded** (100% or more), **Warning** (90% or more), **OK** and **No quota**. Click a chip to filter the table; click it again to clear. When apply status is unavailable, **Failed** shows a dash instead of `0`. If nothing matches the filter or search, the table says so and offers to clear it. On narrow screens the chips and the list come before the disk summary.
-3. **Needs attention**: failed, then exceeded, then warning volumes, with PVC (or directory), used and limit, the reason in one sentence, the next step, and a button that copies the PV name. The header gives the total per state; the list shows the rows that fit the first screen (at least three), and **Show all N** / **Show fewer** shows the rest. Among failed volumes, those with no limit in force (`LimitsNotEnforced`, `FilesystemUnavailable`, no directory) come first, then by usage.
+3. **Needs attention**: failed, then exceeded, then warning volumes, with PVC (or directory), used and limit, the reason in one sentence, the next step, and a button that copies the PV name. The header gives the total per state; the list shows as many whole rows as fit on the first screen (one row on a screen too small for any), recalculated when the window is resized, and **Show all N** / **Show fewer** shows the rest. Among failed volumes, those whose reason means no limit is in force (`LimitsNotEnforced`, `FilesystemUnavailable`; `limitInForce` in `/api/quota-reasons`) come first, then by usage.
 
 A failed volume is one whose PV has `nfs.io/quota-status: failed`; every failed volume is listed and counted, also when its directory is gone or was matched by name only. When several PVs map to one directory, the directory row belongs to the direct path match that sorts first by name, and every other failed PV gets its own row marked as sharing the directory, without usage figures. A PV whose path leads outside the export is listed without a path. Apply status is at most 3 seconds older than the cluster's. The reasons are those of the [integration contract](integration-contract.md#reasons-for-failed), and an unknown reason reads as `EnforcementFailed`. The standalone `ui` command has no Kubernetes client, so it says that apply status is unavailable instead of reporting that nothing is wrong.
 
@@ -66,7 +66,7 @@ The disk donut, **Usage by Namespace** (PVCs only) and the top-directory chart a
 
 ### The `status` command
 
-`nfs-quota-agent status --path=/export` adds `STATUS REASON` and `ENFORCED` columns, marks failed volumes `FAILED` and lists them first, when it can list PersistentVolumes: with in-cluster credentials, or with `--kubeconfig`. Set `--nfs-server-path` (default `/data`) as for the agent. Without a cluster the output has no extra columns.
+`nfs-quota-agent status --path=/export` shows apply status when it can list PersistentVolumes: with in-cluster credentials, or with `--kubeconfig`. Failed volumes read `FAILED <reason>` in the `STATUS` column and are listed first; an `ENFORCED` column appears only when an enforced limit differs from the quota shown. To stay within 100 columns, long directory names are cut shorter than usual. Set `--nfs-server-path` (default `/data`) as for the agent; if a PV path is not under it, the volume is matched by the last path element only and one warning is printed on stderr. If there is a cluster but the PVs cannot be listed (no permission, unreachable, or no answer within 5 seconds), a warning on stderr says that apply status is not shown and the exit code is unchanged. Without a cluster the output is the same as before, with no warning.
 
 ---
 
@@ -78,7 +78,7 @@ Main quota monitoring view showing all directories with quotas.
 
 **Features:**
 - **Sortable columns**: Click any header to sort. The default is by severity (failed, exceeded, warning, OK, no quota), then failed volumes with no limit in force, then usage. Sort, search and the state filter are kept during refresh.
-- **Search**: Filter directories by name or path.
+- **Search**: Filter by directory name, path, PV name, PVC, namespace or failure reason.
 - **Expandable rows**: Click a row to view directory contents via the integrated File Browser.
 - **Usage bar**: Visual representation of quota usage.
 - **CSV Export**: Click the **📥 Export CSV** button to download a client-side generated CSV report of current quotas.

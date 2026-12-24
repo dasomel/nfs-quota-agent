@@ -24,6 +24,7 @@ import (
 	"strings"
 	"text/tabwriter"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/dasomel/nfs-quota-agent/internal/util"
 )
@@ -74,44 +75,59 @@ func dirRows(dirUsages []DirUsage, pvs []PVStatus) []dirRow {
 	return rows
 }
 
-// printable makes an annotation value safe to print in a terminal table.
-func printable(s string) string {
-	r := []rune(strings.Map(func(c rune) rune {
+// Sanitize replaces what a terminal would act on or what would break a line.
+func Sanitize(s string) string {
+	return strings.Map(func(c rune) rune {
 		if unicode.IsPrint(c) {
 			return c
 		}
 		return '?'
-	}, s))
-	if len(r) > 60 {
-		r = append(r[:57], '.', '.', '.')
-	}
-	return string(r)
+	}, s)
 }
 
-// writeDirTable prints the status table. STATUS REASON and ENFORCED appear only
-// with PV data (pvs != nil); without it the output is the same as before.
+// truncate cuts s to at most n runes.
+func truncate(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n-3]) + "..."
+	}
+	return s
+}
+
+// printable makes a cluster- or filesystem-derived value safe for a table cell.
+func printable(s string) string {
+	return truncate(Sanitize(s), 60)
+}
+
+// D27: with PV data the table stays within 100 columns: the reason shares the
+// STATUS column, ENFORCED appears only when some limit differs from the QUOTA
+// column, and the directory name gets what is left, between dirMin and dirMax
+// runes (dirMin still fits the longest reason next to ENFORCED). Cost: a long
+// name is cut further than without PV data, and East Asian wide characters
+// take two terminal columns each while counting as one.
+const (
+	tableWidth = 100
+	dirMax     = 40
+	dirMin     = 13
+	colGap     = 2
+)
+
+// writeDirTable prints the status table. Reasons and ENFORCED appear only with
+// PV data (pvs != nil); without it the layout is the same as before.
 func writeDirTable(out io.Writer, dirUsages []DirUsage, pvs []PVStatus, showAll bool) {
 	rows := dirRows(dirUsages, pvs)
-	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	header := "DIRECTORY\tUSED\tQUOTA\tUSED%\tSTATUS"
-	if pvs != nil {
-		header += "\tSTATUS REASON\tENFORCED"
-	}
-	fmt.Fprintln(w, header)
-
 	displayCount := len(rows)
 	if !showAll && displayCount > 20 {
 		displayCount = 20
 	}
 
+	// name, used, quota, pct, status, enforced
+	cells := [][6]string{{"DIRECTORY", "USED", "QUOTA", "USED%", "STATUS", "ENFORCED"}}
+	enforcedShown := false
 	for _, row := range rows[:displayCount] {
 		du := row.du
-		dirName := filepath.Base(du.Path)
+		name := printable(filepath.Base(du.Path))
 		if du.Path == "" {
-			dirName = "(" + printable(row.pv.PVName) + ")"
-		}
-		if len(dirName) > 40 {
-			dirName = dirName[:37] + "..."
+			name = "(" + printable(row.pv.PVName) + ")"
 		}
 
 		usedStr, quotaStr, pctStr, st := "-", "-", "-", "-"
@@ -124,26 +140,48 @@ func writeDirTable(out io.Writer, dirUsages []DirUsage, pvs []PVStatus, showAll 
 			pctStr = fmt.Sprintf("%.1f%%", du.QuotaPct)
 		}
 
-		reason, enforced := "-", "-"
+		enforced := "-"
 		if row.pv != nil {
 			// A failed apply outranks usage, as on the dashboard. A missing
 			// reason reads as EnforcementFailed (integration contract).
 			if row.pv.Failed {
-				st, reason = "FAILED", "EnforcementFailed"
+				reason := "EnforcementFailed"
 				if row.pv.Reason != "" {
 					reason = printable(row.pv.Reason)
 				}
+				st = "FAILED " + reason
 			}
 			if row.pv.EnforcedBytes > 0 {
-				enforced = util.FormatBytes(int64(row.pv.EnforcedBytes)) // #nosec G115 -- byte counts below 8 EiB
+				limit := util.FormatBytes(int64(row.pv.EnforcedBytes)) // #nosec G115 -- byte counts below 8 EiB
+				if limit != quotaStr {
+					enforced, enforcedShown = limit, true
+				}
 			}
 		}
+		cells = append(cells, [6]string{name, usedStr, quotaStr, pctStr, st, enforced})
+	}
 
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s", dirName, usedStr, quotaStr, pctStr, st)
-		if pvs != nil {
-			fmt.Fprintf(w, "\t%s\t%s", reason, enforced)
+	columns := 5
+	if enforcedShown {
+		columns = 6
+	}
+	nameWidth := dirMax
+	if pvs != nil {
+		rest := 0
+		for col := 1; col < columns; col++ {
+			width := 0
+			for _, c := range cells {
+				width = max(width, utf8.RuneCountInString(c[col]))
+			}
+			rest += colGap + width
 		}
-		fmt.Fprintln(w)
+		nameWidth = min(dirMax, max(dirMin, tableWidth-rest))
+	}
+
+	w := tabwriter.NewWriter(out, 0, 0, colGap, ' ', 0)
+	for _, c := range cells {
+		c[0] = truncate(c[0], nameWidth)
+		fmt.Fprintln(w, strings.Join(c[:columns], "\t"))
 	}
 	_ = w.Flush()
 

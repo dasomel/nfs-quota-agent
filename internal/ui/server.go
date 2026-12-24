@@ -105,17 +105,35 @@ type PVInfo struct {
 	Outside bool
 }
 
-// pvListing is one PV listing grouped by local path. Readers must not modify it.
+// pvListing is the outcome of one PV listing, grouped by local path. Readers
+// must not modify it.
 type pvListing struct {
 	byPath map[string][]*PVInfo
+	failed bool
 	at     time.Time
+}
+
+// pvFlight is one List in progress; result is set before done is closed.
+type pvFlight struct {
+	done   chan struct{}
+	result pvListing
 }
 
 // D22: /api/status and /api/quotas are fetched together on every refresh, so
 // they share one PV listing. PV data on the page is at most this much older
 // than the cluster's (the UI never writes PVs, so nothing invalidates it).
-// Failures are not cached.
-const pvListingTTL = 3 * time.Second
+//
+// D26: concurrent callers share one List and its result, error included, and
+// no lock is held while it runs. The List keeps the first caller's context
+// values but not its cancellation, so a closed tab does not fail the others;
+// pvListTimeout bounds it instead (below the server's 30s write timeout). A
+// failure is cached for pvListingErrorTTL so a failing API server is not asked
+// by every request. Cost: recovery shows up to that much later.
+const (
+	pvListingTTL      = 3 * time.Second
+	pvListingErrorTTL = 2 * time.Second
+	pvListTimeout     = 5 * time.Second
+)
 
 // FileInfo represents a file or directory entry
 type FileInfo struct {
@@ -165,8 +183,10 @@ type Server struct {
 	lastRejectLog    time.Time
 	rejectSuppressed int
 
-	pvMu    sync.Mutex // held across the List, so concurrent requests share it
-	pvCache pvListing
+	pvMu      sync.Mutex // guards pvCache and pvPending; never held across a List
+	pvCache   pvListing
+	pvPending *pvFlight
+	pvTimeout time.Duration // test override of pvListTimeout
 }
 
 // D11: unauthenticated callers control how often a rejection happens and how
@@ -363,19 +383,63 @@ func (ui *Server) listPVInfo(ctx context.Context) (map[string][]*PVInfo, bool) {
 	}
 
 	ui.pvMu.Lock()
-	defer ui.pvMu.Unlock()
-	now := time.Now
-	if ui.now != nil {
-		now = ui.now
+	if c := ui.pvCache; !c.at.IsZero() {
+		ttl := pvListingTTL
+		if c.failed {
+			ttl = pvListingErrorTTL
+		}
+		if ui.clock().Sub(c.at) < ttl {
+			ui.pvMu.Unlock()
+			return c.byPath, !c.failed
+		}
 	}
-	if ui.pvCache.byPath != nil && now().Sub(ui.pvCache.at) < pvListingTTL {
-		return ui.pvCache.byPath, true
+	flight := ui.pvPending
+	if flight == nil {
+		flight = &pvFlight{done: make(chan struct{})}
+		ui.pvPending = flight
+		go ui.runPVList(context.WithoutCancel(ctx), flight)
 	}
+	ui.pvMu.Unlock()
 
-	pvList, err := ui.client.CoreV1().PersistentVolumes().List(ctx, metav1.ListOptions{})
+	select {
+	case <-flight.done:
+		return flight.result.byPath, !flight.result.failed
+	case <-ctx.Done():
+		return nil, false
+	}
+}
+
+func (ui *Server) clock() time.Time {
+	if ui.now != nil {
+		return ui.now()
+	}
+	return time.Now()
+}
+
+func (ui *Server) runPVList(ctx context.Context, flight *pvFlight) {
+	timeout := pvListTimeout
+	if ui.pvTimeout > 0 {
+		timeout = ui.pvTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	byPath, err := ui.fetchPVInfo(ctx)
 	if err != nil {
 		slog.Warn("Failed to list PVs for UI", "error", err)
-		return nil, false
+	}
+	flight.result = pvListing{byPath: byPath, failed: err != nil, at: ui.clock()}
+
+	ui.pvMu.Lock()
+	ui.pvCache, ui.pvPending = flight.result, nil
+	ui.pvMu.Unlock()
+	close(flight.done)
+}
+
+func (ui *Server) fetchPVInfo(ctx context.Context) (map[string][]*PVInfo, error) {
+	pvList, err := ui.client.CoreV1().PersistentVolumes().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, err
 	}
 
 	byPath := make(map[string][]*PVInfo)
@@ -428,8 +492,7 @@ func (ui *Server) listPVInfo(ctx context.Context) (map[string][]*PVInfo, bool) {
 		})
 	}
 
-	ui.pvCache = pvListing{byPath: byPath, at: now()}
-	return byPath, true
+	return byPath, nil
 }
 
 func (ui *Server) handleAPIQuotas(w http.ResponseWriter, r *http.Request) {

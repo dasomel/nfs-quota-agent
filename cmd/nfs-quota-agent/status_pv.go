@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -18,15 +19,12 @@ import (
 	"github.com/dasomel/nfs-quota-agent/internal/status"
 )
 
-const statusPVTimeout = 5 * time.Second
+// statusPVTimeout bounds the PV listing; a variable so a test can shorten it.
+var statusPVTimeout = 5 * time.Second
 
-// statusPVs returns PV apply status for the status command, or nil when there
-// is no cluster to ask.
-//
-// D24: PV data is optional. status keeps working on a bare NFS node, so no
-// cluster means today's output with no message; only an explicit --kubeconfig
-// that fails is reported, on stderr. Needs nothing but list persistentvolumes.
-func statusPVs(kubeconfig, nfsServerPath, basePath string) []status.PVStatus {
+// newStatusClient returns the client for --kubeconfig, or the in-cluster one. It
+// is a variable so tests can supply a client.
+var newStatusClient = func(kubeconfig string) (kubernetes.Interface, error) {
 	var config *rest.Config
 	var err error
 	if kubeconfig != "" {
@@ -34,17 +32,34 @@ func statusPVs(kubeconfig, nfsServerPath, basePath string) []status.PVStatus {
 	} else {
 		config, err = rest.InClusterConfig()
 	}
+	if err != nil {
+		return nil, err
+	}
+	return kubernetes.NewForConfig(config)
+}
+
+// statusPVs returns PV apply status for the status command, or nil when there
+// is no cluster to ask.
+//
+// D24: PV data is optional. status keeps working on a bare NFS node: with no
+// cluster (no --kubeconfig, not in a pod) the output is unchanged and silent.
+// When a cluster is there but the PVs cannot be listed, say so on stderr, or the
+// missing failures would read as "nothing failed". The exit code is unchanged.
+// Needs nothing but list persistentvolumes.
+func statusPVs(kubeconfig, nfsServerPath, basePath string) []status.PVStatus {
+	client, err := newStatusClient(kubeconfig)
+	if kubeconfig == "" && errors.Is(err, rest.ErrNotInCluster) {
+		return nil
+	}
 	var pvs []status.PVStatus
 	if err == nil {
-		var client kubernetes.Interface
-		if client, err = kubernetes.NewForConfig(config); err == nil {
-			ctx, cancel := context.WithTimeout(context.Background(), statusPVTimeout)
-			defer cancel()
-			pvs, err = listPVStatuses(ctx, client, nfsServerPath, basePath)
-		}
+		ctx, cancel := context.WithTimeout(context.Background(), statusPVTimeout)
+		defer cancel()
+		pvs, err = listPVStatuses(ctx, client, nfsServerPath, basePath)
 	}
-	if err != nil && kubeconfig != "" {
-		fmt.Fprintf(os.Stderr, "Warning: PV apply status unavailable: %v\n", err)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: cannot list PersistentVolumes, apply status is not shown: %s\n",
+			status.Sanitize(err.Error()))
 	}
 	return pvs
 }
@@ -62,6 +77,7 @@ func listPVStatuses(ctx context.Context, client kubernetes.Interface, nfsServerP
 		fallback bool
 	}
 	var all []mapped
+	warned := false
 	for i := range list.Items {
 		pv := &list.Items[i]
 		nfsPath := pvpath.NFSPath(pv)
@@ -70,6 +86,13 @@ func listPVStatuses(ctx context.Context, client kubernetes.Interface, nfsServerP
 			continue
 		}
 		local := pvpath.ToLocal(nfsPath, nfsServerPath, basePath)
+		// D28: as the agent warns for the same mapping; once per run is enough.
+		if local.Fallback && nfsPath != "" && !warned {
+			warned = true
+			fmt.Fprintf(os.Stderr, "Warning: PV %s path %s is not under --nfs-server-path %s, so it is matched to a "+
+				"directory by its last path element only; set --nfs-server-path to the NFS server's export path.\n",
+				status.Sanitize(pv.Name), status.Sanitize(nfsPath), status.Sanitize(nfsServerPath))
+		}
 		m := mapped{PVStatus: status.PVStatus{PVName: pv.Name, Failed: failed}, fallback: local.Fallback}
 		if nfsPath != "" && pvpath.Contains(basePath, local.Path) {
 			m.Path = local.Path
