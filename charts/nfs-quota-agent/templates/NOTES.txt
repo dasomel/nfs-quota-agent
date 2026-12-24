@@ -53,7 +53,11 @@ IF THE POD IS NOT READY
 =======================
 {{- if .Values.config.metricsAddr }}
 The body of /ready (metrics port; 200 when ready, 503 otherwise) says why.
+{{- if .Values.probes.readiness.enabled }}
 A not-ready pod gets no Service traffic, so forward to the pod:
+{{- else }}
+The readiness probe is disabled; to query /ready, forward to the pod:
+{{- end }}
    POD=$(kubectl -n {{ .Release.Namespace }} get pod -l "app.kubernetes.io/name={{ include "nfs-quota-agent.name" . }},app.kubernetes.io/instance={{ .Release.Name }}" -o jsonpath='{.items[0].metadata.name}')
    kubectl -n {{ .Release.Namespace }} port-forward "pod/$POD" {{ (split ":" .Values.config.metricsAddr)._1 | default 9090 }}
    curl -i http://localhost:{{ (split ":" .Values.config.metricsAddr)._1 | default 9090 }}/ready   # in another terminal
@@ -84,7 +88,8 @@ Configuration:
   - Sync Interval: {{ .Values.config.syncInterval }}
 
 Host preparation (on the NFS server node):
-  - The filesystem must enforce project quotas. Check XFS or ext4 with:
+  - The filesystem must enforce project quotas. Check XFS or ext4 with
+    xfs_quota (needed for ext4 too; Debian/Ubuntu package xfsprogs):
       xfs_quota -x -f -c 'state -p' <mount-point>    # "Enforcement: ON"
   - XFS reads prjquota only on a fresh mount; "remount,prjquota" changes nothing:
       umount <mount-point> && mount -o prjquota /dev/sdX <mount-point>

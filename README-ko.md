@@ -27,7 +27,8 @@ Kubernetes에서 NFS 기반 스토리지([csi-driver-nfs](https://github.com/kub
 
   ```bash
   findmnt -T /srv/nfs/k8s -o TARGET,FSTYPE,OPTIONS
-  # XFS / ext4: 기대 출력 "Enforcement: ON"
+  # XFS / ext4: 기대 출력 "Enforcement: ON". 에이전트가 이 확인에 xfs_quota를 쓰므로
+  # ext4에도 필요합니다 (Debian/Ubuntu 패키지: xfsprogs)
   sudo xfs_quota -x -f -c 'state -p' "$(findmnt -no TARGET -T /srv/nfs/k8s)"
   # Btrfs: 명령이 성공해야 합니다
   sudo btrfs qgroup show /srv/nfs/k8s
@@ -39,6 +40,8 @@ Kubernetes에서 NFS 기반 스토리지([csi-driver-nfs](https://github.com/kub
   ```bash
   sudo exportfs -v
   ```
+
+  export에 `fsid=0`이 있으면 그 디렉토리가 NFSv4 pseudo-root가 됩니다. NFSv4 클라이언트는 서버 경로가 아니라 그 기준의 상대 경로를 보므로, PV 경로는 클라이언트가 마운트할 수 있는 경로여야 합니다.
 
 - [ ] 노드에 레이블이 있습니다:
 
@@ -149,7 +152,7 @@ kubectl exec quota-test -- dd if=/dev/zero of=/data/over-limit bs=1M count=200
 # ext4 / Btrfs: Disk quota exceeded
 ```
 
-테스트 오브젝트를 지웁니다. 테스트 쿼타와 `/etc/projects` 항목은 호스트에 남습니다 ([삭제](#삭제) 참고).
+테스트 오브젝트를 지웁니다. XFS와 ext4에서는 테스트 리밋과 `/etc/projects`, `/etc/projid` 항목이 호스트에 남으므로, 아래 `kubectl delete` 후에 [제거하십시오](#빠른-시작-테스트-볼륨의-리밋-제거). Btrfs는 이런 항목을 만들지 않으며, 서브볼륨을 삭제하면 테스트 볼륨이 제거됩니다.
 
 ```bash
 kubectl delete pod/quota-test pvc/quota-test pv/quota-test
@@ -237,6 +240,15 @@ ext4에서도 `mount -o remount,prjquota`를 사용하지 마십시오. 마운�
 
 **참고:** ext4 프로젝트 쿼타는 Linux 커널 4.5+와 e2fsprogs 1.43+ 버전이 필요합니다.
 
+`quota_tree`와 `quota_v2` 커널 모듈도 필요하며, 최소 설치·클라우드 커널에는 없을 수 있습니다. 모듈이 없으면 `prjquota` 마운트가 실패하고 커널 로그에 `ext4_enable_quotas: Failed to enable quota tracking (type=0, err=-3, ino=...)`가 남습니다. 파일시스템이 손상된 것은 아닙니다. 마운트 전에 확인하십시오:
+
+```bash
+modinfo quota_tree && modinfo quota_v2    # 둘 다 있어야 합니다
+sudo modprobe -a quota_tree quota_v2      # -a: quota_v2를 파라미터가 아닌 모듈로 함께 로드
+```
+
+Ubuntu에서 `modinfo`가 모듈을 찾지 못하면 `linux-modules-extra-$(uname -r)`를 설치하십시오. 모듈이 기본 `linux-modules` 패키지에 있는 커널(`linux-azure-7.0`)에는 `-extra` 패키지가 없습니다.
+
 #### 에이전트를 먼저 중지
 
 실행 중인 에이전트 파드는 export를 자체적으로 마운트하고 있습니다. 이 상태에서 호스트의 `umount`와 `mount -o prjquota`는 성공으로 끝나지만, 파일시스템이 실제로 내려간 적이 없어 강제되지 않는 상태가 그대로 유지됩니다. 언마운트하기 전에 릴리스를 제거하거나 노드를 `nodeSelector` 대상에서 빼서 파드를 노드에서 내리고, 작업 후 다시 설치하십시오. 파일시스템에 이미 설정된 쿼타는 유지됩니다. ext4의 `quotaon -P`는 언마운트가 필요 없으며 에이전트 실행 중에도 동작합니다.
@@ -320,33 +332,95 @@ kubectl -n nfs-quota-agent rollout status daemonset/nfs-quota-agent
 helm uninstall nfs-quota-agent -n nfs-quota-agent
 ```
 
-에이전트는 종료할 때 호스트나 PV에서 아무것도 지우지 않습니다. `helm uninstall` 후에 남는 것:
+삭제는 에이전트를 중지할 뿐입니다. 에이전트는 종료할 때 호스트나 PV에서 아무것도 지우지 않으므로 **모든 리밋은 계속 강제됩니다**. 대개는 이것이 원하는 동작입니다. PV를 삭제해도 리밋은 해제되지 않습니다. `cleanup` 명령(XFS와 ext4, 기본 dry-run)은 어떤 PV도 쓰지 않는 디렉토리의 리밋을 제거합니다. 자동 orphan 정리(`cleanup.enabled`)는 orphan 디렉토리를 삭제할 뿐 리밋을 해제하지 않습니다.
 
 | 남는 것 | 위치 |
 |---|---|
-| 쿼타 리밋(계속 강제됨)과 디렉토리의 프로젝트 ID | 파일시스템 |
-| 프로젝트 항목 (`/export/...` 같은 컨테이너 경로) | NFS 서버의 `/etc/projects`, `/etc/projid` |
+| 쿼타 리밋, 계속 강제됨 (Btrfs: 서브볼륨의 qgroup에 있음) | 파일시스템 |
+| XFS / ext4만: 디렉토리의 프로젝트 ID와 `/export/...` 같은 컨테이너 경로 항목 | 파일시스템, NFS 서버의 `/etc/projects`, `/etc/projid` |
 | `nfs.io/*` 어노테이션 | PersistentVolume |
 | 상태 디렉토리(`state.hostPath`), 감사 로그(`audit.hostPath`) | NFS 서버 |
 | CRD와 `QuotaPolicy` 오브젝트 | 클러스터 |
 | 네임스페이스와 노드 레이블 | 클러스터 |
 
-다시 설치할 계획이면 그대로 두십시오. 직접 지우려면 먼저 삭제한 뒤 다음을 실행합니다:
+다시 설치할 계획이면 모두 그대로 두십시오.
+
+#### 빠른 시작 테스트 볼륨의 리밋 제거
+
+XFS와 ext4: [빠른 시작](#2-쿼타-강제-확인)의 `kubectl delete` 후 NFS 서버에서 실행합니다. PV `quota-test`의 프로젝트 이름은 항상 `pv_quota_test`입니다. 에이전트는 두 파일에 잠금을 걸지 않으므로, 프로비저닝 중인 볼륨이 없을 때 실행하십시오.
 
 ```bash
-# NFS 서버에서: 에이전트의 프로젝트를 찾습니다 (nfs.io/project-name을 지정하지 않았다면 이름이 pv_로 시작)
-sudo cp -p /etc/projects /etc/projects.bak
-sudo cp -p /etc/projid /etc/projid.bak
-grep ':/export/' /etc/projects        # <id>:/export/<dir>
-grep ':<id>$' /etc/projid             # <name>:<id>
+id=$(awk -F: '$1=="pv_quota_test"{print $2}' /etc/projid); echo "id=$id"   # id가 비어 있으면 중단
+grep "^$id:" /etc/projects     # 이 한 줄만 나와야 함: $id:/export/quota-test
 
-# 각 리밋을 해제합니다 (파일시스템의 마운트 지점을 사용)
-sudo xfs_quota -x -c 'limit -p bhard=0 <id>' /srv/nfs/k8s     # XFS
-sudo setquota -P <id> 0 0 0 0 /srv/nfs/k8s                    # ext4
-sudo btrfs qgroup limit none /srv/nfs/k8s/<dir>               # Btrfs
+# XFS
+sudo xfs_quota -x -c "limit -p bhard=0 $id" "$(findmnt -no TARGET -T /srv/nfs/k8s)"
+# ext4
+sudo setquota -P "$id" 0 0 0 0 "$(findmnt -no TARGET -T /srv/nfs/k8s)"
 
-# 그 다음 해당 줄을 /etc/projects에서 먼저, /etc/projid에서 나중에 지웁니다. 다른 줄은 두십시오
+# cp로 제자리에 덮어씀: 실행 중인 에이전트가 바로 이 파일을 마운트하고 있으므로 파일을 교체(sed -i, mv)하지 말 것
+tmp=$(mktemp)
+grep -v "^$id:" /etc/projects > "$tmp"; sudo cp "$tmp" /etc/projects
+grep -v '^pv_quota_test:' /etc/projid > "$tmp"; sudo cp "$tmp" /etc/projid
+rm "$tmp"
+```
 
+Btrfs는 이 파일들에 항목이 없습니다. 리밋은 서브볼륨에 속하며, 빠른 시작의 `btrfs subvolume delete`가 테스트 볼륨을 제거합니다.
+
+#### 에이전트의 모든 리밋 제거 (XFS와 ext4)
+
+> **경고:** 이것은 별도의, 의도적인 작업입니다. **사용 중인 볼륨의 리밋이 제거되어** 해당 파드가 파일시스템 전체를 채울 수 있게 됩니다. 에이전트를 삭제했다는 이유만으로 실행하지 마십시오. 먼저 에이전트를 삭제하십시오. 그렇지 않으면 리밋이 다시 적용됩니다.
+
+`/etc/projects`와 `/etc/projid`는 관리자와 함께 쓰는 파일이며, 관리자의 프로젝트도 같은 디렉토리 아래 경로를 가질 수 있습니다. 경로 접두사가 일치하는 줄 전체를 대상으로 작업하지 마십시오. 에이전트는 이름이 `pv_`로 시작하고, ID가 그 이름에서 유도되며(이름의 해시 또는 그 뒤 4095개 ID 중 하나), 해당 ID의 이름과 경로가 각각 하나뿐이고, 경로가 export 안에 있을 때만 자기 매핑으로 간주합니다. 다음 읽기 전용 스크립트가 이 검사를 적용합니다:
+
+```bash
+python3 -I - <<'EOF'
+base = "/export/"   # config.nfsBasePath (--nfs-base-path) 뒤에 "/"
+def rows(f):
+    lines = (l.strip() for l in open(f))
+    return [l.split(":", 1) for l in lines if l and not l.startswith("#") and ":" in l]
+projects, projid = rows("/etc/projects"), rows("/etc/projid")   # id:path, name:id
+for name, i in projid:
+    h = 2166136261
+    for c in name:
+        h = ((h ^ ord(c)) * 16777619) & 0xFFFFFFFF
+    h = h % 4294967293 + 1
+    paths = [p for k, p in projects if k == i]
+    names = [n for n, k in projid if k == i]
+    if (name.startswith("pv_") and i.isdigit() and (int(i) - h) % 2**32 < 4096
+            and len(names) == 1 and len(paths) == 1 and paths[0].startswith(base)):
+        print(i, name, paths[0])
+EOF
+```
+
+출력을 `kubectl get pv`와 비교하십시오. 이름은 `pv_` 뒤에 PV 이름의 `-`를 `_`로 바꾸고 32자로 자른 값을 붙인 것입니다. `nfs.io/project-name`으로 이름을 지정한 프로젝트는 나오지 않으며, 에이전트도 이를 자기 것으로 간주하지 않습니다. 제거하기로 결정한 ID의 리밋만 해제합니다:
+
+```bash
+# XFS
+sudo xfs_quota -x -c 'limit -p bhard=0 <id>' "$(findmnt -no TARGET -T /srv/nfs/k8s)"
+# ext4
+sudo setquota -P <id> 0 0 0 0 "$(findmnt -no TARGET -T /srv/nfs/k8s)"
+```
+
+그 다음 해당 ID의 줄을 `/etc/projects`에서 먼저, 대응하는 이름을 `/etc/projid`에서 나중에 지웁니다. 두 파일의 사본을 남기고 다른 줄은 모두 그대로 두십시오.
+
+#### Btrfs의 리밋 제거
+
+Btrfs는 `/etc/projects`나 `/etc/projid` 항목이 없습니다. 리밋은 각 볼륨 서브볼륨의 qgroup에 있습니다. 위의 경고가 똑같이 적용됩니다. `nfs.io/enforced-limit-bytes` 어노테이션이 있는 PV가 에이전트가 리밋을 설정한 PV입니다(어노테이션을 지우기 전에 목록을 확인하십시오):
+
+```bash
+# 에이전트가 리밋을 적용한 PV
+kubectl get pv -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.metadata.annotations.nfs\.io/enforced-limit-bytes}{"\n"}{end}'
+# NFS 서버에서: 리밋을 확인한 뒤 볼륨 하나씩 제거
+sudo btrfs qgroup show -re "$(findmnt -no TARGET -T /srv/nfs/k8s)"
+sudo btrfs qgroup limit none /srv/nfs/k8s/<dir>
+```
+
+#### 어노테이션, 상태, CRD 제거
+
+위의 리밋과는 독립적입니다:
+
+```bash
 # PV 어노테이션 (직접 지정한 nfs.io/project-name은 유지)
 kubectl annotate pv <pv-name> nfs.io/quota-status- nfs.io/quota-status-reason- \
   nfs.io/enforced-limit-bytes- nfs.io/policy-decision-
@@ -396,7 +470,7 @@ kubectl delete crd quotapolicies.quota.nfs.io
 | `quotaPolicy.singleWriter` | `false` | `QuotaPolicy` status 기록. `quotaPolicy.enabled`인 노드가 정확히 하나일 때만 |
 | `events.enabled` | `false` | PV별 쿼터 처리 결과를 `events.k8s.io/v1` Kubernetes Event로 발행 ([ADR-0002](docs/adr/0002-kubernetes-events-and-retry-metrics.md) 참조); true일 때만 `events.k8s.io` create/patch ClusterRole 규칙도 함께 렌더링됨 — 권한 확장 변경이므로 멀티테넌트 클러스터에서는 활성화 전 리뷰 필요 |
 | `nfsExport.hostPath` | `/data` | NFS export 호스트 경로 |
-| `nodeSelector` | `nfs-server: "true"` | 노드 셀렉터 |
+| `nodeSelector` | `nfs-server: "true"` | 노드 셀렉터. DaemonSet 파드는 일치하는 모든 노드에 배치되므로 비워 둘 수 없음(렌더링 시 거부) |
 | `tolerations` | control-plane `NoSchedule` | 기본값: `node-role.kubernetes.io/control-plane` 허용 (`Exists`, `NoSchedule`) |
 | `affinity` | `{}` | 파드 affinity |
 | `serviceAccount.create` | `true` | ServiceAccount 생성 |
@@ -445,6 +519,7 @@ kubectl delete crd quotapolicies.quota.nfs.io
 | `dashboard.annotations` | `{}` | 대시보드 ConfigMap 어노테이션 |
 | `podDisruptionBudget.enabled` | `true` | PodDisruptionBudget 생성. `kubectl drain`은 막지 않으며, 에이전트 파드의 직접 eviction은 거부됨 |
 | `podDisruptionBudget.maxUnavailable` | `1` | 최대 비가용 파드 수 |
+| `podDisruptionBudget.minAvailable` | 미설정 | 최소 가용 파드 수. 템플릿은 0이 아닌 필드를 모두 렌더링하고 Kubernetes에서 두 필드는 상호 배타적이므로 `maxUnavailable=null`도 함께 설정하십시오 |
 | `networkPolicy.enabled` | `false` | NetworkPolicy 활성화 |
 | `networkPolicy.annotations` | `{}` | NetworkPolicy 어노테이션 |
 | `networkPolicy.ingress.from` | `[]` | 선택적 인그레스 'from' 셀렉터 목록 (빈 목록 시 모든 소스 허용) |
@@ -705,6 +780,8 @@ spec:
 
 NFS 서버가 Kubernetes 클러스터의 일부가 **아닌** 경우 (예: NAS 어플라이언스, 외부 VM):
 
+바이너리의 `--provisioner-name` 기본값은 레거시 `cluster.local/nfs-subdir-external-provisioner`입니다(차트는 `nfs.csi.k8s.io`를 전달). 따라서 아래 플래그가 없으면 csi-driver-nfs 볼륨은 건너뜁니다. PV가 nfs-subdir-external-provisioner에서 만들어진다면 레거시 값을 사용하십시오.
+
 #### 옵션 1: NFS 서버에서 직접 에이전트 실행 (권장)
 
 ```bash
@@ -715,6 +792,7 @@ NFS 서버가 Kubernetes 클러스터의 일부가 **아닌** 경우 (예: NAS �
   --kubeconfig=/path/to/kubeconfig \
   --nfs-base-path=/data \
   --nfs-server-path=/data \
+  --provisioner-name=nfs.csi.k8s.io \
   --sync-interval=30s
 
 # 또는 systemd 서비스로 실행
@@ -728,7 +806,8 @@ Type=simple
 ExecStart=/usr/local/bin/nfs-quota-agent \
   --kubeconfig=/etc/kubernetes/admin.conf \
   --nfs-base-path=/data \
-  --nfs-server-path=/data
+  --nfs-server-path=/data \
+  --provisioner-name=nfs.csi.k8s.io
 Restart=always
 RestartSec=10
 
@@ -756,7 +835,8 @@ docker run -d \
   ghcr.io/dasomel/nfs-quota-agent:0.7.0 \
   --kubeconfig=/kubeconfig \
   --nfs-base-path=/export \
-  --nfs-server-path=/data
+  --nfs-server-path=/data \
+  --provisioner-name=nfs.csi.k8s.io
 ```
 
 #### 옵션 3: NFS 서버를 클러스터에 추가

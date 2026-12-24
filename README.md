@@ -27,7 +27,8 @@ From an existing NFS export to a rejected over-limit write. The examples use the
 
   ```bash
   findmnt -T /srv/nfs/k8s -o TARGET,FSTYPE,OPTIONS
-  # XFS / ext4: expect "Enforcement: ON"
+  # XFS / ext4: expect "Enforcement: ON". ext4 needs xfs_quota too, as the agent uses it
+  # for this check (Debian/Ubuntu package: xfsprogs)
   sudo xfs_quota -x -f -c 'state -p' "$(findmnt -no TARGET -T /srv/nfs/k8s)"
   # Btrfs: the command succeeds
   sudo btrfs qgroup show /srv/nfs/k8s
@@ -39,6 +40,8 @@ From an existing NFS export to a rejected over-limit write. The examples use the
   ```bash
   sudo exportfs -v
   ```
+
+  With `fsid=0` on an export, that directory is the NFSv4 pseudo-root: NFSv4 clients see paths relative to it, not the server path, so PV paths must match what clients can mount.
 
 - [ ] The node is labelled:
 
@@ -149,7 +152,7 @@ kubectl exec quota-test -- dd if=/dev/zero of=/data/over-limit bs=1M count=200
 # ext4 / Btrfs: Disk quota exceeded
 ```
 
-Remove the test objects. The test quota and its `/etc/projects` entry stay on the host (see [Uninstall](#uninstall)).
+Remove the test objects. On XFS and ext4 the test limit and its `/etc/projects` and `/etc/projid` entries stay on the host; [remove them](#remove-the-quick-start-test-volumes-limit) after the `kubectl delete` below. Btrfs writes no such entries, and deleting the subvolume removes the test volume.
 
 ```bash
 kubectl delete pod/quota-test pvc/quota-test pv/quota-test
@@ -237,6 +240,15 @@ Add to `/etc/fstab` for persistent configuration:
 
 **Note:** ext4 project quota requires Linux kernel 4.5+ and e2fsprogs 1.43+.
 
+It also needs the `quota_tree` and `quota_v2` kernel modules, which minimal and cloud kernels can lack. Without them the `prjquota` mount fails and the kernel log reads `ext4_enable_quotas: Failed to enable quota tracking (type=0, err=-3, ino=...)`; the filesystem is not corrupt. Check before mounting:
+
+```bash
+modinfo quota_tree && modinfo quota_v2    # both must be found
+sudo modprobe -a quota_tree quota_v2      # -a: load both, not quota_v2 as a parameter
+```
+
+If `modinfo` does not find them on Ubuntu, install `linux-modules-extra-$(uname -r)`. Kernels that ship them in the base `linux-modules` package (`linux-azure-7.0`) have no `-extra` package.
+
 #### Stop the agent first
 
 A running agent pod keeps its own mount of the export. `umount` and `mount -o prjquota` on the host then return success, but the filesystem never really went away and stays without enforcement. Remove the pod from the node before unmounting, for example by uninstalling the release or by taking the node out of its `nodeSelector`, and install it again afterwards. Quotas already set on the filesystem are kept. `quotaon -P` on ext4 needs no unmount and works while the agent runs.
@@ -320,33 +332,95 @@ kubectl -n nfs-quota-agent rollout status daemonset/nfs-quota-agent
 helm uninstall nfs-quota-agent -n nfs-quota-agent
 ```
 
-The agent removes nothing from the host or from PVs when it stops. `helm uninstall` leaves:
+Uninstalling stops the agent and nothing else: it removes nothing from the host or from PVs when it stops, so **every limit stays in force**. That is usually what you want. Deleting a PV does not lift its limit either. The `cleanup` command (XFS and ext4, dry-run by default) removes the limits of directories no PV uses; the automatic orphan clean-up (`cleanup.enabled`) deletes orphaned directories and lifts no limit.
 
 | Left behind | Where |
 |---|---|
-| Quota limits (still enforced) and directory project IDs | The filesystem |
-| Project entries, with container paths such as `/export/...` | `/etc/projects`, `/etc/projid` on the NFS server |
+| Quota limits, still enforced (Btrfs: on the subvolume's qgroup) | The filesystem |
+| XFS / ext4 only: directory project IDs, and entries with container paths such as `/export/...` | The filesystem; `/etc/projects`, `/etc/projid` on the NFS server |
 | `nfs.io/*` annotations | PersistentVolumes |
 | State directory (`state.hostPath`), audit logs (`audit.hostPath`) | The NFS server |
 | The CRD and your `QuotaPolicy` objects | The cluster |
 | The namespace and the node label | The cluster |
 
-Keep them if you plan to install again. To remove them by hand, uninstall first, then:
+Keep all of it if you plan to install again.
+
+#### Remove the quick-start test volume's limit
+
+XFS and ext4, on the NFS server, after the `kubectl delete` of the [Quick Start](#2-verify-enforcement). The PV `quota-test` always gets the project name `pv_quota_test`. The agent does not lock the two files, so do this while no volumes are being provisioned.
 
 ```bash
-# on the NFS server: find the agent's projects (names start with pv_, unless set with nfs.io/project-name)
-sudo cp -p /etc/projects /etc/projects.bak
-sudo cp -p /etc/projid /etc/projid.bak
-grep ':/export/' /etc/projects        # <id>:/export/<dir>
-grep ':<id>$' /etc/projid             # <name>:<id>
+id=$(awk -F: '$1=="pv_quota_test"{print $2}' /etc/projid); echo "id=$id"   # stop if the id is empty
+grep "^$id:" /etc/projects     # expect this one line: $id:/export/quota-test
 
-# lift each limit (use the mount point of the filesystem)
-sudo xfs_quota -x -c 'limit -p bhard=0 <id>' /srv/nfs/k8s     # XFS
-sudo setquota -P <id> 0 0 0 0 /srv/nfs/k8s                    # ext4
-sudo btrfs qgroup limit none /srv/nfs/k8s/<dir>               # Btrfs
+# XFS
+sudo xfs_quota -x -c "limit -p bhard=0 $id" "$(findmnt -no TARGET -T /srv/nfs/k8s)"
+# ext4
+sudo setquota -P "$id" 0 0 0 0 "$(findmnt -no TARGET -T /srv/nfs/k8s)"
 
-# then delete those lines from /etc/projects first, then /etc/projid; leave other lines alone
+# rewrite in place with cp: a running agent has these exact files mounted, so do not replace them (sed -i, mv)
+tmp=$(mktemp)
+grep -v "^$id:" /etc/projects > "$tmp"; sudo cp "$tmp" /etc/projects
+grep -v '^pv_quota_test:' /etc/projid > "$tmp"; sudo cp "$tmp" /etc/projid
+rm "$tmp"
+```
 
+Btrfs has no entry in these files: the limit belongs to the subvolume, and the `btrfs subvolume delete` in the Quick Start removes the test volume.
+
+#### Remove all the agent's limits (XFS and ext4)
+
+> **Warning:** this is a separate, deliberate step. It **removes the limits of live volumes**: their pods can then fill the whole filesystem. Do not do it just because you uninstalled the agent. Uninstall first, or the agent applies the limits again.
+
+`/etc/projects` and `/etc/projid` are shared with the administrator, and an administrator's project can have a path under the same directory. Never act on every line that matches a path prefix. The agent treats a mapping as its own only when the name starts with `pv_`, the ID is derived from that name (a hash of the name, or one of the 4095 IDs after it), the ID has exactly one name and one path, and the path is inside the export. This read-only script applies that check:
+
+```bash
+python3 -I - <<'EOF'
+base = "/export/"   # config.nfsBasePath (--nfs-base-path) plus "/"
+def rows(f):
+    lines = (l.strip() for l in open(f))
+    return [l.split(":", 1) for l in lines if l and not l.startswith("#") and ":" in l]
+projects, projid = rows("/etc/projects"), rows("/etc/projid")   # id:path, name:id
+for name, i in projid:
+    h = 2166136261
+    for c in name:
+        h = ((h ^ ord(c)) * 16777619) & 0xFFFFFFFF
+    h = h % 4294967293 + 1
+    paths = [p for k, p in projects if k == i]
+    names = [n for n, k in projid if k == i]
+    if (name.startswith("pv_") and i.isdigit() and (int(i) - h) % 2**32 < 4096
+            and len(names) == 1 and len(paths) == 1 and paths[0].startswith(base)):
+        print(i, name, paths[0])
+EOF
+```
+
+Compare the output with `kubectl get pv`: the name is `pv_` plus the PV name with `-` replaced by `_`, cut to 32 characters after `pv_`. A project named with `nfs.io/project-name` is not listed; the agent does not treat it as its own either. Lift the limit only for the IDs you have decided on:
+
+```bash
+# XFS
+sudo xfs_quota -x -c 'limit -p bhard=0 <id>' "$(findmnt -no TARGET -T /srv/nfs/k8s)"
+# ext4
+sudo setquota -P <id> 0 0 0 0 "$(findmnt -no TARGET -T /srv/nfs/k8s)"
+```
+
+Then delete the lines of those IDs from `/etc/projects` first, then the matching names from `/etc/projid`. Keep a copy of both files and leave every other line alone.
+
+#### Remove limits on Btrfs
+
+Btrfs has no `/etc/projects` or `/etc/projid` entry: the limit is on the qgroup of each volume's subvolume. The same warning applies. PVs with an `nfs.io/enforced-limit-bytes` annotation are the ones the agent set a limit for (list them before you remove the annotations):
+
+```bash
+# PVs the agent applied a limit to
+kubectl get pv -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.metadata.annotations.nfs\.io/enforced-limit-bytes}{"\n"}{end}'
+# on the NFS server: see the limits, then remove them one volume at a time
+sudo btrfs qgroup show -re "$(findmnt -no TARGET -T /srv/nfs/k8s)"
+sudo btrfs qgroup limit none /srv/nfs/k8s/<dir>
+```
+
+#### Remove annotations, state and the CRD
+
+Independent of the limits above:
+
+```bash
 # PV annotations (keep nfs.io/project-name if you set it yourself)
 kubectl annotate pv <pv-name> nfs.io/quota-status- nfs.io/quota-status-reason- \
   nfs.io/enforced-limit-bytes- nfs.io/policy-decision-
@@ -445,6 +519,7 @@ kubectl delete crd quotapolicies.quota.nfs.io
 | `dashboard.annotations` | `{}` | Annotations for dashboard ConfigMap |
 | `podDisruptionBudget.enabled` | `true` | Create a PodDisruptionBudget. It does not block `kubectl drain`; direct evictions of the agent pod are refused |
 | `podDisruptionBudget.maxUnavailable` | `1` | Maximum unavailable pods |
+| `podDisruptionBudget.minAvailable` | unset | Minimum available pods. The template renders every non-zero field, and Kubernetes treats the two as mutually exclusive, so also set `maxUnavailable=null` |
 | `networkPolicy.enabled` | `false` | Enable NetworkPolicy |
 | `networkPolicy.annotations` | `{}` | Annotations for NetworkPolicy |
 | `networkPolicy.ingress.from` | `[]` | Optional list of ingress 'from' selectors (empty allows all sources) |
@@ -720,6 +795,8 @@ spec:
 
 If your NFS server is **not** part of the Kubernetes cluster (e.g., NAS appliance, external VM):
 
+The binary's default `--provisioner-name` is the legacy `cluster.local/nfs-subdir-external-provisioner` (the chart passes `nfs.csi.k8s.io`), so without the flag below csi-driver-nfs volumes are skipped. Use the legacy value if your PVs come from nfs-subdir-external-provisioner.
+
 #### Option 1: Run agent directly on NFS server (Recommended)
 
 ```bash
@@ -730,6 +807,7 @@ If your NFS server is **not** part of the Kubernetes cluster (e.g., NAS applianc
   --kubeconfig=/path/to/kubeconfig \
   --nfs-base-path=/data \
   --nfs-server-path=/data \
+  --provisioner-name=nfs.csi.k8s.io \
   --sync-interval=30s
 
 # Or run as systemd service
@@ -743,7 +821,8 @@ Type=simple
 ExecStart=/usr/local/bin/nfs-quota-agent \
   --kubeconfig=/etc/kubernetes/admin.conf \
   --nfs-base-path=/data \
-  --nfs-server-path=/data
+  --nfs-server-path=/data \
+  --provisioner-name=nfs.csi.k8s.io
 Restart=always
 RestartSec=10
 
@@ -771,7 +850,8 @@ docker run -d \
   ghcr.io/dasomel/nfs-quota-agent:0.7.0 \
   --kubeconfig=/kubeconfig \
   --nfs-base-path=/export \
-  --nfs-server-path=/data
+  --nfs-server-path=/data \
+  --provisioner-name=nfs.csi.k8s.io
 ```
 
 #### Option 3: Add NFS server to cluster
