@@ -896,6 +896,7 @@
 
             <div id="trends-chart-container" class="card" style="margin-bottom: 24px; display: none;">
                 <div class="card-title" data-i18n="trendsChartTitle">Usage Trends Over Time</div>
+                <div id="trendsCoverageFrom" class="secondary" style="display: none; margin-top: 4px;"></div>
                 <div id="trends-chart-wrapper" style="width: 100%; height: 300px; position: relative; margin-top: 16px;"></div>
             </div>
 
@@ -904,6 +905,7 @@
                     <span class="table-title" data-i18n="tableTitleTrends">Usage Trends</span>
                     <span id="trendInfo" style="color: #64748b; font-size: 0.875rem;"></span>
                 </div>
+                <div id="trendCoverageNote" class="attention-note" style="display: none;"></div>
                 <table>
                     <thead>
                         <tr>
@@ -1069,6 +1071,8 @@
         let trendSort = { field: 'current', order: 'desc' };
         let trendsRangeMode = '24h';
         let trendsCustomChartData = null;
+        // Where the custom range's data starts, when it does not reach the range's start.
+        let trendsCustomAvailableFrom = null;
         let allPolicies = [];
         let policySort = { field: 'namespace', order: 'asc' };
         let allViolations = [];
@@ -1296,6 +1300,14 @@
                 historyNotEnabled: "History collection not enabled",
                 noTrendData: "No trend data available yet",
                 trendsChartTitle: "Usage Trends Over Time",
+                unitDay: "d",
+                unitHour: "h",
+                unitMinute: "m",
+                unitSecond: "s",
+                overSpan: "over {span}",
+                incompleteWindowHint: "History does not go back the full window yet.",
+                historyCoverageNote: "History covers {span}; changes over longer windows are computed from the oldest sample available.",
+                historyAvailableFrom: "Data is available from {time}.",
                 usageByNamespace: "Usage by Namespace",
                 
                 // Policies
@@ -1480,6 +1492,14 @@
                 historyNotEnabled: "이력 수집이 활성화되어 있지 않습니다",
                 noTrendData: "아직 변동 이력 데이터가 없습니다",
                 trendsChartTitle: "시간 경과에 따른 사용량 트렌드",
+                unitDay: "일",
+                unitHour: "시간",
+                unitMinute: "분",
+                unitSecond: "초",
+                overSpan: "{span} 동안",
+                incompleteWindowHint: "이력이 아직 전체 기간만큼 쌓이지 않았습니다.",
+                historyCoverageNote: "보유한 이력은 {span}입니다. 더 긴 기간의 변동은 가장 오래된 샘플부터 계산합니다.",
+                historyAvailableFrom: "{time}부터의 데이터가 있습니다.",
                 usageByNamespace: "네임스페이스별 사용량",
                 
                 // Policies
@@ -2885,6 +2905,7 @@
                     document.getElementById('trendTable').innerHTML = '<tr><td colspan="7"><div class="empty-state"><div class="empty-state-icon">📈</div><div>' + translations[currentLang].historyNotEnabled + '</div></div></td></tr>';
                     document.getElementById('trends-chart-container').style.display = 'none';
                     document.getElementById('trends-range-controls').style.display = 'none';
+                    renderTrendCoverageNote([]);
                     return;
                 }
 
@@ -2932,6 +2953,12 @@
         // whatever was last fetched via applyTrendsCustomRange (fetched separately, since a custom
         // range can exceed the 30-day window TrendData.History carries).
         function renderTrendsChartForRange() {
+            const note = document.getElementById('trendsCoverageFrom');
+            const from = trendsRangeMode === 'custom' && trendsCustomAvailableFrom;
+            note.style.display = from ? '' : 'none';
+            note.textContent = from ? translations[currentLang].historyAvailableFrom.replace('{time}',
+                new Date(from).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric',
+                    hour: '2-digit', minute: '2-digit', timeZoneName: 'short' })) : '';
             if (trendsRangeMode === 'custom') {
                 drawTrendsChart(trendsCustomChartData || []);
                 return;
@@ -2948,6 +2975,7 @@
             document.getElementById('trendsCustomApplyBtn').style.display = isCustom ? 'inline-block' : 'none';
             if (!isCustom) {
                 trendsCustomChartData = null;
+                trendsCustomAvailableFrom = null;
                 renderTrendsChartForRange();
             }
         }
@@ -2974,14 +3002,19 @@
             const endIso = end.toISOString();
 
             try {
+                const coverages = [];
                 const merged = await Promise.all(allTrends.map(async (t) => {
                     const url = '/api/history?path=' + encodeURIComponent(t.path) +
                         '&start=' + encodeURIComponent(startIso) + '&end=' + encodeURIComponent(endIso);
                     const resp = await apiFetch(url);
                     const data = await resp.json();
+                    if (data.coverage) coverages.push(data.coverage);
                     return { ...t, history: data.history || [] };
                 }));
                 trendsCustomChartData = merged;
+                // One path reaching back to the start means the chart does too.
+                const starts = coverages.map(c => Date.parse(c.availableFrom)).filter(Number.isFinite);
+                trendsCustomAvailableFrom = starts.length && !coverages.some(c => c.complete) ? Math.min(...starts) : null;
                 renderTrendsChartForRange();
             } catch (err) {
                 showError(translations[currentLang].errorPrefix + 'applyTrendsCustomRange: ' + err.message);
@@ -3255,7 +3288,42 @@
             });
         }
 
+        // Largest two units, the second only when it is not zero: "2d 3h", "3h".
+        function formatSpan(seconds) {
+            const dict = translations[currentLang];
+            const units = [[86400, dict.unitDay], [3600, dict.unitHour], [60, dict.unitMinute], [1, dict.unitSecond]];
+            const i = units.findIndex(([size]) => seconds >= size);
+            if (i < 0) return '0' + dict.unitSecond;
+            const parts = [Math.floor(seconds / units[i][0]) + units[i][1]];
+            const next = units[i + 1];
+            const rest = next ? Math.floor((seconds % units[i][0]) / next[0]) : 0;
+            if (rest > 0) parts.push(rest + next[1]);
+            return parts.join(' ');
+        }
+
+        // A change measured over less than its column says shows the span it
+        // covers; with no baseline at all there is no figure to show. A response
+        // without changeWindows renders the bare figure.
+        function changeCell(t, name, bytes) {
+            const w = t.changeWindows?.[name];
+            if (!w || w.complete !== false) return `<td>${formatChange(bytes)}</td>`;
+            const title = esc(translations[currentLang].incompleteWindowHint);
+            if (!(w.spanSeconds > 0)) return `<td title="${title}">-</td>`;
+            const over = translations[currentLang].overSpan.replace('{span}', formatSpan(w.spanSeconds));
+            return `<td title="${title}">${formatChange(bytes)}<div class="secondary">${esc(over)}</div></td>`;
+        }
+
+        function renderTrendCoverageNote(trends) {
+            const windows = trends.flatMap(t => Object.values(t.changeWindows || {}));
+            const longest = windows.reduce((max, w) => Math.max(max, w.spanSeconds || 0), 0);
+            const show = longest > 0 && windows.some(w => w.complete === false);
+            const note = document.getElementById('trendCoverageNote');
+            note.style.display = show ? '' : 'none';
+            note.textContent = show ? translations[currentLang].historyCoverageNote.replace('{span}', formatSpan(longest)) : '';
+        }
+
         function renderTrends(trends) {
+            renderTrendCoverageNote(trends || []);
             const tbody = document.getElementById('trendTable');
 
             if (!trends || trends.length === 0) {
@@ -3272,9 +3340,9 @@
                         <td class="dir-name" title="${esc(t.path || t.dirName)}">${esc(t.dirName)}</td>
                         <td>${esc(t.currentStr)}</td>
                         <td>${esc(quotaText(t.quota, t.quotaStr))}</td>
-                        <td>${formatChange(t.change24h)}</td>
-                        <td>${formatChange(t.change7d)}</td>
-                        <td>${formatChange(t.change30d)}</td>
+                        ${changeCell(t, '24h', t.change24h)}
+                        ${changeCell(t, '7d', t.change7d)}
+                        ${changeCell(t, '30d', t.change30d)}
                         <td><span class="${trendClass}">${trendIcon}</span></td>
                     </tr>
                 `;

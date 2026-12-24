@@ -110,7 +110,7 @@ The agent only knows the PVs of its own cluster. Before turning dry-run off, mak
 
 ![Trends Tab](screenshots/03-trends.png)
 
-The **Trends** tab tracks storage usage over time for capacity planning.
+The **Trends** tab tracks storage usage over time for capacity planning. A change measured over less than its column's window is labelled with the span it covers (or shown as a dash without a baseline), and a custom chart range that starts before the oldest sample says from when data is available.
 
 ### Summary Cards
 
