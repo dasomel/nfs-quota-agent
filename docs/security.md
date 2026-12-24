@@ -114,10 +114,11 @@ securityContext:
 * **Status: remediated** in the apply path ([pathguard.go](../internal/agent/pathguard.go)). Once the mapped directory exists on the node, and before any quota command or mapping-file write, the agent refuses a PV whose
   * NFS path, or CSI `share` / `subDir`, has a `..` component;
   * mapped path is the export root itself or lies outside it;
-  * mapped path has a symbolic link anywhere below the export root, the last component included, wherever the link leads.
+  * mapped path has a symbolic link anywhere below the export root, the last component included, wherever the link leads;
+  * mapped path, or a component above it, is not a directory.
 
   A refused PV is `failed` with reason `UnsafePath`. A PV whose directory does not exist on the node, a dangling link included, is skipped as before.
-* **Remaining**: a link swapped in between the check and the quota command is not seen. Mappings and limits that earlier versions set for such paths are not removed; list and remove them as described under [Uninstall](../README.md#remove-all-the-agents-limits-xfs-and-ext4).
+* **Remaining**: the check is repeated right before each mapping write and apply, but a link swapped in while the commands of one apply run is not seen. Mappings and limits that earlier versions set for such paths are not removed; list and remove them as described under [Uninstall](../README.md#remove-all-the-agents-limits-xfs-and-ext4).
 
 ---
 

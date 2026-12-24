@@ -1391,7 +1391,7 @@ make lint
 
 ### PV is `failed` with reason `UnsafePath`
 
-Point the PV at a real directory inside the export: not the export itself, no `..`, and no symbolic link below the export. The agent log names the path and what is wrong with it.
+Point the PV at a real directory inside the export: not the export itself, no `..`, and no symbolic link below the export. The base path itself (`config.nfsBasePath` / `--nfs-base-path`) may be a symbolic link: only the components below it are checked. The agent log names the path and what is wrong with it.
 
 ### Permission denied errors
 

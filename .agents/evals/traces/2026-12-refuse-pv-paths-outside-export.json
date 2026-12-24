@@ -8,6 +8,7 @@
       ".agents/evals/traces/2026-12-refuse-pv-paths-outside-export.json",
       "README-ko.md",
       "README.md",
+      "charts/nfs-quota-agent/crds/quota.nfs.io_quotapolicies.yaml",
       "docs/agent-execution-security.md",
       "docs/cncf-readiness-draft.md",
       "docs/integration-contract.md",
@@ -18,6 +19,7 @@
       "internal/agent/policy.go",
       "internal/agent/reconcile_queue.go",
       "internal/agent/recreated_directory_test.go",
+      "internal/agent/takeover.go",
       "internal/apis/quota/v1alpha1/types.go",
       "internal/pvpath/pvpath.go",
       "internal/pvpath/pvpath_test.go",
@@ -39,7 +41,7 @@
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "ensureQuota refuses a '..' component in the raw PV values, a mapped path that is the base path or outside it, and a symbolic link below the base path; the PV is failed/UnsafePath. ToLocal matches the server path by whole components."
+      "summary": "ensureQuota refuses a '..' component in the raw PV values, a mapped path that is the base path or outside it, and a symbolic link below the base path or anything that is not a directory, and asks again right before each mapping write and apply; the PV is failed/UnsafePath. A link swapped in while the commands of one apply run is still not seen. ToLocal matches the server path by whole components."
     },
     {
       "id": "e4",

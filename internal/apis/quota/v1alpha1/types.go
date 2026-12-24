@@ -132,7 +132,7 @@ const (
 	// limit in force was left unchanged.
 	ReasonPolicyUnavailable = "PolicyUnavailable"
 	// ReasonUnsafePath: the PV's path leaves the export, is the export itself
-	// or goes through a symbolic link.
+	// goes through a symbolic link or is not a directory.
 	ReasonUnsafePath = "UnsafePath"
 
 	ReasonQuotaDriftDetected = "QuotaDriftDetected"
@@ -296,7 +296,7 @@ type FailingClaim struct {
 	// reason is a short machine-readable cause, drawn from the same
 	// vocabulary as Conditions[].Reason where applicable (e.g.
 	// EnforcementFailed, FilesystemUnavailable, ProjectIDExhausted,
-	// LimitsNotEnforced, PolicyUnavailable).
+	// LimitsNotEnforced, PolicyUnavailable, UnsafePath).
 	Reason string `json:"reason"`
 
 	// message is a human-readable detail, e.g. the underlying command

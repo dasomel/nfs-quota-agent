@@ -1832,19 +1832,7 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	// earlier version set is undone. Cost: those limits and mapping lines stay.
 	// Escape hatch: the README's uninstall section lists and removes them.
 	if err := a.checkPVPath(pv, localPath); err != nil {
-		// Only this PV's own entry: another PV may rightly own the same path.
-		if a.appliedQuotas[localPath].pvName == pv.Name {
-			a.requireReapply(localPath)
-		}
-		if _, warned := a.unsafePathWarned[pv.Name]; !warned {
-			a.unsafePathWarned[pv.Name] = struct{}{}
-			slog.Warn("Not applying quota: PV path refused",
-				"pv", pv.Name, "nfsPath", nfsPath, "path", localPath, "error", err, "correlation_id", correlationID)
-			a.eventRecorder.Event(pv, events.TypeWarning, events.QuotaApplyFailed,
-				"Quota for PV %s is not applied: %v", pv.Name, err)
-		}
-		a.markFailed(ctx, pv, localPath, correlationID, err)
-		return false, fmt.Errorf("PV %s: %w", pv.Name, err)
+		return false, a.refusePath(ctx, pv, nfsPath, localPath, correlationID, err)
 	}
 	delete(a.unsafePathWarned, pv.Name)
 
@@ -2238,15 +2226,29 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	}
 
 	applyStart := phases.start()
-	err = a.applyQuota(localPath, projectName, projectID, sizeBytes)
+	// The path is asked about again right before each apply (D3, checkPVPath).
+	var pathErr error
+	apply := func() error {
+		if pathErr = a.checkPVPath(pv, localPath); pathErr != nil {
+			return pathErr
+		}
+		return a.applyQuota(localPath, projectName, projectID, sizeBytes)
+	}
+	err = apply()
 	if errors.Is(err, quota.ErrProjectConflict) {
-		if refused := a.retireStaleMapping(ctx, pv, localPath, projectName, projectID, enforcedBytes, reassert); refused != nil {
+		switch refused := a.retireStaleMapping(ctx, pv, localPath, projectName, projectID, enforcedBytes, reassert); {
+		case errors.Is(refused, errUnsafePath):
+			pathErr = refused
+		case refused != nil:
 			err = fmt.Errorf("%w (not taking over: %w)", err, refused)
-		} else {
-			err = a.applyQuota(localPath, projectName, projectID, sizeBytes)
+		default:
+			err = apply()
 		}
 	}
 	phases.end(phaseApply, applyStart)
+	if pathErr != nil {
+		return false, a.refusePath(ctx, pv, nfsPath, localPath, correlationID, pathErr)
+	}
 	if err != nil {
 		a.eventRecorder.Event(pv, events.TypeWarning, events.QuotaApplyFailed,
 			"Failed to apply %s quota for PV %s: %v", util.FormatBytes(sizeBytes), pv.Name, err)

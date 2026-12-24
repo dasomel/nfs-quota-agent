@@ -18,14 +18,22 @@ package agent
 
 import (
 	"context"
+	"errors"
+	"io"
+	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	k8stesting "k8s.io/client-go/testing"
 
+	"github.com/dasomel/nfs-quota-agent/internal/apis/quota/v1alpha1"
 	"github.com/dasomel/nfs-quota-agent/internal/quota"
 )
 
@@ -65,6 +73,9 @@ func newGuardFixture(t *testing.T, fsType, serverPath string) (*enforceFixture, 
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := os.WriteFile(filepath.Join(base, "ns", "afile"), nil, 0o644); err != nil {
+		t.Fatal(err)
 	}
 	for link, target := range map[string]string{
 		"leaflink": filepath.Join(root, "outside"), "mid": filepath.Join(root, "outside"),
@@ -134,6 +145,8 @@ func TestPathGuard_Refused(t *testing.T) {
 			"link back into export":    native(server + "/inlink/pvc"),
 			"link leaf back in export": native(server + "/inlink"),
 			"csi symlinked":            csi(server, "subDir", "mid/pvc"),
+			"regular file leaf":        native(server + "/ns/afile"),
+			"below a regular file":     native(server + "/ns/afile/x"),
 		}
 		for _, fsType := range guardBackends {
 			for name, pv := range cases {
@@ -157,6 +170,247 @@ func TestPathGuard_Refused(t *testing.T) {
 			}
 		}
 	}
+}
+
+// The export stays the export however --nfs-base-path spells it.
+func TestPathGuard_UnsafePathUncleanBase(t *testing.T) {
+	for name, spell := range map[string]func(base string) string{
+		"trailing slash": func(base string) string { return base + "/" },
+		"double slash":   func(base string) string { return filepath.Dir(base) + "//" + filepath.Base(base) },
+		"dot component":  func(base string) string { return filepath.Dir(base) + "/./" + filepath.Base(base) },
+		"trailing dot":   func(base string) string { return base + "/." },
+	} {
+		for _, path := range []string{"/data", "/"} {
+			t.Run(name+path, func(t *testing.T) {
+				f, _ := newGuardFixture(t, quota.FSTypeXFS, "/data")
+				f.a.nfsBasePath = spell(f.a.nfsBasePath)
+				pv := f.create(t, newBoundPV("bad", path, 1))
+				if err := f.a.ensureQuota(context.Background(), pv, 0); !errors.Is(err, errUnsafePath) {
+					t.Errorf("ensureQuota = %v, want errUnsafePath", err)
+				}
+				assertUntouched(t, f)
+			})
+		}
+	}
+}
+
+// A path that cannot be read is refused, as a failure rather than a verdict.
+func TestPathGuard_UnsafePathUnreadable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	f, _ := newGuardFixture(t, quota.FSTypeXFS, "/data")
+	parent := filepath.Join(f.a.nfsBasePath, "ns")
+	if err := os.Chmod(parent, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(parent, 0o755) })
+	pv := f.create(t, newBoundPV("bad", "/data/ns/pvc", 1))
+
+	err := f.a.ensureQuota(context.Background(), pv, 0)
+	if !errors.Is(err, fs.ErrPermission) || errors.Is(err, errUnsafePath) {
+		t.Errorf("ensureQuota = %v, want a permission error", err)
+	}
+	assertUntouched(t, f)
+	f.statusOf(t, "bad", QuotaStatusFailed, v1alpha1.ReasonEnforcementFailed)
+}
+
+// swapForLink replaces dir with a link out of the export.
+func swapForLink(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.Rename(dir, dir+".bak"); err != nil {
+		t.Error(err)
+	}
+	if err := os.Symlink(t.TempDir(), dir); err != nil {
+		t.Error(err)
+	}
+}
+
+// onMessage runs hook when msg is logged.
+type onMessage struct {
+	slog.Handler
+	msg  string
+	hook func()
+}
+
+func (h onMessage) Handle(ctx context.Context, r slog.Record) error {
+	if r.Message == h.msg {
+		h.hook()
+	}
+	return nil
+}
+
+func captureDefaultLog(t *testing.T, h slog.Handler) {
+	t.Helper()
+	previous := slog.Default()
+	slog.SetDefault(slog.New(h))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+}
+
+// The directory is swapped for a link after the first check, while the live
+// limit is read: nothing may be applied to it.
+func TestPathGuard_UnsafePathSwappedBeforeApply(t *testing.T) {
+	f, commands := newGuardFixture(t, quota.FSTypeXFS, "/data")
+	pv := f.create(t, newBoundPV("bad", "/data/ns/pvc", 1))
+	inner, swapped := f.runner.fn, false
+	f.runner.fn = func(name string, args ...string) ([]byte, error) {
+		if !swapped {
+			swapped = true
+			swapForLink(t, filepath.Join(f.a.nfsBasePath, "ns", "pvc"))
+		}
+		return inner(name, args...)
+	}
+
+	err := f.a.ensureQuotaWith(context.Background(), pv, 0, &policyAttempt{unknown: true})
+	if !errors.Is(err, errUnsafePath) {
+		t.Errorf("ensureQuota = %v, want errUnsafePath", err)
+	}
+	if n := commands(); n != 0 {
+		t.Errorf("%d apply commands ran", n)
+	}
+	if mappings := f.mappings(t); strings.Contains(mappings, ":") {
+		t.Errorf("mapping written:\n%s", mappings)
+	}
+	f.statusOf(t, "bad", QuotaStatusFailed, v1alpha1.ReasonUnsafePath)
+	if len(f.rec.warnings) != 1 {
+		t.Errorf("warning events = %d, want 1", len(f.rec.warnings))
+	}
+}
+
+// The same around a takeover: before the mappings are rewritten, and again
+// before the retried apply.
+func TestPathGuard_UnsafePathSwappedDuringTakeover(t *testing.T) {
+	setup := func(t *testing.T) (*enforceFixture, string) {
+		f := newEnforceFixture(t, quota.FSTypeXFS)
+		f.addPV(t, "pvc-1111", "ns/data", 2)
+		f.sync(t)
+		f.deletePV(t, "pvc-1111")
+		f.sync(t)
+		f.addPV(t, "pvc-2222", "ns/data", 2)
+		return f, filepath.Join(f.a.nfsBasePath, "ns", "data")
+	}
+	check := func(t *testing.T, f *enforceFixture, applies int) {
+		t.Helper()
+		err := f.a.ensureQuota(context.Background(), f.pv(t, "pvc-2222"), 0)
+		if !errors.Is(err, errUnsafePath) {
+			t.Errorf("ensureQuota = %v, want errUnsafePath", err)
+		}
+		if n := f.applyCalls(); n != applies {
+			t.Errorf("apply commands ran: %d -> %d", applies, n)
+		}
+		f.statusOf(t, "pvc-2222", QuotaStatusFailed, v1alpha1.ReasonUnsafePath)
+	}
+	t.Run("before the rewrite", func(t *testing.T) {
+		f, dir := setup(t)
+		before, applies := f.mappings(t), f.applyCalls()
+		swapped := false
+		f.client.PrependReactor("list", "persistentvolumes", func(k8stesting.Action) (bool, runtime.Object, error) {
+			if !swapped {
+				swapped = true
+				swapForLink(t, dir)
+			}
+			return false, nil, nil
+		})
+		check(t, f, applies)
+		if f.mappings(t) != before {
+			t.Errorf("mappings changed:\n%s", f.mappings(t))
+		}
+	})
+	t.Run("before the retried apply", func(t *testing.T) {
+		f, dir := setup(t)
+		applies := f.applyCalls()
+		captureDefaultLog(t, onMessage{slog.NewTextHandler(io.Discard, nil),
+			"Taking over project mappings left by a deleted volume", func() { swapForLink(t, dir) }})
+		check(t, f, applies)
+		if got := f.mappings(t); strings.Contains(got, "pvc_2222") {
+			t.Errorf("new mapping written:\n%s", got)
+		}
+	})
+}
+
+// The watch path does not retry a refused path: the periodic sync rechecks.
+func TestPathGuard_UnsafePathIsNotRetried(t *testing.T) {
+	f, _ := newGuardFixture(t, quota.FSTypeXFS, "/data")
+	pv := f.create(t, newBoundPV("bad", "/data", 1))
+	rq := newPVReconcileQueue(f.a, 1)
+	defer rq.shutdown(time.Second)
+	rq.enqueue(pv, 0)
+	key, _ := rq.queue.Get()
+	rq.process(context.Background(), key)
+
+	if n := rq.rateLimiter.NumRequeues(key); n != 0 {
+		t.Errorf("requeues = %d, want none", n)
+	}
+	if total, errs, _ := f.a.ReconcileStats(); total != 1 || errs != 1 {
+		t.Errorf("reconciles = %d, errors = %d, want 1 and 1", total, errs)
+	}
+}
+
+func TestPathGuard_UnsafePathLoggedOnce(t *testing.T) {
+	f, _ := newGuardFixture(t, quota.FSTypeXFS, "/data")
+	f.create(t, newBoundPV("bad", "/data", 1))
+	var logs strings.Builder
+	captureDefaultLog(t, slog.NewTextHandler(&logs, nil))
+	f.sync(t)
+	f.sync(t)
+
+	if n := strings.Count(logs.String(), "PV path refused"); n != 1 {
+		t.Errorf("refusal logged %d times, want 1:\n%s", n, logs.String())
+	}
+	if strings.Contains(logs.String(), "Failed to ensure quota") {
+		t.Errorf("sync logged the refusal again:\n%s", logs.String())
+	}
+}
+
+// A refused PV says nothing about another PV's limit on the same directory.
+func TestPathGuard_UnsafePathKeepsAnotherPVsEntry(t *testing.T) {
+	f, commands := newGuardFixture(t, quota.FSTypeXFS, "/data")
+	f.create(t, newBoundPV("good", "/data/ns/pvc", 1))
+	f.sync(t)
+	applied := commands()
+	bad := f.create(t, newBoundPV("bad", "/data/real/../ns/pvc", 1))
+	if err := f.a.ensureQuota(context.Background(), bad, 0); !errors.Is(err, errUnsafePath) {
+		t.Fatalf("ensureQuota = %v, want errUnsafePath", err)
+	}
+	f.sync(t)
+	if n := commands(); n != applied {
+		t.Errorf("the other PV's limit was applied again: %d -> %d", applied, n)
+	}
+}
+
+// A PV warns again once it was accepted, or gone, in between.
+func TestPathGuard_UnsafePathWarnsAgain(t *testing.T) {
+	t.Run("after an accepted pass", func(t *testing.T) {
+		f, _ := newGuardFixture(t, quota.FSTypeXFS, "/data")
+		f.create(t, newBoundPV("pv1", "/data/ns/pvc", 1))
+		dir := filepath.Join(f.a.nfsBasePath, "ns", "pvc")
+		swapForLink(t, dir)
+		f.sync(t)
+		if err := os.Remove(dir); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(dir+".bak", dir); err != nil {
+			t.Fatal(err)
+		}
+		f.sync(t)
+		swapForLink(t, dir)
+		f.sync(t)
+		if len(f.rec.warnings) != 2 {
+			t.Errorf("warnings = %v, want two", f.rec.warnings)
+		}
+	})
+	t.Run("after the PV was pruned", func(t *testing.T) {
+		f, _ := newGuardFixture(t, quota.FSTypeXFS, "/data")
+		f.create(t, newBoundPV("bad", "/data", 1))
+		f.sync(t)
+		f.deletePV(t, "bad")
+		f.sync(t)
+		f.create(t, newBoundPV("bad", "/data", 1))
+		f.sync(t)
+		if len(f.rec.warnings) != 2 {
+			t.Errorf("warnings = %v, want two", f.rec.warnings)
+		}
+	})
 }
 
 // A directory that is not there is skipped without a status, as before: the PV

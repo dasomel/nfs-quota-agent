@@ -76,9 +76,9 @@ var reasonCatalogue = map[string]reasonEntry{
 	},
 	v1alpha1.ReasonUnsafePath: {
 		LimitInForce: limitPrevious,
-		EN: reasonText{"The PV's path leaves the export, is the export itself, or goes through a symbolic link; the agent does not apply quotas there.",
+		EN: reasonText{"The PV's path leaves the export, is the export itself, goes through a symbolic link, or is not a directory; the agent does not apply quotas there. The previous limit stays if there was one.",
 			"Administrator: point the PV at a real directory inside the export."},
-		KO: reasonText{"PV 경로가 export를 벗어나거나, export 자체이거나, 심볼릭 링크를 거칩니다. 에이전트는 그런 경로에 쿼터를 적용하지 않습니다.",
+		KO: reasonText{"PV 경로가 export를 벗어나거나, export 자체이거나, 심볼릭 링크를 거치거나, 디렉토리가 아닙니다. 에이전트는 그런 경로에 쿼터를 적용하지 않습니다. 이전 한도가 있었다면 그대로 유지됩니다.",
 			"관리자: PV가 export 안의 실제 디렉토리를 가리키게 하세요."},
 	},
 	v1alpha1.ReasonFilesystemUnavailable: {
