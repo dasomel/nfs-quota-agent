@@ -665,7 +665,7 @@ func TestEnsureQuota_XFS_VerifyUsesSingleProjectReadBack(t *testing.T) {
 	}
 
 	// verifyQuotaOnDisk directly with nonexistent mapping files
-	if err := a.verifyQuotaOnDisk(localPath, projectID, 1024*1024*1024); err != nil {
+	if _, err := a.verifyQuotaOnDisk(localPath, projectID, 1024*1024*1024); err != nil {
 		t.Fatalf("verifyQuotaOnDisk should not depend on projects/projid files, but failed with: %v", err)
 	}
 }

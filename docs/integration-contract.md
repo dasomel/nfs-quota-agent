@@ -51,7 +51,7 @@ Rules for a consumer:
 | Reason | Cause | Is a limit in force? | Who can fix it |
 |---|---|---|---|
 | `LimitsNotEnforced` | The filesystem has no quota or accepts limits without enforcing them | No | Node administrator: see the [README](../README.md#enabling-project-quota) |
-| `UnsafeShrinkRejected` | The new limit is below current usage, or usage could not be read. A directory with no project is measured. While refused it is measured again before the interval only for a new PV object, another directory at the path or a larger limit that covers the last figure; changes inside it, including removing files, are seen after 30 seconds to 5 minutes. It can also be left for a later sync pass, behind directories already waiting; then no status, Event or warning is written until it is measured, except that a PV saying applied is set to this reason | The previous one, if there was one | Tenant: free space or request more. Administrator: if usage cannot be read |
+| `UnsafeShrinkRejected` | The new limit is below current usage, or usage could not be read; see [data already in the directory](#data-already-in-the-directory). A directory with no project is measured only when the start-up snapshot saw more in it than the new limit. While refused it is measured again before the interval only for a new PV object, another directory at the path or a larger limit that covers the last figure; changes inside it, including removing files, are seen after 30 seconds to 5 minutes. It can also be left for a later sync pass, behind directories already waiting; then no status, Event or warning is written until it is measured, except that a PV saying applied is set to this reason | The previous one, if there was one | Tenant: free space or request more. Administrator: if usage cannot be read |
 | `EnforcementFailed` | Setting the limit or reading it back failed | Unknown | Administrator: agent log |
 | `FilesystemUnavailable` | The volume's directory is gone | No | Administrator |
 | `UnsafePath` | The PV's path has a `..`, is the export itself or outside it, goes through a symbolic link, or is not a directory | This refusal sets none; one set earlier stays | Administrator: point the PV at a real directory inside the export |
@@ -61,6 +61,15 @@ Rules for a consumer:
 | `StorageClassBindingPathFallbackRejected` | A `QuotaPolicy` restricted by StorageClass applies, but the PV path is not under `config.nfsServerPath` | The previous one, if there was one | Administrator: `config.nfsServerPath` |
 
 `QuotaPolicy` status uses the same words for its failing claims.
+
+### Data already in the directory
+
+A directory can hold data before its first limit. What happens depends on whether the agent saw that data when it started:
+
+- **Present when the agent started, more than the limit, and no limit yet:** refused, `failed` with `UnsafeShrinkRejected`. The start-up snapshot covers directories one or two levels below the export and counts a directory that has subdirectories only through them, so such a volume's total is not guarded. If the start-up snapshot could not be read at all, such data is not refused either: the limit is applied and the volume reported.
+- **Arrived later, including a directory created or filled after the start:** the limit is applied. The PV is `applied` and the volume is reported as over its limit. It is not refused, because a refused volume has no limit at all and can keep growing.
+
+The report is a Warning Event `UsageAboveLimit` on the PV (if Events are enabled), a `WARN` log line with the path, usage and enforced limit, and the counter `nfs_quota_agent_usage_above_limit_total`. It comes from the read-back of the apply, on XFS and ext4 as the kernel's project usage and on Btrfs as the qgroup's referenced bytes, when usage is strictly above the enforced limit. It is **evaluated only when a limit is applied or re-applied** (a new or resized volume, or the first sync after an agent restart), not continuously, and no annotation records it. For the current state use the usage metrics, or the dashboard and `nfs-quota-agent status`, which show a volume at or above its limit as exceeded.
 
 ### Other surfaces
 
@@ -112,7 +121,7 @@ With a stable path such as `<namespace>/<pvc>`, recreating a PVC under the same 
 It refuses, and the new PV is `failed`, when:
 
 - another bound PV uses the path or its project, whether or not the agent manages it (`EnforcementFailed`);
-- the data already there is larger than the new limit (`UnsafeShrinkRejected`); the old limit stays in force;
+- the old project's reported usage is larger than the new limit, or it has no row in the report and the directory measures larger (`UnsafeShrinkRejected`); the old limit stays in force. A directory recreated under the old mapping can have a row that still says less than it holds; the limit is then applied and the volume reported as `UsageAboveLimit`;
 - the project in `/etc/projects` does not look like one the agent made: it covers several paths or one outside the export, has no name or several, its name does not start with `pv_`, or its ID is not one the agent derives from the name. That includes volumes whose old PV set `nfs.io/project-name`. An administrator then has to remove the old lines from `/etc/projects` and `/etc/projid`, or set the same `nfs.io/project-name` on the new PV (`EnforcementFailed`);
 - the PVs cannot be listed, or the space in use cannot be determined, at that moment.
 

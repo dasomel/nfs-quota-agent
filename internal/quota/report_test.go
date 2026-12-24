@@ -534,6 +534,20 @@ func TestGetXFSProjectHardLimit_ArgvShape(t *testing.T) {
 	}
 }
 
+func TestGetXFSProjectReport_Used(t *testing.T) {
+	for out, want := range map[string]uint64{
+		"#42          500    0      2048   00 [------]\n": 500 * 1024,
+		"#42          bad    0      2048   00 [------]\n": 0,
+		"#43          500    0      2048   00 [------]\n": 0,
+	} {
+		withFakeRunner(t, &fakeRunner{fn: func(string, ...string) ([]byte, error) { return []byte(out), nil }})
+		_, used, _, err := GetXFSProjectReport("/exports/pvc-1", 42)
+		if err != nil || used != want {
+			t.Errorf("%q: used = %d, err = %v, want %d", out, used, err, want)
+		}
+	}
+}
+
 func TestGetXFSProjectHardLimit_CommandError(t *testing.T) {
 	r := &fakeRunner{fn: func(name string, args ...string) ([]byte, error) {
 		return nil, errors.New("simulated xfs_quota execution failure")

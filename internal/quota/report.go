@@ -220,16 +220,25 @@ func parseXFSBlockHardLimit(fields []string) (uint64, bool, error) {
 // Returns (hardLimitBytes, true, nil) if the project quota was found and > 0.
 // Returns (0, false, nil) if the project has no quota record on disk.
 func GetXFSProjectHardLimit(basePath string, projectID uint32) (uint64, bool, error) {
+	hard, _, found, err := GetXFSProjectReport(basePath, projectID)
+	return hard, found, err
+}
+
+// GetXFSProjectReport is GetXFSProjectHardLimit that also returns the bytes
+// the same report shows as used, 0 if it does not say.
+func GetXFSProjectReport(basePath string, projectID uint32) (hard, used uint64, found bool, err error) {
 	if err := validateQuotaArg("basePath", basePath); err != nil {
-		return 0, false, err
+		return 0, 0, false, err
 	}
 	idStr := strconv.FormatUint(uint64(projectID), 10)
 	cmd := fmt.Sprintf("report -p -b -n -L %s -U %s", idStr, idStr)
 	output, err := defaultRunner.Run("xfs_quota", "-x", "-c", cmd, basePath)
 	if err != nil {
-		return 0, false, err
+		return 0, 0, false, err
 	}
-	return parseXFSProjectHardLimitOutput(output, projectID)
+	hard, found, err = parseXFSProjectHardLimitOutput(output, projectID)
+	_, usage := parseXFSRows(output, nil, map[string]string{idStr: idStr}, nil)
+	return hard, usage[idStr], found, err
 }
 
 // parseXFSProjectHardLimitOutput parses `xfs_quota -x -c "report -p -b -n -L <id> -U <id>"`

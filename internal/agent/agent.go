@@ -324,6 +324,7 @@ type QuotaAgent struct {
 	// and never touches recordReconcileResult. Don't assume this is always
 	// a subset of reconcileErrors; it can exceed it.
 	verificationFailures atomic.Int64
+	usageAboveLimit      atomic.Int64 // applies that left a volume over its limit (#311)
 
 	// reconcileRetriesApplyError/VerifyFailed/PolicySnapshotPending count
 	// AddRateLimited retry attempts by the fixed 3-reason enum
@@ -2323,9 +2324,11 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	// quota applied" (the web UI's audit view) would trust the first one
 	// and be wrong. err is folded into a single final outcome instead, so
 	// exactly one CREATE/UPDATE entry reflects what actually happened.
+	var usedBytes uint64 // from the read-back
 	if err == nil {
 		verifyStart := phases.start()
-		verifyErr := a.verifyQuotaOnDisk(localPath, projectID, sizeBytes)
+		var verifyErr error
+		usedBytes, verifyErr = a.verifyQuotaOnDisk(localPath, projectID, sizeBytes)
 		phases.end(phaseVerify, verifyStart)
 		if verifyErr != nil {
 			a.verificationFailures.Add(1)
@@ -2372,6 +2375,7 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		a.markFailed(ctx, pv, localPath, correlationID, err)
 		return false, err
 	}
+	a.reportUsageAboveLimit(pv, localPath, correlationID, usedBytes, enforcedBytes)
 
 	// Stored/reported as enforcedBytes, not raw sizeBytes -- see
 	// enforcedBytes' doc comment above (#90(c)): appliedQuotas backs the
@@ -2418,16 +2422,11 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 			"QuotaPolicy %s clamped PV %s to its maxQuota: %s", pa.winner.Name, pv.Name, pa.decision.Detail)
 	}
 	// QuotaExceeded/QuotaNearLimit (events.Reason) are declared for the
-	// ADR's vocabulary but deliberately NOT wired here: the only usage
-	// figure available at this point is usageForGuard/currentUsageBytes,
-	// which always pays for a live quota-report subprocess call regardless
-	// of whether snap is shared -- see usageForGuard's doc comment. Calling
-	// it unconditionally on every successful apply reintroduces exactly
-	// the extra-subprocess-per-apply cost #92 removed and
-	// TestEnsureQuota_EmptyBrownfieldDirectoryAppliesWithoutExtraUsageRead
-	// guards against; there is no cheap existing call site for a per-PV
-	// usage-vs-limit transition today. Left for a follow-up that threads a
-	// real per-cycle usage cache through this path.
+	// ADR's vocabulary but deliberately NOT wired here: they describe how
+	// full a volume is over time, and usage is only read here when a limit is
+	// applied (reportUsageAboveLimit). Reading it on every sync would bring
+	// back the extra-subprocess cost #92 removed. Left for a follow-up that
+	// threads a real per-cycle usage cache through this path.
 
 	if decisionID != "" {
 		slog.Info("Quota applied successfully",
@@ -3085,13 +3084,39 @@ func (a *QuotaAgent) applyQuota(path, projectName string, projectID uint32, size
 	}
 }
 
+// reportUsageAboveLimit says so when the directory already holds more than the
+// limit just applied (#311): it is over its limit from the first moment.
+//
+// D1 (#311): apply and report, no refusal beyond the start-up guard, because a refused volume has no
+// limit at all and could grow without bound. Cost: judged only when a limit is
+// applied, from that read-back, so it can lag behind the directory. Escape
+// hatch: the usage metrics and the dashboard are live.
+func (a *QuotaAgent) reportUsageAboveLimit(pv *v1.PersistentVolume, localPath, correlationID string, usedBytes uint64, enforcedBytes int64) {
+	if usedBytes <= uint64(enforcedBytes) {
+		return
+	}
+	a.usageAboveLimit.Add(1)
+	slog.Warn("Quota limit applied below current usage",
+		"pv", pv.Name, "path", localPath, "usageBytes", usedBytes, "enforcedBytes", enforcedBytes,
+		"correlation_id", correlationID)
+	a.eventRecorder.Event(pv, events.TypeWarning, events.UsageAboveLimit,
+		"PV %s already holds %d bytes, above its enforced limit of %d bytes", pv.Name, usedBytes, enforcedBytes)
+}
+
+// UsageAboveLimit returns how many applies since process start left a volume
+// holding more than its limit.
+func (a *QuotaAgent) UsageAboveLimit() int64 {
+	return a.usageAboveLimit.Load()
+}
+
 // verifyQuotaOnDisk reads back the actual filesystem-enforced quota for
 // localPath and confirms it equals sizeBytes -- the "did the apply command
 // exiting 0 actually mean the kernel holds this limit" check #10 asks for.
 // When fsType is XFS and projectID is known (> 0), it uses quota.GetXFSProjectHardLimit
 // to query the single project directly via -n -L <id> -U <id>, avoiding the O(N)
 // cost of parsing the full filesystem report and /etc/projects and /etc/projid files.
-// For ext4, btrfs, or when projectID is unknown (0), it falls back to fetchQuotaReport.
+// For ext4, btrfs, or when projectID is unknown (0), it falls back to the full report.
+// used is what that same report shows localPath holding, 0 if it does not say.
 // Uses the agent's own configured a.projectsFile/a.projidFile (not the
 // hardcoded /etc/projects, /etc/projid the status/UI reporting path uses),
 // so this stays hermetically testable and correct under a non-default
@@ -3101,27 +3126,27 @@ func (a *QuotaAgent) applyQuota(path, projectName string, projectID uint32, size
 // body -- this only reads config fields set at startup (a.fsType,
 // a.quotaPath, a.projectsFile, a.projidFile), so no additional locking
 // is needed here.
-func (a *QuotaAgent) verifyQuotaOnDisk(localPath string, projectID uint32, sizeBytes int64) error {
+func (a *QuotaAgent) verifyQuotaOnDisk(localPath string, projectID uint32, sizeBytes int64) (used uint64, err error) {
 	if a.fsType == quota.FSTypeXFS && projectID > 0 {
-		got, ok, err := quota.GetXFSProjectHardLimit(a.quotaPath, projectID)
+		got, used, ok, err := quota.GetXFSProjectReport(a.quotaPath, projectID)
 		if err != nil {
-			return fmt.Errorf("%w: %v", errQuotaReportUnavailable, err)
+			return 0, fmt.Errorf("%w: %v", errQuotaReportUnavailable, err)
 		}
 		if !ok {
-			return fmt.Errorf("path %s not found in on-disk quota report after apply", localPath)
+			return 0, fmt.Errorf("path %s not found in on-disk quota report after apply", localPath)
 		}
 		want := uint64(quota.ExpectedEnforcedBytes(a.fsType, sizeBytes))
 		if got != want {
-			return fmt.Errorf("on-disk quota %d does not match expected enforced value %d (requested %d)", got, want, sizeBytes)
+			return 0, fmt.Errorf("on-disk quota %d does not match expected enforced value %d (requested %d)", got, want, sizeBytes)
 		}
-		return nil
+		return used, nil
 	}
 
-	quotaMap, err := a.fetchQuotaReport()
+	quotaMap, usageMap, err := a.fetchQuotaAndUsage()
 	if err != nil {
-		return err
+		return 0, err
 	}
-	return compareToReport(a.fsType, quotaMap, localPath, sizeBytes)
+	return usageMap[localPath], compareToReport(a.fsType, quotaMap, localPath, sizeBytes)
 }
 
 // errQuotaReportUnavailable wraps a failure to read the on-disk quota
@@ -3145,8 +3170,12 @@ var errQuotaReportUnavailable = errors.New("failed to read back on-disk quota re
 // on this node within one cycle (same fsType/quotaPath/projectsFile/
 // projidFile, none of which vary per PV).
 func (a *QuotaAgent) fetchQuotaReport() (map[string]uint64, error) {
-	var quotaMap map[string]uint64
-	var err error
+	quotaMap, _, err := a.fetchQuotaAndUsage()
+	return quotaMap, err
+}
+
+// fetchQuotaAndUsage is fetchQuotaReport with the same report's usage column.
+func (a *QuotaAgent) fetchQuotaAndUsage() (quotaMap, usageMap map[string]uint64, err error) {
 
 	// a.quotaPath, matching what applyQuota itself targets (ApplyXFSQuota/
 	// ApplyExt4Quota's quotaPath, ApplyBtrfsQuota's own path argument) --
@@ -3154,18 +3183,18 @@ func (a *QuotaAgent) fetchQuotaReport() (map[string]uint64, error) {
 	// separate field once --quota-path diverges from the base export path.
 	switch a.fsType {
 	case quota.FSTypeXFS:
-		quotaMap, _, err = quota.GetXFSQuotaReport(a.quotaPath, a.projectsFile, a.projidFile)
+		quotaMap, usageMap, err = quota.GetXFSQuotaReport(a.quotaPath, a.projectsFile, a.projidFile)
 	case quota.FSTypeExt4:
-		quotaMap, _, err = quota.GetExt4QuotaReport(a.quotaPath, a.projectsFile, a.projidFile)
+		quotaMap, usageMap, err = quota.GetExt4QuotaReport(a.quotaPath, a.projectsFile, a.projidFile)
 	case quota.FSTypeBtrfs:
-		quotaMap, _, err = quota.GetBtrfsQuotaReport(a.quotaPath)
+		quotaMap, usageMap, err = quota.GetBtrfsQuotaReport(a.quotaPath)
 	default:
-		return nil, fmt.Errorf("unsupported filesystem type: %s", a.fsType)
+		return nil, nil, fmt.Errorf("unsupported filesystem type: %s", a.fsType)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", errQuotaReportUnavailable, err)
+		return nil, nil, fmt.Errorf("%w: %v", errQuotaReportUnavailable, err)
 	}
-	return quotaMap, nil
+	return quotaMap, usageMap, nil
 }
 
 // compareToReport checks localPath's expected sizeBytes against a

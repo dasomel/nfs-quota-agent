@@ -80,6 +80,9 @@ type AgentInfo interface {
 	// apply command itself failed" from "it exited 0 but the filesystem
 	// disagreed."
 	VerificationFailures() int64
+	// UsageAboveLimit returns the cumulative count of applies whose read-back
+	// showed more usage than the limit just applied (#311).
+	UsageAboveLimit() int64
 	// LastSuccessfulFullSync returns when the periodic full reconciliation
 	// last completed without error, or the zero Time if it never has.
 	LastSuccessfulFullSync() time.Time
@@ -317,6 +320,10 @@ func (c *Collector) updateMetrics() {
 	sb.WriteString("# HELP nfs_quota_agent_verification_failures_total Total applies where the quota command succeeded but a read-back of the quota tool's own reported project limit found a mismatch, since process start. Confirms the tool's bookkeeping, not that the target directory's inode is actually bound to that project.\n")
 	sb.WriteString("# TYPE nfs_quota_agent_verification_failures_total counter\n")
 	fmt.Fprintf(&sb, "nfs_quota_agent_verification_failures_total %d\n\n", c.agent.VerificationFailures())
+
+	sb.WriteString("# HELP nfs_quota_agent_usage_above_limit_total Total applies after which the read-back showed a volume already holding more than its limit, since process start\n")
+	sb.WriteString("# TYPE nfs_quota_agent_usage_above_limit_total counter\n")
+	fmt.Fprintf(&sb, "nfs_quota_agent_usage_above_limit_total %d\n\n", c.agent.UsageAboveLimit())
 
 	sb.WriteString("# HELP nfs_quota_agent_last_full_sync_timestamp_seconds Unix timestamp of the last successful periodic full reconciliation (syncAllQuotas); 0 if none has succeeded yet\n")
 	sb.WriteString("# TYPE nfs_quota_agent_last_full_sync_timestamp_seconds gauge\n")
