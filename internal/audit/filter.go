@@ -117,11 +117,6 @@ func removalNote(e Entry) string {
 // PrintEntries prints audit entries in a formatted table
 func PrintEntries(entries []Entry, format string) {
 	switch format {
-	case "json":
-		for _, entry := range entries {
-			data, _ := json.Marshal(entry)
-			fmt.Println(string(data))
-		}
 	case "table":
 		fmt.Printf("%-20s %-8s %-30s %-40s %-10s %s\n",
 			"TIMESTAMP", "ACTION", "PV_NAME", "PATH", "STATUS", "QUOTA")

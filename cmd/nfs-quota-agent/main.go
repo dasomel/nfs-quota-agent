@@ -39,7 +39,6 @@ import (
 	"github.com/dasomel/nfs-quota-agent/internal/agent"
 	"github.com/dasomel/nfs-quota-agent/internal/audit"
 	"github.com/dasomel/nfs-quota-agent/internal/cleanup"
-	"github.com/dasomel/nfs-quota-agent/internal/completion"
 	"github.com/dasomel/nfs-quota-agent/internal/events"
 	"github.com/dasomel/nfs-quota-agent/internal/history"
 	"github.com/dasomel/nfs-quota-agent/internal/metrics"
@@ -127,44 +126,13 @@ Examples:
 func main() {
 	if len(os.Args) < 2 {
 		// No command given — default to running the agent with no flags
-		runAgent(nil)
+		runAgent(parseArgs(nil))
 		return
 	}
-
-	switch os.Args[1] {
-	case "run":
-		runAgent(os.Args[2:])
-	case "status":
-		runStatus(os.Args[2:])
-	case "top":
-		runTop(os.Args[2:])
-	case "report":
-		runReport(os.Args[2:])
-	case "cleanup":
-		runCleanup(os.Args[2:])
-	case "ui":
-		runUI(os.Args[2:])
-	case "audit":
-		runAudit(os.Args[2:])
-	case "completion":
-		completion.RunCompletion(os.Args[2:])
-	case "version", "--version", "-v":
-		fmt.Printf("nfs-quota-agent version %s\n", version)
-	case "help", "--help", "-h":
-		printUsage()
-	default:
-		// If not a known command, assume it's a flag for 'run'
-		if os.Args[1][0] == '-' {
-			runAgent(os.Args[1:])
-		} else {
-			fmt.Fprintf(os.Stderr, "Unknown command: %s\n\n", os.Args[1])
-			printUsage()
-			os.Exit(1)
-		}
-	}
+	dispatch(os.Args[1], os.Args[2:])
 }
 
-func runAgent(args []string) {
+func runAgent(parse parseFunc) {
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
 
 	var (
@@ -291,9 +259,16 @@ func runAgent(args []string) {
 		fs.PrintDefaults()
 	}
 
-	_ = fs.Parse(args)
+	if !parse(fs) {
+		return
+	}
 	if err := kubeAPI.validate(); err != nil {
 		slog.Error("Invalid Kubernetes API limits", "error", err)
+		os.Exit(1)
+	}
+	if err := validateIntervals(syncInterval, enableAutoCleanup, cleanupInterval,
+		enableHistory, historyInterval); err != nil {
+		slog.Error("Invalid interval", "error", err)
 		os.Exit(1)
 	}
 
@@ -458,65 +433,7 @@ func startMetrics(ctx context.Context, ag *agent.QuotaAgent, addr, version strin
 	return sampling
 }
 
-func runStatus(args []string) {
-	fs := flag.NewFlagSet("status", flag.ExitOnError)
-
-	var (
-		path          string
-		showAll       bool
-		nfsServerPath string
-		kubeconfig    string
-	)
-
-	fs.StringVar(&path, "path", "/data", "NFS export path to check")
-	fs.BoolVar(&showAll, "all", false, "Show all directories (default: top 20)")
-	fs.StringVar(&nfsServerPath, "nfs-server-path", "/data", "NFS server's export path (for matching PVs to directories)")
-	fs.StringVar(&kubeconfig, "kubeconfig", "", "Path to kubeconfig file for PV apply status (optional, uses in-cluster config if not set)")
-
-	fs.Usage = func() {
-		fmt.Println("Usage: nfs-quota-agent status [flags]")
-		fmt.Println("\nShow quota status and disk usage")
-		fmt.Println("\nFlags:")
-		fs.PrintDefaults()
-	}
-
-	_ = fs.Parse(args)
-
-	if err := status.ShowStatus(path, showAll, statusPVs(kubeconfig, nfsServerPath, path)); err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
-	}
-}
-
-func runTop(args []string) {
-	fs := flag.NewFlagSet("top", flag.ExitOnError)
-
-	var (
-		path  string
-		count int
-		watch bool
-	)
-
-	fs.StringVar(&path, "path", "/data", "NFS export path to check")
-	fs.IntVar(&count, "n", 10, "Number of top directories to show")
-	fs.BoolVar(&watch, "watch", false, "Watch mode (refresh every 5s)")
-
-	fs.Usage = func() {
-		fmt.Println("Usage: nfs-quota-agent top [flags]")
-		fmt.Println("\nShow top directories by disk usage")
-		fmt.Println("\nFlags:")
-		fs.PrintDefaults()
-	}
-
-	_ = fs.Parse(args)
-
-	if err := status.ShowTop(path, count, watch); err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
-	}
-}
-
-func runReport(args []string) {
+func runReport(parse parseFunc) {
 	fs := flag.NewFlagSet("report", flag.ExitOnError)
 
 	var (
@@ -526,7 +443,7 @@ func runReport(args []string) {
 	)
 
 	fs.StringVar(&path, "path", "/data", "NFS export path to check")
-	fs.StringVar(&format, "format", "table", "Output format: table, json, yaml, csv")
+	enumVar(fs, &format, "format", "table", "Output format: table, json, yaml, csv", "table", "json", "yaml", "csv")
 	fs.StringVar(&output, "output", "", "Output file (default: stdout)")
 
 	fs.Usage = func() {
@@ -536,7 +453,9 @@ func runReport(args []string) {
 		fs.PrintDefaults()
 	}
 
-	_ = fs.Parse(args)
+	if !parse(fs) {
+		return
+	}
 
 	if err := status.GenerateReport(path, format, output); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
@@ -544,7 +463,7 @@ func runReport(args []string) {
 	}
 }
 
-func runUI(args []string) {
+func runUI(parse parseFunc) {
 	fs := flag.NewFlagSet("ui", flag.ExitOnError)
 
 	var (
@@ -567,7 +486,9 @@ func runUI(args []string) {
 		fmt.Println("\nThe UI will be available at http://localhost:8080 (or your specified address)")
 	}
 
-	_ = fs.Parse(args)
+	if !parse(fs) {
+		return
+	}
 
 	opts, err := uiOptions(ui.Options{
 		Addr:          addr,
@@ -591,7 +512,7 @@ func runUI(args []string) {
 	}
 }
 
-func runCleanup(args []string) {
+func runCleanup(parse parseFunc) {
 	fs := flag.NewFlagSet("cleanup", flag.ExitOnError)
 
 	var opts cleanup.Options
@@ -634,103 +555,12 @@ func runCleanup(args []string) {
 		fmt.Println("  nfs-quota-agent cleanup --path=/export --provisioner-name=nfs.csi.k8s.io --dry-run=false --force")
 	}
 
-	_ = fs.Parse(args)
+	if !parse(fs) {
+		return
+	}
 
 	if _, err := cleanup.RunCleanup(opts); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
-}
-
-func runAudit(args []string) {
-	fs := flag.NewFlagSet("audit", flag.ExitOnError)
-
-	var (
-		filePath  string
-		action    string
-		pvName    string
-		namespace string
-		startTime string
-		endTime   string
-		failsOnly bool
-		format    string
-		limit     int
-	)
-
-	fs.StringVar(&filePath, "file", "/var/log/nfs-quota-agent/audit.log", "Audit log file path")
-	fs.StringVar(&action, "action", "", "Filter by action (CREATE, UPDATE, DELETE, CLEANUP)")
-	fs.StringVar(&pvName, "pv", "", "Filter by PV name")
-	fs.StringVar(&namespace, "namespace", "", "Filter by namespace")
-	fs.StringVar(&startTime, "start", "", "Start time (RFC3339 format)")
-	fs.StringVar(&endTime, "end", "", "End time (RFC3339 format)")
-	fs.BoolVar(&failsOnly, "fails-only", false, "Show only failed operations")
-	fs.StringVar(&format, "format", "table", "Output format: table, json, text")
-	fs.IntVar(&limit, "limit", 100, "Maximum number of entries to show")
-
-	fs.Usage = func() {
-		fmt.Println("Usage: nfs-quota-agent audit [flags]")
-		fmt.Println("\nQuery and display audit logs")
-		fmt.Println("\nFlags:")
-		fs.PrintDefaults()
-		fmt.Println("\nExamples:")
-		fmt.Println("  # Show recent audit entries")
-		fmt.Println("  nfs-quota-agent audit --file=/var/log/nfs-quota-agent/audit.log")
-		fmt.Println("")
-		fmt.Println("  # Show only failed operations")
-		fmt.Println("  nfs-quota-agent audit --fails-only")
-		fmt.Println("")
-		fmt.Println("  # Filter by action type")
-		fmt.Println("  nfs-quota-agent audit --action=CREATE")
-		fmt.Println("")
-		fmt.Println("  # Output as JSON")
-		fmt.Println("  nfs-quota-agent audit --format=json")
-	}
-
-	_ = fs.Parse(args)
-
-	// Build filter
-	filter := audit.Filter{
-		Action:    audit.Action(action),
-		PVName:    pvName,
-		Namespace: namespace,
-		OnlyFails: failsOnly,
-	}
-
-	if startTime != "" {
-		if t, err := time.Parse(time.RFC3339, startTime); err == nil {
-			filter.StartTime = t
-		} else {
-			fmt.Fprintf(os.Stderr, "Invalid start time format: %s\n", startTime)
-			os.Exit(1)
-		}
-	}
-
-	if endTime != "" {
-		if t, err := time.Parse(time.RFC3339, endTime); err == nil {
-			filter.EndTime = t
-		} else {
-			fmt.Fprintf(os.Stderr, "Invalid end time format: %s\n", endTime)
-			os.Exit(1)
-		}
-	}
-
-	// Query audit log
-	entries, err := audit.QueryLog(filePath, filter)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error reading audit log: %v\n", err)
-		os.Exit(1)
-	}
-
-	// Apply limit
-	if len(entries) > limit {
-		entries = entries[len(entries)-limit:]
-	}
-
-	if len(entries) == 0 {
-		fmt.Println("No audit entries found matching the filter.")
-		return
-	}
-
-	fmt.Printf("Found %d audit entries:\n\n", len(entries))
-	audit.PrintEntries(entries, format)
 }

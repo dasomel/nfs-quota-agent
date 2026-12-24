@@ -1,0 +1,7 @@
+Found 3 audit entries:
+
+TIMESTAMP            ACTION   PV_NAME                        PATH                                     STATUS     QUOTA
+------------------------------------------------------------------------------------------------------------------------
+2026-01-02 03:04:05  CREATE   pv-a                           "/export/pvc-a"                          OK         1.0 MiB
+2026-01-02 04:00:00  DELETE   pv-b                           "/export/pvc-b"                          OK          reason=pv_deleted
+2026-01-03 00:00:00  UPDATE   pv-a                           "/export/pvc-a"                          FAIL       

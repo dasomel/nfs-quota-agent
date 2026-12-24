@@ -1,0 +1,96 @@
+# fish completion for nfs-quota-agent
+
+# Disable file completion by default
+complete -c nfs-quota-agent -f
+
+# Commands
+complete -c nfs-quota-agent -n '__fish_use_subcommand' -a run -d 'Run the quota enforcement agent'
+complete -c nfs-quota-agent -n '__fish_use_subcommand' -a status -d 'Show quota status and disk usage'
+complete -c nfs-quota-agent -n '__fish_use_subcommand' -a top -d 'Show top directories by usage'
+complete -c nfs-quota-agent -n '__fish_use_subcommand' -a report -d 'Generate quota report'
+complete -c nfs-quota-agent -n '__fish_use_subcommand' -a cleanup -d 'Remove orphaned quotas'
+complete -c nfs-quota-agent -n '__fish_use_subcommand' -a ui -d 'Start web UI dashboard'
+complete -c nfs-quota-agent -n '__fish_use_subcommand' -a audit -d 'Query audit logs'
+complete -c nfs-quota-agent -n '__fish_use_subcommand' -a completion -d 'Generate shell completion script'
+complete -c nfs-quota-agent -n '__fish_use_subcommand' -a version -d 'Print version information'
+complete -c nfs-quota-agent -n '__fish_use_subcommand' -a help -d 'Show help'
+
+# run command options
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from run' -l audit-log-path -d 'Audit log file path' -r -F
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from run' -l cleanup-dry-run -d 'Dry-run mode for cleanup (no actual deletion)'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from run' -l cleanup-interval -d 'Interval between cleanup runs' -r
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from run' -l enable-audit -d 'Enable audit logging'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from run' -l enable-auto-cleanup -d 'Enable automatic orphan directory cleanup'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from run' -l enable-events -d 'Emit events.k8s.io/v1 Kubernetes Events about per-PV quota outcomes (needs the chart\'s events.enabled RBAC grant)'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from run' -l enable-history -d 'Enable usage history collection'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from run' -l enable-policy -d 'Enable the web UI\'s advisory namespace quota policy/violations views'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from run' -l enable-quota-policy -d 'Enable QuotaPolicy (quota.nfs.io/v1alpha1) custom resource-based quota enforcement'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from run' -l enable-ui -d 'Enable web UI dashboard'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from run' -l ha-active-file -d 'Path whose existence marks this instance as the active HA owner of quota enforcement; a standby instance (path absent) refuses all quota mutation. Empty disables HA gating (default)' -r -F
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from run' -l history-interval -d 'Interval between history snapshots' -r
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from run' -l history-path -d 'Path to store usage history' -r -F
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from run' -l history-retention -d 'How long to keep history data' -r
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from run' -l kube-api-burst -d 'Kubernetes API client burst (must be >= 1)' -r
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from run' -l kube-api-qps -d 'Kubernetes API client QPS (must be > 0)' -r
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from run' -l kubeconfig -d 'Path to kubeconfig file (optional, uses in-cluster config if not set)' -r -F
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from run' -l metrics-addr -d 'Address for Prometheus metrics endpoint' -r -a ':9090 :8080 :9100'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from run' -l nfs-base-path -d 'Local path where NFS is mounted' -r -a '(__fish_complete_directories)'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from run' -l nfs-server-path -d 'NFS server\'s export path' -r -a '(__fish_complete_directories)'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from run' -l orphan-grace-period -d 'Grace period before deleting orphans' -r
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from run' -l process-all-nfs -d 'Process all NFS PVs regardless of provisioner'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from run' -l provisioner-name -d 'Provisioner name to filter PVs: nfs.csi.k8s.io (csi-driver-nfs) or cluster.local/nfs-subdir-external-provisioner (legacy)' -r -a 'nfs.csi.k8s.io cluster.local/nfs-subdir-external-provisioner'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from run' -l quota-policy-single-writer -d 'Declare this the only QuotaPolicy-enabled agent in the cluster, enabling status write-back (see docs/quotapolicy-design.md)'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from run' -l state-dir -d 'Host-backed directory for crash-recovery backups of /etc/projects and /etc/projid (empty disables the backup)' -r -a '(__fish_complete_directories)'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from run' -l sync-interval -d 'Interval between quota syncs' -r -a '10s 30s 1m 5m'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from run' -l ui-addr -d 'Web UI listen address' -r -a ':8080 :3000 :9000'
+
+# status command options
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from status' -l all -d 'Show all directories in the table (default: top 20; JSON always has all)'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from status' -l format -d 'Output format: table, json' -r -a 'table json'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from status' -l kubeconfig -d 'Path to kubeconfig file for PV apply status (optional, uses in-cluster config if not set)' -r -F
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from status' -l nfs-server-path -d 'NFS server\'s export path (for matching PVs to directories)' -r -a '(__fish_complete_directories)'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from status' -l path -d 'NFS export path to check' -r -a '(__fish_complete_directories)'
+
+# top command options
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from top' -l format -d 'Output format: table, json' -r -a 'table json'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from top' -s n -d 'Number of top directories to show' -r -a '5 10 20 50 100'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from top' -l path -d 'NFS export path to check' -r -a '(__fish_complete_directories)'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from top' -l watch -d 'Watch mode (refresh every 5s)'
+
+# report command options
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from report' -l format -d 'Output format: table, json, yaml, csv' -r -a 'table json yaml csv'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from report' -l output -d 'Output file (default: stdout)' -r -F
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from report' -l path -d 'NFS export path to check' -r -a '(__fish_complete_directories)'
+
+# cleanup command options
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from cleanup' -l allow-empty-pv-list -d 'The cluster really has no PVs on this export: remove although the PV list is empty or matches nothing under --path'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from cleanup' -l audit-log -d 'Audit log file to record removals in (empty records nothing)' -r -F
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from cleanup' -l dry-run -d 'Dry-run mode (no changes)'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from cleanup' -l force -d 'Remove without asking for confirmation (needs --dry-run=false)'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from cleanup' -l kubeconfig -d 'Path to kubeconfig file (uses in-cluster config if not set)' -r -F
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from cleanup' -l nfs-server-path -d 'NFS server\'s export path (for path mapping)' -r -a '(__fish_complete_directories)'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from cleanup' -l path -d 'Export directory, spelled as in the projects file (the agent\'s --nfs-base-path)' -r -a '(__fish_complete_directories)'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from cleanup' -l projects-file -d 'Projects file the agent writes' -r -F
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from cleanup' -l projid-file -d 'Projid file the agent writes' -r -F
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from cleanup' -l provisioner-name -d 'Must equal the agent\'s --provisioner-name; the chart\'s default is nfs.csi.k8s.io, this default is the legacy name' -r -a 'nfs.csi.k8s.io cluster.local/nfs-subdir-external-provisioner'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from cleanup' -l state-dir -d 'Host-backed directory for crash-recovery backups of the projects/projid files (empty disables the backup; useful when run standalone on a host without the agent\'s state directory)' -r -a '(__fish_complete_directories)'
+
+# ui command options
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from ui' -l addr -d 'Web UI listen address' -r -a ':8080 :3000 :9000'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from ui' -l audit-log -d 'Audit log file path' -r -F
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from ui' -l nfs-server-path -d 'NFS server\'s export path (for path mapping)' -r -a '(__fish_complete_directories)'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from ui' -l path -d 'NFS export path' -r -a '(__fish_complete_directories)'
+
+# audit command options
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from audit' -l action -d 'Filter by action: CREATE, UPDATE, DELETE, CLEANUP, ALLOCATE, VERIFY_FAILED, binding_rejected, decision_updated' -r -a 'CREATE UPDATE DELETE CLEANUP ALLOCATE VERIFY_FAILED binding_rejected decision_updated'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from audit' -l audit-log -d 'Same as --file' -r -F
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from audit' -l end -d 'End time (RFC3339 format)' -r
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from audit' -l fails-only -d 'Show only failed operations'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from audit' -l file -d 'Audit log file path' -r -F
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from audit' -l format -d 'Output format: table, json, text' -r -a 'table json text'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from audit' -l limit -d 'Maximum number of entries to show' -r
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from audit' -l namespace -d 'Filter by namespace' -r
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from audit' -l pv -d 'Filter by PV name' -r
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from audit' -l start -d 'Start time (RFC3339 format)' -r
+
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from completion' -a 'bash zsh fish'

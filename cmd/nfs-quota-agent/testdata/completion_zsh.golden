@@ -1,0 +1,129 @@
+#compdef nfs-quota-agent
+
+_nfs_quota_agent() {
+    local -a commands
+
+    commands=(
+        'run:Run the quota enforcement agent'
+        'status:Show quota status and disk usage'
+        'top:Show top directories by usage'
+        'report:Generate quota report'
+        'cleanup:Remove orphaned quotas'
+        'ui:Start web UI dashboard'
+        'audit:Query audit logs'
+        'completion:Generate shell completion script'
+        'version:Print version information'
+        'help:Show help'
+    )
+
+    _arguments -C \
+        '1:command:->command' \
+        '*::options:->options'
+
+    case $state in
+        command)
+            _describe -t commands 'nfs-quota-agent commands' commands
+            ;;
+        options)
+            case $words[1] in
+                run)
+                    _arguments \
+                        '--audit-log-path=[Audit log file path]:audit-log-path:_files' \
+                        '--cleanup-dry-run[Dry-run mode for cleanup (no actual deletion)]' \
+                        '--cleanup-interval=[Interval between cleanup runs]:cleanup-interval:' \
+                        '--enable-audit[Enable audit logging]' \
+                        '--enable-auto-cleanup[Enable automatic orphan directory cleanup]' \
+                        '--enable-events[Emit events.k8s.io/v1 Kubernetes Events about per-PV quota outcomes (needs the chart'\''s events.enabled RBAC grant)]' \
+                        '--enable-history[Enable usage history collection]' \
+                        '--enable-policy[Enable the web UI'\''s advisory namespace quota policy/violations views]' \
+                        '--enable-quota-policy[Enable QuotaPolicy (quota.nfs.io/v1alpha1) custom resource-based quota enforcement]' \
+                        '--enable-ui[Enable web UI dashboard]' \
+                        '--ha-active-file=[Path whose existence marks this instance as the active HA owner of quota enforcement; a standby instance (path absent) refuses all quota mutation. Empty disables HA gating (default)]:ha-active-file:_files' \
+                        '--history-interval=[Interval between history snapshots]:history-interval:' \
+                        '--history-path=[Path to store usage history]:history-path:_files' \
+                        '--history-retention=[How long to keep history data]:history-retention:' \
+                        '--kube-api-burst=[Kubernetes API client burst (must be >= 1)]:kube-api-burst:' \
+                        '--kube-api-qps=[Kubernetes API client QPS (must be > 0)]:kube-api-qps:' \
+                        '--kubeconfig=[Path to kubeconfig file (optional, uses in-cluster config if not set)]:kubeconfig:_files' \
+                        '--metrics-addr=[Address for Prometheus metrics endpoint]:metrics-addr:(:9090 :8080 :9100)' \
+                        '--nfs-base-path=[Local path where NFS is mounted]:nfs-base-path:_directories' \
+                        '--nfs-server-path=[NFS server'\''s export path]:nfs-server-path:_directories' \
+                        '--orphan-grace-period=[Grace period before deleting orphans]:orphan-grace-period:' \
+                        '--process-all-nfs[Process all NFS PVs regardless of provisioner]' \
+                        '--provisioner-name=[Provisioner name to filter PVs\: nfs.csi.k8s.io (csi-driver-nfs) or cluster.local/nfs-subdir-external-provisioner (legacy)]:provisioner-name:(nfs.csi.k8s.io cluster.local/nfs-subdir-external-provisioner)' \
+                        '--quota-policy-single-writer[Declare this the only QuotaPolicy-enabled agent in the cluster, enabling status write-back (see docs/quotapolicy-design.md)]' \
+                        '--state-dir=[Host-backed directory for crash-recovery backups of /etc/projects and /etc/projid (empty disables the backup)]:state-dir:_directories' \
+                        '--sync-interval=[Interval between quota syncs]:sync-interval:(10s 30s 1m 5m)' \
+                        '--ui-addr=[Web UI listen address]:ui-addr:(:8080 :3000 :9000)' \
+                        '--help[Show help]'
+                    ;;
+                status)
+                    _arguments \
+                        '--all[Show all directories in the table (default\: top 20; JSON always has all)]' \
+                        '--format=[Output format\: table, json]:format:(table json)' \
+                        '--kubeconfig=[Path to kubeconfig file for PV apply status (optional, uses in-cluster config if not set)]:kubeconfig:_files' \
+                        '--nfs-server-path=[NFS server'\''s export path (for matching PVs to directories)]:nfs-server-path:_directories' \
+                        '--path=[NFS export path to check]:path:_directories' \
+                        '--help[Show help]'
+                    ;;
+                top)
+                    _arguments \
+                        '--format=[Output format\: table, json]:format:(table json)' \
+                        '-n[Number of top directories to show]:n:(5 10 20 50 100)' \
+                        '--path=[NFS export path to check]:path:_directories' \
+                        '--watch[Watch mode (refresh every 5s)]' \
+                        '--help[Show help]'
+                    ;;
+                report)
+                    _arguments \
+                        '--format=[Output format\: table, json, yaml, csv]:format:(table json yaml csv)' \
+                        '--output=[Output file (default\: stdout)]:output:_files' \
+                        '--path=[NFS export path to check]:path:_directories' \
+                        '--help[Show help]'
+                    ;;
+                cleanup)
+                    _arguments \
+                        '--allow-empty-pv-list[The cluster really has no PVs on this export\: remove although the PV list is empty or matches nothing under --path]' \
+                        '--audit-log=[Audit log file to record removals in (empty records nothing)]:audit-log:_files' \
+                        '--dry-run[Dry-run mode (no changes)]' \
+                        '--force[Remove without asking for confirmation (needs --dry-run=false)]' \
+                        '--kubeconfig=[Path to kubeconfig file (uses in-cluster config if not set)]:kubeconfig:_files' \
+                        '--nfs-server-path=[NFS server'\''s export path (for path mapping)]:nfs-server-path:_directories' \
+                        '--path=[Export directory, spelled as in the projects file (the agent'\''s --nfs-base-path)]:path:_directories' \
+                        '--projects-file=[Projects file the agent writes]:projects-file:_files' \
+                        '--projid-file=[Projid file the agent writes]:projid-file:_files' \
+                        '--provisioner-name=[Must equal the agent'\''s --provisioner-name; the chart'\''s default is nfs.csi.k8s.io, this default is the legacy name]:provisioner-name:(nfs.csi.k8s.io cluster.local/nfs-subdir-external-provisioner)' \
+                        '--state-dir=[Host-backed directory for crash-recovery backups of the projects/projid files (empty disables the backup; useful when run standalone on a host without the agent'\''s state directory)]:state-dir:_directories' \
+                        '--help[Show help]'
+                    ;;
+                ui)
+                    _arguments \
+                        '--addr=[Web UI listen address]:addr:(:8080 :3000 :9000)' \
+                        '--audit-log=[Audit log file path]:audit-log:_files' \
+                        '--nfs-server-path=[NFS server'\''s export path (for path mapping)]:nfs-server-path:_directories' \
+                        '--path=[NFS export path]:path:_directories' \
+                        '--help[Show help]'
+                    ;;
+                audit)
+                    _arguments \
+                        '--action=[Filter by action\: CREATE, UPDATE, DELETE, CLEANUP, ALLOCATE, VERIFY_FAILED, binding_rejected, decision_updated]:action:(CREATE UPDATE DELETE CLEANUP ALLOCATE VERIFY_FAILED binding_rejected decision_updated)' \
+                        '--audit-log=[Same as --file]:audit-log:_files' \
+                        '--end=[End time (RFC3339 format)]:end:' \
+                        '--fails-only[Show only failed operations]' \
+                        '--file=[Audit log file path]:file:_files' \
+                        '--format=[Output format\: table, json, text]:format:(table json text)' \
+                        '--limit=[Maximum number of entries to show]:limit:' \
+                        '--namespace=[Filter by namespace]:namespace:' \
+                        '--pv=[Filter by PV name]:pv:' \
+                        '--start=[Start time (RFC3339 format)]:start:' \
+                        '--help[Show help]'
+                    ;;
+                completion)
+                    _values 'completion argument' bash zsh fish
+                    ;;
+            esac
+            ;;
+    esac
+}
+
+_nfs_quota_agent "$@"

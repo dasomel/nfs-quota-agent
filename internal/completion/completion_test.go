@@ -18,6 +18,7 @@ package completion
 
 import (
 	"bytes"
+	"flag"
 	"os"
 	"os/exec"
 	"strings"
@@ -51,7 +52,7 @@ func captureStdout(t *testing.T, fn func()) string {
 }
 
 func TestRunCompletion_NoArgs(t *testing.T) {
-	out := captureStdout(t, func() { RunCompletion(nil) })
+	out := captureStdout(t, func() { RunCompletion(nil, testCommands()) })
 	for _, want := range []string{
 		"Usage: nfs-quota-agent completion <shell>",
 		"bash", "zsh", "fish",
@@ -63,33 +64,24 @@ func TestRunCompletion_NoArgs(t *testing.T) {
 	}
 }
 
-func TestRunCompletion_Bash(t *testing.T) {
-	out := captureStdout(t, func() { RunCompletion([]string{"bash"}) })
-	if out != BashCompletion {
-		t.Error("bash completion output does not match the BashCompletion constant")
-	}
-	if !strings.Contains(out, "_nfs_quota_agent_completions") {
-		t.Error("bash completion missing expected function name")
-	}
+// testCommands is a small stand-in; the real command list is checked against
+// the scripts in cmd/nfs-quota-agent.
+func testCommands() []Command {
+	fs := flag.NewFlagSet("status", flag.ContinueOnError)
+	fs.String("path", "", "Path [dir]: it's here")
+	return []Command{{Name: "status", Summary: "Show", Flags: fs}, {Name: "completion", Summary: "Gen", Args: Shells}}
 }
 
-func TestRunCompletion_Zsh(t *testing.T) {
-	out := captureStdout(t, func() { RunCompletion([]string{"zsh"}) })
-	if out != ZshCompletion {
-		t.Error("zsh completion output does not match the ZshCompletion var")
-	}
-	if !strings.HasPrefix(out, "#compdef nfs-quota-agent") {
-		t.Error("zsh completion missing #compdef header")
-	}
-}
-
-func TestRunCompletion_Fish(t *testing.T) {
-	out := captureStdout(t, func() { RunCompletion([]string{"fish"}) })
-	if out != FishCompletion {
-		t.Error("fish completion output does not match the FishCompletion constant")
-	}
-	if !strings.Contains(out, "complete -c nfs-quota-agent") {
-		t.Error("fish completion missing expected complete directives")
+func TestRunCompletion_Shells(t *testing.T) {
+	for shell, want := range map[string]string{
+		"bash": "complete -F _nfs_quota_agent_completions nfs-quota-agent",
+		"zsh":  `'--path=[Path \[dir\]\: it'\''s here]:path:_directories'`,
+		"fish": `-l path -d 'Path [dir]: it\'s here' -r -a '(__fish_complete_directories)'`,
+	} {
+		out := captureStdout(t, func() { RunCompletion([]string{shell}, testCommands()) })
+		if !strings.Contains(out, want) {
+			t.Errorf("%s: no %q in\n%s", shell, want, out)
+		}
 	}
 }
 
@@ -98,7 +90,7 @@ func TestRunCompletion_Fish(t *testing.T) {
 // binary.
 func TestRunCompletion_UnknownShell(t *testing.T) {
 	if os.Getenv("GO_WANT_HELPER_PROCESS") == "1" {
-		RunCompletion([]string{"powershell"})
+		RunCompletion([]string{"powershell"}, testCommands())
 		return
 	}
 

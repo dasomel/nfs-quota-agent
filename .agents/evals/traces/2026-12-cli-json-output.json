@@ -1,0 +1,86 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-cli-json-output",
+  "task": "Add --format=json to status, top and audit, reject invalid flag values, and generate shell completion from the flag sets (issue #304, CLI part).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-cli-json-output.json",
+      "README-ko.md",
+      "README.md",
+      "cmd/nfs-quota-agent/cmd_read.go",
+      "cmd/nfs-quota-agent/commands.go",
+      "cmd/nfs-quota-agent/completion_test.go",
+      "cmd/nfs-quota-agent/flags.go",
+      "cmd/nfs-quota-agent/golden_test.go",
+      "cmd/nfs-quota-agent/json_test.go",
+      "cmd/nfs-quota-agent/main.go",
+      "cmd/nfs-quota-agent/reject_test.go",
+      "cmd/nfs-quota-agent/status_pv.go",
+      "cmd/nfs-quota-agent/testdata/audit_empty.golden",
+      "cmd/nfs-quota-agent/testdata/audit_table.golden",
+      "cmd/nfs-quota-agent/testdata/audit_text.golden",
+      "cmd/nfs-quota-agent/testdata/completion_bash.golden",
+      "cmd/nfs-quota-agent/testdata/completion_fish.golden",
+      "cmd/nfs-quota-agent/testdata/completion_zsh.golden",
+      "cmd/nfs-quota-agent/testdata/status_pv_table.golden",
+      "cmd/nfs-quota-agent/testdata/status_table.golden",
+      "cmd/nfs-quota-agent/testdata/top_table.golden",
+      "docs/cncf-readiness-draft.md",
+      "docs/web-ui.md",
+      "docs/web-ui_ko.md",
+      "internal/audit/entry.go",
+      "internal/audit/filter.go",
+      "internal/audit/json.go",
+      "internal/audit/json_test.go",
+      "internal/completion/completion.go",
+      "internal/completion/completion_test.go",
+      "internal/completion/flags.go",
+      "internal/completion/shells.go",
+      "internal/status/json.go",
+      "internal/status/json_test.go",
+      "internal/ui/cli_shape_test.go"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "CLI parsing, JSON output, completion generation, tests and docs. cleanup and run get value validation and completion only. No argv, validateQuotaArg, mapping files, RBAC or chart change."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Tests run against ea61f52: audit --action=bogus and --format=yaml exited 0, --limit=-1 panicked, report --format=xml and top -n -1 were not rejected, status and top had no --format."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "A command registry read by both the dispatcher and completion; enum and non-negative flag types; positive-interval checks for enabled features; lowerCamelCase JSON documents; an --audit-log alias on audit."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "Table output goldens captured before the change stayed identical; Go tests with race, vet, Linux vet and lint, CI self-tests, citation check passed; hand-made mutants of the new conditions each failed a test.",
+      "scope": "macOS arm64 with stubbed quota commands and a fake Kubernetes client. bash and zsh completion exercised locally; fish not installed, so its script is checked by content only. No cluster or quota filesystem.",
+      "evidence": [
+        "test:go-test-race-all-ok",
+        "test:make-fmt-check-vet-ok",
+        "test:make-ci-selftest-ok",
+        "test:golangci-lint-linux-0-issues"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "status, top and audit are scriptable, listed invalid values exit non-zero, and completion follows the flag sets."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Implementation, tests and documentation in place; not verified against a cluster or a real quota filesystem."
+    }
+  ]
+}
