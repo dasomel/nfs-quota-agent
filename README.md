@@ -325,6 +325,7 @@ kubectl -n nfs-quota-agent rollout status daemonset/nfs-quota-agent
 
 - Since v0.7.0, an agent on a filesystem that does not enforce limits is not Ready, and the affected PVs are `failed` with reason `LimitsNotEnforced`. Check enforcement before upgrading ([how](#check-that-limits-are-enforced)). `probes.readiness.enabled=false` removes the readiness probe; the PVs stay `failed`.
 - Releases after v0.7.0 check where a PV path leads. A PV for the whole export no longer gets a quota, and neither does one whose path has `..` or a symbolic link below the export (including a volume directory that is a link): it is `failed` with reason `UnsafePath`. A path that only shares a string prefix with `config.nfsServerPath` (`/data-other/...` for `/data`) is now mapped by its last element, like any other path outside it. Limits and mappings set earlier stay ([how to list them](#remove-all-the-agents-limits-xfs-and-ext4)); `cleanup` can report a mapping made by the old prefix match as orphaned, so read its dry-run first.
+- Releases after v0.7.0 refuse a quota for a PV whose directory is above other PVs' directories (a PV for `<export>/team` while volumes live in `<export>/team/...`), and for a PV outside `config.nfsServerPath` whose basename mapping lands on, or above, a directory another PV names exactly: it is `failed` with reason `PathOverlap`. A limit an earlier version set on such a PV stays, and on XFS / ext4 so do its directory's project IDs and mapping lines; remove them yourself ([XFS / ext4](#remove-all-the-agents-limits-xfs-and-ext4), [Btrfs](#remove-limits-on-btrfs)).
 - Upgrading from a release older than v0.4.0 (which ran a `Deployment`): Helm deletes the `Deployment` and creates a `DaemonSet`, one pod per node matching `nodeSelector`. It is not a rolling update.
 
 ### Uninstall
@@ -1432,6 +1433,10 @@ make lint
 ### PV is `failed` with reason `UnsafePath`
 
 Point the PV at a real directory inside the export: not the export itself, no `..`, and no symbolic link below the export. The base path itself (`config.nfsBasePath` / `--nfs-base-path`) may be a symbolic link: only the components below it are checked. The agent log names the path and what is wrong with it.
+
+### PV is `failed` with reason `PathOverlap`
+
+The PV's directory contains the directory of another bound PV, or its path is not under `config.nfsServerPath` and its last element maps onto another PV's directory. The agent log names the other PV and both paths. Give each volume a directory that is not above another's, or fix `config.nfsServerPath`. When one PV names a directory that another had already reached by that basename mapping, the direct PV does not take it over: on XFS / ext4 the basename PV is `PathOverlap` and keeps its limit, and the direct PV stays `failed` (`EnforcementFailed`) until you delete or re-point the basename PV (on Btrfs the direct PV's limit replaces it). A `hostPath` or `local` PV whose path lies under the server path and exists on this node counts as another volume, even if it is meant for a different node. The PV is applied at the next sync once the overlap is gone; volumes inside a refused one stay applied (the agent applies them once more after the refusal). Another PV counts only while it is Bound and its directory exists on the node; a PV being deleted still counts while it is Bound. A PV created inside a volume's directory therefore makes that volume `PathOverlap`: its limit stays but cannot be resized, and a volume that never had one gets none. What is not detected is listed in [docs/security.md](docs/security.md). A limit set on the refused PV earlier stays until you remove it ([XFS / ext4](#remove-all-the-agents-limits-xfs-and-ext4), [Btrfs](#remove-limits-on-btrfs)).
 
 ### Permission denied errors
 

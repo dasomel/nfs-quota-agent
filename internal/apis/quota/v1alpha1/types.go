@@ -134,6 +134,9 @@ const (
 	// ReasonUnsafePath: the PV's path leaves the export, is the export itself,
 	// goes through a symbolic link or is not a directory.
 	ReasonUnsafePath = "UnsafePath"
+	// ReasonPathOverlap: the PV's directory holds another volume's, or its
+	// basename mapping lands on one.
+	ReasonPathOverlap = "PathOverlap"
 
 	ReasonQuotaDriftDetected = "QuotaDriftDetected"
 	ReasonNoDrift            = "NoDrift"
@@ -296,7 +299,8 @@ type FailingClaim struct {
 	// reason is a short machine-readable cause, drawn from the same
 	// vocabulary as Conditions[].Reason where applicable (e.g.
 	// EnforcementFailed, FilesystemUnavailable, ProjectIDExhausted,
-	// LimitsNotEnforced, PolicyUnavailable, UnsafePath).
+	// LimitsNotEnforced, PolicyUnavailable, UnsafePath,
+	// PathOverlap).
 	Reason string `json:"reason"`
 
 	// message is a human-readable detail, e.g. the underlying command

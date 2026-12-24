@@ -325,6 +325,7 @@ kubectl -n nfs-quota-agent rollout status daemonset/nfs-quota-agent
 
 - v0.7.0부터, 리밋을 강제하지 않는 파일시스템의 에이전트는 Ready가 아니며 해당 PV는 원인 `LimitsNotEnforced`로 `failed`가 됩니다. 업그레이드 전에 강제 여부를 확인하십시오([방법](#리밋이-강제되는지-확인)). `probes.readiness.enabled=false`는 readiness probe만 제거합니다. PV는 계속 `failed`입니다.
 - v0.7.0 이후 릴리스는 PV 경로가 어디를 가리키는지 확인합니다. export 전체를 가리키는 PV에는 더 이상 쿼터를 적용하지 않으며, 경로에 `..`가 있거나 export 아래에 심볼릭 링크가 있는 PV(볼륨 디렉토리 자체가 링크인 경우 포함)도 마찬가지입니다. 해당 PV는 원인 `UnsafePath`로 `failed`가 됩니다. `config.nfsServerPath`와 문자열 앞부분만 같은 경로(`/data`에 대한 `/data-other/...`)는 이제 그 밖의 다른 경로처럼 마지막 요소로 매핑됩니다. 이전에 설정한 리밋과 매핑은 남습니다([목록 확인 방법](#에이전트의-모든-리밋-제거-xfs와-ext4)). `cleanup`이 예전 접두사 매칭으로 만든 매핑을 고아로 보고할 수 있으므로 dry-run 결과를 먼저 확인하십시오.
+- v0.7.0 이후 릴리스는 다른 PV의 디렉토리를 포함하는 PV(예: 볼륨이 `<export>/team/...`에 있는데 `<export>/team`을 가리키는 PV)와, `config.nfsServerPath` 밖의 경로가 basename 매핑으로 다른 PV가 직접 지정한 디렉토리 자체나 그 상위에 놓이는 PV에 쿼터를 적용하지 않습니다. 해당 PV는 원인 `PathOverlap`으로 `failed`가 됩니다. 이전 버전이 그런 PV에 설정한 리밋은 남고, XFS / ext4에서는 디렉토리의 프로젝트 ID와 매핑 줄도 남으므로 직접 제거해야 합니다([XFS / ext4](#에이전트의-모든-리밋-제거-xfs와-ext4), [Btrfs](#btrfs의-리밋-제거)).
 - v0.4.0 이전 릴리스(`Deployment`로 실행)에서 업그레이드하면, Helm이 `Deployment`를 삭제하고 `DaemonSet`(`nodeSelector`에 맞는 노드당 파드 1개)을 만듭니다. 롤링 업데이트가 아닙니다.
 
 ### 삭제
@@ -1403,6 +1404,10 @@ make lint
 ### PV가 원인 `UnsafePath`로 `failed`인 경우
 
 PV가 export 안의 실제 디렉토리를 가리키게 하십시오. export 자체가 아니어야 하고, `..`가 없어야 하며, export 아래에 심볼릭 링크가 없어야 합니다. base 경로 자체(`config.nfsBasePath` / `--nfs-base-path`)는 심볼릭 링크여도 됩니다. 그 아래 요소만 확인합니다. 에이전트 로그에 경로와 원인이 남습니다.
+
+### PV가 원인 `PathOverlap`으로 `failed`인 경우
+
+PV 디렉토리가 다른 Bound PV의 디렉토리를 포함하거나, 경로가 `config.nfsServerPath` 아래에 있지 않아 마지막 요소가 다른 PV의 디렉토리에 매핑된 경우입니다. 에이전트 로그에 상대 PV와 두 경로가 남습니다. 볼륨마다 다른 볼륨의 상위가 아닌 디렉토리를 주거나 `config.nfsServerPath`를 바로잡으십시오. 어떤 PV가 basename 매핑으로 이미 적용된 디렉토리를 다른 PV가 직접 지정해도 넘겨받지 않습니다. XFS / ext4에서는 basename PV가 `PathOverlap`이 되고 기존 리밋을 유지하며, 직접 지정한 PV는 basename PV를 삭제하거나 다른 경로로 바꿀 때까지 `failed`(`EnforcementFailed`)로 남습니다(Btrfs에서는 직접 지정한 PV의 리밋이 기존 리밋을 대체합니다). 경로가 서버 경로 아래에 있고 이 노드에 존재하는 `hostPath` 또는 `local` PV는 다른 노드용이더라도 다른 볼륨으로 계산합니다. 겹침이 사라지면 다음 동기화에서 적용됩니다. 거부된 PV 안쪽의 볼륨은 계속 적용됩니다(거부 직후 에이전트가 한 번 더 적용합니다). 다른 PV는 Bound이고 디렉토리가 노드에 있을 때 계산하며, 삭제 중인 PV도 Bound인 동안은 계산합니다. 따라서 어떤 볼륨의 디렉토리 안에 PV를 만들면 그 볼륨은 `PathOverlap`이 됩니다. 기존 리밋은 남지만 크기를 바꿀 수 없고, 리밋이 없던 볼륨은 리밋을 받지 못합니다. 감지하지 못하는 경우는 [docs/security.md](docs/security.md)에 있습니다. 거부된 PV에 이전에 설정한 리밋은 직접 제거할 때까지 남습니다([XFS / ext4](#에이전트의-모든-리밋-제거-xfs와-ext4), [Btrfs](#btrfs의-리밋-제거)).
 
 ### 권한 거부 오류
 

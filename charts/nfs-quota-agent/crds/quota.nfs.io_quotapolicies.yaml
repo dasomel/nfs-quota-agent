@@ -332,7 +332,8 @@ spec:
                         reason is a short machine-readable cause, drawn from the same
                         vocabulary as Conditions[].Reason where applicable (e.g.
                         EnforcementFailed, FilesystemUnavailable, ProjectIDExhausted,
-                        LimitsNotEnforced, PolicyUnavailable, UnsafePath).
+                        LimitsNotEnforced, PolicyUnavailable, UnsafePath,
+                        PathOverlap).
                       type: string
                   required:
                   - name
@@ -380,7 +381,8 @@ spec:
                         reason is a short machine-readable cause, drawn from the same
                         vocabulary as Conditions[].Reason where applicable (e.g.
                         EnforcementFailed, FilesystemUnavailable, ProjectIDExhausted,
-                        LimitsNotEnforced, PolicyUnavailable, UnsafePath).
+                        LimitsNotEnforced, PolicyUnavailable, UnsafePath,
+                        PathOverlap).
                       type: string
                   required:
                   - name

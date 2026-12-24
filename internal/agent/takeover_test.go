@@ -243,7 +243,12 @@ func TestTakeover_RefusedWithoutCertainty(t *testing.T) {
 	}
 	t.Run("PV list fails", func(t *testing.T) {
 		f, before := setup(t)
+		lists := 0
 		f.client.PrependReactor("list", "persistentvolumes", func(k8stesting.Action) (bool, runtime.Object, error) {
+			// The first list is the overlap check's; the takeover's fails.
+			if lists++; lists == 1 {
+				return false, nil, nil
+			}
 			return true, nil, errors.New("apiserver down")
 		})
 		err := f.a.ensureQuota(context.Background(), f.pv(t, "pvc-2222"), 0)

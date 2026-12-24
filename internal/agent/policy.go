@@ -492,6 +492,8 @@ func classifyEnforcementError(err error) string {
 		return v1alpha1.ReasonPolicyUnavailable
 	case errors.Is(err, errUnsafePath):
 		return v1alpha1.ReasonUnsafePath
+	case errors.Is(err, errPathOverlap):
+		return v1alpha1.ReasonPathOverlap
 	case errors.Is(err, errUnsafeShrink):
 		return v1alpha1.ReasonUnsafeShrinkRejected
 	case errors.Is(err, errStorageClassBindingPathFallback):
