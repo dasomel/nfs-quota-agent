@@ -28,7 +28,7 @@
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "Incomplete windows show the covered span or a dash, a notice states how far history goes, and a custom chart range says from when data is available."
+      "summary": "Incomplete windows show the covered span or a dash, a measured zero reads 0 B, a notice says some directories have less history than a window without claiming one extent, and a custom chart range says from when data is available in the page language."
     },
     {
       "id": "e4",

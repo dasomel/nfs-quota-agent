@@ -307,6 +307,7 @@
         .att-line.att-pv { flex-wrap: nowrap; white-space: nowrap; }
         .attention-note, .attention-empty { padding: var(--spacing-sm) var(--spacing-md); color: var(--color-ink-secondary); }
         .secondary { color: var(--color-ink-secondary); font-size: 12px; }
+        .span-text { white-space: nowrap; }
         .truncate {
             display: inline-block;
             max-width: 100%;
@@ -1306,7 +1307,7 @@
                 unitSecond: "s",
                 overSpan: "over {span}",
                 incompleteWindowHint: "History does not go back the full window yet.",
-                historyCoverageNote: "History covers {span}; changes over longer windows are computed from the oldest sample available.",
+                historyCoverageNote: "Some directories have less history than a change window. Those changes cover only the span shown under them; a dash means there is nothing to compare with.",
                 historyAvailableFrom: "Data is available from {time}.",
                 usageByNamespace: "Usage by Namespace",
                 
@@ -1498,7 +1499,7 @@
                 unitSecond: "초",
                 overSpan: "{span} 동안",
                 incompleteWindowHint: "이력이 아직 전체 기간만큼 쌓이지 않았습니다.",
-                historyCoverageNote: "보유한 이력은 {span}입니다. 더 긴 기간의 변동은 가장 오래된 샘플부터 계산합니다.",
+                historyCoverageNote: "일부 디렉터리는 이력이 변동 기간보다 짧습니다. 해당 변동은 아래에 표시한 기간만 비교한 값이며, 대시는 비교할 샘플이 없음을 뜻합니다.",
                 historyAvailableFrom: "{time}부터의 데이터가 있습니다.",
                 usageByNamespace: "네임스페이스별 사용량",
                 
@@ -2906,6 +2907,11 @@
                     document.getElementById('trends-chart-container').style.display = 'none';
                     document.getElementById('trends-range-controls').style.display = 'none';
                     renderTrendCoverageNote([]);
+                    trendsCustomChartData = null;
+                    trendsCustomAvailableFrom = null;
+                    const fromNote = document.getElementById('trendsCoverageFrom');
+                    fromNote.style.display = 'none';
+                    fromNote.textContent = '';
                     return;
                 }
 
@@ -2957,8 +2963,8 @@
             const from = trendsRangeMode === 'custom' && trendsCustomAvailableFrom;
             note.style.display = from ? '' : 'none';
             note.textContent = from ? translations[currentLang].historyAvailableFrom.replace('{time}',
-                new Date(from).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric',
-                    hour: '2-digit', minute: '2-digit', timeZoneName: 'short' })) : '';
+                new Intl.DateTimeFormat(currentLang, { year: 'numeric', month: 'short', day: 'numeric',
+                    hour: '2-digit', minute: '2-digit', timeZoneName: 'short' }).format(new Date(from))) : '';
             if (trendsRangeMode === 'custom') {
                 drawTrendsChart(trendsCustomChartData || []);
                 return;
@@ -3302,24 +3308,24 @@
         }
 
         // A change measured over less than its column says shows the span it
-        // covers; with no baseline at all there is no figure to show. A response
-        // without changeWindows renders the bare figure.
+        // covers; with no baseline at all there is no figure to show. A zero
+        // measured over a span reads "0 B", not the dash of formatChange. A
+        // response without changeWindows renders the bare figure.
         function changeCell(t, name, bytes) {
             const w = t.changeWindows?.[name];
-            if (!w || w.complete !== false) return `<td>${formatChange(bytes)}</td>`;
+            const figure = bytes === 0 && w?.spanSeconds > 0 ? formatSize(0) : formatChange(bytes);
+            if (!w || w.complete !== false) return `<td>${figure}</td>`;
             const title = esc(translations[currentLang].incompleteWindowHint);
             if (!(w.spanSeconds > 0)) return `<td title="${title}">-</td>`;
             const over = translations[currentLang].overSpan.replace('{span}', formatSpan(w.spanSeconds));
-            return `<td title="${title}">${formatChange(bytes)}<div class="secondary">${esc(over)}</div></td>`;
+            return `<td title="${title}">${figure}<div class="secondary span-text">${esc(over)}</div></td>`;
         }
 
         function renderTrendCoverageNote(trends) {
-            const windows = trends.flatMap(t => Object.values(t.changeWindows || {}));
-            const longest = windows.reduce((max, w) => Math.max(max, w.spanSeconds || 0), 0);
-            const show = longest > 0 && windows.some(w => w.complete === false);
+            const show = trends.some(t => Object.values(t.changeWindows || {}).some(w => w.complete === false));
             const note = document.getElementById('trendCoverageNote');
             note.style.display = show ? '' : 'none';
-            note.textContent = show ? translations[currentLang].historyCoverageNote.replace('{span}', formatSpan(longest)) : '';
+            note.textContent = show ? translations[currentLang].historyCoverageNote : '';
         }
 
         function renderTrends(trends) {

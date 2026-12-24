@@ -196,7 +196,7 @@ A dynamic SVG chart renders the usage history trends of the top 4 directory path
 | 30d Change | Usage change in last 30 days |
 | Trend | ↑ (increasing) / ↓ (decreasing) / → (stable) |
 
-When history is shorter than a change column's window, the cell shows the span actually compared (for example "over 2d 3h"), or a dash when there is nothing to compare with, and a notice above the table says how far back history goes. A custom chart range that starts before the oldest sample says from when data is available.
+When history is shorter than a change column's window, the cell shows the span actually compared (for example "over 2d 3h"), or a dash when there is nothing to compare with, and a notice above the table says that some directories have less history than a change window. A change measured as zero reads "0 B"; a dash in a change column means no data. A custom chart range that starts before the oldest sample says from when data is available.
 
 ---
 
