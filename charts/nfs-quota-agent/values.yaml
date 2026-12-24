@@ -1,5 +1,9 @@
 # Default values for nfs-quota-agent
 #
+# values.schema.json checks these at install, upgrade, lint and template time.
+# Unknown (e.g. misspelled) keys are not rejected. Durations below are Go
+# durations (30s, 1.5m, 1h30m; no "d").
+#
 # CRDs: this chart installs the QuotaPolicy CRD from crds/ (Helm applies
 # everything in that directory once, before any templates, and never on
 # `helm upgrade`). That means a schema change to crds/quota.nfs.io_quotapolicies.yaml
@@ -13,13 +17,13 @@
 image:
   repository: ghcr.io/dasomel/nfs-quota-agent
   pullPolicy: IfNotPresent
-  tag: ""  # Defaults to chart appVersion
+  tag: ""  # Defaults to chart appVersion. A string: use --set-string for 306
   # Pin the image by digest for an immutable, air-gap-safe install (#5).
   # When set, this REPLACES tag in the rendered image reference --
   # repository@sha256:..., not repository:tag@sha256:... -- see
   # templates/_helpers.tpl's nfs-quota-agent.image for why that form was
   # chosen. Must match ^sha256:[a-f0-9]{64}$ or the chart refuses to render
-  # (a helper-level `fail`, since this chart has no values.schema.json).
+  # (a helper-level `fail`).
   # hack/update-chart-digest.py can resolve and write this value for you.
   digest: ""
 
@@ -40,9 +44,10 @@ config:
   provisionerName: nfs.csi.k8s.io
   # Process all NFS PVs regardless of provisioner
   processAllNFS: false
-  # Interval between quota syncs
+  # Interval between quota syncs (a positive duration)
   syncInterval: 30s
-  # Metrics server address (set to empty string to disable)
+  # Metrics server address, host:port or :port. Empty disables it, and with it
+  # the metrics port and all three probes.
   metricsAddr: ":9090"
 
 # Kubernetes API client limits. Unset values use binary defaults (50 QPS/100 burst).
@@ -67,17 +72,17 @@ webUI:
 # Audit logging configuration
 audit:
   enabled: false
-  # Path to audit log file inside container
+  # Path to audit log file inside container (not empty)
   logPath: /var/log/nfs-quota-agent/audit.log
-  # Host path for persistent audit logs (mounted as hostPath volume)
+  # Host path for persistent audit logs (mounted as hostPath volume; absolute)
   hostPath: /var/log/nfs-quota-agent
 
 # Auto-cleanup configuration for orphaned directories
 cleanup:
   enabled: false
-  # Interval between cleanup runs (e.g., 1h, 30m)
+  # Interval between cleanup runs (positive duration, e.g. 1h, 30m)
   interval: 1h
-  # Grace period before deleting orphaned directories
+  # Grace period before deleting orphaned directories (duration, 0 or more)
   gracePeriod: 24h
   # Dry-run mode: log what would be deleted but don't actually delete
   dryRun: true
@@ -93,7 +98,7 @@ cleanup:
 # durable to land the rest of the time. Do not add a second volume mounting
 # `state.path` — see the mount-collision note this replaced.
 state:
-  # Host path backing the state volume (mounted unconditionally).
+  # Host path backing the state volume (mounted unconditionally; absolute).
   hostPath: /var/lib/nfs-quota-agent
   # Path inside the container where the state volume is mounted, and the
   # value passed to --state-dir. Keep this equal to hostPath's mountPath
@@ -122,7 +127,7 @@ history:
   enabled: false
   # Path to store history data inside container (under state.path).
   path: /var/lib/nfs-quota-agent/history.json
-  # Interval between history snapshots
+  # Interval between history snapshots (positive duration)
   interval: 5m
   # How long to keep history data. Every snapshot is kept for 25h, then one
   # an hour up to 8 days and one per 6h up to 30 days; past the retention only
@@ -198,7 +203,7 @@ service:
 
 # NFS export volume configuration
 nfsExport:
-  # Host path to NFS export directory on the server
+  # Host path to NFS export directory on the server (absolute)
   hostPath: /data
 
 serviceAccount:

@@ -1,0 +1,717 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "nfs-quota-agent chart values",
+  "$comment": "D1 (#304): a value is rejected only if it already breaks the render, the pod or the agent; unknown keys stay allowed so upgrades keep working. Constraints on a feature's keys apply only while the feature is on. Cases: scripts/ci/test-helm-schema.sh (make helm-schema-test).",
+  "type": "object",
+  "definitions": {
+    "switch": {
+      "description": "On/off. A string that reads as off is rejected: any non-empty string turns the switch on.",
+      "type": ["boolean", "string", "number", "null"],
+      "not": {
+        "enum": ["false", "False", "FALSE", "f", "F", "0", "no", "No", "NO", "n", "N", "off", "Off", "OFF"]
+      }
+    },
+    "scalar": {"type": ["string", "number", "boolean", "null"]},
+    "map": {
+      "anyOf": [{"type": ["object", "null"]}, {"enum": ["", false, 0]}, {"type": "array", "maxItems": 0}]
+    },
+    "list": {
+      "anyOf": [
+        {"type": ["array", "null"]},
+        {"enum": ["", false, 0]},
+        {"type": "object", "maxProperties": 0}
+      ]
+    },
+    "hostPath": {"type": "string", "pattern": "^[ \\t\\r\\n]*/", "description": "Absolute path on the node."},
+    "nonEmptyString": {"type": "string", "minLength": 1},
+    "positiveDuration": {
+      "type": "string",
+      "pattern": "^\\+?(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))*([0-9]*[1-9][0-9]*(\\.[0-9]*)?|[0-9]*\\.[0-9]*[1-9][0-9]*)(ns|us|µs|μs|ms|s|m|h)(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))*[ \\t\\r\\n]*$",
+      "description": "Positive Go duration, e.g. 30s, 1.5m, 1h30m."
+    },
+    "nonNegativeDuration": {
+      "description": "Zero or a positive Go duration.",
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^([+-]?0|\\+?(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+|-((0+(\\.0*)?|\\.0+)(ns|us|µs|μs|ms|s|m|h))+)[ \\t\\r\\n]*$"
+        },
+        {"enum": [0]}
+      ]
+    },
+    "port": {
+      "description": "Port number 1-65535.",
+      "anyOf": [
+        {"type": "integer", "minimum": 1, "maximum": 65535},
+        {
+          "type": "string",
+          "pattern": "^([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])[ \\t\\r\\n]*$"
+        },
+        {"type": "null"}
+      ]
+    },
+    "probeNumber": {
+      "anyOf": [
+        {"type": "integer", "minimum": 0},
+        {"type": "string", "pattern": "^([0-9]+[ \\t\\r\\n]*)?$"},
+        {"type": "null"}
+      ]
+    }
+  },
+  "properties": {
+    "image": {
+      "type": "object",
+      "properties": {
+        "repository": {"$ref": "#/definitions/nonEmptyString"},
+        "pullPolicy": {"enum": ["Always", "Never", "IfNotPresent", "", null]},
+        "tag": {"$ref": "#/definitions/scalar"},
+        "digest": {"$ref": "#/definitions/scalar"}
+      }
+    },
+    "imagePullSecrets": {"$ref": "#/definitions/list"},
+    "nameOverride": {"$ref": "#/definitions/scalar"},
+    "fullnameOverride": {"$ref": "#/definitions/scalar"},
+    "config": {
+      "type": "object",
+      "properties": {
+        "nfsBasePath": {"$ref": "#/definitions/nonEmptyString"},
+        "nfsServerPath": {"$ref": "#/definitions/scalar"},
+        "provisionerName": {"$ref": "#/definitions/scalar"},
+        "processAllNFS": {"$ref": "#/definitions/switch"},
+        "syncInterval": {"$ref": "#/definitions/positiveDuration"},
+        "metricsAddr": {
+          "description": "host:port or :port; empty turns the endpoint and the probes off.",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^$|:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])[ \\t\\r\\n]*$"
+            },
+            {"enum": [null, false, 0]}
+          ]
+        }
+      }
+    },
+    "kubeAPI": {
+      "type": ["object", "null"],
+      "properties": {
+        "qps": {
+          "anyOf": [
+            {"type": "number", "exclusiveMinimum": 0},
+            {
+              "type": "string",
+              "pattern": "^\\+?(([0-9]*[1-9][0-9]*(\\.[0-9]*)?|[0-9]*\\.[0-9]*[1-9][0-9]*)([eE][+-]?[0-9]+)?|0[xX][0-9a-fA-F_.]+[pP][+-]?[0-9]+)$"
+            },
+            {"type": "null"}
+          ]
+        },
+        "burst": {
+          "anyOf": [
+            {"type": "integer", "minimum": 1},
+            {
+              "type": "string",
+              "pattern": "^\\+?(0[xXoObB][0-9a-fA-F_]*[1-9a-fA-F][0-9a-fA-F_]*|[0-9_]*[1-9][0-9_]*)$"
+            },
+            {"type": "null"}
+          ]
+        }
+      }
+    },
+    "webUI": {
+      "type": "object",
+      "properties": {
+        "enabled": {"$ref": "#/definitions/switch"},
+        "addr": {"$ref": "#/definitions/scalar"},
+        "auth": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "existingSecret": {"$ref": "#/definitions/scalar"},
+                "secretKey": {"$ref": "#/definitions/scalar"}
+              }
+            },
+            {"enum": ["", null, false, 0]}
+          ]
+        }
+      }
+    },
+    "audit": {
+      "type": "object",
+      "properties": {
+        "enabled": {"$ref": "#/definitions/switch"},
+        "logPath": {"$ref": "#/definitions/scalar"},
+        "hostPath": {"$ref": "#/definitions/scalar"}
+      }
+    },
+    "cleanup": {
+      "type": "object",
+      "properties": {
+        "enabled": {"$ref": "#/definitions/switch"},
+        "interval": {"$ref": "#/definitions/scalar"},
+        "gracePeriod": {"$ref": "#/definitions/scalar"},
+        "dryRun": {"$ref": "#/definitions/scalar"}
+      }
+    },
+    "state": {
+      "type": "object",
+      "properties": {
+        "hostPath": {"$ref": "#/definitions/hostPath"},
+        "path": {"$ref": "#/definitions/nonEmptyString"}
+      }
+    },
+    "ha": {"type": "object", "properties": {"activeFile": {"$ref": "#/definitions/scalar"}}},
+    "history": {
+      "type": "object",
+      "properties": {
+        "enabled": {"$ref": "#/definitions/switch"},
+        "path": {"$ref": "#/definitions/scalar"},
+        "interval": {"$ref": "#/definitions/scalar"},
+        "retention": {"$ref": "#/definitions/scalar"}
+      }
+    },
+    "policy": {"type": "object", "properties": {"enabled": {"$ref": "#/definitions/switch"}}},
+    "quotaPolicy": {
+      "type": "object",
+      "properties": {
+        "enabled": {"$ref": "#/definitions/switch"},
+        "singleWriter": {"$ref": "#/definitions/scalar"}
+      }
+    },
+    "events": {"type": "object", "properties": {"enabled": {"$ref": "#/definitions/switch"}}},
+    "service": {
+      "type": "object",
+      "properties": {
+        "enabled": {"$ref": "#/definitions/switch"},
+        "type": {"$ref": "#/definitions/scalar"},
+        "port": {"$ref": "#/definitions/scalar"},
+        "uiPort": {"$ref": "#/definitions/scalar"},
+        "annotations": {"$ref": "#/definitions/map"}
+      }
+    },
+    "nfsExport": {"type": "object", "properties": {"hostPath": {"$ref": "#/definitions/hostPath"}}},
+    "serviceAccount": {
+      "type": "object",
+      "properties": {
+        "create": {"$ref": "#/definitions/switch"},
+        "annotations": {"$ref": "#/definitions/map"},
+        "name": {"$ref": "#/definitions/scalar"}
+      }
+    },
+    "nodeSelector": {"$ref": "#/definitions/map"},
+    "tolerations": {"$ref": "#/definitions/list"},
+    "affinity": {"$ref": "#/definitions/map"},
+    "probes": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "startup": {
+              "type": "object",
+              "properties": {
+                "enabled": {"$ref": "#/definitions/scalar"},
+                "initialDelaySeconds": {"$ref": "#/definitions/scalar"},
+                "periodSeconds": {"$ref": "#/definitions/scalar"},
+                "timeoutSeconds": {"$ref": "#/definitions/scalar"},
+                "failureThreshold": {"$ref": "#/definitions/scalar"}
+              }
+            },
+            "liveness": {
+              "type": "object",
+              "properties": {
+                "enabled": {"$ref": "#/definitions/scalar"},
+                "initialDelaySeconds": {"$ref": "#/definitions/scalar"},
+                "periodSeconds": {"$ref": "#/definitions/scalar"},
+                "timeoutSeconds": {"$ref": "#/definitions/scalar"},
+                "failureThreshold": {"$ref": "#/definitions/scalar"}
+              }
+            },
+            "readiness": {
+              "type": "object",
+              "properties": {
+                "enabled": {"$ref": "#/definitions/scalar"},
+                "initialDelaySeconds": {"$ref": "#/definitions/scalar"},
+                "periodSeconds": {"$ref": "#/definitions/scalar"},
+                "timeoutSeconds": {"$ref": "#/definitions/scalar"},
+                "failureThreshold": {"$ref": "#/definitions/scalar"}
+              }
+            }
+          }
+        },
+        {"enum": ["", null, false, 0]}
+      ]
+    },
+    "resources": {"$ref": "#/definitions/map"},
+    "hostPID": {"$ref": "#/definitions/switch"},
+    "updateStrategy": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {"enum": ["RollingUpdate", "OnDelete", "", null]},
+            "rollingUpdate": {"$ref": "#/definitions/map"}
+          }
+        },
+        {"enum": ["", null, false, 0]}
+      ]
+    },
+    "securityContext": {"$ref": "#/definitions/map"},
+    "podSecurityContext": {"$ref": "#/definitions/map"},
+    "podAnnotations": {"$ref": "#/definitions/map"},
+    "podLabels": {"$ref": "#/definitions/map"},
+    "metrics": {
+      "type": "object",
+      "properties": {
+        "serviceMonitor": {
+          "type": "object",
+          "properties": {
+            "enabled": {"$ref": "#/definitions/switch"},
+            "interval": {"$ref": "#/definitions/scalar"},
+            "scrapeTimeout": {"$ref": "#/definitions/scalar"},
+            "labels": {"$ref": "#/definitions/map"},
+            "honorLabels": {"$ref": "#/definitions/scalar"}
+          }
+        },
+        "prometheusRule": {
+          "type": "object",
+          "properties": {
+            "enabled": {"$ref": "#/definitions/switch"},
+            "labels": {"$ref": "#/definitions/map"},
+            "syncStaleSeconds": {"$ref": "#/definitions/scalar"}
+          }
+        }
+      }
+    },
+    "dashboard": {
+      "type": "object",
+      "properties": {
+        "enabled": {"$ref": "#/definitions/switch"},
+        "labels": {"$ref": "#/definitions/map"},
+        "annotations": {"$ref": "#/definitions/map"}
+      }
+    },
+    "podDisruptionBudget": {
+      "type": "object",
+      "properties": {
+        "enabled": {"$ref": "#/definitions/switch"},
+        "minAvailable": {"$ref": "#/definitions/scalar"},
+        "maxUnavailable": {"$ref": "#/definitions/scalar"}
+      }
+    },
+    "networkPolicy": {
+      "type": "object",
+      "properties": {
+        "enabled": {"$ref": "#/definitions/switch"},
+        "annotations": {"$ref": "#/definitions/map"},
+        "ingress": {"type": ["object", "null"], "properties": {"from": {"$ref": "#/definitions/list"}}},
+        "egress": {
+          "type": ["object", "null"],
+          "properties": {"enabled": {"$ref": "#/definitions/scalar"}, "apiServer": {"$ref": "#/definitions/list"}}
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"image": {"properties": {"digest": {"enum": [null, "", false, 0]}}}}},
+      "then": {
+        "properties": {
+          "image": {"properties": {"tag": {"anyOf": [{"type": ["string", "null"]}, {"enum": [false, 0]}]}}}
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["webUI"],
+        "properties": {
+          "webUI": {
+            "type": "object",
+            "required": ["enabled"],
+            "properties": {"enabled": {"not": {"enum": [null, "", false, 0]}}}
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "webUI": {
+            "properties": {
+              "addr": {
+                "type": "string",
+                "pattern": ":([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])[ \\t\\r\\n]*$"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["audit"],
+        "properties": {
+          "audit": {
+            "type": "object",
+            "required": ["enabled"],
+            "properties": {"enabled": {"not": {"enum": [null, "", false, 0]}}}
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "audit": {
+            "properties": {"hostPath": {"$ref": "#/definitions/hostPath"}, "logPath": {"not": {"enum": [""]}}}
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["cleanup"],
+        "properties": {
+          "cleanup": {
+            "type": "object",
+            "required": ["enabled"],
+            "properties": {"enabled": {"not": {"enum": [null, "", false, 0]}}}
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "cleanup": {
+            "properties": {
+              "interval": {"$ref": "#/definitions/positiveDuration"},
+              "gracePeriod": {"$ref": "#/definitions/nonNegativeDuration"},
+              "dryRun": {"$ref": "#/definitions/switch"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["history"],
+        "properties": {
+          "history": {
+            "type": "object",
+            "required": ["enabled"],
+            "properties": {"enabled": {"not": {"enum": [null, "", false, 0]}}}
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "history": {
+            "properties": {
+              "path": {"not": {"enum": [""]}},
+              "interval": {"$ref": "#/definitions/positiveDuration"},
+              "retention": {"$ref": "#/definitions/nonNegativeDuration"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["quotaPolicy"],
+        "properties": {
+          "quotaPolicy": {
+            "type": "object",
+            "required": ["enabled"],
+            "properties": {"enabled": {"not": {"enum": [null, "", false, 0]}}}
+          }
+        }
+      },
+      "then": {
+        "properties": {"quotaPolicy": {"properties": {"singleWriter": {"$ref": "#/definitions/switch"}}}}
+      }
+    },
+    {
+      "if": {
+        "required": ["service"],
+        "properties": {
+          "service": {
+            "type": "object",
+            "required": ["enabled"],
+            "properties": {"enabled": {"not": {"enum": [null, "", false, 0]}}}
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "service": {
+            "properties": {
+              "type": {"enum": ["ClusterIP", "NodePort", "LoadBalancer", "", null]},
+              "port": {"$ref": "#/definitions/port"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "allOf": [
+          {
+            "required": ["service"],
+            "properties": {
+              "service": {
+                "type": "object",
+                "required": ["enabled"],
+                "properties": {"enabled": {"not": {"enum": [null, "", false, 0]}}}
+              }
+            }
+          },
+          {
+            "required": ["webUI"],
+            "properties": {
+              "webUI": {
+                "type": "object",
+                "required": ["enabled"],
+                "properties": {"enabled": {"not": {"enum": [null, "", false, 0]}}}
+              }
+            }
+          }
+        ]
+      },
+      "then": {"properties": {"service": {"properties": {"uiPort": {"$ref": "#/definitions/port"}}}}}
+    },
+    {
+      "if": {
+        "required": ["metrics"],
+        "properties": {
+          "metrics": {
+            "type": "object",
+            "required": ["serviceMonitor"],
+            "properties": {
+              "serviceMonitor": {
+                "type": "object",
+                "required": ["enabled"],
+                "properties": {"enabled": {"not": {"enum": [null, "", false, 0]}}}
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "metrics": {
+            "properties": {"serviceMonitor": {"properties": {"honorLabels": {"type": ["boolean", "null"]}}}}
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["networkPolicy"],
+        "properties": {
+          "networkPolicy": {
+            "type": "object",
+            "required": ["enabled"],
+            "properties": {"enabled": {"not": {"enum": [null, "", false, 0]}}}
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "networkPolicy": {"properties": {"egress": {"properties": {"enabled": {"$ref": "#/definitions/switch"}}}}}
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["config"],
+        "properties": {
+          "config": {
+            "type": "object",
+            "required": ["metricsAddr"],
+            "properties": {"metricsAddr": {"not": {"enum": [null, "", false, 0]}}}
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "probes": {"properties": {"startup": {"properties": {"enabled": {"$ref": "#/definitions/switch"}}}}}
+        }
+      }
+    },
+    {
+      "if": {
+        "allOf": [
+          {
+            "required": ["config"],
+            "properties": {
+              "config": {
+                "type": "object",
+                "required": ["metricsAddr"],
+                "properties": {"metricsAddr": {"not": {"enum": [null, "", false, 0]}}}
+              }
+            }
+          },
+          {
+            "required": ["probes"],
+            "properties": {
+              "probes": {
+                "type": "object",
+                "required": ["startup"],
+                "properties": {
+                  "startup": {
+                    "type": "object",
+                    "required": ["enabled"],
+                    "properties": {"enabled": {"not": {"enum": [null, "", false, 0]}}}
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "probes": {
+            "properties": {
+              "startup": {
+                "properties": {
+                  "initialDelaySeconds": {"$ref": "#/definitions/probeNumber"},
+                  "periodSeconds": {"$ref": "#/definitions/probeNumber"},
+                  "timeoutSeconds": {"$ref": "#/definitions/probeNumber"},
+                  "failureThreshold": {"$ref": "#/definitions/probeNumber"}
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["config"],
+        "properties": {
+          "config": {
+            "type": "object",
+            "required": ["metricsAddr"],
+            "properties": {"metricsAddr": {"not": {"enum": [null, "", false, 0]}}}
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "probes": {
+            "properties": {"liveness": {"properties": {"enabled": {"$ref": "#/definitions/switch"}}}}
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "allOf": [
+          {
+            "required": ["config"],
+            "properties": {
+              "config": {
+                "type": "object",
+                "required": ["metricsAddr"],
+                "properties": {"metricsAddr": {"not": {"enum": [null, "", false, 0]}}}
+              }
+            }
+          },
+          {
+            "required": ["probes"],
+            "properties": {
+              "probes": {
+                "type": "object",
+                "required": ["liveness"],
+                "properties": {
+                  "liveness": {
+                    "type": "object",
+                    "required": ["enabled"],
+                    "properties": {"enabled": {"not": {"enum": [null, "", false, 0]}}}
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "probes": {
+            "properties": {
+              "liveness": {
+                "properties": {
+                  "initialDelaySeconds": {"$ref": "#/definitions/probeNumber"},
+                  "periodSeconds": {"$ref": "#/definitions/probeNumber"},
+                  "timeoutSeconds": {"$ref": "#/definitions/probeNumber"},
+                  "failureThreshold": {"$ref": "#/definitions/probeNumber"}
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["config"],
+        "properties": {
+          "config": {
+            "type": "object",
+            "required": ["metricsAddr"],
+            "properties": {"metricsAddr": {"not": {"enum": [null, "", false, 0]}}}
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "probes": {
+            "properties": {"readiness": {"properties": {"enabled": {"$ref": "#/definitions/switch"}}}}
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "allOf": [
+          {
+            "required": ["config"],
+            "properties": {
+              "config": {
+                "type": "object",
+                "required": ["metricsAddr"],
+                "properties": {"metricsAddr": {"not": {"enum": [null, "", false, 0]}}}
+              }
+            }
+          },
+          {
+            "required": ["probes"],
+            "properties": {
+              "probes": {
+                "type": "object",
+                "required": ["readiness"],
+                "properties": {
+                  "readiness": {
+                    "type": "object",
+                    "required": ["enabled"],
+                    "properties": {"enabled": {"not": {"enum": [null, "", false, 0]}}}
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "probes": {
+            "properties": {
+              "readiness": {
+                "properties": {
+                  "initialDelaySeconds": {"$ref": "#/definitions/probeNumber"},
+                  "periodSeconds": {"$ref": "#/definitions/probeNumber"},
+                  "timeoutSeconds": {"$ref": "#/definitions/probeNumber"},
+                  "failureThreshold": {"$ref": "#/definitions/probeNumber"}
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

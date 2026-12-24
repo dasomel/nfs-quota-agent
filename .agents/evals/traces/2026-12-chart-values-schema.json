@@ -1,0 +1,64 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-chart-values-schema",
+  "task": "Validate chart values at helm install / template time with values.schema.json (issue #304, chart part).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-chart-values-schema.json",
+      ".github/workflows/ci.yaml",
+      "CONTRIBUTING.md",
+      "Makefile",
+      "README-ko.md",
+      "README.md",
+      "charts/nfs-quota-agent/templates/NOTES.txt",
+      "charts/nfs-quota-agent/templates/_helpers.tpl",
+      "charts/nfs-quota-agent/values.schema.json",
+      "charts/nfs-quota-agent/values.yaml",
+      "docs/cncf-readiness-draft.md",
+      "scripts/ci/test-helm-schema.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "A values schema, a table test wired into the existing helm CI job, a NOTES.txt sentence, comments and docs. No template that renders an object changes; no argv, RBAC or privilege change."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Before the schema the table showed config.syncInterval=abc, nfsExport.hostPath=data and the other rejected cases rendering or failing without the schema naming the key."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "values.schema.json (draft-07): types, Go durations, paths, listen addresses, on/off strings, enumerations and ranges, with feature keys checked only while the feature is on and unknown keys allowed."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "The table passed; removing constraints one at a time failed it; accepted cases rendered identically with and without the schema on the previous chart; values.yaml of the tagged releases passed; the helm checks, rule tests, CI self-tests, Go tests and citation check passed.",
+      "scope": "macOS with local helm and promtool. No cluster: the claims that rejected values are broken at apply or pod start come from reading the agent, Kubernetes and runc sources, not from running them.",
+      "evidence": [
+        "test:make-helm-schema-test-ok",
+        "test:make-helm-checks-ok",
+        "test:promtool-test-rules-success",
+        "test:make-ci-selftest-ok",
+        "test:go-test-all-ok"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Values of the listed classes now stop helm install, upgrade, lint and template with a message naming the key."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Schema, tests and documentation in place; not verified by installing into a cluster."
+    }
+  ]
+}
