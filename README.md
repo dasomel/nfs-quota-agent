@@ -332,7 +332,7 @@ kubectl -n nfs-quota-agent rollout status daemonset/nfs-quota-agent
 helm uninstall nfs-quota-agent -n nfs-quota-agent
 ```
 
-Uninstalling stops the agent and nothing else: it removes nothing from the host or from PVs when it stops, so **every limit stays in force**. That is usually what you want. Deleting a PV does not lift its limit either. The `cleanup` command (XFS and ext4, dry-run by default) removes the limits of directories no PV uses; the automatic orphan clean-up (`cleanup.enabled`) deletes orphaned directories and lifts no limit.
+Uninstalling stops the agent and nothing else: it removes nothing from the host or from PVs when it stops, so **every limit stays in force**. That is usually what you want. Deleting a PV does not lift its limit either. The automatic orphan clean-up (`cleanup.enabled`) deletes orphaned directories and lifts no limit.
 
 | Left behind | Where |
 |---|---|
@@ -350,7 +350,8 @@ Keep all of it if you plan to install again.
 XFS and ext4, on the NFS server, after the `kubectl delete` of the [Quick Start](#2-verify-enforcement). The PV `quota-test` always gets the project name `pv_quota_test`. The agent does not lock the two files, so do this while no volumes are being provisioned.
 
 ```bash
-id=$(awk -F: '$1=="pv_quota_test"{print $2}' /etc/projid); echo "id=$id"   # stop if the id is empty
+id=$(awk -F: '$1=="pv_quota_test"{print $2}' /etc/projid); echo "id=$id"   # stop unless this prints exactly one numeric id
+case "$id" in ''|*[!0-9]*) echo 'unexpected id, stop' >&2; id= ;; esac
 grep "^$id:" /etc/projects     # expect this one line: $id:/export/quota-test
 
 # XFS
@@ -388,7 +389,9 @@ for name, i in projid:
     paths = [p for k, p in projects if k == i]
     names = [n for n, k in projid if k == i]
     if (name.startswith("pv_") and i.isdigit() and (int(i) - h) % 2**32 < 4096
-            and len(names) == 1 and len(paths) == 1 and paths[0].startswith(base)):
+            and len(names) == 1 and len(paths) == 1 and len(paths[0]) > len(base)
+            and paths[0].startswith(base) and ".." not in paths[0].split("/")
+            and sum(1 for n, _ in projid if n == name) == 1):
         print(i, name, paths[0])
 EOF
 ```

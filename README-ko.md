@@ -332,7 +332,7 @@ kubectl -n nfs-quota-agent rollout status daemonset/nfs-quota-agent
 helm uninstall nfs-quota-agent -n nfs-quota-agent
 ```
 
-삭제는 에이전트를 중지할 뿐입니다. 에이전트는 종료할 때 호스트나 PV에서 아무것도 지우지 않으므로 **모든 리밋은 계속 강제됩니다**. 대개는 이것이 원하는 동작입니다. PV를 삭제해도 리밋은 해제되지 않습니다. `cleanup` 명령(XFS와 ext4, 기본 dry-run)은 어떤 PV도 쓰지 않는 디렉토리의 리밋을 제거합니다. 자동 orphan 정리(`cleanup.enabled`)는 orphan 디렉토리를 삭제할 뿐 리밋을 해제하지 않습니다.
+삭제는 에이전트를 중지할 뿐입니다. 에이전트는 종료할 때 호스트나 PV에서 아무것도 지우지 않으므로 **모든 리밋은 계속 강제됩니다**. 대개는 이것이 원하는 동작입니다. PV를 삭제해도 리밋은 해제되지 않습니다. 자동 orphan 정리(`cleanup.enabled`)는 orphan 디렉토리를 삭제할 뿐 리밋을 해제하지 않습니다.
 
 | 남는 것 | 위치 |
 |---|---|
@@ -350,7 +350,8 @@ helm uninstall nfs-quota-agent -n nfs-quota-agent
 XFS와 ext4: [빠른 시작](#2-쿼타-강제-확인)의 `kubectl delete` 후 NFS 서버에서 실행합니다. PV `quota-test`의 프로젝트 이름은 항상 `pv_quota_test`입니다. 에이전트는 두 파일에 잠금을 걸지 않으므로, 프로비저닝 중인 볼륨이 없을 때 실행하십시오.
 
 ```bash
-id=$(awk -F: '$1=="pv_quota_test"{print $2}' /etc/projid); echo "id=$id"   # id가 비어 있으면 중단
+id=$(awk -F: '$1=="pv_quota_test"{print $2}' /etc/projid); echo "id=$id"   # 숫자 id 하나만 출력되지 않으면 중단
+case "$id" in ''|*[!0-9]*) echo 'unexpected id, stop' >&2; id= ;; esac
 grep "^$id:" /etc/projects     # 이 한 줄만 나와야 함: $id:/export/quota-test
 
 # XFS
@@ -388,7 +389,9 @@ for name, i in projid:
     paths = [p for k, p in projects if k == i]
     names = [n for n, k in projid if k == i]
     if (name.startswith("pv_") and i.isdigit() and (int(i) - h) % 2**32 < 4096
-            and len(names) == 1 and len(paths) == 1 and paths[0].startswith(base)):
+            and len(names) == 1 and len(paths) == 1 and len(paths[0]) > len(base)
+            and paths[0].startswith(base) and ".." not in paths[0].split("/")
+            and sum(1 for n, _ in projid if n == name) == 1):
         print(i, name, paths[0])
 EOF
 ```
