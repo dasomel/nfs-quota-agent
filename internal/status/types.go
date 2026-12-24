@@ -36,3 +36,12 @@ type DirUsage struct {
 	QuotaPct  float64 // percentage of quota used
 	ProjectID uint32
 }
+
+// PVStatusCounts is how many PVs one agent's full sync left in each outcome.
+// Failed is keyed by the v1alpha1 Reason* constant and holds no zeros. It
+// lives here so metrics can read it without importing agent.
+type PVStatusCounts struct {
+	Pending int
+	Applied int
+	Failed  map[string]int
+}

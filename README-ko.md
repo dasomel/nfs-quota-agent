@@ -326,6 +326,7 @@ kubectl -n nfs-quota-agent rollout status daemonset/nfs-quota-agent
 - v0.7.0부터, 리밋을 강제하지 않는 파일시스템의 에이전트는 Ready가 아니며 해당 PV는 원인 `LimitsNotEnforced`로 `failed`가 됩니다. 업그레이드 전에 강제 여부를 확인하십시오([방법](#리밋이-강제되는지-확인)). `probes.readiness.enabled=false`는 readiness probe만 제거합니다. PV는 계속 `failed`입니다.
 - v0.7.0 이후 릴리스는 PV 경로가 어디를 가리키는지 확인합니다. export 전체를 가리키는 PV에는 더 이상 쿼터를 적용하지 않으며, 경로에 `..`가 있거나 export 아래에 심볼릭 링크가 있는 PV(볼륨 디렉토리 자체가 링크인 경우 포함)도 마찬가지입니다. 해당 PV는 원인 `UnsafePath`로 `failed`가 됩니다. `config.nfsServerPath`와 문자열 앞부분만 같은 경로(`/data`에 대한 `/data-other/...`)는 이제 그 밖의 다른 경로처럼 마지막 요소로 매핑됩니다. 이전에 설정한 리밋과 매핑은 남습니다([목록 확인 방법](#에이전트의-모든-리밋-제거-xfs와-ext4)). `cleanup`이 예전 접두사 매칭으로 만든 매핑을 고아로 보고할 수 있으므로 dry-run 결과를 먼저 확인하십시오.
 - v0.7.0 이후 릴리스는 다른 PV의 디렉토리를 포함하는 PV(예: 볼륨이 `<export>/team/...`에 있는데 `<export>/team`을 가리키는 PV)와, `config.nfsServerPath` 밖의 경로가 basename 매핑으로 다른 PV가 직접 지정한 디렉토리 자체나 그 상위에 놓이는 PV에 쿼터를 적용하지 않습니다. 해당 PV는 원인 `PathOverlap`으로 `failed`가 됩니다. 이전 버전이 그런 PV에 설정한 리밋은 남고, XFS / ext4에서는 디렉토리의 프로젝트 ID와 매핑 줄도 남으므로 직접 제거해야 합니다([XFS / ext4](#에이전트의-모든-리밋-제거-xfs와-ext4), [Btrfs](#btrfs의-리밋-제거)).
+- v0.7.0 이후 릴리스는 경보 시간을 `config.syncInterval`에서 계산합니다. `metrics.prometheusRule.enabled=true`인 경우, 정수 h/m/s로 쓰지 않은 값(`1.5m`, `500ms`)은 이제 렌더에 실패합니다. `90s`처럼 쓰거나 `metrics.prometheusRule.syncStaleSeconds`를 설정하십시오.
 - v0.4.0 이전 릴리스(`Deployment`로 실행)에서 업그레이드하면, Helm이 `Deployment`를 삭제하고 `DaemonSet`(`nodeSelector`에 맞는 노드당 파드 1개)을 만듭니다. 롤링 업데이트가 아닙니다.
 
 ### 삭제
@@ -519,6 +520,7 @@ kubectl delete crd quotapolicies.quota.nfs.io
 | `metrics.serviceMonitor.labels` | `{}` | ServiceMonitor 라벨 |
 | `metrics.prometheusRule.enabled` | `false` | 프로메테우스 경보 룰 활성화 |
 | `metrics.prometheusRule.labels` | `{}` | PrometheusRule 라벨 |
+| `metrics.prometheusRule.syncStaleSeconds` | 미설정 | `NFSQuotaSyncStale`이 발생하는 경과 시간(초). 미설정이면 `config.syncInterval`의 10배이며, 주기를 정수 h/m/s로 쓰지 않았다면 필수 |
 | `dashboard.enabled` | `false` | Grafana 대시보드 ConfigMap 배포 |
 | `dashboard.labels` | `{}` | 대시보드 ConfigMap 추가 라벨 |
 | `dashboard.annotations` | `{}` | 대시보드 ConfigMap 어노테이션 |
@@ -1044,7 +1046,51 @@ nfs_quota_used_percent{directory="prod-data-xyz789"} 98.01
 nfs_quota_directories_total 45
 nfs_quota_warning_count 3
 nfs_quota_exceeded_count 1
+
+# 쿼타 적용 및 동기화 상태
+nfs_quota_agent_pv_status{status="applied",reason=""} 44
+nfs_quota_agent_pv_status{status="failed",reason="UnsafePath"} 1
+nfs_quota_agent_limits_enforcement_checked 1
+nfs_quota_agent_limits_enforced 1
+nfs_quota_agent_last_full_sync_timestamp_seconds 1798128000
 ```
+
+`nfs_quota_agent_pv_status{status,reason}`는 이 에이전트가 마지막으로 완료한
+전체 동기화에서 직접 도달한 결과별 PV 수입니다. watch가 본 변경은 다음
+동기화에 반영됩니다. `applied`: 제한이 적용 중. `failed`: 시도가 오류로
+끝났거나(`reason`은 `nfs.io/quota-status-reason` 값), 이 에이전트가 제한했던
+볼륨의 디렉토리가 사라짐. `pending`: 해당 회차에 판정 없음(경로 겹침을 확인할
+수 없거나 디렉토리를 아직 측정하지 않음). 관리 대상이 아니거나, 이 노드에
+디렉토리가 없거나, HA standby가 본 PV는 세지 않습니다. 예외로 NFS 경로가 없는
+PV(share가 없는 CSI PV)는 모든 노드가 `failed`(`EnforcementFailed`)로 세므로 노드당
+한 번씩 집계되며, 상태 어노테이션이 없으므로 에이전트 로그를 확인하십시오. 세
+상태는 항상 노출되고, reason은 해당 PV가 있을 때만 나타납니다.
+
+재시작하면 실제 실패가 사라질 수 있습니다. 디렉토리가 사라진 볼륨은 그 볼륨을
+제한했던 에이전트 프로세스가 실행 중인 동안에만 셉니다. 재시작 후에는 어느 노드도
+세지 않아, PV 어노테이션은 여전히 `failed`인데도 `NFSQuotaPVFailed`가 해제됩니다.
+
+`nfs_quota_agent_limits_enforcement_checked`와
+`nfs_quota_agent_limits_enforced`는 가장 최근 확인(전체 동기화마다 1회)을
+나타냅니다. 그 확인에서 판정할 수 없으면 앞의 값은 0이고 뒤의 값은 샘플이
+없습니다.
+
+`metrics.prometheusRule.enabled=true`이면 차트가 다음 경보를 정의합니다:
+
+| 경보 | 발생 조건 | 지속 시간 | 심각도 |
+|---|---|---|---|
+| `NFSQuotaUsageHigh` | 디렉토리가 제한의 90% 초과 | 5m | warning |
+| `NFSQuotaUsageExceeded` | 디렉토리가 100% 이상 | 5m | critical |
+| `NFSQuotaAgentDown` | 보고하는 에이전트가 없음 | 1m | critical |
+| `NFSQuotaPVFailed` | `failed` PV가 있음(reason별) | 아래의 유지 시간 | warning |
+| `NFSQuotaLimitsNotEnforced` | export가 제한을 강제하지 않음 | 5m | critical |
+| `NFSQuotaEnforcementUnknown` | 최근 확인에서 제한 강제 여부를 판정하지 못함(HA standby 제외) | 아래의 유지 시간 | warning |
+| `NFSQuotaSyncStale` | `syncStaleSeconds`(기본값: 동기화 주기 10회) 동안 성공한 전체 동기화가 없거나 아직 한 번도 없음(HA standby 제외) | 5m | warning |
+| `NFSQuotaVerificationFailing` | 최근 15분 내 read-back 불일치 | 1m | warning |
+
+유지 시간은 `syncStaleSeconds` 설정 여부와 관계없이 300초와 동기화 주기 2회 중 큰
+값입니다. `config.syncInterval`을 정수 h/m/s로 쓰지 않았다면 300초와
+`syncStaleSeconds`의 1/5 중 큰 값입니다.
 
 `nfs_quota_agent_reconcile_phase_duration_seconds{phase}`는 1ms–5s 버킷(+Inf 포함), `_sum`, `_count`를 제공하는 히스토그램입니다. 고정 phase는 `lock_wait`(전역 뮤텍스 대기), `apply`(프로젝트 파일 쓰기/fsync와 쿼터 명령), `verify`(read-back 명령), `status_update`(클라이언트 제한 대기를 포함한 PV 어노테이션 GET/UPDATE와 기존 오류 처리), `other`(감사 로그·이벤트 큐 등록 등 잠금 안의 나머지 작업)입니다. 성공·실패한 watch reconcile마다 모든 phase를 한 번 기록하며, 캐시 적중 등으로 생략한 phase는 0입니다. HA 대기와 전체 동기화는 제외합니다. 큐가 등록 시각을 저장하지 않아 큐 대기 시간은 제공하지 않습니다. 비동기 Event 전송과 잠금 획득 전 작업도 제외합니다. 이 히스토그램은 scrape마다 갱신되며 다른 메트릭의 30초 캐시는 유지됩니다.
 

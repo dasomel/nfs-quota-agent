@@ -419,6 +419,15 @@ type QuotaAgent struct {
 	// enforcementErr wraps quota.ErrNotEnforced while limits are not
 	// enforced, nil otherwise. Written with mu held as well.
 	enforcementErr error
+	// enforcementKnown is true once the kernel has answered whether limits are
+	// enforced; a nil enforcementErr before that says nothing.
+	enforcementKnown bool
+	// enforcementUndecided is true while the latest check could not decide.
+	// Only the gauges read it; applies and readiness keep the last answer.
+	enforcementUndecided bool
+
+	// pvStatusCounts is the last completed full sync's per-status PV count.
+	pvStatusCounts atomic.Pointer[status.PVStatusCounts]
 }
 
 // livenessStallMultiplier controls how many syncInterval periods may pass
@@ -1067,6 +1076,9 @@ func (a *QuotaAgent) refreshEnforcement() {
 	if err != nil && !errors.Is(err, quota.ErrNotEnforced) {
 		slog.Warn("Could not determine whether quota limits are enforced; keeping the previous state",
 			"path", a.quotaPath, "error", err)
+		a.healthMu.Lock()
+		a.enforcementUndecided = true
+		a.healthMu.Unlock()
 		a.enforcementChecked.Store(true)
 		return
 	}
@@ -1078,6 +1090,8 @@ func (a *QuotaAgent) refreshEnforcement() {
 	a.healthMu.Lock()
 	previous := a.enforcementErr
 	a.enforcementErr = err
+	a.enforcementKnown = true
+	a.enforcementUndecided = false
 	a.healthMu.Unlock()
 	a.enforcementChecked.Store(true)
 
@@ -1095,6 +1109,7 @@ func (a *QuotaAgent) forgetEnforcementLocked() {
 	a.enforcementChecked.Store(false)
 	a.healthMu.Lock()
 	a.enforcementErr = nil
+	a.enforcementKnown = false
 	a.healthMu.Unlock()
 	clear(a.notEnforcedWarned)
 }
@@ -1190,6 +1205,7 @@ func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 
 	syncedCount := 0
 	haSkippedCount := 0
+	var counts status.PVStatusCounts
 	live := make(map[string]struct{}, len(pvList.Items))
 	liveNames := make(map[string]struct{}, len(pvList.Items))
 	named := make(map[string]struct{}, len(pvList.Items)) // by any PV
@@ -1199,14 +1215,14 @@ func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 			continue
 		}
 		var localPath string
-		var hasLocalDir bool
+		var hasLocalDir, missingDir bool
 		if nfsPath := a.getNFSPath(&pv); nfsPath != "" {
 			localPath = a.nfsPathToLocal(nfsPath)
 			live[localPath] = struct{}{}
 			liveNames[pv.Name] = struct{}{}
-			if _, statErr := os.Stat(localPath); statErr == nil {
-				hasLocalDir = true
-			}
+			_, statErr := os.Stat(localPath)
+			hasLocalDir = statErr == nil
+			missingDir = os.IsNotExist(statErr)
 		}
 
 		// Whether to resolve/record a QuotaPolicy outcome for this claim at
@@ -1265,6 +1281,11 @@ func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 			pa.winner = independent
 		}
 		mutated, err := a.ensureQuotaMutatedWith(ctx, &pv, effectiveBytes, usageSnap, pa)
+		annotated := pv.Annotations[AnnotationQuotaStatus]
+		addSyncOutcome(&counts, err, missingDir, annotated)
+		if err == nil && missingDir {
+			a.countMissing(&counts, pv.Name, annotated, localPath)
+		}
 		switch {
 		case hasLocalDir:
 			// Independent drift check (#13's Drifted condition), only
@@ -1375,6 +1396,10 @@ func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 		rq.pruneExcept(liveNames)
 	}
 	a.finishQuotaPolicyCycle(ctx, cycle)
+	// A sync cut short by shutdown is not a completed one.
+	if ctx.Err() == nil {
+		a.pvStatusCounts.Store(&counts)
+	}
 
 	slog.Debug("Quota sync completed", "synced", syncedCount, "total", len(pvList.Items))
 	return nil
@@ -1878,8 +1903,7 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		// Demote only what this process applied for this PV: in a multi-node
 		// DaemonSet other nodes' PVs are missing here too, even ones a stale
 		// projects file still names.
-		status := pv.Annotations[AnnotationQuotaStatus]
-		if a.appliedQuotas[localPath].pvName == pv.Name && (status == QuotaStatusApplied || status == QuotaStatusFailed) {
+		if a.demotesMissingLocked(pv.Name, pv.Annotations[AnnotationQuotaStatus], localPath) {
 			a.markFailed(ctx, pv, localPath, correlationID, errLocalDirectoryMissing)
 		}
 		return false, nil
