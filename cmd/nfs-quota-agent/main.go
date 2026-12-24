@@ -443,7 +443,7 @@ func runReport(parse parseFunc) {
 	)
 
 	fs.StringVar(&path, "path", "/data", "NFS export path to check")
-	enumVar(fs, &format, "format", "table", "Output format: table, json, yaml, csv", "table", "json", "yaml", "csv")
+	enumVar(fs, &format, "format", "table", "Output format: table, json, yaml, csv", "table", "json", "yaml", "csv").empty = true
 	fs.StringVar(&output, "output", "", "Output file (default: stdout)")
 
 	fs.Usage = func() {

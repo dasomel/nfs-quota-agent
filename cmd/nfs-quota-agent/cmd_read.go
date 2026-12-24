@@ -121,13 +121,13 @@ func auditCmd(parse parseFunc) {
 	fs.StringVar(&filePath, "file", "/var/log/nfs-quota-agent/audit.log", "Audit log file path")
 	// D3: ui and cleanup call this file --audit-log; accept that name here too.
 	fs.StringVar(&filePath, "audit-log", "/var/log/nfs-quota-agent/audit.log", "Same as --file")
-	enumVar(fs, &action, "action", "", "Filter by action: "+strings.Join(actions, ", "), actions...)
+	enumVar(fs, &action, "action", "", "Filter by action: "+strings.Join(actions, ", "), actions...).empty = true
 	fs.StringVar(&pvName, "pv", "", "Filter by PV name")
 	fs.StringVar(&namespace, "namespace", "", "Filter by namespace")
 	fs.StringVar(&startTime, "start", "", "Start time (RFC3339 format)")
 	fs.StringVar(&endTime, "end", "", "End time (RFC3339 format)")
 	fs.BoolVar(&failsOnly, "fails-only", false, "Show only failed operations")
-	enumVar(fs, &format, "format", "table", "Output format: table, json, text", "table", "json", "text")
+	enumVar(fs, &format, "format", "table", "Output format: table, json, text", "table", "json", "text").empty = true
 	countVar(fs, &limit, "limit", 100, "Maximum number of entries to show")
 
 	fs.Usage = func() {

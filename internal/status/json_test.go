@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -85,6 +87,55 @@ func TestShowTopJSONWatch(t *testing.T) {
 		var doc TopDocument
 		if err := json.Unmarshal([]byte(line), &doc); err != nil || doc.Quotas == nil {
 			t.Errorf("line %q: %v", line, err)
+		}
+	}
+}
+
+func TestTotalQuotaSaturates(t *testing.T) {
+	for _, tc := range []struct{ a, b, want uint64 }{
+		{1, 2, 3},
+		{1, math.MaxUint64 - 1, math.MaxUint64},
+		{1, math.MaxUint64, math.MaxUint64},
+		{math.MaxUint64, math.MaxUint64, math.MaxUint64},
+	} {
+		s := snapshot{usages: []DirUsage{{Path: "/e/a", Quota: tc.a}, {Path: "/e/b", Quota: tc.b}}}
+		if got := newStatusDocument(s, PVData{}).Summary.TotalQuota; got != tc.want {
+			t.Errorf("%d + %d = %d, want %d", tc.a, tc.b, got, tc.want)
+		}
+	}
+}
+
+// A terminal can act on C1 controls (U+009B starts a sequence, as ESC [ does).
+func TestJSONEscapesC1(t *testing.T) {
+	name := "a\x1bb\u0080c\u0085d\u009be\u009ff\u00a0g\u2028h\xffi\u00e9<\x7f"
+	s := snapshot{usages: []DirUsage{{Path: "/export/" + name, Used: 1}}}
+	for _, doc := range []any{newStatusDocument(s, PVData{}), newTopDocument(s, 1)} {
+		var b bytes.Buffer
+		if err := writeJSON(&b, doc, "  "); err != nil {
+			t.Fatal(err)
+		}
+		out := b.String()
+		for _, r := range out {
+			if r >= 0x80 && r <= 0x9f {
+				t.Errorf("raw %U in %q", r, out)
+			}
+		}
+		// Everything else as encoding/json writes it.
+		std, err := json.Marshal(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := string(std)
+		for r := rune(0x80); r <= 0x9f; r++ {
+			want = strings.ReplaceAll(want, string(r), fmt.Sprintf(`\u%04x`, r))
+		}
+		if !strings.Contains(out, `"directory": `+want) {
+			t.Errorf("want %s in %s", want, out)
+		}
+		var got struct{ Quotas []struct{ Directory string } }
+		if err := json.Unmarshal(b.Bytes(), &got); err != nil ||
+			got.Quotas[0].Directory != strings.ReplaceAll(name, "\xff", "\ufffd") {
+			t.Errorf("round trip: %v %q", err, got.Quotas)
 		}
 	}
 }

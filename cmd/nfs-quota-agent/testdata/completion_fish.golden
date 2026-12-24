@@ -94,3 +94,5 @@ complete -c nfs-quota-agent -n '__fish_seen_subcommand_from audit' -l pv -d 'Fil
 complete -c nfs-quota-agent -n '__fish_seen_subcommand_from audit' -l start -d 'Start time (RFC3339 format)' -r
 
 complete -c nfs-quota-agent -n '__fish_seen_subcommand_from completion' -a 'bash zsh fish'
+
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from help' -a 'run status top report cleanup ui audit completion version help'

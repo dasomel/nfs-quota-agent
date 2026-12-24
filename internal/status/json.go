@@ -1,6 +1,7 @@
 package status
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dasomel/nfs-quota-agent/internal/quota"
 )
@@ -152,7 +154,7 @@ func newStatusDocument(s snapshot, pvs PVData) StatusDocument {
 	doc.Summary.TotalDirectories = len(s.usages)
 	for _, du := range s.usages {
 		doc.Summary.TotalUsed += du.Used
-		doc.Summary.TotalQuota += du.Quota
+		doc.Summary.TotalQuota = addSaturating(doc.Summary.TotalQuota, du.Quota)
 		if du.Quota > 0 && du.QuotaPct >= 100 {
 			doc.Summary.ExceededCount++
 		} else if du.Quota > 0 && du.QuotaPct >= 90 {
@@ -200,10 +202,26 @@ func newTopDocument(s snapshot, count int) TopDocument {
 	return doc
 }
 
+// writeJSON is json.Encoder, except that C1 controls (U+0080-U+009F) are
+// escaped too: a terminal can act on them, as on ESC.
 func writeJSON(w io.Writer, doc any, indent string) error {
-	enc := json.NewEncoder(w)
+	var encoded bytes.Buffer
+	enc := json.NewEncoder(&encoded)
 	enc.SetIndent("", indent)
-	return enc.Encode(doc)
+	if err := enc.Encode(doc); err != nil {
+		return err
+	}
+	// The encoding is valid UTF-8 and has these only inside strings.
+	var out []byte
+	for _, r := range encoded.String() {
+		if r >= 0x80 && r <= 0x9f {
+			out = fmt.Appendf(out, `\u%04x`, r)
+		} else {
+			out = utf8.AppendRune(out, r)
+		}
+	}
+	_, err := w.Write(out)
+	return err
 }
 
 // ShowStatusJSON is ShowStatus as one JSON document on stdout.

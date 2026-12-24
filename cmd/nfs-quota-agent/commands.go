@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/dasomel/nfs-quota-agent/internal/completion"
@@ -20,7 +21,7 @@ type command struct {
 }
 
 func commands() []command {
-	return []command{
+	list := []command{
 		{name: "run", summary: "Run the quota enforcement agent", flags: runAgent},
 		{name: "status", summary: "Show quota status and disk usage", flags: statusCmd},
 		{name: "top", summary: "Show top directories by usage", flags: topCmd},
@@ -32,7 +33,27 @@ func commands() []command {
 			plain: func(args []string) { completion.RunCompletion(args, completionCommands()) }},
 		{name: "version", summary: "Print version information",
 			plain: func([]string) { fmt.Printf("nfs-quota-agent version %s\n", version) }},
-		{name: "help", summary: "Show help", plain: func([]string) { printUsage() }},
+		{name: "help", summary: "Show help", plain: helpCommand},
+	}
+	// help takes the name of any command, itself included.
+	help := &list[len(list)-1]
+	for _, c := range list {
+		help.args = append(help.args, c.name)
+	}
+	return list
+}
+
+// helpCommand prints what `<command> --help` prints for the first argument that
+// names a command, and the general help without one.
+func helpCommand(args []string) {
+	i := slices.IndexFunc(args, func(a string) bool { return a != "" && !strings.HasPrefix(a, "-") })
+	switch {
+	case i < 0 || args[i] == "help":
+		printUsage()
+	case args[i] == "completion": // no --help; without a shell it prints its usage
+		completion.RunCompletion(nil, nil)
+	default:
+		dispatch(args[i], []string{"--help"})
 	}
 }
 
@@ -52,7 +73,8 @@ func completionCommands() []completion.Command {
 }
 
 // rejectExtraArguments refuses the arguments a command without flags would
-// ignore: all of them, or all after the one it takes (completion's shell).
+// ignore: all of them, or all after the one it takes (completion's shell, help's
+// command).
 func rejectExtraArguments(c command, args []string) {
 	taken := 0
 	if c.args != nil {

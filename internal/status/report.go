@@ -129,7 +129,7 @@ func GenerateReport(basePath, format, outputFile string) (err error) {
 		report.Quotas = append(report.Quotas, entry)
 
 		totalUsed += du.Used
-		totalQuota += du.Quota
+		totalQuota = addSaturating(totalQuota, du.Quota)
 	}
 
 	report.Summary = QuotaSummary{
@@ -137,7 +137,7 @@ func GenerateReport(basePath, format, outputFile string) (err error) {
 		TotalUsedBytes:   totalUsed,
 		TotalUsed:        util.FormatBytes(int64(totalUsed)),
 		TotalQuotaBytes:  totalQuota,
-		TotalQuota:       util.FormatBytes(int64(totalQuota)),
+		TotalQuota:       formatTotal(totalQuota),
 		WarningCount:     warningCount,
 		ExceededCount:    exceededCount,
 	}

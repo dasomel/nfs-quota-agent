@@ -93,7 +93,8 @@ func QueryLog(filePath string, filter Filter) (entries []Entry, skipped int, err
 
 		if line = bytes.TrimSpace(line); len(line) > 0 {
 			var entry Entry
-			if err := json.Unmarshal(line, &entry); err != nil {
+			// Only an object: null would decode to an entry of zero values.
+			if line[0] != '{' || json.Unmarshal(line, &entry) != nil {
 				skipped++
 			} else if filter.Matches(entry) {
 				entries = append(entries, entry)

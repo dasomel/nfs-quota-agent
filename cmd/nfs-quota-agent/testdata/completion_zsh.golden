@@ -121,6 +121,9 @@ _nfs_quota_agent() {
                 completion)
                     _values 'completion argument' bash zsh fish
                     ;;
+                help)
+                    _values 'help argument' run status top report cleanup ui audit completion version help
+                    ;;
             esac
             ;;
     esac

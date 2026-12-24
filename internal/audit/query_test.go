@@ -100,3 +100,18 @@ func TestQueryLogReadError(t *testing.T) {
 		t.Fatal("no error")
 	}
 }
+
+// Only a JSON object is an entry: other JSON values would decode, as null does,
+// to an entry of zero values, or not at all.
+func TestQueryLogNotAnObject(t *testing.T) {
+	for _, line := range []string{"null", "[]", `[{"pv_name":"x"}]`, "42", "-1.5", `"text"`, "true", "false"} {
+		path := filepath.Join(t.TempDir(), "audit.log")
+		if err := os.WriteFile(path, []byte(lineA+"\n "+line+" \n"+lineB+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		entries, skipped, err := QueryLog(path, Filter{})
+		if err != nil || skipped != 1 || len(entries) != 2 {
+			t.Errorf("%s: %d entries, skipped %d, err %v", line, len(entries), skipped, err)
+		}
+	}
+}

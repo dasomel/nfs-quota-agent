@@ -64,6 +64,31 @@ func statusFixture(t *testing.T, runner fakeBtrfs) string {
 	return base
 }
 
+// hugeBtrfs has two limits whose sum does not fit in 64 bits.
+type hugeBtrfs struct{ fakeBtrfs }
+
+func (f hugeBtrfs) Run(name string, args ...string) ([]byte, error) {
+	if name == "btrfs" {
+		return []byte("0/257 966656 966656 1 none pvc-full\n" +
+			"0/258 4096 4096 18446744073709551615 none pvc-low\n"), nil
+	}
+	return f.fakeBtrfs.Run(name, args...)
+}
+
+// The total saturates instead of wrapping to 0. Only the total lines are
+// compared: they are what this golden is about.
+func TestSaturatedTotalQuota(t *testing.T) {
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+	base := statusFixture(t, fakeBtrfs{})
+	t.Cleanup(quota.SetCommandRunnerForTesting(hugeBtrfs{}))
+	var got strings.Builder
+	for _, run := range []func([]string){runStatus, func(a []string) { runReport(parseArgs(a)) }} {
+		out := capture(t, &os.Stdout, func() { run([]string{"--path", base}) })
+		got.WriteString(regexp.MustCompile(`(?m)^  Total quota:.*\n`).FindString(out))
+	}
+	golden(t, "total_quota_saturated", got.String())
+}
+
 // The disk figures, the clock and the temp directory differ between runs.
 func normalize(out, base string) string {
 	out = strings.ReplaceAll(out, base, "$BASE")

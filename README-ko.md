@@ -345,7 +345,7 @@ kubectl -n nfs-quota-agent rollout status daemonset/nfs-quota-agent
 - v0.7.0 이후 릴리스는 사용량을 scrape마다 수집하지 않고 `config.syncInterval`마다 백그라운드에서 한 번 수집합니다. 이전에는 scrape할 때만 수집했지만 이제는 scrape 여부와 관계없이 주기마다 수집합니다. 수집 1회당 명령 2개(`df`와 쿼터 리포트, 30초 주기면 시간당 240개)와 디렉토리 읽기가 실행됩니다. 시작 후 첫 샘플이 끝나기 전에는 디스크·디렉토리 사용량 시계열이 없으며, scrape는 더 이상 수집을 일으키지 않습니다([자세히](#prometheus-메트릭)). `events.enabled=true`이면 리밋에 가깝거나 도달한 볼륨에 `QuotaNearLimit`, `QuotaExceeded` Event가 새로 발행되며, 시작 직후에는 동기화 주기당 최대 50건입니다.
 - v0.7.0 이후 릴리스는 `config.metricsAddr`이 비어 있으면(`false`, `0`, `null` 포함) 메트릭 엔드포인트를 끕니다. 그전까지 이런 설치는 probe 없이 `:9090`에서 `/metrics`, `/health`, `/ready`를 제공했습니다. 업그레이드하면 더 이상 제공하지 않으며 사용량 샘플링과 사용량 Event도 멈춥니다. 엔드포인트를 유지하려면 `config.metricsAddr=:9090`을 설정하십시오(probe도 추가됩니다). 빈 주소에 `metrics.serviceMonitor.enabled`나 `metrics.prometheusRule.enabled`를 함께 쓰면 이제 렌더에 실패합니다.
 - v0.7.0 이후 릴리스는 [values를 검증](#values-검증)하므로, 이전에는 조용히 깨져 있던 값이 있으면 `helm upgrade`가 중단됩니다: 위 항목의 기간, 경로, 주소, 포트, 숫자, 열거값 중 에이전트나 Kubernetes가 받아들이지 않는 값; `--set image.tag=306`(숫자이므로 `--set-string` 사용); `"false"` 같은 문자열을 준 on/off 키(실제로는 기능이 **켜졌습니다**); 맵에 `--set key={}`(목록으로 렌더되므로 `key=null` 사용). 이전에는 렌더되었지만 이제 거부되는 일부 값은 [values 검증](#values-검증)에 적혀 있습니다.
-- v0.7.0 이후 릴리스는 알 수 없거나 범위를 벗어난 명령줄 값을 거부하고, `audit --format=json`의 `Found N audit entries:` 줄을 없앱니다. 스크립트와 unit 파일을 확인하십시오([자세히](#스크립트-사용-json-출력과-종료-코드)).
+- v0.7.0 이후 릴리스는 알 수 없거나 범위를 벗어난 명령줄 값을 거부하고, `audit --format=json`의 `Found N audit entries:` 줄을 없앱니다. 값을 띄어 쓴 불리언 플래그(`--process-all-nfs true`, `--dry-run false`)는 이제 거부합니다. 이전에는 그 값을 인자로 보고 뒤의 모든 플래그를 조용히 버렸습니다. `--flag=true` / `--flag=false`로 쓰십시오. 스크립트와 unit 파일을 확인하십시오([자세히](#스크립트-사용-json-출력과-종료-코드)).
 - v0.4.0 이전 릴리스(`Deployment`로 실행)에서 업그레이드하면, Helm이 `Deployment`를 삭제하고 `DaemonSet`(`nodeSelector`에 맞는 노드당 파드 1개)을 만듭니다. 롤링 업데이트가 아닙니다.
 
 ### 삭제
@@ -948,9 +948,9 @@ nfs-quota-agent audit --format=json --fails-only | jq -r '[.timestamp, .pv_name,
 |---|---|
 | `0` | 완료. 필터에 해당하는 항목이 없어도 0입니다. `status`와 `top`은 PV 목록을 읽지 못하거나 쿼터 리포트가 실패해도 0이며 `warnings`에 표시됩니다(`top` 표, 그리고 리포트 실패 시 `status` 표에는 아무 표시가 없습니다) |
 | `1` | 명령 실패(파일시스템 감지 실패, audit 로그 읽기 실패, 잘못된 `--start`, `--end`, 주기 값, 알 수 없는 명령). JSON 문서는 출력되지 않습니다 |
-| `2` | 알 수 없는 플래그이거나 허용되지 않는 값. 메시지에 플래그와 허용 값이 표시됩니다. 예상하지 않은 인자가 있는 경우도 2입니다(`completion`의 셸 이름만 인자를 받습니다). 아무 작업도 하지 않습니다 |
+| `2` | 알 수 없는 플래그이거나 허용되지 않는 값. 메시지에 플래그와 허용 값이 표시됩니다. 예상하지 않은 인자가 있는 경우도 2입니다(`completion`의 셸 이름과 `help`의 명령 이름만 인자를 받습니다). 아무 작업도 하지 않습니다. `version`과 `help`, 그리고 셸 이름 뒤의 `completion`은 알 수 없는 플래그를 무시하고 0으로 종료합니다 |
 
-**스크립트 업그레이드.** v0.7.0 이후 릴리스는 이전에 종료 코드 0이었거나 조용히 다른 값으로 처리되던 입력을 거부합니다. 알 수 없는 `audit --action`(`create`처럼 대소문자가 틀린 경우 포함)은 빈 결과였고, 알 수 없는 `audit --format`은 `text` 형식, 알 수 없는 `report --format`은 표, 음수 `top -n`은 빈 표를 출력했습니다. 플래그가 아닌 인자는 그 뒤의 모든 플래그와 함께 무시되었지만(`cleanup --dry-run false --force`는 dry run으로 실행) 이제는 거부합니다. 불리언 플래그는 `--dry-run=false`처럼 씁니다. 음수 `audit --limit`, 그리고 0 이하의 `--sync-interval`(해당 기능을 켠 경우의 `--cleanup-interval` / `--history-interval`)로 실행한 `run`은 비정상 종료했으며, 이제는 시작 시 메시지를 출력하고 멈춥니다. `audit --format=json`은 더 이상 항목 앞의 `Found N audit entries:` 줄이나, 항목이 없을 때의 `No audit entries found matching the filter.`를 출력하지 않습니다. 항목 줄은 그대로입니다.
+**스크립트 업그레이드.** v0.7.0 이후 릴리스는 이전에 종료 코드 0이었거나 조용히 다른 값으로 처리되던 입력을 거부합니다. 알 수 없는 `audit --action`(`create`처럼 대소문자가 틀린 경우 포함)은 빈 결과였고, 알 수 없는 `audit --format`은 `text` 형식, 알 수 없는 `report --format`은 표, 음수 `top -n`은 빈 표를 출력했습니다. 플래그가 아닌 인자는 그 뒤의 모든 플래그와 함께 무시되었지만(`cleanup --dry-run false --force`는 dry run으로 실행) 이제는 거부합니다. 불리언 플래그는 `--process-all-nfs=true`, `--dry-run=false`처럼 `--flag=true` / `--flag=false`로 씁니다. `--process-all-nfs true`로 쓰면 그 값과 뒤의 모든 플래그가 조용히 버려졌습니다. 음수 `audit --limit`, 그리고 0 이하의 `--sync-interval`(해당 기능을 켠 경우의 `--cleanup-interval` / `--history-interval`)로 실행한 `run`은 비정상 종료했으며, 이제는 시작 시 메시지를 출력하고 멈춥니다. `audit --format=json`은 더 이상 항목 앞의 `Found N audit entries:` 줄이나, 항목이 없을 때의 `No audit entries found matching the filter.`를 출력하지 않습니다. 항목 줄은 그대로입니다.
 
 셸 자동완성(`nfs-quota-agent completion bash|zsh|fish`)은 바이너리가 받는 플래그에서 생성됩니다. 업그레이드 후 설치한 스크립트를 다시 생성하십시오.
 

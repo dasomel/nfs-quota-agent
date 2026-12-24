@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dasomel/nfs-quota-agent/internal/audit"
 	"github.com/dasomel/nfs-quota-agent/internal/completion"
 )
 
@@ -94,6 +95,11 @@ func TestBashCompletionCompletes(t *testing.T) {
 		`nfs-quota-agent audit --action VER`: "VERIFY_FAILED",
 		`nfs-quota-agent completion ""`:      "bash zsh fish",
 		`nfs-quota-agent run --audit-log-p`:  "--audit-log-path",
+		`nfs-quota-agent help st`:            "status",
+		// readline makes "=" a word of its own.
+		`nfs-quota-agent audit --action =`:     strings.Join(actionNames(), " "),
+		`nfs-quota-agent audit --action = VER`: "VERIFY_FAILED",
+		`nfs-quota-agent status --format = j`:  "json",
 	} {
 		// #nosec G204 -- the generated script and fixed words
 		cmd := exec.Command(bash, "-c", source+"\nCOMP_WORDS=("+words+
@@ -103,4 +109,12 @@ func TestBashCompletionCompletes(t *testing.T) {
 			t.Errorf("%s: %q, %v, want %q", words, out, err, want)
 		}
 	}
+}
+
+func actionNames() []string {
+	out := make([]string, len(audit.Actions))
+	for i, a := range audit.Actions {
+		out[i] = string(a)
+	}
+	return out
 }

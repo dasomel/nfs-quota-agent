@@ -34,7 +34,7 @@ func TestUnexpectedArgumentsAreRejected(t *testing.T) {
 		{[]string{"completion", "bash", "zsh"}, "zsh", ""},
 		{[]string{"version", "please"}, "please", ""},
 		{[]string{"--version", "please"}, "please", ""},
-		{[]string{"help", "status"}, "status", ""},
+		{[]string{"help", "status", "top"}, "top", ""},
 	} {
 		stdout, stderr, code := runCLI(t, tc.args...)
 		if code != 2 || stdout != "" || !strings.Contains(stderr, `unexpected argument "`+tc.first+`"`) {

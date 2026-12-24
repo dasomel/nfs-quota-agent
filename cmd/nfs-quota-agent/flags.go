@@ -69,11 +69,17 @@ func booleanBefore(fs *flag.FlagSet, parsed []string) string {
 type enumValue struct {
 	p       *string
 	allowed []string
+	// empty: "" is accepted and passed on, where the command already gave an
+	// empty value a meaning before values were checked (audit --action: no
+	// filter; audit --format: text; report --format: table).
+	empty bool
 }
 
-func enumVar(fs *flag.FlagSet, p *string, name, value, usage string, allowed ...string) {
+func enumVar(fs *flag.FlagSet, p *string, name, value, usage string, allowed ...string) *enumValue {
 	*p = value
-	fs.Var(&enumValue{p, allowed}, name, usage)
+	e := &enumValue{p: p, allowed: allowed}
+	fs.Var(e, name, usage)
+	return e
 }
 
 func (e *enumValue) String() string {
@@ -84,8 +90,7 @@ func (e *enumValue) String() string {
 }
 
 func (e *enumValue) Set(s string) error {
-	// The default is always accepted: --action="" means no filter.
-	if s != *e.p && !slices.Contains(e.allowed, s) {
+	if (s != "" || !e.empty) && !slices.Contains(e.allowed, s) {
 		return fmt.Errorf("accepted values: %s", strings.Join(e.allowed, ", "))
 	}
 	*e.p = s

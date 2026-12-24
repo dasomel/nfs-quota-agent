@@ -18,6 +18,7 @@ package status
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -88,7 +89,7 @@ func ShowStatus(basePath string, showAll bool, pvs []PVStatus) error {
 	warningCount, exceededCount := 0, 0
 	for _, du := range dirUsages {
 		totalUsed += du.Used
-		totalQuota += du.Quota
+		totalQuota = addSaturating(totalQuota, du.Quota)
 		if du.Quota > 0 {
 			if du.QuotaPct >= 100 {
 				exceededCount++
@@ -101,7 +102,7 @@ func ShowStatus(basePath string, showAll bool, pvs []PVStatus) error {
 	fmt.Printf("\nSummary:\n")
 	fmt.Printf("  Total directories: %d\n", len(dirUsages))
 	fmt.Printf("  Total used:        %s\n", util.FormatBytes(int64(totalUsed)))
-	fmt.Printf("  Total quota:       %s\n", util.FormatBytes(int64(totalQuota)))
+	fmt.Printf("  Total quota:       %s\n", formatTotal(totalQuota))
 	if warningCount > 0 || exceededCount > 0 {
 		fmt.Printf("  Warnings:          %d (>90%% used)\n", warningCount)
 		fmt.Printf("  Exceeded:          %d (>100%% used)\n", exceededCount)
@@ -111,6 +112,20 @@ func ShowStatus(basePath string, showAll bool, pvs []PVStatus) error {
 	}
 
 	return nil
+}
+
+// addSaturating stops at the largest value instead of wrapping around: two
+// huge limits must not add up to a small total.
+func addSaturating(a, b uint64) uint64 {
+	if b > math.MaxUint64-a {
+		return math.MaxUint64
+	}
+	return a + b
+}
+
+// formatTotal is util.FormatBytes for a total, which takes an int64.
+func formatTotal(v uint64) string {
+	return util.FormatBytes(int64(min(v, math.MaxInt64)))
 }
 
 // statusLabel returns the STATUS column value ShowStatus prints for du.

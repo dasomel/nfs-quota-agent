@@ -28,6 +28,7 @@
       "cmd/nfs-quota-agent/testdata/status_pv_table.golden",
       "cmd/nfs-quota-agent/testdata/status_table.golden",
       "cmd/nfs-quota-agent/testdata/top_table.golden",
+      "cmd/nfs-quota-agent/testdata/total_quota_saturated.golden",
       "docs/cncf-readiness-draft.md",
       "docs/web-ui.md",
       "docs/web-ui_ko.md",
@@ -43,8 +44,10 @@
       "internal/completion/completion_test.go",
       "internal/completion/flags.go",
       "internal/completion/shells.go",
+      "internal/status/display.go",
       "internal/status/json.go",
       "internal/status/json_test.go",
+      "internal/status/report.go",
       "internal/ui/cli_shape_test.go",
       "internal/ui/server.go",
       "internal/ui/server_test.go"
@@ -59,12 +62,12 @@
     {
       "id": "e2",
       "type": "reproduction",
-      "summary": "Tests run against ea61f52: audit --action=bogus and --format=yaml exited 0, --limit=-1 panicked, report --format=xml and top -n -1 were not rejected, status and top had no --format. In the fix round, failing tests reproduced: QueryLog never returned on a malformed line or a read error; audit --format=json wrote a different document than main; unexpected positional arguments were accepted by every subcommand."
+      "summary": "Tests run against ea61f52: audit --action=bogus and --format=yaml exited 0, --limit=-1 panicked, report --format=xml and top -n -1 were not rejected, status and top had no --format. In the fix round, failing tests reproduced: QueryLog never returned on a malformed line or a read error; audit --format=json wrote a different document than main; unexpected positional arguments were accepted by every subcommand. After independent review, failing tests reproduced: help <command> exited 2; an empty report or audit --format exited 2; a null audit log line became an entry; totalQuota wrapped; C1 controls were raw in JSON; bash did not complete after --action=."
     },
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "A command registry read by both the dispatcher and completion; enum and non-negative flag types; positive-interval checks for enabled features; lowerCamelCase JSON documents for status and top; audit --format=json prints the log's entry lines as main did, without the header; QueryLog reads line by line, skips and counts bad lines and returns read errors; unexpected positional arguments are refused; an --audit-log alias on audit."
+      "summary": "A command registry read by both the dispatcher and completion; enum and non-negative flag types; positive-interval checks for enabled features; lowerCamelCase JSON documents for status and top; audit --format=json prints the log's entry lines as main did, without the header; QueryLog reads line by line, skips and counts bad lines and returns read errors; unexpected positional arguments are refused; an --audit-log alias on audit; help <command> prints that command's help; an empty report/audit enum value keeps its earlier meaning; only JSON objects are log entries; the quota total saturates; C1 controls are escaped in status and top JSON; bash completion handles the = word."
     },
     {
       "id": "e4",
