@@ -727,7 +727,9 @@ func (ui *Server) handleAPIHistory(w http.ResponseWriter, r *http.Request) {
 		"start":   start.Format(time.RFC3339),
 		"end":     end.Format(time.RFC3339),
 		"history": h,
-		"stats":   ui.historyStore.GetHistoryStats(),
+		// Says when the samples do not reach back to start.
+		"coverage": ui.historyStore.Coverage(path, start),
+		"stats":    ui.historyStore.GetHistoryStats(),
 	})
 }
 

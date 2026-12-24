@@ -68,8 +68,8 @@ func TestStoreRecord(t *testing.T) {
 	}
 
 	// Verify entries
-	if len(store.data.Entries) != 2 {
-		t.Errorf("Expected 2 entries, got %d", len(store.data.Entries))
+	if store.total != 2 {
+		t.Errorf("Expected 2 entries, got %d", store.total)
 	}
 }
 
@@ -155,7 +155,7 @@ func TestStorePrune(t *testing.T) {
 	}
 	_ = store.Record(usages)
 
-	initialCount := len(store.data.Entries)
+	initialCount := store.total
 
 	// Wait for entries to expire
 	time.Sleep(10 * time.Millisecond)
@@ -164,7 +164,7 @@ func TestStorePrune(t *testing.T) {
 	_ = store.Record(usages)
 
 	// Old entries should be pruned
-	if len(store.data.Entries) > initialCount {
+	if store.total > initialCount {
 		t.Logf("Entries not pruned as expected, but this could be timing-dependent")
 	}
 }
@@ -186,7 +186,7 @@ func TestStoreLoadExisting(t *testing.T) {
 		t.Fatalf("Failed to create second store: %v", err)
 	}
 
-	if len(store2.data.Entries) != 1 {
-		t.Errorf("Expected 1 entry to be loaded, got %d", len(store2.data.Entries))
+	if store2.total != 1 {
+		t.Errorf("Expected 1 entry to be loaded, got %d", store2.total)
 	}
 }

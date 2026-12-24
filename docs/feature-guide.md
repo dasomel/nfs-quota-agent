@@ -120,6 +120,23 @@ The **Trends** tab tracks storage usage over time for capacity planning.
 | **TRACKED PATHS** | Number of monitored directories | 6 |
 | **RETENTION** | How long history is kept | 720h (30 days) |
 
+### Retention and Resolution
+
+A snapshot is taken every `--history-interval` (default 5m) and kept for `--history-retention` (default 720h) plus one thinning step. Older samples are thinned to the last one of each period:
+
+| Sample age | Kept |
+|------------|------|
+| up to 25 hours | every snapshot |
+| up to 8 days | one an hour |
+| up to 31 days | one every 6 hours |
+| older | one a day |
+
+So the 7-day change is measured from a sample up to 1 hour older than 7 days, and the 30-day change up to 6 hours older than 30 days. The store holds at most 400,000 samples, about 700 directories at the defaults; beyond that these periods double (up to 8 times), and after that the oldest samples are dropped. One `/api/trends` response carries at most about 50,000 samples of them across all directories.
+
+When there is less history than a window asks for, the change is measured from the oldest sample: `changeWindows` in `/api/trends` gives the time really covered (`spanSeconds`) and `complete: false`, and `/api/history` gives the same in `coverage`.
+
+The history file of v0.7.0 is read and rewritten in the new layout on the first snapshot. v0.7.0 cannot read the new layout, so a downgrade starts with an empty history. A file that cannot be read is renamed to `<history path>.unreadable`.
+
 ### Usage Trends Table
 
 | Column | Description |
@@ -216,7 +233,7 @@ spec:
 
 ![Audit Logs Tab](screenshots/05-audit-logs.png)
 
-The **Audit Logs** tab records a complete history of all quota operations.
+The **Audit Logs** tab shows the audit log of quota operations (`--enable-audit`).
 
 ### Filters
 
@@ -240,10 +257,24 @@ The **Audit Logs** tab records a complete history of all quota operations.
 
 ### Audit Trail Benefits
 
-- Track all quota CREATE/UPDATE/DELETE events
+- Track quota CREATE/UPDATE/DELETE and orphan CLEANUP events
 - Identify failed operations and troubleshoot issues
 - Compliance and change management documentation
 - Filter by action type to focus on specific operations
+
+### What Is Recorded
+
+| Action | When | Notes |
+|--------|------|-------|
+| CREATE / UPDATE | The agent applies a limit, successfully or not | |
+| DELETE `pv_deleted` | A PV the agent had applied a limit for is deleted | PV name, path, project. The limit and project mapping stay on disk |
+| DELETE `path_taken_over` | A deleted volume's mapping is removed because another PV uses its path or project | `replaced_by_pv` names that PV; the old PV's name is not known here |
+| DELETE `orphan_removed` | The project mapping of an orphan directory is removed | No PV name |
+| CLEANUP | An orphan directory, or what an interrupted clean-up left behind, is deleted | A failed or refused deletion is recorded as failed with its error |
+
+The reason is in the `reason` field of the log file and the API; the table in the tab does not show it. Other entries are `ALLOCATE`, `VERIFY_FAILED`, `binding_rejected` and `decision_updated`, all about applying a limit.
+
+Not recorded: a PV deleted while the agent was not running, or before the agent had applied its limit; a standby instance's refusals; and deletions made by the `cleanup` command line tool. A failing audit write is logged and does not stop the operation.
 
 ---
 

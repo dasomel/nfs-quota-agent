@@ -1,0 +1,1 @@
+{"entries":[{"timestamp":"2026-12-19T10:00:00.123456789Z","path":"/export/a","dirName":"a","used":100,"quota":1000,"usedPct":10},{"timestamp":"2026-12-19T10:00:00.123456789Z","path":"/export/b","dirName":"b","used":7,"quota":0,"usedPct":0},{"timestamp":"2026-12-20T11:55:00+09:00","path":"/export/a","dirName":"a","used":200,"quota":1000,"usedPct":20}]}

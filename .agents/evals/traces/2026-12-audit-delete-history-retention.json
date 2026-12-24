@@ -1,0 +1,70 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-audit-delete-history-retention",
+  "task": "Record removals and failed clean-ups in the audit log, and keep a month of usage history for hundreds of directories (#303).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-audit-delete-history-retention.json",
+      "charts/nfs-quota-agent/values.yaml",
+      "docs/feature-guide.md",
+      "docs/feature-guide_ko.md",
+      "internal/agent/agent.go",
+      "internal/agent/audit_delete_test.go",
+      "internal/agent/audit_removal.go",
+      "internal/agent/orphan.go",
+      "internal/agent/takeover.go",
+      "internal/audit/entry.go",
+      "internal/audit/logger.go",
+      "internal/history/compact.go",
+      "internal/history/persist.go",
+      "internal/history/retention_test.go",
+      "internal/history/store.go",
+      "internal/history/store_test.go",
+      "internal/history/testdata/history-v0.7.0.json",
+      "internal/ui/server.go"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Audit calls beside existing removals in internal/agent, the DELETE reason fields, the usage history store and its file format, one additive field in the history response, the two feature guides and a values.yaml comment. Not touched: when anything is deleted, internal/quota, argv, how the mapping files are written, project-ID mapping, RBAC, flags, default values, the dashboard page and the cleanup command."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Tests on 66abe59: LogQuotaDelete had no caller, a PV deletion and a path takeover wrote no DELETE entry, and a failed or swept removal wrote nothing. With default retention the store held the newest 100000 entries: 11 directories kept 30 days, 12 kept 28.93 days, 500 kept 0.69 days."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "One DELETE entry per deleted PV, retired project or removed orphan mapping; CLEANUP entries carry the real error, including swept leftovers. History keeps every sample for 25h, then one an hour, per 6h and per day, bounded at 400000 samples, reads the v0.7.0 file, sets an unreadable file aside, and reports the span each change was measured over."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "The new audit tests and the retention reproduction failed before the change; the tests pass with the race detector after it.",
+      "scope": "Unit tests with fake Kubernetes clients and a stubbed command runner on macOS arm64. No real filesystem quota, cluster or container memory limit was exercised.",
+      "evidence": [
+        "test:go-test-race-all-ok",
+        "test:make-fmt-check-vet-ci-selftest-ok",
+        "test:golangci-lint-linux-0-issues",
+        "test:history-500-directories-30-days",
+        "policy:no-change-to-internal-quota"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "In the unit tests each removal and failed clean-up is audited once, and 500 directories keep a 30-day baseline."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Fix, tests and documentation in place."
+    }
+  ]
+}

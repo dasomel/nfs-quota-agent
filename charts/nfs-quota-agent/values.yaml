@@ -124,7 +124,9 @@ history:
   path: /var/lib/nfs-quota-agent/history.json
   # Interval between history snapshots
   interval: 5m
-  # How long to keep history data
+  # How long to keep history data. Every snapshot is kept for 25h, then one
+  # an hour up to 8 days, one per 6h up to 31 days and one a day beyond, at
+  # most 400000 samples in all (about 700 directories at these defaults).
   retention: 720h  # 30 days
 
 # Namespace quota policy: the web UI's advisory Policies/Violations views

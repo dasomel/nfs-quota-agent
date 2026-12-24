@@ -147,7 +147,9 @@ type QuotaAgent struct {
 	// two), because nothing enforced that every write site touched all
 	// three. One struct-valued map makes that class of drift impossible:
 	// there is only one entry to write, delete, or reset per path.
-	appliedQuotas   map[string]appliedQuota
+	appliedQuotas map[string]appliedQuota
+	// quotaOwners is keyed by PV name and guarded by mu; see quotaOwner.
+	quotaOwners     map[string]quotaOwner
 	knownProjectIDs map[uint32]string // cache of projid file; refreshed once per sync cycle
 	auditLogger     *audit.Logger
 
@@ -407,6 +409,7 @@ func NewQuotaAgent(client kubernetes.Interface, nfsBasePath, nfsServerPath, prov
 		stateDir:                        "/var/lib/nfs-quota-agent",
 		syncInterval:                    30 * time.Second,
 		appliedQuotas:                   make(map[string]appliedQuota),
+		quotaOwners:                     make(map[string]quotaOwner),
 		priorEnforcedFromDisk:           make(map[string]uint64),
 		priorUsageFromDisk:              make(map[string]uint64),
 		shrinkGuardRejectWarned:         make(map[string]struct{}),
@@ -643,15 +646,17 @@ func (a *QuotaAgent) forgetAppliedQuotaForPV(pv *v1.PersistentVolume) {
 	// in the first place) must not also skip this.
 	a.eventRecorder.Forget(pv.Name)
 
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if owner, ok := a.quotaOwners[pv.Name]; ok && owner.uid == pv.UID {
+		a.recordPVDeletedLocked(pv.Name)
+	}
+
 	nfsPath := a.getNFSPath(pv)
 	if nfsPath == "" {
 		return
 	}
-	localPath := a.nfsPathToLocal(nfsPath)
-
-	a.mu.Lock()
-	delete(a.appliedQuotas, localPath)
-	a.mu.Unlock()
+	delete(a.appliedQuotas, a.nfsPathToLocal(nfsPath))
 }
 
 // recordHeartbeat marks the periodic sync loop as having made progress.
@@ -1045,10 +1050,12 @@ func (a *QuotaAgent) requireReapply(localPath string) {
 func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 	a.refreshEnforcement()
 
+	owners := a.quotaOwnerUIDs()
 	pvList, err := a.client.CoreV1().PersistentVolumes().List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return fmt.Errorf("failed to list PVs: %w", err)
 	}
+	a.recordMissedDeletions(owners, pvList.Items)
 
 	// Retry the shrink guard's brownfield-snapshot prime every cycle while
 	// still unprimed (#93) -- a no-op single a.mu check once it has
@@ -2107,6 +2114,7 @@ func (a *QuotaAgent) ensureQuotaMutatedWith(ctx context.Context, pv *v1.Persiste
 	} else {
 		newEntry.decision = previous.decision
 	}
+	a.trackQuotaOwnerLocked(pv, quotaOwner{path: localPath, project: projectName, projectID: projectID, enforcedBytes: enforcedBytes})
 	if withheld {
 		// The limit is in force again but is not what was asked for; the PV
 		// never says applied in between.

@@ -20,10 +20,11 @@ limitations under the License.
 package history
 
 import (
-	"encoding/json"
+	"cmp"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -42,7 +43,7 @@ type UsageHistory struct {
 	UsedPct   float64   `json:"usedPct"`
 }
 
-// Data stores all history entries
+// Data is the v0.7.0 file layout, still read for migration.
 type Data struct {
 	Entries []UsageHistory `json:"entries"`
 }
@@ -60,16 +61,47 @@ type TrendData struct {
 	Change30d  int64          `json:"change30d"`
 	Trend      string         `json:"trend"` // "up", "down", "stable"
 	History    []UsageHistory `json:"history"`
+	// ChangeWindows says, for "24h", "7d" and "30d", what each change was
+	// really measured over.
+	ChangeWindows map[string]ChangeWindow `json:"changeWindows"`
 }
+
+// ChangeWindow describes the baseline of one change figure.
+type ChangeWindow struct {
+	// SpanSeconds is the time between the baseline sample and the current one.
+	SpanSeconds int64 `json:"spanSeconds"`
+	// Complete is false when no sample is as old as the window, so the change
+	// covers only SpanSeconds.
+	Complete bool `json:"complete"`
+}
+
+// Coverage says how far back the samples of a path go.
+type Coverage struct {
+	AvailableFrom string `json:"availableFrom,omitempty"`
+	// Complete is false when the requested start precedes the oldest sample.
+	Complete bool `json:"complete"`
+}
+
+// trendWindow is what a trend's History and changes look back over.
+const trendWindow = 30 * 24 * time.Hour
+
+// maxTrendPoints bounds the samples one GetAllTrends response carries, so that
+// building it stays within the chart's memory limit.
+const maxTrendPoints = 50_000
 
 // Store manages usage history storage
 type Store struct {
-	filePath   string
-	interval   time.Duration
-	retention  time.Duration
-	maxEntries int
-	data       Data
-	mu         sync.RWMutex
+	filePath  string
+	interval  time.Duration
+	retention time.Duration
+	maxPoints int
+	now       func() time.Time
+	// series holds each path's samples, oldest first; total counts them all.
+	series map[string][]point
+	total  int
+	mu     sync.RWMutex
+	// saveMu keeps two Records from writing the temporary file at once.
+	saveMu sync.Mutex
 }
 
 // NewStore creates a new history store
@@ -82,11 +114,12 @@ func NewStore(filePath string, interval, retention time.Duration) (*Store, error
 	}
 
 	store := &Store{
-		filePath:   filePath,
-		interval:   interval,
-		retention:  retention,
-		maxEntries: 100000, // Max entries to prevent unbounded growth
-		data:       Data{Entries: []UsageHistory{}},
+		filePath:  filePath,
+		interval:  interval,
+		retention: retention,
+		maxPoints: maxPoints,
+		now:       time.Now,
+		series:    map[string][]point{},
 	}
 
 	// Load existing data
@@ -102,111 +135,61 @@ func (h *Store) Interval() time.Duration {
 	return h.interval
 }
 
-// load reads history from file
-func (h *Store) load() error {
-	data, err := os.ReadFile(h.filePath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return err
-	}
+// Record records current usage snapshot
+func (h *Store) Record(usages []status.DirUsage) error {
+	h.saveMu.Lock()
+	defer h.saveMu.Unlock()
 
+	h.add(usages)
+	return h.save()
+}
+
+// add appends a snapshot and compacts.
+func (h *Store) add(usages []status.DirUsage) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	if err := json.Unmarshal(data, &h.data); err != nil {
-		return err
-	}
-
-	slog.Info("Loaded history data", "entries", len(h.data.Entries))
-	return nil
-}
-
-// saveData writes the given data to disk without acquiring any lock.
-func (h *Store) saveData(data Data) error {
-	bytes, err := json.Marshal(data)
-	if err != nil {
-		return err
-	}
-
-	tmpPath := h.filePath + ".tmp"
-	if err := os.WriteFile(tmpPath, bytes, 0600); err != nil {
-		return err
-	}
-
-	return os.Rename(tmpPath, h.filePath)
-}
-
-// Record records current usage snapshot
-func (h *Store) Record(usages []status.DirUsage) error {
-	h.mu.Lock()
-
-	now := time.Now()
+	now := h.now()
 	for _, u := range usages {
-		entry := UsageHistory{
-			Timestamp: now,
-			Path:      u.Path,
-			DirName:   filepath.Base(u.Path),
-			Used:      u.Used,
-			Quota:     u.Quota,
-			UsedPct:   u.QuotaPct,
-		}
-		h.data.Entries = append(h.data.Entries, entry)
+		p := point{ms: now.UnixMilli(), used: u.Used, quota: u.Quota}
+		points := h.series[u.Path]
+		// The wall clock can step back.
+		i, _ := slices.BinarySearchFunc(points, p.ms+1, func(e point, ms int64) int { return cmp.Compare(e.ms, ms) })
+		h.series[u.Path] = slices.Insert(points, i, p)
 	}
-	h.pruneUnlocked()
-
-	// Copy data under lock, then save without holding the lock
-	dataCopy := Data{
-		Entries: make([]UsageHistory, len(h.data.Entries)),
-	}
-	copy(dataCopy.Entries, h.data.Entries)
-
-	h.mu.Unlock()
-
-	return h.saveData(dataCopy)
+	h.compactUnlocked(now)
 }
 
-// pruneUnlocked removes old entries (must be called with lock held)
-func (h *Store) pruneUnlocked() {
-	cutoff := time.Now().Add(-h.retention)
+func comparePoints(a, b point) int { return cmp.Compare(a.ms, b.ms) }
 
-	// Filter entries in-place within retention period
-	n := 0
-	for _, e := range h.data.Entries {
-		if e.Timestamp.After(cutoff) {
-			h.data.Entries[n] = e
-			n++
-		}
+func entryOf(path string, p point) UsageHistory {
+	e := UsageHistory{
+		Timestamp: time.UnixMilli(p.ms),
+		Path:      path,
+		DirName:   filepath.Base(path),
+		Used:      p.used,
+		Quota:     p.quota,
 	}
-	h.data.Entries = h.data.Entries[:n]
-
-	// Also limit total entries
-	if len(h.data.Entries) > h.maxEntries {
-		h.data.Entries = h.data.Entries[len(h.data.Entries)-h.maxEntries:]
+	if p.quota > 0 {
+		e.UsedPct = float64(p.used) / float64(p.quota) * 100
 	}
+	return e
 }
 
 // queryUnlocked returns history entries for path within the time range.
 // Caller must hold at least h.mu.RLock().
 func (h *Store) queryUnlocked(path string, start, end time.Time) []UsageHistory {
 	var result []UsageHistory
-	for _, e := range h.data.Entries {
-		if e.Path == path {
-			if !start.IsZero() && e.Timestamp.Before(start) {
-				continue
-			}
-			if !end.IsZero() && e.Timestamp.After(end) {
-				continue
-			}
-			result = append(result, e)
+	for _, p := range h.series[path] {
+		e := entryOf(path, p)
+		if !start.IsZero() && e.Timestamp.Before(start) {
+			continue
 		}
+		if !end.IsZero() && e.Timestamp.After(end) {
+			continue
+		}
+		result = append(result, e)
 	}
-
-	sort.Slice(result, func(i, j int) bool {
-		return result[i].Timestamp.Before(result[j].Timestamp)
-	})
-
 	return result
 }
 
@@ -217,10 +200,23 @@ func (h *Store) Query(path string, start, end time.Time) []UsageHistory {
 	return h.queryUnlocked(path, start, end)
 }
 
-// getTrendUnlocked calculates trend for path. Caller must hold h.mu.RLock().
-func (h *Store) getTrendUnlocked(path string) *TrendData {
-	now := time.Now()
-	history := h.queryUnlocked(path, now.Add(-30*24*time.Hour), now)
+// Coverage reports whether path's samples reach back to start.
+func (h *Store) Coverage(path string, start time.Time) Coverage {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	points := h.series[path]
+	if len(points) == 0 {
+		return Coverage{}
+	}
+	oldest := time.UnixMilli(points[0].ms)
+	return Coverage{AvailableFrom: oldest.Format(time.RFC3339), Complete: !oldest.After(start)}
+}
+
+// getTrendUnlocked calculates trend for path, with at most limit History
+// samples (0 means all). Caller must hold h.mu.RLock().
+func (h *Store) getTrendUnlocked(path string, limit int) *TrendData {
+	now := h.now()
+	history := h.queryUnlocked(path, now.Add(-trendWindow), now)
 
 	if len(history) == 0 {
 		return nil
@@ -229,18 +225,24 @@ func (h *Store) getTrendUnlocked(path string) *TrendData {
 	current := history[len(history)-1]
 
 	trend := &TrendData{
-		Path:       path,
-		DirName:    current.DirName,
-		Current:    current.Used,
-		CurrentStr: util.FormatBytes(int64(current.Used)),
-		Quota:      current.Quota,
-		QuotaStr:   util.FormatBytes(int64(current.Quota)),
-		History:    history,
+		Path:          path,
+		DirName:       current.DirName,
+		Current:       current.Used,
+		CurrentStr:    util.FormatBytes(int64(current.Used)),
+		Quota:         current.Quota,
+		QuotaStr:      util.FormatBytes(int64(current.Quota)),
+		History:       thinForResponse(history, now, limit),
+		ChangeWindows: map[string]ChangeWindow{},
 	}
 
-	trend.Change24h = h.calculateChange(history, now.Add(-24*time.Hour))
-	trend.Change7d = h.calculateChange(history, now.Add(-7*24*time.Hour))
-	trend.Change30d = h.calculateChange(history, now.Add(-30*24*time.Hour))
+	change := func(name string, window time.Duration) int64 {
+		delta, w := calculateChange(h.series[path], current, now.Add(-window))
+		trend.ChangeWindows[name] = w
+		return delta
+	}
+	trend.Change24h = change("24h", 24*time.Hour)
+	trend.Change7d = change("7d", 7*24*time.Hour)
+	trend.Change30d = change("30d", trendWindow)
 
 	if trend.Change24h > 0 {
 		trend.Trend = "up"
@@ -253,40 +255,48 @@ func (h *Store) getTrendUnlocked(path string) *TrendData {
 	return trend
 }
 
+// thinForResponse keeps at most about limit samples, a third for each of the
+// last day, the rest of the week and the rest of the month, so that every range
+// the dashboard draws from this has points. The newest of each is kept.
+func thinForResponse(history []UsageHistory, now time.Time, limit int) []UsageHistory {
+	if limit <= 0 || len(history) <= limit {
+		return history
+	}
+	share := max(limit/3, 1)
+	var result []UsageHistory
+	start := 0
+	for _, age := range []time.Duration{7 * 24 * time.Hour, 24 * time.Hour, 0} {
+		end := len(history)
+		if age > 0 {
+			end = sort.Search(len(history), func(i int) bool { return history[i].Timestamp.After(now.Add(-age)) })
+		}
+		part := history[start:end]
+		step := max((len(part)+share-1)/share, 1)
+		for i := (len(part) - 1) % step; i >= 0 && i < len(part); i += step {
+			result = append(result, part[i])
+		}
+		start = end
+	}
+	return result
+}
+
 // GetTrend calculates usage trend for a path
 func (h *Store) GetTrend(path string) *TrendData {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	return h.getTrendUnlocked(path)
+	return h.getTrendUnlocked(path, 0)
 }
 
-// calculateChange calculates usage change since a point in time
-func (h *Store) calculateChange(history []UsageHistory, since time.Time) int64 {
-	if len(history) == 0 {
-		return 0
+// calculateChange measures from the newest sample not younger than since, or
+// from the oldest one there is, and says which.
+func calculateChange(points []point, current UsageHistory, since time.Time) (int64, ChangeWindow) {
+	i := sort.Search(len(points), func(i int) bool { return points[i].ms > since.UnixMilli() }) - 1
+	complete := i >= 0
+	base := points[max(i, 0)]
+	return int64(current.Used) - int64(base.used), ChangeWindow{
+		SpanSeconds: max(current.Timestamp.UnixMilli()-base.ms, 0) / 1000,
+		Complete:    complete,
 	}
-
-	current := history[len(history)-1].Used
-
-	// Find entry closest to 'since'
-	var oldEntry *UsageHistory
-	for i := range history {
-		if history[i].Timestamp.After(since) {
-			if i > 0 {
-				oldEntry = &history[i-1]
-			} else {
-				oldEntry = &history[i]
-			}
-			break
-		}
-	}
-
-	if oldEntry == nil {
-		// No data that old, use oldest available
-		oldEntry = &history[0]
-	}
-
-	return int64(current) - int64(oldEntry.Used)
 }
 
 // GetAllTrends returns trends for all tracked paths
@@ -294,15 +304,11 @@ func (h *Store) GetAllTrends() []TrendData {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 
-	// Get unique paths
-	pathSet := make(map[string]bool)
-	for _, e := range h.data.Entries {
-		pathSet[e.Path] = true
-	}
+	limit := max(maxTrendPoints/max(len(h.series), 1), 6)
 
 	var trends []TrendData
-	for path := range pathSet {
-		if trend := h.getTrendUnlocked(path); trend != nil {
+	for path := range h.series {
+		if trend := h.getTrendUnlocked(path, limit); trend != nil {
 			trends = append(trends, *trend)
 		}
 	}
@@ -320,7 +326,7 @@ func (h *Store) GetHistoryStats() map[string]interface{} {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 
-	if len(h.data.Entries) == 0 {
+	if h.total == 0 {
 		return map[string]interface{}{
 			"entries":   0,
 			"paths":     0,
@@ -329,24 +335,18 @@ func (h *Store) GetHistoryStats() map[string]interface{} {
 		}
 	}
 
-	// Get unique paths
-	pathSet := make(map[string]bool)
-	oldest := h.data.Entries[0].Timestamp
-	newest := h.data.Entries[0].Timestamp
-
-	for _, e := range h.data.Entries {
-		pathSet[e.Path] = true
-		if e.Timestamp.Before(oldest) {
-			oldest = e.Timestamp
+	var oldestMS, newestMS int64
+	for _, points := range h.series {
+		if oldestMS == 0 || points[0].ms < oldestMS {
+			oldestMS = points[0].ms
 		}
-		if e.Timestamp.After(newest) {
-			newest = e.Timestamp
-		}
+		newestMS = max(newestMS, points[len(points)-1].ms)
 	}
+	oldest, newest := time.UnixMilli(oldestMS), time.UnixMilli(newestMS)
 
 	return map[string]interface{}{
-		"entries":   len(h.data.Entries),
-		"paths":     len(pathSet),
+		"entries":   h.total,
+		"paths":     len(h.series),
 		"oldest":    oldest,
 		"newest":    newest,
 		"oldestStr": oldest.Format(time.RFC3339),

@@ -1,0 +1,169 @@
+/*
+Copyright 2024 The Kubernetes Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package history
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+)
+
+const (
+	fileVersion = 2
+	// maxFileBytes is the largest file load reads. maxPoints samples take about
+	// 25 MB at most plus the paths; a v0.7.0 file (100000 entries) is smaller.
+	maxFileBytes = 64 << 20
+)
+
+// fileData reads both formats: Series is version 2, Entries is v0.7.0's.
+type fileData struct {
+	Version int          `json:"version"`
+	Series  []fileSeries `json:"series"`
+	Data
+}
+
+type fileSeries struct {
+	Path string `json:"path"`
+	// Points are [unix milliseconds, used bytes, quota bytes].
+	Points [][3]uint64 `json:"points"`
+}
+
+// load reads history from file. A file that cannot be understood is set aside,
+// so that the next save does not destroy it.
+func (h *Store) load() error {
+	file, err := os.Open(filepath.Clean(h.filePath))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	defer func() { _ = file.Close() }()
+
+	raw, err := io.ReadAll(io.LimitReader(file, maxFileBytes+1))
+	if err != nil {
+		return err
+	}
+	var data fileData
+	switch {
+	case len(raw) > maxFileBytes:
+		err = fmt.Errorf("larger than %d bytes", maxFileBytes)
+	default:
+		err = json.Unmarshal(raw, &data)
+		if err == nil && data.Version > fileVersion {
+			err = fmt.Errorf("unknown format version %d", data.Version)
+		}
+	}
+	if err != nil {
+		aside := h.filePath + ".unreadable"
+		return errors.Join(fmt.Errorf("history file set aside as %s: %w", aside, err), os.Rename(h.filePath, aside))
+	}
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	for _, e := range data.Entries {
+		h.series[e.Path] = append(h.series[e.Path], point{ms: e.Timestamp.UnixMilli(), used: e.Used, quota: e.Quota})
+	}
+	for _, s := range data.Series {
+		for _, p := range s.Points {
+			h.series[s.Path] = append(h.series[s.Path], point{ms: int64(p[0]), used: p[1], quota: p[2]}) //nolint:gosec // a wrapped value is pruned as too old
+		}
+	}
+	h.total = 0
+	for _, points := range h.series {
+		slices.SortStableFunc(points, comparePoints)
+		h.total += len(points)
+	}
+
+	slog.Info("Loaded history data", "entries", h.total)
+	return nil
+}
+
+// save replaces the file atomically. It streams, so that the file is never
+// held in memory whole. Caller holds saveMu.
+func (h *Store) save() (err error) {
+	tmpPath := h.filePath + ".tmp"
+	file, err := os.OpenFile(filepath.Clean(tmpPath), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = file.Close()
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	w := bufio.NewWriter(file)
+	if err := h.encode(w); err != nil {
+		return err
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	// Without the sync a power cut can leave the renamed file empty.
+	if err := file.Sync(); err != nil {
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpPath, h.filePath)
+}
+
+func (h *Store) encode(w *bufio.Writer) error {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+
+	// bufio keeps the first write error and Flush reports it.
+	_, _ = fmt.Fprintf(w, `{"version":%d,"series":[`, fileVersion)
+	separator := ""
+	var buf []byte
+	for path, points := range h.series {
+		name, err := json.Marshal(path)
+		if err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(w, `%s{"path":%s,"points":[`, separator, name)
+		separator = ","
+		for i, p := range points {
+			buf = buf[:0]
+			if i > 0 {
+				buf = append(buf, ',')
+			}
+			buf = append(buf, '[')
+			buf = strconv.AppendInt(buf, p.ms, 10)
+			buf = append(buf, ',')
+			buf = strconv.AppendUint(buf, p.used, 10)
+			buf = append(buf, ',')
+			buf = strconv.AppendUint(buf, p.quota, 10)
+			buf = append(buf, ']')
+			_, _ = w.Write(buf)
+		}
+		_, _ = w.WriteString("]}")
+	}
+	_, _ = w.WriteString("]}")
+	return nil
+}

@@ -25,6 +25,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -32,6 +33,7 @@ import (
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/dasomel/nfs-quota-agent/internal/audit"
 	"github.com/dasomel/nfs-quota-agent/internal/pvpath"
 	"github.com/dasomel/nfs-quota-agent/internal/quota"
 	"github.com/dasomel/nfs-quota-agent/internal/status"
@@ -369,8 +371,15 @@ func (a *QuotaAgent) trackOrphan(path, dirName string, now time.Time) *ui.Orphan
 	}
 }
 
-// RemoveOrphan removes an orphaned directory
-func (a *QuotaAgent) RemoveOrphan(orphan ui.OrphanInfo) error {
+// RemoveOrphan removes an orphaned directory. A failure is audited here; the
+// caller audits success.
+func (a *QuotaAgent) RemoveOrphan(orphan ui.OrphanInfo) (err error) {
+	defer func() {
+		// A standby instance refuses by design and attempts nothing.
+		if err != nil && !errors.Is(err, ErrHAStandby) && a.auditLogger != nil {
+			a.auditLogger.LogCleanup(orphan.Path, orphan.DirName, 0, err)
+		}
+	}()
 	trash, err := a.detachOrphan(orphan.Path)
 	if err != nil {
 		return err
@@ -435,9 +444,16 @@ func (a *QuotaAgent) detachOrphan(path string) (trash string, err error) {
 		// why that path's project ID later gets rejected by
 		// checkProjectIdentityConflict's path->id check when a new PV
 		// claims the same path.
-		if err := a.removeQuotaForPath(path); err != nil {
+		id, name := a.projectOfPath(path)
+		removeErr := a.removeProject(id, name)
+		if removeErr != nil {
 			slog.Error("Failed to remove project metadata for orphan; directory removal will still proceed",
-				"path", path, "error", err)
+				"path", path, "error", removeErr)
+		}
+		if id != "" && a.auditLogger != nil {
+			n, _ := strconv.ParseUint(id, 10, 32) // 0, omitted, if not a number
+			a.auditLogger.LogQuotaDelete("", path, name, uint32(n), removeErr,
+				audit.Removal{Reason: audit.ReasonOrphanRemoved, FSType: a.fsType})
 		}
 	}
 
@@ -482,6 +498,9 @@ func (a *QuotaAgent) sweepLeftovers() {
 		a.mu.Unlock()
 		if err == nil {
 			err = removeTree(a.nfsBasePath, path)
+		}
+		if a.auditLogger != nil {
+			a.auditLogger.LogCleanup(path, filepath.Base(path), 0, err)
 		}
 		if err != nil {
 			slog.Warn("Could not remove a directory left by an interrupted cleanup", "path", path, "error", err)
@@ -534,15 +553,12 @@ func (a *QuotaAgent) checkOrphanRemovable(path string) error {
 	return nil
 }
 
-// removeQuotaForPath removes quota for a specific path
-func (a *QuotaAgent) removeQuotaForPath(path string) error {
+// projectOfPath returns the project mapped to path, "" if there is none.
+func (a *QuotaAgent) projectOfPath(path string) (projectID, projectName string) {
 	projectsData, err := os.ReadFile(a.projectsFile)
 	if err != nil {
-		return nil
+		return "", ""
 	}
-
-	var projectID string
-	var projectName string
 
 	quota.ForEachMappingLine(projectsData, func(id, p string) bool {
 		if p == path {
@@ -553,7 +569,7 @@ func (a *QuotaAgent) removeQuotaForPath(path string) error {
 	})
 
 	if projectID == "" {
-		return nil
+		return "", ""
 	}
 
 	projidData, err := os.ReadFile(a.projidFile)
@@ -565,6 +581,19 @@ func (a *QuotaAgent) removeQuotaForPath(path string) error {
 			}
 			return true
 		})
+	}
+	return projectID, projectName
+}
+
+// removeQuotaForPath removes quota for a specific path
+func (a *QuotaAgent) removeQuotaForPath(path string) error {
+	return a.removeProject(a.projectOfPath(path))
+}
+
+// removeProject removes a project's lines from both mapping files.
+func (a *QuotaAgent) removeProject(projectID, projectName string) error {
+	if projectID == "" {
+		return nil
 	}
 
 	var errs []error
