@@ -73,6 +73,15 @@ func (a *QuotaAgent) takeDeletedOwnerLocked(name string) (write func()) {
 		return func() {}
 	}
 	delete(a.quotaOwners, name)
+	// D2 (#318): what is cached for the deleted PV goes with it, also when the
+	// watch missed the deletion and another PV is on the path already: a PV
+	// of the same name would be served by its cache entry and get no limit.
+	// Cost: only PVs this process applied are known here. Escape hatch: the
+	// sync drops the start-up limit of a path no PV names.
+	delete(a.priorEnforcedFromDisk, owner.path)
+	if a.appliedQuotas[owner.path].pvName == name {
+		delete(a.appliedQuotas, owner.path)
+	}
 	return func() {
 		if a.auditLogger != nil {
 			a.auditLogger.LogQuotaDelete(name, owner.path, owner.project, owner.projectID, nil,

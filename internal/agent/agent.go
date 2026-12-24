@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -200,7 +201,7 @@ type QuotaAgent struct {
 	// ambiguous claim, so a burst of many first-touches (many new PVs at
 	// once, or a restart with many pre-existing ones) costs one report
 	// fetch, not N. See primeAppliedQuotasFromDiskOnce.
-	priorEnforcedFromDisk map[string]uint64
+	priorEnforcedFromDisk map[string]startupLimit
 
 	// priorUsageFromDisk is priorEnforcedFromDisk's sibling snapshot, taken
 	// in the same primeAppliedQuotasFromDiskOnce pass at zero extra
@@ -445,7 +446,7 @@ func NewQuotaAgent(client kubernetes.Interface, nfsBasePath, nfsServerPath, prov
 		syncInterval:                    30 * time.Second,
 		appliedQuotas:                   make(map[string]appliedQuota),
 		quotaOwners:                     make(map[string]quotaOwner),
-		priorEnforcedFromDisk:           make(map[string]uint64),
+		priorEnforcedFromDisk:           make(map[string]startupLimit),
 		priorUsageFromDisk:              make(map[string]uint64),
 		usageRefusals:                   make(map[string]usageMeasurement),
 		usageDeferred:                   make(map[string]uint64),
@@ -701,7 +702,9 @@ func (a *QuotaAgent) forgetAppliedQuotaForPV(pv *v1.PersistentVolume) {
 	if nfsPath == "" {
 		return
 	}
-	delete(a.appliedQuotas, a.nfsPathToLocal(nfsPath))
+	localPath := a.nfsPathToLocal(nfsPath)
+	delete(a.appliedQuotas, localPath)
+	delete(a.priorEnforcedFromDisk, localPath)
 }
 
 // recordHeartbeat marks the periodic sync loop as having made progress.
@@ -1168,7 +1171,9 @@ func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 	haSkippedCount := 0
 	live := make(map[string]struct{}, len(pvList.Items))
 	liveNames := make(map[string]struct{}, len(pvList.Items))
+	named := make(map[string]struct{}, len(pvList.Items)) // by any PV
 	for _, pv := range pvList.Items {
+		named[a.mapPV(&pv).Path] = struct{}{}
 		if !a.shouldProcessPV(&pv) {
 			continue
 		}
@@ -1338,6 +1343,7 @@ func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 	}
 
 	a.pruneAppliedQuotas(live, liveNames)
+	a.pruneStartupLimits(named)
 	if rq := a.reconcileQueue.Load(); rq != nil {
 		// Bounds the reconcile queue's latest cache the same way
 		// pruneAppliedQuotas bounds appliedQuotas: entries for PVs the
@@ -2064,7 +2070,7 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	// Run() does, rather than relying on it firing implicitly.
 	currentEnforced := uint64(oldQuota)
 	if currentEnforced == 0 {
-		currentEnforced = a.priorEnforcedFromDisk[localPath]
+		currentEnforced = a.startupLimitLocked(localPath)
 	}
 	if unproven {
 		// The live report was just read; it outranks cache and snapshot.
@@ -2846,12 +2852,21 @@ func (a *QuotaAgent) primeAppliedQuotasFromDiskOnce() {
 		return
 	}
 
+	limits := make(map[string]startupLimit)
+	for _, u := range usages {
+		if u.Quota == 0 {
+			continue
+		}
+		// An error means the directory has gone since the report.
+		if info, err := os.Lstat(u.Path); err == nil {
+			limits[u.Path] = startupLimit{bytes: u.Quota, dir: info}
+		}
+	}
+
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	maps.Copy(a.priorEnforcedFromDisk, limits)
 	for _, u := range usages {
-		if u.Quota > 0 {
-			a.priorEnforcedFromDisk[u.Path] = u.Quota
-		}
 		// Recorded for every path, not just quota>0: see
 		// priorUsageFromDisk's doc comment on the QuotaAgent struct for
 		// why this closes the brownfield shrink-guard gap (#90) at zero

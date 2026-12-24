@@ -1,0 +1,60 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-drop-stale-startup-limit",
+  "task": "Stop the shrink guard from judging a new volume against the start-up limit of one that no longer exists (issue #318).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-drop-stale-startup-limit.json",
+      "internal/agent/agent.go",
+      "internal/agent/audit_removal.go",
+      "internal/agent/orphan.go",
+      "internal/agent/stale_startup_limit_test.go",
+      "internal/agent/startup_snapshot.go",
+      "internal/agent/usage_above_limit_cases_test.go"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "The start-up limit now carries the directory it was on and is dropped on PV deletion, orphan removal, a path no PV names and a replaced directory. Not touched: quota argv, validateQuotaArg, mapping-file writers, project-ID hash, chart, RBAC or workflows."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Before the fix the #318 scenario ended in failed / UnsafeShrinkRejected for the new 1 MiB volume, and the deleted-event, missed-deletion and replaced-directory cases failed the same way."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "A new volume on a freed path is applied; an existing volume resized below its data and data retained from a deleted volume are still refused."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "Go tests with the race detector, CI self-tests, lint and the citation check passed; new conditions broken by hand made a test fail.",
+      "scope": "macOS arm64 with a stubbed quota command runner and real temporary directories; no cluster, quota filesystem or real quota binary.",
+      "evidence": [
+        "test:go-test-race-all-ok",
+        "test:make-fmt-check-vet-ok",
+        "test:go-vet-linux-ok",
+        "test:make-ci-selftest-ok",
+        "test:golangci-lint-linux-0-issues",
+        "test:hand-mutation-conditions"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "In the unit tests, the agent no longer refuses a new volume because of a removed volume's start-up limit."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Implementation and tests in place; behaviour on a real kernel is not verified."
+    }
+  ]
+}
