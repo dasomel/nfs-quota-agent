@@ -1,0 +1,49 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-troubleshooting-guide",
+  "task": "Troubleshooting guide from a PV's status reason to cause, command and fix, with a test that fails when an entry is missing (issue #304, part 3).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-troubleshooting-guide.json",
+      "README-ko.md",
+      "README.md",
+      "docs/README.md",
+      "docs/cncf-readiness-draft.md",
+      "docs/troubleshooting.md",
+      "docs/troubleshooting_ko.md",
+      "internal/ui/troubleshooting_doc_test.go"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Documentation in English and Korean plus one Go test. No production code, chart or workflow change; the doctor subcommand is out of scope."
+    },
+    {
+      "id": "e2",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "The new test passed on the full guides and failed with a reason section removed, a sub-heading removed and an unknown section added. Go tests, CI self-tests, lint and a link and anchor check passed.",
+      "scope": "macOS arm64. CLI flags checked with --help; the guide's kubectl and host commands were not run against a cluster or a quota filesystem.",
+      "evidence": [
+        "test:go-test-race-all-ok",
+        "test:make-fmt-check-vet-ok",
+        "test:make-ci-selftest-ok",
+        "test:golangci-lint-linux-0-issues"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "completion_claim",
+      "summary": "Every status reason, alert and Event reason has an entry in both guides, checked by a test."
+    },
+    {
+      "id": "e4",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Guides, links and test in place; the commands against a real cluster are not verified."
+    }
+  ]
+}
