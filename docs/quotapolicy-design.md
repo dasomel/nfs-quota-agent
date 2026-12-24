@@ -686,15 +686,11 @@ unknowingly cutting off a tenant's writes with no warning.
 
 `ensureQuotaMutated` checks this immediately before calling into the
 filesystem backend, whenever the new size is either a genuine decrease
-(`enforcedBytes < currentEnforced`, `isShrink`) or a **first limit**: the agent
-knows of no limit on the path (`currentEnforced == 0`). The second case (#90(a),
-#311) does not depend on when the agent started. An empty directory is applied
-at once. Otherwise the usage comes from the report, and from walking the
-directory when the report has no row (below); a path with no line in the
-projects file cannot have a row, so it is walked without reading the report. A
-startup-time usage snapshot above the request (`suspectBrownfield`) reads the
-report first, so an unreadable report refuses it. A path that the projects file
-gives to another project is judged when the old mapping is taken over. This
+(`enforcedBytes < currentEnforced`, `isShrink`) or a **suspected
+brownfield** claim — one the agent has never recorded a quota for at all
+(`currentEnforced == 0`) but whose startup-time usage snapshot already
+exceeds the new request (`suspectBrownfield`,
+[`agent.go:1210-1211`](../internal/agent/agent.go)). The second case (#90(a))
 matters because a directory holding real data but with no quota ever
 applied — a pre-existing export brought under agent management, or the
 agent's first deployment against a server that already has data — would
@@ -730,19 +726,17 @@ off writes." The guard now rejects (`ok=false || used > enforcedBytes`,
 confirmed, holding the previous quota rather than risking an unverified
 decrease.
 
-**A directory with no project is measured (#306, #311).** The startup snapshot
+**A directory with no project is measured (#306).** The startup snapshot
 is never refreshed, so on its own it kept refusing a directory that had been
-removed and created again, and let through one that filled up after the agent
-started. When a limit is a first one (above) and there is no report row for the
-path, the agent walks the directory
+removed and created again. When the claim is suspected brownfield and the
+report was read but has no row for the path, the agent walks the directory
 now, without holding `a.mu`, runs the attempt again and decides on what it
 measured: at or below the enforced limit it applies, and the measured usage
 replaces the snapshot entry, so a later smaller request is still guarded;
 above it, or when any part cannot be read, or when the path is not the same
 real directory before the walk, after it and when the attempt is run again, it
 refuses. Hard-linked files are counted once, as in the snapshot. A report that
-is needed and cannot be read still refuses without a walk. btrfs uses the
-qgroup row, which counts a write once it is committed.
+cannot be read still refuses without a walk.
 
 A refusal is reused, and its message says when the directory was measured,
 while the PV object (UID) and the directory (device and inode) are the same
