@@ -428,8 +428,12 @@ type QuotaAgent struct {
 
 	// pvStatusCounts is the last completed full sync's per-status PV count.
 	pvStatusCounts atomic.Pointer[status.PVStatusCounts]
-	// volumeLabelSnapshot is the same sync's directory -> PV and claim.
-	volumeLabelSnapshot atomic.Pointer[map[string]status.VolumeLabels]
+	// volumeSnapshot is the same sync's directory -> PV and claim.
+	volumeSnapshot atomic.Pointer[volumeSnapshot]
+	// usageSample is the sampler's last completed sample.
+	usageSample atomic.Pointer[status.UsageSample]
+	// usageEventStates is keyed by PV name and used only by the sampler.
+	usageEventStates map[string]usageEventState
 }
 
 // livenessStallMultiplier controls how many syncInterval periods may pass
@@ -1405,8 +1409,13 @@ func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 	// A sync cut short by shutdown is not a completed one.
 	if ctx.Err() == nil {
 		a.pvStatusCounts.Store(&counts)
-		labels := a.volumeLabels(pvList.Items, usageSnap.volumes, unlabelled)
-		a.volumeLabelSnapshot.Store(&labels)
+		for i := range pvList.Items {
+			if pv := &pvList.Items[i]; !a.shouldProcessPV(pv) && cycle.bindsStorageClass(pv) &&
+				a.mapPV(pv).Fallback {
+				unlabelled[pv.Name] = true
+			}
+		}
+		a.volumeSnapshot.Store(a.volumeLabels(pvList.Items, usageSnap.volumes, unlabelled))
 	}
 
 	slog.Debug("Quota sync completed", "synced", syncedCount, "total", len(pvList.Items))
@@ -2494,12 +2503,6 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		a.eventRecorder.Event(pv, events.TypeNormal, events.PolicyClamped,
 			"QuotaPolicy %s clamped PV %s to its maxQuota: %s", pa.winner.Name, pv.Name, pa.decision.Detail)
 	}
-	// QuotaExceeded/QuotaNearLimit (events.Reason) are declared for the
-	// ADR's vocabulary but deliberately NOT wired here: they describe how
-	// full a volume is over time, and usage is only read here when a limit is
-	// applied (reportUsageAboveLimit). Reading it on every sync would bring
-	// back the extra-subprocess cost #92 removed. Left for a follow-up that
-	// threads a real per-cycle usage cache through this path.
 
 	if decisionID != "" {
 		slog.Info("Quota applied successfully",

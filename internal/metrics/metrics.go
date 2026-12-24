@@ -33,7 +33,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dasomel/nfs-quota-agent/internal/quota"
 	"github.com/dasomel/nfs-quota-agent/internal/status"
 	"github.com/dasomel/nfs-quota-agent/internal/util"
 )
@@ -47,13 +46,6 @@ type AgentInfo interface {
 	ReconcilePhaseHistogram() (buckets []float64, counts map[string][]int64, sums map[string]float64, totals map[string]int64)
 	BasePath() string
 	AppliedQuotaCount() int
-	// ProjectsFile/ProjidFile return the agent's configured
-	// /etc/projects, /etc/projid paths, so the per-directory usage/quota
-	// metrics resolve project name/ID to path the same way ensureQuota's
-	// own read-back verification does, rather than assume the standard
-	// locations under a non-default --projects-file/--projid-file.
-	ProjectsFile() string
-	ProjidFile() string
 	// LivenessOK reports whether the agent process is alive and making
 	// progress. It must be independent of the Kubernetes API and the NFS
 	// mount so /health never restart-loops on a transient outage a restart
@@ -92,6 +84,9 @@ type AgentInfo interface {
 	// VolumeLabels returns, by local directory, the PV and claim the last
 	// completed full sync found for it (#302). The map is read only.
 	VolumeLabels() map[string]status.VolumeLabels
+	// UsageSample returns the last completed usage sample, nil before the
+	// first. A scrape formats it and collects nothing itself (#302).
+	UsageSample() *status.UsageSample
 	// LimitsEnforcement returns whether the export enforces limits; checked
 	// is false while that is not known.
 	LimitsEnforcement() (enforced, checked bool)
@@ -175,21 +170,28 @@ func (c *Collector) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	c.mu.Unlock()
 
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
-	fmt.Fprint(w, metrics, c.phaseMetrics())
+	fmt.Fprint(w, metrics, c.usageMetrics(), c.phaseMetrics())
 }
 
-func (c *Collector) updateMetrics() {
+// usageMetrics formats the latest usage sample. It is not part of the cached
+// text, so usage is as old as the sample and no older.
+func (c *Collector) usageMetrics() string {
 	var sb strings.Builder
+	sample := c.agent.UsageSample()
+
+	var sampledAt int64
+	if sample != nil {
+		sampledAt = sample.At.Unix()
+	}
+	sb.WriteString("# HELP nfs_quota_usage_sample_timestamp_seconds Unix time of the last completed usage sample, 0 before the first; disk and directory usage values are at most one sync interval plus one collection old\n")
+	sb.WriteString("# TYPE nfs_quota_usage_sample_timestamp_seconds gauge\n")
+	fmt.Fprintf(&sb, "nfs_quota_usage_sample_timestamp_seconds %d\n\n", sampledAt)
+	if sample == nil {
+		return sb.String()
+	}
+
 	basePath := c.agent.BasePath()
-
-	// Metadata
-	sb.WriteString("# HELP nfs_quota_agent_info Information about the NFS quota agent\n")
-	sb.WriteString("# TYPE nfs_quota_agent_info gauge\n")
-	fmt.Fprintf(&sb, "nfs_quota_agent_info{version=\"%s\"} 1\n\n", c.version)
-
-	// Get disk usage
-	diskUsage, err := status.GetDiskUsage(basePath)
-	if err == nil {
+	if diskUsage := sample.Disk; diskUsage != nil {
 		sb.WriteString("# HELP nfs_disk_total_bytes Total disk space in bytes\n")
 		sb.WriteString("# TYPE nfs_disk_total_bytes gauge\n")
 		fmt.Fprintf(&sb, "nfs_disk_total_bytes{path=\"%s\"} %d\n\n", basePath, diskUsage.Total)
@@ -207,12 +209,8 @@ func (c *Collector) updateMetrics() {
 		fmt.Fprintf(&sb, "nfs_disk_used_percent{path=\"%s\"} %.2f\n\n", basePath, diskUsage.UsedPct)
 	}
 
-	// Get filesystem type
-	fsType, _ := quota.DetectFSType(basePath)
-
-	// Get directory quotas
-	dirUsages, err := status.GetDirUsages(basePath, fsType, c.agent.ProjectsFile(), c.agent.ProjidFile())
-	if err == nil && len(dirUsages) > 0 {
+	dirUsages := sample.Dirs
+	if len(dirUsages) > 0 {
 		writeUsage(&sb, dirUsages, c.agent.VolumeLabels())
 
 		// Summary metrics
@@ -220,9 +218,9 @@ func (c *Collector) updateMetrics() {
 		for _, du := range dirUsages {
 			totalDirs++
 			if du.Quota > 0 {
-				if du.QuotaPct >= 100 {
+				if du.QuotaPct >= status.ExceededPct {
 					exceededCount++
-				} else if du.QuotaPct >= 90 {
+				} else if du.QuotaPct >= status.NearLimitPct {
 					warningCount++
 				}
 			}
@@ -240,6 +238,16 @@ func (c *Collector) updateMetrics() {
 		sb.WriteString("# TYPE nfs_quota_exceeded_count gauge\n")
 		fmt.Fprintf(&sb, "nfs_quota_exceeded_count %d\n\n", exceededCount)
 	}
+	return sb.String()
+}
+
+func (c *Collector) updateMetrics() {
+	var sb strings.Builder
+
+	// Metadata
+	sb.WriteString("# HELP nfs_quota_agent_info Information about the NFS quota agent\n")
+	sb.WriteString("# TYPE nfs_quota_agent_info gauge\n")
+	fmt.Fprintf(&sb, "nfs_quota_agent_info{version=\"%s\"} 1\n\n", c.version)
 
 	// Applied quotas count
 	appliedCount := c.agent.AppliedQuotaCount()

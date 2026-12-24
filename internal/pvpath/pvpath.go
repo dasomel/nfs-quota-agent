@@ -180,17 +180,29 @@ func ToLocal(nfsPath, nfsServerPath, nfsBasePath string) LocalPath {
 }
 
 // Precedes orders the PVs that map to one directory, for whoever has to name a
-// single one (the dashboard, the usage metric labels): a Bound PV before one in
-// any other phase, then a direct mapping before a basename one
-// (LocalPath.Fallback), then PV name.
-func Precedes(aBound, aFallback bool, aName string, bBound, bFallback bool, bName string) bool {
-	if aBound != bBound {
-		return aBound
+// single one (the dashboard, the usage metric labels): a Bound PV first, then a
+// Released one, whose claim's data is still there, then any other phase; within
+// a phase rank a direct mapping before a basename one (LocalPath.Fallback),
+// then PV name.
+func Precedes(aPhase v1.PersistentVolumePhase, aFallback bool, aName string,
+	bPhase v1.PersistentVolumePhase, bFallback bool, bName string) bool {
+	if a, b := phaseRank(aPhase), phaseRank(bPhase); a != b {
+		return a > b
 	}
 	if aFallback != bFallback {
 		return !aFallback
 	}
 	return aName < bName
+}
+
+func phaseRank(phase v1.PersistentVolumePhase) int {
+	switch phase {
+	case v1.VolumeBound:
+		return 2
+	case v1.VolumeReleased:
+		return 1
+	}
+	return 0
 }
 
 // Contains reports whether target is root itself or a descendant of root,

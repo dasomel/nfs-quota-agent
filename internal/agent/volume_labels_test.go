@@ -203,3 +203,43 @@ func TestVolumeLabels_PolicyRejectedMapping(t *testing.T) {
 	f.wantCounts(t, 0, 0, map[string]int{v1alpha1.ReasonStorageClassBindingPathFallbackRejected: 1})
 	f.wantLabels(t, map[string]status.VolumeLabels{})
 }
+
+// A pre-bound Available PV does not take the directory from the Released claim
+// whose data it holds, whichever is listed first.
+func TestVolumeLabels_ReleasedBeforeOtherPhases(t *testing.T) {
+	for _, tc := range []struct{ old, next string }{{"a-old", "b-next"}, {"b-old", "a-next"}} {
+		f := newEnforceFixture(t, quota.FSTypeXFS)
+		f.mkdir(t, "reused")
+		next := claimedPV(tc.next, "/exports/reused", "tenant-new", "new")
+		next.Status.Phase = v1.VolumeAvailable
+		f.createPV(t, next)
+		f.createPV(t, released(claimedPV(tc.old, "/exports/reused", "tenant-old", "old")))
+		f.sync(t)
+		f.wantLabels(t, map[string]status.VolumeLabels{"reused": {PV: tc.old, PVC: "old", Namespace: "tenant-old"}})
+	}
+}
+
+// The StorageClass rejection of a basename mapping does not end with the claim:
+// the Released PV was never limited there.
+func TestVolumeLabels_PolicyRejectedMappingReleased(t *testing.T) {
+	f := newEnforceFixture(t, quota.FSTypeXFS)
+	f.mkdir(t, "crafted", "plain", "direct")
+	policy := gi1MaxPolicy("default", "bound")
+	policy.Spec.Selector.StorageClassNames = []string{"nfs-csi"}
+	f.a.SetDynamicClient(newFakeQuotaPolicyClient(t, policy))
+	f.a.SetQuotaPolicyEnabled(true)
+	pv := released(claimedPV("pv-crafted", "/elsewhere/crafted", "default", "crafted"))
+	pv.Spec.StorageClassName = "nfs-csi"
+	f.createPV(t, pv)
+	// A class no policy binds keeps the released name on its basename mapping.
+	f.createPV(t, released(claimedPV("pv-plain", "/elsewhere/plain", "default", "plain")))
+	// The policy refuses only basename mappings.
+	direct := released(claimedPV("pv-direct", "/exports/direct", "default", "direct"))
+	direct.Spec.StorageClassName = "nfs-csi"
+	f.createPV(t, direct)
+	f.sync(t)
+	f.wantLabels(t, map[string]status.VolumeLabels{
+		"plain":  {PV: "pv-plain", PVC: "plain", Namespace: "default"},
+		"direct": {PV: "pv-direct", PVC: "direct", Namespace: "default"},
+	})
+}

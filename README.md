@@ -328,6 +328,7 @@ kubectl -n nfs-quota-agent rollout status daemonset/nfs-quota-agent
 - Releases after v0.7.0 refuse a quota for a PV whose directory is above other PVs' directories (a PV for `<export>/team` while volumes live in `<export>/team/...`), and for a PV outside `config.nfsServerPath` whose basename mapping lands on, or above, a directory another PV names exactly: it is `failed` with reason `PathOverlap`. A limit an earlier version set on such a PV stays, and on XFS / ext4 so do its directory's project IDs and mapping lines; remove them yourself ([XFS / ext4](#remove-all-the-agents-limits-xfs-and-ext4), [Btrfs](#remove-limits-on-btrfs)).
 - Releases after v0.7.0 derive alert timing from `config.syncInterval`. With `metrics.prometheusRule.enabled=true`, a value not written in whole h/m/s (`1.5m`, `500ms`) now fails the render: write it as `90s`, or set `metrics.prometheusRule.syncStaleSeconds`.
 - Releases after v0.7.0 add `pv`, `pvc` and `namespace` labels to `nfs_quota_used_bytes`, `nfs_quota_limit_bytes` and `nfs_quota_used_percent`. No label or metric is removed, but the series are new ones to Prometheus: history splits at the upgrade and pending `for:` timers restart. With the chart's ServiceMonitor the `namespace` of a claimed volume's series changes from the agent's to the claim's, so check queries, dashboards and Alertmanager routes that select on it. Directories that no PV names and that share a basename are represented by one series: the one with a limit, then the highest percentage, bytes used and first path ([details](#prometheus-metrics)).
+- Releases after v0.7.0 collect usage in the background, once per `config.syncInterval`, instead of on each scrape. The disk and directory usage series are absent until the first sample completes after a start, and a scrape no longer triggers a collection ([details](#prometheus-metrics)). With `events.enabled=true`, volumes near or at their limit now get `QuotaNearLimit` and `QuotaExceeded` Events, up to 50 per sync interval after a start.
 - Upgrading from a release older than v0.4.0 (which ran a `Deployment`): Helm deletes the `Deployment` and creates a `DaemonSet`, one pod per node matching `nodeSelector`. It is not a rolling update.
 
 ### Uninstall
@@ -522,7 +523,7 @@ kubectl delete crd quotapolicies.quota.nfs.io
 | `metrics.serviceMonitor.honorLabels` | `true` | Keep the scraped `namespace` (the claim's) over the target's |
 | `metrics.prometheusRule.enabled` | `false` | Enable PrometheusRule alerting |
 | `metrics.prometheusRule.labels` | `{}` | PrometheusRule labels |
-| `metrics.prometheusRule.syncStaleSeconds` | unset | Age at which `NFSQuotaSyncStale` fires. Unset: 10 × `config.syncInterval`; required if that is not written in whole h/m/s |
+| `metrics.prometheusRule.syncStaleSeconds` | unset | Age at which `NFSQuotaSyncStale` and `NFSQuotaUsageSampleStale` fire. Unset: 10 × `config.syncInterval`; required if that is not written in whole h/m/s |
 | `dashboard.enabled` | `false` | Deploy Grafana dashboard ConfigMap |
 | `dashboard.labels` | `{}` | Additional labels for dashboard ConfigMap |
 | `dashboard.annotations` | `{}` | Annotations for dashboard ConfigMap |
@@ -1064,6 +1065,9 @@ nfs_quota_directories_total 45
 nfs_quota_warning_count 3
 nfs_quota_exceeded_count 1
 
+# Age of the usage values above
+nfs_quota_usage_sample_timestamp_seconds 1798128010
+
 # Enforcement and sync health
 nfs_quota_agent_pv_status{status="applied",reason=""} 44
 nfs_quota_agent_pv_status{status="failed",reason="UnsafePath"} 1
@@ -1072,14 +1076,28 @@ nfs_quota_agent_limits_enforced 1
 nfs_quota_agent_last_full_sync_timestamp_seconds 1798128000
 ```
 
+The disk, per-directory and summary values are not read by a scrape. A
+background sampler collects them at start and then every sync interval
+(`config.syncInterval` / `--sync-interval`), and a scrape formats its last
+sample. `nfs_quota_usage_sample_timestamp_seconds` is when that sample was
+completed (0 before the first, while the usage series are absent); the values are
+at most one interval plus one collection old. A collection still running at the
+next tick makes that tick be skipped, so one longer than the interval can let
+values age to about one interval plus two collections. A collection longer than
+five intervals is discarded and the previous sample stays; a hung quota report or
+directory walk cannot be cancelled and stops the sampling until a restart
+(`NFSQuotaUsageSampleStale` reports both). An HA standby samples and exports
+usage like the active node.
+
 The three per-directory series name the volume and tenant: `pv` is the PV the
 directory belongs to, `pvc` and `namespace` are its claim. Only a PV this agent
 would limit counts: one it manages (`provisionerName` / `processAllNFS`) whose
-path it does not refuse. A Bound PV comes before one in another phase, so a
-re-used directory carries the new claim's name; a released PV keeps naming its
-directory until a Bound PV, managed or not, uses it. Within one phase a direct
-mapping beats a basename one, then PV name; two or more basename mappings alone
-name none. `pv` and `pvc` are empty, and `namespace` is not written, where there
+path it does not refuse (including a released PV's basename mapping that a
+StorageClass-selecting `QuotaPolicy` would refuse). A Bound PV comes first, so a
+re-used directory carries the new claim's name; then a Released one, then any
+other phase. A released PV keeps naming its directory until a Bound PV, managed
+or not, uses it. Within one of these ranks a direct mapping beats a basename one,
+then PV name; two or more basename mappings, all Bound or all not, name none. `pv` and `pvc` are empty, and `namespace` is not written, where there
 is no such value.
 
 As for quotas, the NFS server a PV names is not compared. With more than one NFS
@@ -1088,9 +1106,8 @@ or a basename that maps onto a local directory, is not told apart from a local
 one. Keep export paths distinct and set `config.nfsServerPath`, or leave
 `processAllNFS` off and give each server's provisioner its own name.
 
-The names come from the PVs listed by the last successful full sync, plus up to
-30s of metrics cache. A new, changed or deleted PV or claim shows only after the
-next one, and while syncs keep failing (for example, PVs cannot be listed) the
+The names come from the PVs listed by the last successful full sync. A new,
+changed or deleted PV or claim shows only after the next one, and while syncs keep failing (for example, PVs cannot be listed) the
 old names stay with no time limit; watch
 `nfs_quota_agent_last_full_sync_timestamp_seconds` (the `NFSQuotaSyncStale`
 alert). After an agent restart the series are unnamed until the first sync
@@ -1149,10 +1166,31 @@ With `metrics.prometheusRule.enabled=true` the chart defines these alerts:
 | `NFSQuotaEnforcementUnknown` | the latest check could not decide whether limits are enforced (not on an HA standby) | the hold time below | warning |
 | `NFSQuotaSyncStale` | no full sync succeeded for `syncStaleSeconds` (default 10 sync intervals), or none yet (not on an HA standby) | 5m | warning |
 | `NFSQuotaVerificationFailing` | a read-back did not match in the last 15m | 1m | warning |
+| `NFSQuotaUsageSampleStale` | no usage sample completed for `syncStaleSeconds`, or none yet (not on an HA standby) | 5m | warning |
 
 The hold time is the larger of 300s and 2 sync intervals, whether or not
 `syncStaleSeconds` is set. If `config.syncInterval` is not written in whole
 h/m/s, it is the larger of 300s and a fifth of `syncStaleSeconds`.
+
+With `events.enabled=true`, the active agent also reports usage as Events, from
+each usage sample, on the PV the directory is named after (above). A directory
+without such a PV, or without a limit in the quota report, gets none. The
+thresholds are those of the two usage alerts and are not configurable. The
+sampler, and so these Events, needs the metrics endpoint (on unless
+`--metrics-addr` is empty):
+
+| Event | Type | When | Message |
+|---|---|---|---|
+| `QuotaNearLimit` | Normal | usage goes above 90% of the limit | `Usage is above 90% of the quota limit of <limit>` |
+| `QuotaExceeded` | Warning | usage reaches 100% | `Usage has reached the quota limit of <limit>` |
+
+A volume gets one Event when it enters a level and none while it stays there. It
+is re-armed only after usage falls below 85%, so one hovering at a threshold does
+not repeat. While it is still over a threshold, the Event for where it is then is
+repeated once per 24h. The state is in memory: after a restart or an HA failover,
+every volume still over a threshold is reported once more, at most 50 Events per
+sample, exceeded ones first. A volume that crosses again within two sync
+intervals of the same message is suppressed by the recorder's de-duplication.
 
 `nfs_quota_agent_reconcile_phase_duration_seconds{phase}` is a histogram with
 1ms–5s buckets (plus +Inf), `_sum` and `_count`. Fixed phases are `lock_wait`
@@ -1164,7 +1202,7 @@ Each successful or failed watch reconcile records every phase once; skipped
 phases are zero, including cache hits. HA standby and full sync are excluded.
 Queue wait is unavailable because the coalescing queue does not store enqueue
 timestamps. Async Event delivery and work before taking the mutex are excluded.
-This histogram is fresh on every scrape; other metrics retain their 30s cache.
+This histogram is fresh on every scrape, as is the formatting of the last usage sample; the other metrics retain their 30s cache.
 
 Prebound E2E phase 2 reports histogram deltas as `phase_seconds_total`,
 `phase_seconds_mean`, `phase_time_share`, and `reconciles_counted`. Shares divide

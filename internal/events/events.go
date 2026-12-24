@@ -72,11 +72,11 @@ const (
 	// post-apply read-back (verifyQuotaOnDisk) found the on-disk state
 	// didn't match what was requested (#10). Warning.
 	QuotaVerificationFailed Reason = "QuotaVerificationFailed"
-	// QuotaExceeded: current usage is at or above the enforced limit.
+	// QuotaExceeded: sampled usage is at or above the enforced limit.
 	// Warning.
 	QuotaExceeded Reason = "QuotaExceeded"
-	// QuotaNearLimit: current usage is at or above 90% of the enforced
-	// limit but has not reached it. Normal.
+	// QuotaNearLimit: sampled usage is above 90% of the enforced limit but has
+	// not reached it. Normal.
 	QuotaNearLimit Reason = "QuotaNearLimit"
 	// PolicyClamped: a QuotaPolicy (quota.nfs.io/v1alpha1) clamped the
 	// effective quota down to its maxQuota (quotapolicy.BoundClampedToMax).

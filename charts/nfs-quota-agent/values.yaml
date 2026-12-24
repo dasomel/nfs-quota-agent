@@ -322,7 +322,8 @@ metrics:
     enabled: false
     # labels:
     #   role: alert-rules
-    # Age of the last successful full sync at which NFSQuotaSyncStale fires, a
+    # Age of the last successful full sync at which NFSQuotaSyncStale fires, and
+    # of the last usage sample at which NFSQuotaUsageSampleStale does, a
     # positive whole number of seconds.
     # Unset: 10 x config.syncInterval (300 at the default 30s). Required when
     # syncInterval is not written in whole h/m/s.

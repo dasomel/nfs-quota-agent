@@ -1,0 +1,133 @@
+package agent
+
+import (
+	"cmp"
+	"math"
+	"slices"
+	"time"
+
+	v1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/types"
+
+	"github.com/dasomel/nfs-quota-agent/internal/events"
+	"github.com/dasomel/nfs-quota-agent/internal/status"
+	"github.com/dasomel/nfs-quota-agent/internal/util"
+)
+
+const (
+	// usageRearmPct is where an announced volume is forgotten: 5 points under
+	// NearLimitPct, so that one moving around a threshold as files come and go
+	// does not emit at every crossing.
+	usageRearmPct = status.NearLimitPct - 5
+	// usageEventRepeat is how often a volume still over a threshold is
+	// announced again, for an operator who missed it.
+	usageEventRepeat = 24 * time.Hour
+	// maxUsageEventsPerSample caps one sample's events, so that many volumes
+	// over a limit at start-up do not fill the recorder's queue (client-go drops
+	// beyond 1000); the rest follow with the next samples.
+	maxUsageEventsPerSample = 50
+)
+
+const (
+	usageBelow = iota
+	usageNear
+	usageExceeded
+)
+
+// usageEventState is what has been announced for a PV.
+type usageEventState struct {
+	uid   types.UID
+	level int
+	at    time.Time
+}
+
+type usageEvent struct {
+	pv    *v1.PersistentVolume
+	level int
+	limit uint64
+}
+
+func usageLevel(pct float64) int {
+	switch {
+	case pct >= status.ExceededPct:
+		return usageExceeded
+	case pct > status.NearLimitPct:
+		return usageNear
+	}
+	return usageBelow
+}
+
+// emitUsageEvents announces the volumes of sample that are near or at their
+// limit. Only the sampler calls it, one sample at a time.
+//
+// D2 (#302): an event marks entry into a level higher than any announced, then
+// nothing until usageEventRepeat, or until usage fell below usageRearmPct and
+// rose again. The state is in memory. Cost: after a restart or a failover every
+// volume still over a threshold is announced once more, and an event the
+// recorder or the API server drops is only repeated a period later. Escape
+// hatch: the usage metrics and their alerts do not depend on any of this.
+func (a *QuotaAgent) emitUsageEvents(sample *status.UsageSample) {
+	if !a.HAActive() {
+		a.usageEventStates = nil
+		return
+	}
+	snap := a.volumeSnapshot.Load()
+	if snap == nil {
+		return
+	}
+	if a.usageEventStates == nil {
+		a.usageEventStates = make(map[string]usageEventState)
+	}
+
+	var due []usageEvent
+	for _, du := range sample.Dirs {
+		pv := snap.objects[du.Path]
+		// No limit in the report is no verdict: a failed report reads that way.
+		if pv == nil || du.Quota == 0 {
+			continue
+		}
+		state, known := a.usageEventStates[pv.Name]
+		if known && state.uid != pv.UID {
+			state, known = usageEventState{}, false
+		}
+		if du.QuotaPct < usageRearmPct {
+			if known {
+				delete(a.usageEventStates, pv.Name)
+			}
+			continue
+		}
+		level := usageLevel(du.QuotaPct)
+		if level == usageBelow || level <= state.level && sample.At.Sub(state.at) < usageEventRepeat {
+			continue
+		}
+		due = append(due, usageEvent{pv: pv, level: level, limit: du.Quota})
+	}
+
+	// A PV that no longer names a directory is forgotten.
+	named := make(map[string]bool, len(snap.objects))
+	for _, pv := range snap.objects {
+		named[pv.Name] = true
+	}
+	for name := range a.usageEventStates {
+		if !named[name] {
+			delete(a.usageEventStates, name)
+		}
+	}
+
+	slices.SortFunc(due, func(x, y usageEvent) int {
+		return cmp.Or(cmp.Compare(y.level, x.level), cmp.Compare(x.pv.Name, y.pv.Name))
+	})
+	for _, e := range due[:min(len(due), maxUsageEventsPerSample)] {
+		state := a.usageEventStates[e.pv.Name]
+		a.usageEventStates[e.pv.Name] = usageEventState{uid: e.pv.UID, level: max(e.level, state.level), at: sample.At}
+		// No live usage figure: the recorder compares messages to de-duplicate.
+		limit := util.FormatBytes(int64(min(e.limit, math.MaxInt64)))
+		if e.level == usageExceeded {
+			a.eventRecorder.Event(e.pv, events.TypeWarning, events.QuotaExceeded,
+				"Usage has reached the quota limit of %s", limit)
+		} else {
+			a.eventRecorder.Event(e.pv, events.TypeNormal, events.QuotaNearLimit,
+				"Usage is above %d%% of the quota limit of %s", status.NearLimitPct, limit)
+		}
+	}
+}

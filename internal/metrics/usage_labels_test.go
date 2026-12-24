@@ -63,9 +63,8 @@ func mkdirs(t *testing.T, base string, dirs ...string) {
 func TestUsage_SameBasenameWithoutPVIsNotDuplicated(t *testing.T) {
 	base := t.TempDir()
 	mkdirs(t, base, "ns1/data", "ns2/data")
-	c := &Collector{agent: &fakeAgent{basePath: base}}
-	c.updateMetrics()
-	parseExposition(t, c.metrics)
+	c := &Collector{agent: &fakeAgent{basePath: base, sample: collected(base)}}
+	parseExposition(t, c.usageMetrics())
 }
 
 func wantSeries(t *testing.T, got map[string]string, key, value string) {
@@ -78,12 +77,11 @@ func wantSeries(t *testing.T, got map[string]string, key, value string) {
 func TestUsage_SameClaimNameInTwoNamespaces(t *testing.T) {
 	base := t.TempDir()
 	mkdirs(t, base, "ns1/data", "ns2/data")
-	c := &Collector{agent: &fakeAgent{basePath: base, volumeLabels: map[string]status.VolumeLabels{
+	c := &Collector{agent: &fakeAgent{basePath: base, sample: collected(base), volumeLabels: map[string]status.VolumeLabels{
 		filepath.Join(base, "ns1/data"): {PV: "pv-1", PVC: "data", Namespace: "ns1"},
 		filepath.Join(base, "ns2/data"): {PV: "pv-2", PVC: "data", Namespace: "ns2"},
 	}}}
-	c.updateMetrics()
-	got := parseExposition(t, c.metrics)
+	got := parseExposition(t, c.usageMetrics())
 	wantSeries(t, got, "nfs_quota_used_bytes{directory=data,namespace=ns1,pv=pv-1,pvc=data}", "0")
 	wantSeries(t, got, "nfs_quota_used_bytes{directory=data,namespace=ns2,pv=pv-2,pvc=data}", "0")
 }

@@ -137,6 +137,20 @@ func TestRowNamesTheBoundPVOfAReusedDirectory(t *testing.T) {
 	}
 }
 
+// Until a claim is bound, a re-used directory is the Released claim's.
+func TestRowNamesTheReleasedPVBeforeOtherPhases(t *testing.T) {
+	for _, names := range [][2]string{{"a-old", "b-next"}, {"b-old", "a-next"}} {
+		base := t.TempDir()
+		mustMkdir(t, filepath.Join(base, "reused"))
+		old, next := appliedPV(names[0], "/export/reused"), appliedPV(names[1], "/export/reused")
+		old.Status.Phase, next.Status.Phase = v1.VolumeReleased, v1.VolumeAvailable
+		srv := &Server{basePath: base, nfsServerPath: "/export", client: fake.NewSimpleClientset(old, next)}
+		if rows := apiRows(t, srv); len(rows) != 1 || rows[0]["pvName"] != names[0] {
+			t.Fatalf("rows = %v, want %s", rows, names[0])
+		}
+	}
+}
+
 // The agent's mapping (pvpath.ToLocal) is used as is; a result outside the
 // base path is never shown or joined.
 func TestRowsNeverPointOutsideTheBasePath(t *testing.T) {

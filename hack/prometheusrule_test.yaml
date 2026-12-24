@@ -207,3 +207,39 @@ tests:
         exp_samples:
           - labels: 'ALERTS{alertname="NFSQuotaUsageExceeded",alertstate="firing",directory="data",pv="pv-2",pvc="data",namespace="ns2",severity="critical"}'
             value: 1
+
+  # Default syncInterval 30s: stale after 300s of age, then for 5m.
+  - name: a stale or never taken usage sample fires, a fresh one and a standby do not
+    interval: 1m
+    input_series:
+      - series: 'nfs_quota_usage_sample_timestamp_seconds{instance="stale"}'
+        values: '1x30'
+      - series: 'nfs_quota_agent_ha_active{instance="stale"}'
+        values: '1x30'
+      - series: 'nfs_quota_usage_sample_timestamp_seconds{instance="never"}'
+        values: '0x30'
+      - series: 'nfs_quota_agent_ha_active{instance="never"}'
+        values: '1x30'
+      - series: 'nfs_quota_usage_sample_timestamp_seconds{instance="fresh"}'
+        values: '1+60x30'
+      - series: 'nfs_quota_agent_ha_active{instance="fresh"}'
+        values: '1x30'
+      - series: 'nfs_quota_usage_sample_timestamp_seconds{instance="standby-stale"}'
+        values: '1x30'
+      - series: 'nfs_quota_agent_ha_active{instance="standby-stale"}'
+        values: '0x30'
+      - series: 'nfs_quota_usage_sample_timestamp_seconds{instance="standby-never"}'
+        values: '0x30'
+      - series: 'nfs_quota_agent_ha_active{instance="standby-never"}'
+        values: '0x30'
+    promql_expr_test:
+      - expr: ALERTS{alertname="NFSQuotaUsageSampleStale",alertstate="firing",instance="stale"}
+        eval_time: 9m
+        exp_samples: []
+      - expr: ALERTS{alertname="NFSQuotaUsageSampleStale",alertstate="firing"}
+        eval_time: 20m
+        exp_samples:
+          - labels: 'ALERTS{alertname="NFSQuotaUsageSampleStale",alertstate="firing",instance="never",severity="warning"}'
+            value: 1
+          - labels: 'ALERTS{alertname="NFSQuotaUsageSampleStale",alertstate="firing",instance="stale",severity="warning"}'
+            value: 1

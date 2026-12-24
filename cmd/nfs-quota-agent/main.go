@@ -417,8 +417,14 @@ func runAgent(args []string) {
 		slog.Info("Kubernetes Events enabled", "reportingController", events.ReportingController)
 	}
 
+	// Handle signals
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer cancel()
+
 	// Start metrics server if address is set
 	if metricsAddr != "" {
+		// Scrapes only format what the sampler collected.
+		ag.StartUsageSampler(ctx)
 		go metrics.StartServer(metricsAddr, ag, version)
 	}
 
@@ -438,10 +444,6 @@ func runAgent(args []string) {
 			}
 		}()
 	}
-
-	// Handle signals
-	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer cancel()
 
 	if err := ag.Run(ctx); err != nil {
 		slog.Error("Agent failed", "error", err)

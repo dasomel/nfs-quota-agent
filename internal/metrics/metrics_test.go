@@ -57,6 +57,7 @@ type fakeAgent struct {
 	pvStatus                     status.PVStatusCounts
 	volumeLabels                 map[string]status.VolumeLabels
 	enforced, enforcementChecked bool
+	sample                       *status.UsageSample
 
 	shrinkGuardPrimed             bool
 	shrinkGuardPrimeFailures      int64
@@ -71,8 +72,6 @@ type fakeAgent struct {
 
 func (f *fakeAgent) BasePath() string       { return f.basePath }
 func (f *fakeAgent) AppliedQuotaCount() int { return f.appliedCount }
-func (f *fakeAgent) ProjectsFile() string   { return "/etc/projects" }
-func (f *fakeAgent) ProjidFile() string     { return "/etc/projid" }
 
 func (f *fakeAgent) LivenessOK() (bool, string) {
 	if f.liveReason == "" && f.liveOK {
@@ -103,6 +102,8 @@ func (f *fakeAgent) PVStatusCounts() status.PVStatusCounts        { return f.pvS
 func (f *fakeAgent) LimitsEnforcement() (bool, bool)              { return f.enforced, f.enforcementChecked }
 func (f *fakeAgent) VolumeLabels() map[string]status.VolumeLabels { return f.volumeLabels }
 
+func (f *fakeAgent) UsageSample() *status.UsageSample { return f.sample }
+
 func (f *fakeAgent) ShrinkGuardPrimed() bool         { return f.shrinkGuardPrimed }
 func (f *fakeAgent) ShrinkGuardPrimeFailures() int64 { return f.shrinkGuardPrimeFailures }
 
@@ -127,13 +128,20 @@ func (f *fakeAgent) ReconcilePhaseHistogram() ([]float64, map[string][]int64, ma
 	return []float64{.001, 5}, map[string][]int64{"apply": {1, 1}}, map[string]float64{"apply": .011}, map[string]int64{"apply": 2}
 }
 
+// collected is a sample of dir as the agent's sampler takes it.
+func collected(dir string) *status.UsageSample {
+	sample := status.CollectUsage(dir, "/etc/projects", "/etc/projid")
+	sample.At = time.Unix(1700000000, 0)
+	return sample
+}
+
 func TestHandleMetrics_Basic(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, "pvc-1"), 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
 
-	c := &Collector{agent: &fakeAgent{basePath: dir, appliedCount: 5}, version: "v1.2.3"}
+	c := &Collector{agent: &fakeAgent{basePath: dir, appliedCount: 5, sample: collected(dir)}, version: "v1.2.3"}
 
 	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
 	w := httptest.NewRecorder()
@@ -155,6 +163,7 @@ func TestHandleMetrics_Basic(t *testing.T) {
 		"nfs_disk_used_percent",
 		`nfs_quota_used_bytes{directory="pvc-1",pv="",pvc=""}`,
 		"nfs_quota_directories_total 1",
+		"nfs_quota_usage_sample_timestamp_seconds 1700000000",
 		"nfs_quota_applied_total 5",
 		"nfs_quota_agent_reconcile_queue_depth",
 		"nfs_quota_agent_reconcile_total",
@@ -312,7 +321,7 @@ func TestHandleMetrics_LastFullSyncZeroWhenNeverSucceeded(t *testing.T) {
 
 func TestHandleMetrics_NoDirectories(t *testing.T) {
 	dir := t.TempDir()
-	c := &Collector{agent: &fakeAgent{basePath: dir, appliedCount: 0}}
+	c := &Collector{agent: &fakeAgent{basePath: dir, sample: collected(dir), appliedCount: 0}}
 
 	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
 	w := httptest.NewRecorder()
@@ -328,7 +337,7 @@ func TestHandleMetrics_NoDirectories(t *testing.T) {
 }
 
 func TestHandleMetrics_DiskUsageError(t *testing.T) {
-	c := &Collector{agent: &fakeAgent{basePath: "/nonexistent/path/for/nfs-quota-agent-test", appliedCount: 2}}
+	c := &Collector{agent: &fakeAgent{basePath: "/nonexistent/path/for/nfs-quota-agent-test", sample: collected("/nonexistent/path/for/nfs-quota-agent-test"), appliedCount: 2}}
 
 	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
 	w := httptest.NewRecorder()
@@ -352,7 +361,7 @@ func TestHandleMetrics_CachesWithinInterval(t *testing.T) {
 	c.handleMetrics(w1, req)
 
 	// Stamp a sentinel body with a recent lastUpdate: a call within the
-	// 30s freshness window preserves it and only appends live phase metrics.
+	// 30s freshness window preserves it and only appends the usage sample and live phase metrics.
 	c.mu.Lock()
 	c.metrics = "sentinel-content"
 	c.lastUpdate = time.Now()
@@ -360,7 +369,7 @@ func TestHandleMetrics_CachesWithinInterval(t *testing.T) {
 
 	w2 := httptest.NewRecorder()
 	c.handleMetrics(w2, req)
-	if w2.Body.String() != "sentinel-content"+c.phaseMetrics() {
+	if w2.Body.String() != "sentinel-content"+c.usageMetrics()+c.phaseMetrics() {
 		t.Fatalf("expected cached sentinel content, got %q", w2.Body.String())
 	}
 }

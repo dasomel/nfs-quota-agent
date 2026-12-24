@@ -110,6 +110,21 @@ spec:
           annotations:
             summary: "NFS Quota full sync is stale on {{ `{{ $labels.instance }}` }}"
             description: "No full sync has succeeded for over {{ $stale }}s, or none since the agent started. Check the agent log for sync errors and its /ready response."
+        - alert: NFSQuotaUsageSampleStale
+          # Same age as NFSQuotaSyncStale: the sampler runs on the same interval.
+          # The second branch is an agent that has never completed a sample.
+          expr: |
+            (
+              time() - (nfs_quota_usage_sample_timestamp_seconds > 0) > {{ $stale }}
+              or nfs_quota_usage_sample_timestamp_seconds == 0
+            )
+            and nfs_quota_agent_ha_active == 1
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "NFS Quota usage sample is stale on {{ `{{ $labels.instance }}` }}"
+            description: "No usage sample has completed for over {{ $stale }}s, or none since the agent started, so usage metrics, their alerts and the usage events are out of date. A quota report or directory walk is hung or too slow: check the agent log."
         - alert: NFSQuotaVerificationFailing
           expr: increase(nfs_quota_agent_verification_failures_total[15m]) > 0
           for: 1m
