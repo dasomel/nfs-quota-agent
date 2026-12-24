@@ -17,7 +17,10 @@ limitations under the License.
 package agent
 
 import (
+	"maps"
 	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 
 	v1 "k8s.io/api/core/v1"
@@ -26,6 +29,9 @@ import (
 	"github.com/dasomel/nfs-quota-agent/internal/audit"
 	"github.com/dasomel/nfs-quota-agent/internal/quota"
 )
+
+// maxLeftoverFailures bounds the failures remembered to record each only once.
+const maxLeftoverFailures = 1000
 
 // quotaOwner is a PV this process applied a limit for and whose deletion it
 // has not recorded yet.
@@ -47,23 +53,31 @@ func (a *QuotaAgent) trackQuotaOwnerLocked(pv *v1.PersistentVolume, owner quotaO
 	owner.uid = pv.UID
 	// A PV recreated under the same name ends its predecessor.
 	if previous, ok := a.quotaOwners[pv.Name]; ok && previous.uid != pv.UID {
-		a.recordPVDeletedLocked(pv.Name)
+		// Written under mu, like the CREATE and UPDATE entries of this same
+		// apply, which already wait for the audit writer here.
+		a.takeDeletedOwnerLocked(pv.Name)()
 	}
 	a.quotaOwners[pv.Name] = owner
 }
 
-// recordPVDeletedLocked writes the DELETE entry for a deleted PV, once. The
-// limit and mapping stay on disk until a takeover or orphan clean-up removes
-// them, each with an entry of its own. Caller holds mu.
-func (a *QuotaAgent) recordPVDeletedLocked(name string) {
+// takeDeletedOwnerLocked returns what writes the DELETE entry for a deleted PV,
+// once. The limit and mapping stay on disk until a takeover or orphan clean-up
+// removes them, each with an entry of its own. Caller holds mu.
+//
+// D11: the caller writes after releasing mu, so that a slow audit disk does not
+// stop other PVs from being applied. Cost: the entry can land in the log after
+// one written for a later apply.
+func (a *QuotaAgent) takeDeletedOwnerLocked(name string) (write func()) {
 	owner, ok := a.quotaOwners[name]
 	if !ok {
-		return
+		return func() {}
 	}
 	delete(a.quotaOwners, name)
-	if a.auditLogger != nil {
-		a.auditLogger.LogQuotaDelete(name, owner.path, owner.project, owner.projectID, nil,
-			audit.Removal{Reason: audit.ReasonPVDeleted, OldQuota: owner.enforcedBytes, FSType: a.fsType})
+	return func() {
+		if a.auditLogger != nil {
+			a.auditLogger.LogQuotaDelete(name, owner.path, owner.project, owner.projectID, nil,
+				audit.Removal{Reason: audit.ReasonPVDeleted, OldQuota: owner.enforcedBytes, FSType: a.fsType})
+		}
 	}
 }
 
@@ -85,15 +99,19 @@ func (a *QuotaAgent) recordMissedDeletions(before map[string]types.UID, listed [
 	for i := range listed {
 		exists[listed[i].Name] = listed[i].UID
 	}
+	var writes []func()
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	for name, uid := range before {
 		if now, ok := exists[name]; ok && now == uid {
 			continue
 		}
 		if owner, ok := a.quotaOwners[name]; ok && owner.uid == uid {
-			a.recordPVDeletedLocked(name)
+			writes = append(writes, a.takeDeletedOwnerLocked(name))
 		}
+	}
+	a.mu.Unlock()
+	for _, write := range writes {
+		write()
 	}
 }
 
@@ -110,7 +128,37 @@ func (a *QuotaAgent) mappedPaths() map[string]string {
 	return paths
 }
 
-// recordRetired writes one DELETE entry per project removed for pvName.
+// recordSwept writes the CLEANUP entry of an attempt to delete a leftover.
+//
+// D12: every sweep retries, so the same failure of the same path is recorded
+// once, until its error changes or it succeeds. Cost: the memory is lost on a
+// restart, and past maxLeftoverFailures paths a failure is recorded each time.
+func (a *QuotaAgent) recordSwept(path string, err error) {
+	a.orphanMu.Lock()
+	previous, known := a.leftoverFailures[path]
+	repeated := err != nil && known && previous == err.Error()
+	switch {
+	case err == nil:
+		delete(a.leftoverFailures, path)
+	case known || len(a.leftoverFailures) < maxLeftoverFailures:
+		a.leftoverFailures[path] = err.Error()
+	}
+	a.orphanMu.Unlock()
+	if !repeated && a.auditLogger != nil {
+		a.auditLogger.LogCleanup(path, filepath.Base(path), 0, err)
+	}
+}
+
+// forgetGoneLeftovers drops the failures of leftovers that no longer exist.
+func (a *QuotaAgent) forgetGoneLeftovers(found []string) {
+	a.orphanMu.Lock()
+	defer a.orphanMu.Unlock()
+	maps.DeleteFunc(a.leftoverFailures, func(path, _ string) bool { return !slices.Contains(found, path) })
+}
+
+// recordRetired writes one DELETE entry per project removed for pvName. It is
+// called under mu: it has to precede the CREATE of the same apply, which is
+// written under mu too.
 func (a *QuotaAgent) recordRetired(claim quota.ProjectClaim, paths map[string]string, localPath, pvName string, err error) {
 	if a.auditLogger == nil {
 		return

@@ -18,6 +18,7 @@ package agent
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -153,6 +154,18 @@ func checkNoSymlink(base, path string) error {
 // trashPrefix names a directory set aside for deletion. Every scan skips names
 // with a leading dot, so only sweepLeftovers looks at one again.
 const trashPrefix = ".nqa-delete-"
+
+// newTrashName and isTrashName are the one definition of a leftover's name:
+// the prefix and a correlation ID. D13: the sweep takes nothing else, so a
+// directory someone merely named alike is neither deleted nor audited. Every
+// release that wrote leftovers used this format.
+func newTrashName() string { return trashPrefix + newCorrelationID() }
+
+func isTrashName(name string) bool {
+	id, ok := strings.CutPrefix(name, trashPrefix)
+	b, err := hex.DecodeString(id)
+	return ok && err == nil && len(b) == correlationIDBytes && id == strings.ToLower(id)
+}
 
 // Test seams for the two filesystem steps of a removal.
 var (
@@ -402,8 +415,13 @@ func (a *QuotaAgent) RemoveOrphan(orphan ui.OrphanInfo) (err error) {
 // renamed out of the way and its mapping and cache entry are dropped. It
 // returns what is left to delete.
 func (a *QuotaAgent) detachOrphan(path string) (trash string, err error) {
+	// Written after mu is released, see takeDeletedOwnerLocked.
+	record := func() {}
 	a.mu.Lock()
-	defer a.mu.Unlock()
+	defer func() {
+		a.mu.Unlock()
+		record()
+	}()
 
 	// Same HA standby gate as ensureQuota (agent.go). Orphan removal is
 	// destructive filesystem mutation too, so a standby instance must not
@@ -420,7 +438,7 @@ func (a *QuotaAgent) detachOrphan(path string) (trash string, err error) {
 		return "", err
 	}
 
-	trash = filepath.Join(filepath.Dir(path), trashPrefix+newCorrelationID())
+	trash = filepath.Join(filepath.Dir(path), newTrashName())
 	switch err := renameBelowBase(a.nfsBasePath, path, trash); {
 	case errors.Is(err, fs.ErrNotExist):
 		trash = ""
@@ -452,8 +470,10 @@ func (a *QuotaAgent) detachOrphan(path string) (trash string, err error) {
 		}
 		if id != "" && a.auditLogger != nil {
 			n, _ := strconv.ParseUint(id, 10, 32) // 0, omitted, if not a number
-			a.auditLogger.LogQuotaDelete("", path, name, uint32(n), removeErr,
-				audit.Removal{Reason: audit.ReasonOrphanRemoved, FSType: a.fsType})
+			record = func() {
+				a.auditLogger.LogQuotaDelete("", path, name, uint32(n), removeErr,
+					audit.Removal{Reason: audit.ReasonOrphanRemoved, FSType: a.fsType})
+			}
 		}
 	}
 
@@ -481,7 +501,13 @@ func (a *QuotaAgent) leftovers() []string {
 			continue
 		}
 		for _, match := range matches {
-			found = append(found, filepath.Join(a.nfsBasePath, match))
+			path := filepath.Join(a.nfsBasePath, match)
+			if !isTrashName(filepath.Base(path)) {
+				continue
+			}
+			if info, err := os.Lstat(path); err == nil && info.IsDir() {
+				found = append(found, path)
+			}
 		}
 	}
 	return found
@@ -492,15 +518,17 @@ func (a *QuotaAgent) sweepLeftovers() {
 	if a.cleanupDryRun || !a.HAActive() {
 		return
 	}
-	for _, path := range a.leftovers() {
+	found := a.leftovers()
+	a.forgetGoneLeftovers(found)
+	for _, path := range found {
 		a.mu.Lock()
 		err := a.checkOrphanRemovable(path)
 		a.mu.Unlock()
+		// A refusal attempts nothing, so it is not audited: a PV's owner can
+		// make such directories inside their volume.
 		if err == nil {
 			err = removeTree(a.nfsBasePath, path)
-		}
-		if a.auditLogger != nil {
-			a.auditLogger.LogCleanup(path, filepath.Base(path), 0, err)
+			a.recordSwept(path, err)
 		}
 		if err != nil {
 			slog.Warn("Could not remove a directory left by an interrupted cleanup", "path", path, "error", err)

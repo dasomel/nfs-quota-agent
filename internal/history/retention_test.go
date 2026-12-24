@@ -284,7 +284,11 @@ func TestUnreadableFileIsSetAside(t *testing.T) {
 			if err := s.Record(usagesOf(1, 1)); err != nil {
 				t.Fatal(err)
 			}
-			if kept, err := os.ReadFile(path + ".unreadable"); err != nil || string(kept) != content {
+			copies, err := filepath.Glob(path + ".unreadable.*")
+			if err != nil || len(copies) != 1 {
+				t.Fatalf("copies = %v, %v", copies, err)
+			}
+			if kept, err := os.ReadFile(filepath.Clean(copies[0])); err != nil || string(kept) != content {
 				t.Errorf("original not kept: %q, %v", kept, err)
 			}
 		})

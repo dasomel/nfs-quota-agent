@@ -326,6 +326,9 @@ type QuotaAgent struct {
 	cleanupDryRun     bool
 	orphanLastSeen    map[string]time.Time
 	orphanMu          sync.Mutex
+	// leftoverFailures is the last recorded error per leftover; guarded by
+	// orphanMu. See recordSwept.
+	leftoverFailures map[string]string
 
 	// History configuration
 	historyStore *history.Store
@@ -422,6 +425,7 @@ func NewQuotaAgent(client kubernetes.Interface, nfsBasePath, nfsServerPath, prov
 		orphanGracePeriod:               24 * time.Hour,
 		cleanupDryRun:                   true,
 		orphanLastSeen:                  make(map[string]time.Time),
+		leftoverFailures:                make(map[string]string),
 		eventRecorder:                   events.NewNoop(),
 	}
 }
@@ -646,10 +650,14 @@ func (a *QuotaAgent) forgetAppliedQuotaForPV(pv *v1.PersistentVolume) {
 	// in the first place) must not also skip this.
 	a.eventRecorder.Forget(pv.Name)
 
+	record := func() {}
 	a.mu.Lock()
-	defer a.mu.Unlock()
+	defer func() {
+		a.mu.Unlock()
+		record()
+	}()
 	if owner, ok := a.quotaOwners[pv.Name]; ok && owner.uid == pv.UID {
-		a.recordPVDeletedLocked(pv.Name)
+		record = a.takeDeletedOwnerLocked(pv.Name)
 	}
 
 	nfsPath := a.getNFSPath(pv)
@@ -1492,6 +1500,8 @@ type policyAttempt struct {
 	decision quotapolicy.BoundDecision
 }
 
+const correlationIDBytes = 16
+
 // newCorrelationID generates a fresh opaque per-attempt identifier (#14):
 // 16 random bytes (crypto/rand, stdlib only -- no new dependency), hex
 // encoded. Agent-side and ephemeral -- never derived from or persisted to
@@ -1507,7 +1517,7 @@ type policyAttempt struct {
 // exactly what the correlation ID's per-attempt uniqueness guarantee
 // forbids.
 func newCorrelationID() string {
-	var b [16]byte
+	var b [correlationIDBytes]byte
 	_, _ = rand.Read(b[:])
 	return hex.EncodeToString(b[:])
 }

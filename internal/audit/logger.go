@@ -99,6 +99,11 @@ func NewLogger(config Config) (*Logger, error) {
 	return logger, nil
 }
 
+// NewWriterLogger returns a logger writing to w, without a file or rotation.
+func NewWriterLogger(w io.Writer) *Logger {
+	return &Logger{writer: w, enabled: true}
+}
+
 // Log writes an audit entry
 func (l *Logger) Log(entry Entry) error {
 	if !l.enabled {

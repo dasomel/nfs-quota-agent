@@ -102,6 +102,12 @@ type Store struct {
 	mu     sync.RWMutex
 	// saveMu keeps two Records from writing the temporary file at once.
 	saveMu sync.Mutex
+	// unloaded is set while the file exists but could not be read; guarded by
+	// saveMu once the store is in use.
+	unloaded bool
+	// Test seams for the two steps that make a save durable.
+	syncFile func(*os.File) error
+	rename   func(from, to string) error
 }
 
 // NewStore creates a new history store
@@ -120,6 +126,8 @@ func NewStore(filePath string, interval, retention time.Duration) (*Store, error
 		maxPoints: maxPoints,
 		now:       time.Now,
 		series:    map[string][]point{},
+		syncFile:  (*os.File).Sync,
+		rename:    os.Rename,
 	}
 
 	// Load existing data
@@ -139,6 +147,21 @@ func (h *Store) Interval() time.Duration {
 func (h *Store) Record(usages []status.DirUsage) error {
 	h.saveMu.Lock()
 	defer h.saveMu.Unlock()
+
+	// D9: a file that is there but could not be read is intact, so it is never
+	// saved over; the load is tried again each time, and NewStore has logged
+	// the reason once. Cost: nothing is collected until it can be read.
+	if h.unloaded {
+		err := h.load()
+		if h.unloaded {
+			return nil
+		}
+		if err != nil {
+			slog.Warn("Failed to load existing history", "error", err)
+		} else {
+			slog.Info("History file readable again")
+		}
+	}
 
 	h.add(usages)
 	return h.save()

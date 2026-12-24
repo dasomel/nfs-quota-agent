@@ -27,6 +27,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
+	"time"
 )
 
 const (
@@ -34,6 +36,8 @@ const (
 	// maxFileBytes is the largest file load reads. maxPoints samples take about
 	// 25 MB at most plus the paths; a v0.7.0 file (100000 entries) is smaller.
 	maxFileBytes = 64 << 20
+	// maxUnreadable is how many set-aside files are kept.
+	maxUnreadable = 3
 )
 
 // fileData reads both formats: Series is version 2, Entries is v0.7.0's.
@@ -50,11 +54,14 @@ type fileSeries struct {
 }
 
 // load reads history from file. A file that cannot be understood is set aside,
-// so that the next save does not destroy it.
+// so that the next save does not destroy it. It leaves unloaded set if the file
+// is still in place and unread.
 func (h *Store) load() error {
+	h.unloaded = true
 	file, err := os.Open(filepath.Clean(h.filePath))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			h.unloaded = false
 			return nil
 		}
 		return err
@@ -76,9 +83,9 @@ func (h *Store) load() error {
 		}
 	}
 	if err != nil {
-		aside := h.filePath + ".unreadable"
-		return errors.Join(fmt.Errorf("history file set aside as %s: %w", aside, err), os.Rename(h.filePath, aside))
+		return h.setAside(err)
 	}
+	h.unloaded = false
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -99,6 +106,36 @@ func (h *Store) load() error {
 
 	slog.Info("Loaded history data", "entries", h.total)
 	return nil
+}
+
+// setAside renames the file that cause made unreadable. D10: each gets a name
+// of its own, so that a second failure does not overwrite the first copy, and
+// only the newest maxUnreadable stay, so that the state directory cannot fill
+// up. Cost: the fourth removes the first.
+func (h *Store) setAside(cause error) error {
+	prefix := h.filePath + ".unreadable."
+	aside := prefix + time.Now().UTC().Format("20060102T150405.000000000")
+	if err := h.rename(h.filePath, aside); err != nil {
+		return errors.Join(cause, err)
+	}
+	h.unloaded = false
+	cause = fmt.Errorf("history file set aside as %s: %w", aside, cause)
+
+	dir := filepath.Dir(h.filePath)
+	entries, err := os.ReadDir(dir) // sorted by name, so oldest first
+	if err != nil {
+		return errors.Join(cause, err)
+	}
+	var copies []string
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), filepath.Base(prefix)) {
+			copies = append(copies, filepath.Join(dir, e.Name()))
+		}
+	}
+	for _, old := range copies[:max(len(copies)-maxUnreadable, 0)] {
+		cause = errors.Join(cause, os.Remove(old))
+	}
+	return cause
 }
 
 // save replaces the file atomically. It streams, so that the file is never
@@ -124,13 +161,21 @@ func (h *Store) save() (err error) {
 		return err
 	}
 	// Without the sync a power cut can leave the renamed file empty.
-	if err := file.Sync(); err != nil {
+	if err := h.syncFile(file); err != nil {
 		return err
 	}
 	if err := file.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmpPath, h.filePath)
+	if err := h.rename(tmpPath, h.filePath); err != nil {
+		return err
+	}
+	// The rename is durable only once the directory is.
+	dir, err := os.Open(filepath.Dir(h.filePath))
+	if err != nil {
+		return err
+	}
+	return errors.Join(h.syncFile(dir), dir.Close())
 }
 
 func (h *Store) encode(w *bufio.Writer) error {

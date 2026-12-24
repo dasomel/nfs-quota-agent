@@ -230,13 +230,13 @@ func TestAudit_OrphanRemovalRecordsMappingRemoval(t *testing.T) {
 }
 
 func TestAudit_SweptLeftoverIsRecorded(t *testing.T) {
-	a := orphanAgent(t, trashPrefix+"abc")
+	a := orphanAgent(t, trashPrefix+hexID)
 	entries := withAudit(t, a)
 
 	a.sweepLeftovers()
 
 	got := entries(audit.ActionCleanup)
-	if len(got) != 1 || !got[0].Success || got[0].Path != filepath.Join(a.nfsBasePath, trashPrefix+"abc") {
+	if len(got) != 1 || !got[0].Success || got[0].Path != filepath.Join(a.nfsBasePath, trashPrefix+hexID) {
 		t.Fatalf("CLEANUP entries = %+v", got)
 	}
 }

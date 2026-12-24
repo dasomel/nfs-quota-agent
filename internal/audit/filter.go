@@ -22,6 +22,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -97,6 +98,22 @@ func QueryLog(filePath string, filter Filter) ([]Entry, error) {
 	return entries, nil
 }
 
+// removalNote says why a DELETE or CLEANUP entry removed something: "OK" alone
+// reads as if the limit were gone, which for pv_deleted it is not.
+func removalNote(e Entry) string {
+	if e.Action != ActionDelete && e.Action != ActionCleanup {
+		return ""
+	}
+	note := ""
+	if e.Reason != "" {
+		note += " reason=" + e.Reason
+	}
+	if e.ReplacedByPV != "" {
+		note += " replaced_by_pv=" + e.ReplacedByPV
+	}
+	return note
+}
+
 // PrintEntries prints audit entries in a formatted table
 func PrintEntries(entries []Entry, format string) {
 	switch format {
@@ -124,28 +141,31 @@ func PrintEntries(entries []Entry, format string) {
 			if len(pvName) > 30 {
 				pvName = pvName[:27] + "..."
 			}
-			path := entry.Path
+			// Quoted: a directory name can hold terminal control characters.
+			path := strconv.Quote(entry.Path)
 			if len(path) > 40 {
 				path = "..." + path[len(path)-37:]
 			}
 
-			fmt.Printf("%-20s %-8s %-30s %-40s %-10s %s\n",
+			fmt.Printf("%-20s %-8s %-30s %-40s %-10s %s%s\n",
 				entry.Timestamp.Format("2006-01-02 15:04:05"),
 				entry.Action,
 				pvName,
 				path,
 				status,
 				quota,
+				removalNote(entry),
 			)
 		}
 	default:
 		for _, entry := range entries {
-			fmt.Printf("[%s] %s: %s -> %s (success=%v)\n",
+			fmt.Printf("[%s] %s: %s -> %q (success=%v)%s\n",
 				entry.Timestamp.Format(time.RFC3339),
 				entry.Action,
 				entry.PVName,
 				entry.Path,
 				entry.Success,
+				removalNote(entry),
 			)
 		}
 	}

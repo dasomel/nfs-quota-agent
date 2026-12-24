@@ -134,7 +134,7 @@ func TestRemoveOrphan_DeletesOutsideTheLock(t *testing.T) {
 func TestRemoveOrphan_LeftoverBelowANamespace(t *testing.T) {
 	f := newEnforceFixture(t, quota.FSTypeXFS)
 	f.addPV(t, "live", "ns/live", 2)
-	old := filepath.Join(f.a.nfsBasePath, "ns", trashPrefix+"abc")
+	old := filepath.Join(f.a.nfsBasePath, "ns", newTrashName())
 	if err := os.Mkdir(old, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -467,7 +467,7 @@ func TestRemoveOrphan_AlreadyGone(t *testing.T) {
 // A PV may really use a directory named like a leftover.
 func TestRemoveOrphan_SweepSparesALiveVolume(t *testing.T) {
 	f := newEnforceFixture(t, quota.FSTypeXFS)
-	name := trashPrefix + "kept"
+	name := newTrashName()
 	f.addPV(t, "odd", name, 2)
 	f.a.cleanupDryRun = false
 	f.a.cleanupOrphans(context.Background())

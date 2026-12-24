@@ -125,8 +125,10 @@ history:
   # Interval between history snapshots
   interval: 5m
   # How long to keep history data. Every snapshot is kept for 25h, then one
-  # an hour up to 8 days, one per 6h up to 31 days and one a day beyond, at
-  # most 400000 samples in all (about 700 directories at these defaults).
+  # an hour up to 8 days and one per 6h up to 30 days; past the retention only
+  # each directory's 30-day baseline stays. At most 400000 samples are held:
+  # these periods fit about 700 directories at these defaults and double (up to
+  # 8 times) beyond, keeping a 30-day baseline for up to 5000 directories.
   retention: 720h  # 30 days
 
 # Namespace quota policy: the web UI's advisory Policies/Violations views
