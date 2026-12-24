@@ -6,19 +6,28 @@
   "changeContext": {
     "paths": [
       ".agents/evals/traces/2026-12-ui-status-reason-attention.json",
+      "cmd/nfs-quota-agent/main.go",
+      "cmd/nfs-quota-agent/status_pv.go",
+      "cmd/nfs-quota-agent/status_pv_test.go",
       "docs/web-ui.md",
       "docs/web-ui_ko.md",
+      "internal/status/display.go",
+      "internal/status/display_pv.go",
+      "internal/status/display_pv_test.go",
       "internal/ui/dashboard.html",
+      "internal/ui/dashboard_test.go",
       "internal/ui/reasons.go",
       "internal/ui/reasons_test.go",
-      "internal/ui/server.go"
+      "internal/ui/server.go",
+      "internal/ui/server_rows_test.go",
+      "internal/ui/server_test.go"
     ]
   },
   "events": [
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "API: reason, enforced limit, per-status counts, a reason catalogue endpoint, rows for failed PVs without a listed directory. Page: state chips, needs-attention list, one status column, wrong numbers, modifier keys. Not touched: internal/quota, internal/agent, internal/history, internal/audit, charts, workflows, and the CLI status command, which has no Kubernetes client."
+      "summary": "API: reason, enforced limit, per-status counts, a reason catalogue endpoint, a row for every failed PV, one short-lived shared PV listing. Page: state chips, needs-attention list, one status column, wrong numbers, modifier keys. CLI status: PV reason and enforced limit when a cluster is reachable (read-only PV list, no RBAC change). Not touched: internal/quota, internal/agent, internal/history, internal/audit, charts, workflows."
     },
     {
       "id": "e2",
@@ -28,14 +37,14 @@
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "The dashboard receives and shows failure reasons with a next step, leads with counts and a needs-attention list, and the listed number and keyboard defects are corrected."
+      "summary": "Failure reasons with a next step reach the dashboard and the status command; a review round fixed lookups that threw on prototype names, hidden failed volumes, the zero Failed chip without PV data, paths outside the base path and list, contrast and narrow-screen defects."
     },
     {
       "id": "e4",
       "type": "regression_verification",
       "status": "passed",
       "summary": "Go tests, CI self-tests, lint and a headless browser run with stubbed API data behaved as required.",
-      "scope": "macOS arm64. The browser run used the ui subcommand with /api/quotas, /api/status, /api/config and trend endpoints stubbed over CDP at 1440, 1024 and 390 pixels; no cluster, real PVs or quota filesystem.",
+      "scope": "macOS arm64. The browser run used the ui subcommand with /api/quotas, /api/status and /api/config stubbed over CDP at 1440, 1024 and 390 pixels; the status command's table and PV listing were tested with fixtures and a fake client only; no cluster, real PVs or quota filesystem.",
       "evidence": [
         "test:go-test-race-all-ok",
         "test:make-fmt-check-vet-ok",

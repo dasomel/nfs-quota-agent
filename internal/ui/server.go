@@ -100,7 +100,22 @@ type PVInfo struct {
 	EnforcedLimitBytes uint64
 	// Fallback marks a path mapped by basename only (pvpath.LocalPath.Fallback).
 	Fallback bool
+	// Outside marks a PV whose mapped path is not under the base path (or that
+	// has no NFS path). Such a path is never shown or joined to a directory.
+	Outside bool
 }
+
+// pvListing is one PV listing grouped by local path. Readers must not modify it.
+type pvListing struct {
+	byPath map[string][]*PVInfo
+	at     time.Time
+}
+
+// D22: /api/status and /api/quotas are fetched together on every refresh, so
+// they share one PV listing. PV data on the page is at most this much older
+// than the cluster's (the UI never writes PVs, so nothing invalidates it).
+// Failures are not cached.
+const pvListingTTL = 3 * time.Second
 
 // FileInfo represents a file or directory entry
 type FileInfo struct {
@@ -149,6 +164,9 @@ type Server struct {
 	rejectMu         sync.Mutex
 	lastRejectLog    time.Time
 	rejectSuppressed int
+
+	pvMu    sync.Mutex // held across the List, so concurrent requests share it
+	pvCache pvListing
 }
 
 // D11: unauthenticated callers control how often a rejection happens and how
@@ -336,34 +354,41 @@ func (ui *Server) handleAPIStatus(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(response)
 }
 
-// getPVInfoMap returns a map of directory path to PV info
-func (ui *Server) getPVInfoMap(ctx context.Context) map[string]*PVInfo {
-	pvMap, _ := ui.listPVInfo(ctx)
-	return pvMap
-}
-
-// listPVInfo is getPVInfoMap plus whether the PVs could be listed at all.
-func (ui *Server) listPVInfo(ctx context.Context) (map[string]*PVInfo, bool) {
-	pvMap := make(map[string]*PVInfo)
-
+// listPVInfo returns the PVs by local path, and whether they could be listed at
+// all. Each path's PVs are in display order: direct mappings before basename
+// fallbacks, then by name.
+func (ui *Server) listPVInfo(ctx context.Context) (map[string][]*PVInfo, bool) {
 	if ui.client == nil {
-		return pvMap, false
+		return nil, false
+	}
+
+	ui.pvMu.Lock()
+	defer ui.pvMu.Unlock()
+	now := time.Now
+	if ui.now != nil {
+		now = ui.now
+	}
+	if ui.pvCache.byPath != nil && now().Sub(ui.pvCache.at) < pvListingTTL {
+		return ui.pvCache.byPath, true
 	}
 
 	pvList, err := ui.client.CoreV1().PersistentVolumes().List(ctx, metav1.ListOptions{})
 	if err != nil {
 		slog.Warn("Failed to list PVs for UI", "error", err)
-		return pvMap, false
+		return nil, false
 	}
 
+	byPath := make(map[string][]*PVInfo)
 	for _, pv := range pvList.Items {
 		nfsPath := pvpath.NFSPath(&pv)
-		if nfsPath == "" {
+		if nfsPath == "" && pv.Annotations[annotationQuotaStatus] != quotaStatusFailed {
 			continue
 		}
 
+		// D23: the same mapping the agent applies quotas with (pvpath.ToLocal).
+		// A result outside the base path (".." in the PV's path) is kept only so
+		// that a failure is still reported, without a path.
 		local := pvpath.ToLocal(nfsPath, ui.nfsServerPath, ui.basePath)
-		localPath := local.Path
 
 		info := &PVInfo{
 			PVName:  pv.Name,
@@ -372,6 +397,7 @@ func (ui *Server) listPVInfo(ctx context.Context) (map[string]*PVInfo, bool) {
 			IsBound: pv.Status.Phase == v1.VolumeBound,
 
 			Fallback: local.Fallback,
+			Outside:  nfsPath == "" || !pvpath.Contains(ui.basePath, local.Path),
 		}
 
 		if pv.Annotations != nil {
@@ -390,16 +416,20 @@ func (ui *Server) listPVInfo(ctx context.Context) (map[string]*PVInfo, bool) {
 			info.Namespace = pv.Spec.ClaimRef.Namespace
 		}
 
-		pvMap[localPath] = info
+		byPath[local.Path] = append(byPath[local.Path], info)
 	}
 
-	return pvMap, true
-}
+	for _, infos := range byPath {
+		sort.Slice(infos, func(i, j int) bool {
+			if infos[i].Fallback != infos[j].Fallback {
+				return !infos[i].Fallback
+			}
+			return infos[i].PVName < infos[j].PVName
+		})
+	}
 
-// nfsPathToLocal converts NFS server path to local mount path. Delegates to
-// pvpath.ToLocal, the same mapping agent and cleanup use.
-func (ui *Server) nfsPathToLocal(nfsPath string) string {
-	return pvpath.ToLocal(nfsPath, ui.nfsServerPath, ui.basePath).Path
+	ui.pvCache = pvListing{byPath: byPath, at: now()}
+	return byPath, true
 }
 
 func (ui *Server) handleAPIQuotas(w http.ResponseWriter, r *http.Request) {
@@ -414,8 +444,7 @@ func (ui *Server) handleAPIQuotas(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx := r.Context()
-	pvMap := ui.getPVInfoMap(ctx)
+	pvMap, _ := ui.listPVInfo(r.Context())
 
 	sort.Slice(dirUsages, func(i, j int) bool {
 		if dirUsages[i].Quota > 0 && dirUsages[j].Quota > 0 {
@@ -427,12 +456,12 @@ func (ui *Server) handleAPIQuotas(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(quotaRows(dirUsages, pvMap))
 }
 
-// quotaRows builds one row per directory, joined with its PV.
-func quotaRows(dirUsages []status.DirUsage, pvMap map[string]*PVInfo) []map[string]interface{} {
+// quotaRows builds one row per directory, joined with its first PV, plus one row
+// per failed PV that no directory row stands for.
+func quotaRows(dirUsages []status.DirUsage, pvMap map[string][]*PVInfo) []map[string]interface{} {
 	quotas := []map[string]interface{}{}
-	listed := make(map[string]bool, len(dirUsages))
+	listed := make(map[*PVInfo]bool, len(dirUsages))
 	for _, du := range dirUsages {
-		listed[du.Path] = true
 		st := "no_quota"
 		if du.Quota > 0 {
 			if du.QuotaPct >= 100 {
@@ -455,23 +484,45 @@ func quotaRows(dirUsages []status.DirUsage, pvMap map[string]*PVInfo) []map[stri
 			"status":     st,
 			"usageKnown": true,
 		}
-		addPVFields(entry, pvMap[du.Path])
+		var first *PVInfo
+		for _, info := range pvMap[du.Path] {
+			if !info.Outside {
+				first = info
+				listed[info] = true
+				break
+			}
+		}
+		addPVFields(entry, first)
+		entry["sharedPath"] = false
 		quotas = append(quotas, entry)
 	}
 
-	// D19: a failed PV with no listed directory (FilesystemUnavailable means
-	// exactly that) still needs a row, or the dashboard never shows it. A
-	// basename-only mapping may belong to another export, so it gets none.
-	var missing []string
-	for path, info := range pvMap {
-		if info.QuotaStatus == quotaStatusFailed && !info.Fallback && !listed[path] {
-			missing = append(missing, path)
+	// D19: every failed PV gets exactly one row, or the dashboard never shows
+	// it: its directory may be gone (FilesystemUnavailable means exactly that),
+	// or another PV on the same path may own the directory row.
+	type failedPV struct {
+		path   string
+		info   *PVInfo
+		shared bool
+	}
+	var missing []failedPV
+	for path, infos := range pvMap {
+		for _, info := range infos {
+			if info.QuotaStatus == quotaStatusFailed && !listed[info] {
+				missing = append(missing, failedPV{path, info, len(infos) > 1 && !info.Outside})
+			}
 		}
 	}
-	sort.Strings(missing)
-	for _, path := range missing {
+	sort.Slice(missing, func(i, j int) bool { return missing[i].info.PVName < missing[j].info.PVName })
+	for _, m := range missing {
+		directory, path := filepath.Base(m.path), m.path
+		if m.info.Outside {
+			directory, path = "", ""
+		}
+		// usageKnown false: the page shows dashes and keeps the row out of the
+		// charts, so a shared directory is not counted twice.
 		entry := map[string]interface{}{
-			"directory":  filepath.Base(path),
+			"directory":  directory,
 			"path":       path,
 			"used":       uint64(0),
 			"usedStr":    "-",
@@ -480,8 +531,9 @@ func quotaRows(dirUsages []status.DirUsage, pvMap map[string]*PVInfo) []map[stri
 			"usedPct":    float64(0),
 			"status":     "no_quota",
 			"usageKnown": false,
+			"sharedPath": m.shared,
 		}
-		addPVFields(entry, pvMap[path])
+		addPVFields(entry, m.info)
 		quotas = append(quotas, entry)
 	}
 	return quotas

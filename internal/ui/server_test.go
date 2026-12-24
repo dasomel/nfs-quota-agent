@@ -1119,26 +1119,15 @@ func TestAuthMiddleware(t *testing.T) {
 	})
 }
 
-func TestNfsPathToLocal(t *testing.T) {
-	srv := &Server{basePath: "/data/nfs", nfsServerPath: "/export"}
-
-	if got := srv.nfsPathToLocal("/export/pvc-1"); got != "/data/nfs/pvc-1" {
-		t.Errorf("nfsPathToLocal with matching prefix = %q, want /data/nfs/pvc-1", got)
-	}
-	if got := srv.nfsPathToLocal("/other/pvc-2"); got != "/data/nfs/pvc-2" {
-		t.Errorf("nfsPathToLocal without matching prefix = %q, want /data/nfs/pvc-2 (falls back to basename)", got)
-	}
-}
-
-func TestGetPVInfoMap_NilClient(t *testing.T) {
+func TestListPVInfo_NilClient(t *testing.T) {
 	srv := &Server{}
-	m := srv.getPVInfoMap(context.Background())
+	m, _ := srv.listPVInfo(context.Background())
 	if len(m) != 0 {
 		t.Fatalf("expected empty map for nil client, got %#v", m)
 	}
 }
 
-func TestGetPVInfoMap_CSIVolume(t *testing.T) {
+func TestListPVInfo_CSIVolume(t *testing.T) {
 	pv := &v1.PersistentVolume{
 		ObjectMeta: metav1.ObjectMeta{Name: "pv-csi"},
 		Spec: v1.PersistentVolumeSpec{
@@ -1155,17 +1144,17 @@ func TestGetPVInfoMap_CSIVolume(t *testing.T) {
 		Status: v1.PersistentVolumeStatus{Phase: v1.VolumeBound},
 	}
 	srv := &Server{basePath: "/data/nfs", nfsServerPath: "/export", client: fake.NewSimpleClientset(pv)}
-	m := srv.getPVInfoMap(context.Background())
-	info, ok := m["/data/nfs/pvc-csi"]
-	if !ok {
+	m, _ := srv.listPVInfo(context.Background())
+	infos := m["/data/nfs/pvc-csi"]
+	if len(infos) != 1 {
 		t.Fatalf("expected PV info for /data/nfs/pvc-csi, got keys %v", mapKeys(m))
 	}
-	if info.PVName != "pv-csi" {
-		t.Errorf("PVName = %q, want pv-csi", info.PVName)
+	if infos[0].PVName != "pv-csi" {
+		t.Errorf("PVName = %q, want pv-csi", infos[0].PVName)
 	}
 }
 
-func mapKeys(m map[string]*PVInfo) []string {
+func mapKeys(m map[string][]*PVInfo) []string {
 	keys := make([]string, 0, len(m))
 	for k := range m {
 		keys = append(keys, k)

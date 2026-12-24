@@ -53,16 +53,20 @@ With or without a token, the server answers `403` to a browser request other tha
 The first screen of the Quotas tab answers which volumes are in trouble, why, and what to do:
 
 1. A one-line disk summary: total, used, remaining, and the number of directories with a quota.
-2. State chips with counts: **Failed**, **Exceeded** (100% or more), **Warning** (90% or more), **OK** and **No quota**. Click a chip to filter the table; click it again to clear.
-3. **Needs attention**: failed, then exceeded, then warning volumes, with PVC (or directory), used and limit, the reason in one sentence, the next step, and a button that copies the PV name.
+2. State chips with counts: **Failed**, **Exceeded** (100% or more), **Warning** (90% or more), **OK** and **No quota**. Click a chip to filter the table; click it again to clear. When apply status is unavailable, **Failed** shows a dash instead of `0`. If nothing matches the filter or search, the table says so and offers to clear it. On narrow screens the chips and the list come before the disk summary.
+3. **Needs attention**: failed, then exceeded, then warning volumes, with PVC (or directory), used and limit, the reason in one sentence, the next step, and a button that copies the PV name. The header gives the total per state; the list shows the rows that fit the first screen (at least three), and **Show all N** / **Show fewer** shows the rest. Among failed volumes, those with no limit in force (`LimitsNotEnforced`, `FilesystemUnavailable`, no directory) come first, then by usage.
 
-A failed volume is one whose PV has `nfs.io/quota-status: failed`; a failed volume whose directory is gone is listed too. The reasons are those of the [integration contract](integration-contract.md#reasons-for-failed), and an unknown reason reads as `EnforcementFailed`. The standalone `ui` command has no Kubernetes client, so it says that apply status is unavailable instead of reporting that nothing is wrong.
+A failed volume is one whose PV has `nfs.io/quota-status: failed`; every failed volume is listed and counted, also when its directory is gone or was matched by name only. When several PVs map to one directory, the directory row belongs to the direct path match that sorts first by name, and every other failed PV gets its own row marked as sharing the directory, without usage figures. A PV whose path leads outside the export is listed without a path. Apply status is at most 3 seconds older than the cluster's. The reasons are those of the [integration contract](integration-contract.md#reasons-for-failed), and an unknown reason reads as `EnforcementFailed`. The standalone `ui` command has no Kubernetes client, so it says that apply status is unavailable instead of reporting that nothing is wrong.
 
 The disk donut, **Usage by Namespace** (PVCs only) and the top-directory chart are under **Charts** below the table, collapsed until you open it.
 
 ### Common UI Features
 - **Language Toggle**: Switch between English (`🇺🇸 EN`) and Korean (`🇰🇷 KO`) using the button in the header. The setting is saved in `localStorage`.
 - **Auto-Refresh**: Configure automatic dashboard updates using the play/pause button and the interval select box (5s, 10s, 30s, or 60s). It only polls API endpoints related to the active tab to conserve network bandwidth.
+
+### The `status` command
+
+`nfs-quota-agent status --path=/export` adds `STATUS REASON` and `ENFORCED` columns, marks failed volumes `FAILED` and lists them first, when it can list PersistentVolumes: with in-cluster credentials, or with `--kubeconfig`. Set `--nfs-server-path` (default `/data`) as for the agent. Without a cluster the output has no extra columns.
 
 ---
 
@@ -73,7 +77,7 @@ The disk donut, **Usage by Namespace** (PVCs only) and the top-directory chart a
 Main quota monitoring view showing all directories with quotas.
 
 **Features:**
-- **Sortable columns**: Click any header to sort. The default is by severity (failed, exceeded, warning, OK, no quota), then usage. Sort, search and the state filter are kept during refresh.
+- **Sortable columns**: Click any header to sort. The default is by severity (failed, exceeded, warning, OK, no quota), then failed volumes with no limit in force, then usage. Sort, search and the state filter are kept during refresh.
 - **Search**: Filter directories by name or path.
 - **Expandable rows**: Click a row to view directory contents via the integrated File Browser.
 - **Usage bar**: Visual representation of quota usage.

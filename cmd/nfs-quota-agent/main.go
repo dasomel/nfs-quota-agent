@@ -453,12 +453,16 @@ func runStatus(args []string) {
 	fs := flag.NewFlagSet("status", flag.ExitOnError)
 
 	var (
-		path    string
-		showAll bool
+		path          string
+		showAll       bool
+		nfsServerPath string
+		kubeconfig    string
 	)
 
 	fs.StringVar(&path, "path", "/data", "NFS export path to check")
 	fs.BoolVar(&showAll, "all", false, "Show all directories (default: top 20)")
+	fs.StringVar(&nfsServerPath, "nfs-server-path", "/data", "NFS server's export path (for matching PVs to directories)")
+	fs.StringVar(&kubeconfig, "kubeconfig", "", "Path to kubeconfig file for PV apply status (optional, uses in-cluster config if not set)")
 
 	fs.Usage = func() {
 		fmt.Println("Usage: nfs-quota-agent status [flags]")
@@ -469,7 +473,7 @@ func runStatus(args []string) {
 
 	_ = fs.Parse(args)
 
-	if err := status.ShowStatus(path, showAll); err != nil {
+	if err := status.ShowStatus(path, showAll, statusPVs(kubeconfig, nfsServerPath, path)); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}

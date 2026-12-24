@@ -166,7 +166,7 @@ func TestAPIQuotasAndStatusReportFailures(t *testing.T) {
 		failedPV("b", "/export/pvc-b", "EnforcementFailed", "-5"), // tampered value
 		// The directory is gone: GetDirUsages cannot list it.
 		failedPV("gone", "/export/pvc-gone", "FilesystemUnavailable", ""),
-		// Another export (basename fallback) must not produce a row.
+		// Another export (basename fallback), no directory: still a failed PV.
 		failedPV("other", "/elsewhere/pvc-other", "EnforcementFailed", ""),
 	)}
 
@@ -178,8 +178,8 @@ func TestAPIQuotasAndStatusReportFailures(t *testing.T) {
 	for _, r := range rows {
 		byPV[r["pvName"].(string)] = r
 	}
-	if len(rows) != 3 {
-		t.Fatalf("rows = %d, want 3: %v", len(rows), rows)
+	if len(rows) != 4 {
+		t.Fatalf("rows = %d, want 4: %v", len(rows), rows)
 	}
 	if byPV["a"]["quotaStatusReason"] != "LimitsNotEnforced" || byPV["a"]["enforcedLimitBytes"] != float64(2048) {
 		t.Errorf("a = %v", byPV["a"])
@@ -197,7 +197,7 @@ func TestAPIQuotasAndStatusReportFailures(t *testing.T) {
 	decodeJSON(t, w.Body, &resp)
 	summary := resp["summary"].(map[string]interface{})
 	counts, _ := summary["quotaStatusCounts"].(map[string]interface{})
-	if counts["failed"] != float64(3) || summary["failedCount"] != float64(3) {
+	if counts["failed"] != float64(4) || summary["failedCount"] != float64(4) {
 		t.Errorf("summary = %v", summary)
 	}
 	if summary["totalDirectories"] != float64(2) || summary["quotaDirectories"] != float64(0) {
@@ -260,11 +260,11 @@ const rows = [
 ];
 assert.deepStrictEqual([...rows].sort(compareSeverity).map(r => r.pvName),
   ['fail', 'ex', 'warn', 'ok2', 'ok', 'none']);
-assert.deepStrictEqual(namespaceTotals([
+assert.deepStrictEqual({...namespaceTotals([
   {namespace: 'a', used: 1, quota: 2},
   {namespace: '', used: 100, quota: 100},
   {namespace: 'a', used: 3, quota: 4},
-]), {a: {used: 4, quota: 6}});
+])}, {a: {used: 4, quota: 6}});
 for (const k of ['metaKey', 'ctrlKey', 'altKey']) assert.ok(hasModifier({[k]: true}), k);
 assert.ok(!hasModifier({shiftKey: true}));
 `

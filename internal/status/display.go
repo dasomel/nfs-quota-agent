@@ -30,7 +30,8 @@ import (
 )
 
 // ShowStatus displays the current quota status
-func ShowStatus(basePath string, showAll bool) error {
+// pvs is nil when no PersistentVolume data is available.
+func ShowStatus(basePath string, showAll bool, pvs []PVStatus) error {
 	// Detect filesystem type
 	fsType, err := quota.DetectFSType(basePath)
 	if err != nil {
@@ -60,7 +61,14 @@ func ShowStatus(basePath string, showAll bool) error {
 		return fmt.Errorf("failed to get directory usages: %w", err)
 	}
 
-	if len(dirUsages) == 0 {
+	failed := 0
+	for _, pv := range pvs {
+		if pv.Failed {
+			failed++
+		}
+	}
+
+	if len(dirUsages) == 0 && failed == 0 {
 		fmt.Println("No project quotas configured.")
 		return nil
 	}
@@ -73,39 +81,7 @@ func ShowStatus(basePath string, showAll bool) error {
 	// Print directory table
 	fmt.Printf("Directory Quotas (%d total)\n", len(dirUsages))
 	fmt.Println(strings.Repeat("-", 80))
-
-	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "DIRECTORY\tUSED\tQUOTA\tUSED%\tSTATUS")
-
-	displayCount := len(dirUsages)
-	if !showAll && displayCount > 20 {
-		displayCount = 20
-	}
-
-	for i := 0; i < displayCount; i++ {
-		du := dirUsages[i]
-		dirName := filepath.Base(du.Path)
-		if len(dirName) > 40 {
-			dirName = dirName[:37] + "..."
-		}
-
-		usedStr := util.FormatBytes(int64(du.Used))
-		quotaStr := "-"
-		pctStr := "-"
-		st := statusLabel(du)
-
-		if du.Quota > 0 {
-			quotaStr = util.FormatBytes(int64(du.Quota))
-			pctStr = fmt.Sprintf("%.1f%%", du.QuotaPct)
-		}
-
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", dirName, usedStr, quotaStr, pctStr, st)
-	}
-	w.Flush()
-
-	if !showAll && len(dirUsages) > 20 {
-		fmt.Printf("\n... and %d more directories (use --all to show all)\n", len(dirUsages)-20)
-	}
+	writeDirTable(os.Stdout, dirUsages, pvs, showAll)
 
 	// Summary
 	var totalUsed, totalQuota uint64
@@ -129,6 +105,9 @@ func ShowStatus(basePath string, showAll bool) error {
 	if warningCount > 0 || exceededCount > 0 {
 		fmt.Printf("  Warnings:          %d (>90%% used)\n", warningCount)
 		fmt.Printf("  Exceeded:          %d (>100%% used)\n", exceededCount)
+	}
+	if failed > 0 {
+		fmt.Printf("  Failed volumes:    %d\n", failed)
 	}
 
 	return nil
