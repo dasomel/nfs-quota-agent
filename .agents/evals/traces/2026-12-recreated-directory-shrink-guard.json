@@ -27,7 +27,7 @@
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "When the snapshot alone would refuse and the report has no row for the path, the directory is walked without mu held and the attempt is run again. It applies at or below the limit and forgets the snapshot entry once applied; it refuses above the limit, on any walk error, and when the path is not a real directory. A refusal is reused for 5 minutes."
+      "summary": "When the snapshot alone would refuse and the report has no row for the path, the directory is walked without mu held and the attempt is run again. It applies at or below the limit and forgets the snapshot entry once applied; it refuses above the limit, on any walk error, and when the path is not a real directory. A refusal is reused only for the same PV UID, directory inode and modification time, for max(30s, 10 x walk time) up to 5 minutes, and names its measurement time. A walk is cancelled after 1 minute and refused."
     },
     {
       "id": "e4",
@@ -42,6 +42,11 @@
         "test:make-ci-selftest-90-ok",
         "test:golangci-lint-v2.15.0-linux-0-issues"
       ]
+    },
+    {
+      "id": "e4b",
+      "type": "reproduction",
+      "summary": "On a node (image from d6e81a6, k3s 1.35, XFS with prjquota) a recreated empty directory stayed refused on the cached 200 MiB measurement until the 5 minute interval ran out. Unit tests for a new PV UID and for the missing measurement time failed on d6e81a6 and pass after the change."
     },
     {
       "id": "e5",

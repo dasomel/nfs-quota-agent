@@ -733,10 +733,25 @@ report was read but has no row for the path, the agent walks the directory
 now, without holding `a.mu`, runs the attempt again and decides on what it
 measured: at or below the enforced limit it applies and forgets the snapshot
 entry; above it, or when any part cannot be read, or when the path is not a
-real directory, it refuses. A refusal is reused for 5 minutes before the
-directory is walked again; a larger limit that covers the last measurement is
-measured at once. A report that cannot be read still refuses without a walk.
-The walk has no deadline and grows with the number of files.
+real directory, it refuses. A report that cannot be read still refuses without
+a walk.
+
+A refusal is reused, and its message says when the directory was measured,
+only while all of these hold: same PV object (UID), same directory (device and
+inode), same directory modification time, and less than 10 times the last
+walk's duration has passed, at least 30 seconds and at most 5 minutes. So a
+new PV, a recreated directory, or an entry added, removed or renamed at the
+top level is measured on the next attempt. Data removed, truncated or
+rewritten deeper in the tree changes none of these: the refusal can lag it by
+that interval, plus the wait for the next reconcile (the sync interval). A
+larger limit that covers the last measurement is measured at once.
+
+A walk is cancelled after 1 minute and then refused. The check runs between
+directory entries, so it cannot interrupt a hung system call or the listing of
+one very large directory. A tree that cannot be walked in that time stays
+refused until the agent restarts, when the startup snapshot, which has no
+deadline, is taken again. The periodic sync waits for each walk, so several
+slow refused directories can delay one cycle by the sum of their walks.
 
 **Known, accepted gap**: usage is sampled once, synchronously, inside the
 same `a.mu`-held critical section that then calls `applyQuota` — an NFS

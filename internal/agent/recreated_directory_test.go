@@ -5,10 +5,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -129,23 +131,226 @@ func TestMeasurementFailureIsRefused(t *testing.T) {
 	}
 }
 
-// A refused directory is not walked again within remeasureInterval, is walked
-// again after it, and a larger limit is measured at once.
-func TestRefusedDirectoryIsRemeasuredAfterInterval(t *testing.T) {
+// stoppedClock makes the agent's measurement time move only when the test
+// says so.
+func stoppedClock(a *QuotaAgent) (advance func(time.Duration)) {
+	var mu sync.Mutex
+	now := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
+	a.usageClock = func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return now
+	}
+	return func(d time.Duration) {
+		mu.Lock()
+		defer mu.Unlock()
+		now = now.Add(d)
+	}
+}
+
+// nestedData moves the fixture's data one level down, where removing it leaves
+// the top directory's modification time alone.
+func nestedData(t *testing.T, dir string) (file string) {
+	t.Helper()
+	sub := filepath.Join(dir, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	file = filepath.Join(sub, "data")
+	if err := os.Rename(filepath.Join(dir, "existing-data.bin"), file); err != nil {
+		t.Fatalf("rename: %v", err)
+	}
+	ageDir(t, dir)
+	return file
+}
+
+// An unchanged directory is not walked again before the interval, and only the
+// interval notices a removal deeper in the tree.
+func TestDeepDeletionIsSeenAfterTheInterval(t *testing.T) {
 	withFakeRunner(t, xfsHappyRunner())
 	a, pv, localPath := snapshotFixture(t, 4*mib)
+	advance := stoppedClock(a)
+	file := nestedData(t, localPath)
 	ctx := context.Background()
 
-	wantRefused(t, a, pv, localPath, a.ensureQuota(ctx, pv, 0), "holds 4.0 MiB")
-	recreate(t, localPath, 0)
-	// Not walked: the answer is still the earlier one.
-	wantRefused(t, a, pv, localPath, a.ensureQuota(ctx, pv, 0), "holds 4.0 MiB")
+	wantRefused(t, a, pv, localPath, a.ensureQuota(ctx, pv, 0), "holds 4.0 MiB (measured at 2030-01-02T03:04:05Z, 0s ago)")
+	if err := os.Remove(file); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	advance(remeasureFloor - time.Second)
+	wantRefused(t, a, pv, localPath, a.ensureQuota(ctx, pv, 0), "holds 4.0 MiB (measured at 2030-01-02T03:04:05Z, 29s ago)")
 
-	last := a.usageRefusals[localPath]
-	last.at = last.at.Add(-remeasureInterval)
-	a.usageRefusals[localPath] = last
+	advance(time.Second)
 	if err := a.ensureQuota(ctx, pv, 0); err != nil {
 		t.Fatalf("after the interval: %v", err)
+	}
+}
+
+func TestRemeasureIntervalFollowsWalkDuration(t *testing.T) {
+	dir := t.TempDir()
+	info, err := os.Lstat(dir)
+	if err != nil {
+		t.Fatalf("lstat: %v", err)
+	}
+	at := time.Now()
+	for _, c := range []struct{ took, want time.Duration }{
+		{time.Millisecond, 30 * time.Second},
+		{3 * time.Second, 30 * time.Second},
+		{12 * time.Second, 2 * time.Minute},
+		{time.Minute, 5 * time.Minute},
+	} {
+		m := usageMeasurement{at: at, took: c.took, uid: "u", dir: info}
+		if !m.reusable("u", dir, at.Add(c.want-time.Nanosecond)) {
+			t.Errorf("walk of %s: walked again before %s", c.took, c.want)
+		}
+		if m.reusable("u", dir, at.Add(c.want)) {
+			t.Errorf("walk of %s: not walked again at %s", c.took, c.want)
+		}
+		if m.reusable("other", dir, at) {
+			t.Errorf("walk of %s: reused for another PV object", c.took)
+		}
+	}
+}
+
+// Each visible change alone ends the reuse, with no time passing.
+func TestChangedDirectoryIsMeasuredAtOnce(t *testing.T) {
+	cases := map[string]func(t *testing.T, dir string){
+		"recreated, same PV": func(t *testing.T, dir string) { recreate(t, dir, 0) },
+		"top-level file removed": func(t *testing.T, dir string) {
+			if err := os.Remove(filepath.Join(dir, "existing-data.bin")); err != nil {
+				t.Fatalf("remove: %v", err)
+			}
+		},
+		// Only the inode differs.
+		"replaced, same modification time": func(t *testing.T, dir string) {
+			info, err := os.Lstat(dir)
+			if err != nil {
+				t.Fatalf("lstat: %v", err)
+			}
+			if err := os.Rename(dir, filepath.Join(t.TempDir(), "old")); err != nil {
+				t.Fatalf("rename: %v", err)
+			}
+			recreate(t, dir, 0)
+			if err := os.Chtimes(dir, info.ModTime(), info.ModTime()); err != nil {
+				t.Fatalf("chtimes: %v", err)
+			}
+		},
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			withFakeRunner(t, xfsHappyRunner())
+			a, pv, localPath := snapshotFixture(t, 4*mib)
+			stoppedClock(a)
+			pv.UID = "same"
+			ageDir(t, localPath)
+			ctx := context.Background()
+			wantRefused(t, a, pv, localPath, a.ensureQuota(ctx, pv, 0), "holds 4.0 MiB")
+			change(t, localPath)
+			if err := a.ensureQuota(ctx, pv, 0); err != nil {
+				t.Fatalf("ensureQuota after the change: %v", err)
+			}
+		})
+	}
+}
+
+// A new PV object is measured even though the directory looks the same.
+func TestNewPVIsMeasuredAtOnce(t *testing.T) {
+	withFakeRunner(t, xfsHappyRunner())
+	a, pv, localPath := snapshotFixture(t, 4*mib)
+	stoppedClock(a)
+	pv.UID = "first"
+	file := nestedData(t, localPath)
+	ctx := context.Background()
+	wantRefused(t, a, pv, localPath, a.ensureQuota(ctx, pv, 0), "holds 4.0 MiB")
+	if err := os.Remove(file); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	pv.UID = "second"
+	if err := a.ensureQuota(ctx, pv, 0); err != nil {
+		t.Fatalf("new PV object: %v", err)
+	}
+}
+
+func TestWalkPastDeadlineIsRefused(t *testing.T) {
+	withFakeRunner(t, xfsHappyRunner())
+	a, pv, localPath := snapshotFixture(t, 2*mib)
+	recreate(t, localPath, 0)
+	a.usageWalkTimeout = -time.Second // already past
+
+	err := a.ensureQuota(context.Background(), pv, 0)
+	wantRefused(t, a, pv, localPath, err, "measuring")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+	}
+}
+
+// expiringContext reports its deadline as exceeded from the given check on.
+type expiringContext struct {
+	context.Context
+	left, checks int
+}
+
+func (c *expiringContext) Err() error {
+	c.checks++
+	if c.checks > c.left {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+// The walk runs on the calling goroutine and visits nothing more once the
+// context is done.
+func TestWalkStopsWhenContextIsDone(t *testing.T) {
+	dir := t.TempDir()
+	for i := range 50 {
+		if err := os.WriteFile(filepath.Join(dir, strconv.Itoa(i)), []byte("x"), 0o644); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+	}
+	ctx := &expiringContext{Context: context.Background(), left: 5}
+	used, err := walkUsage(ctx, dir)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("walkUsage = %d, %v, want context.DeadlineExceeded", used, err)
+	}
+	if ctx.checks != 6 {
+		t.Fatalf("context checked %d times, want the walk to end at the 6th", ctx.checks)
+	}
+}
+
+// The watch path and the periodic sync over a refused directory, then over one
+// that changed under them.
+func TestConcurrentWatchAndSyncOnMeasuredPath(t *testing.T) {
+	withFakeRunner(t, xfsHappyRunner())
+	a, pv, localPath := snapshotFixture(t, 4*mib)
+	a.processAllNFS = true // the sync must take this PV too
+	ageDir(t, localPath)
+	ctx := context.Background()
+	both := func() {
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				_ = a.ensureQuota(ctx, pv, 0)
+			}()
+			go func() {
+				defer wg.Done()
+				if err := a.syncAllQuotas(ctx); err != nil {
+					t.Errorf("syncAllQuotas: %v", err)
+				}
+			}()
+		}
+		wg.Wait()
+	}
+
+	both()
+	if _, ok := a.appliedQuotas[localPath]; ok {
+		t.Fatal("applied over a directory larger than the limit")
+	}
+	recreate(t, localPath, 0)
+	both()
+	if got := a.appliedQuotas[localPath].enforcedBytes; got != mib {
+		t.Fatalf("enforced = %d, want %d", got, mib)
 	}
 }
 
@@ -290,4 +495,40 @@ func wantRefused(t *testing.T, a *QuotaAgent, pv *v1.PersistentVolume, localPath
 	if got.Annotations[AnnotationQuotaStatusReason] != v1alpha1.ReasonUnsafeShrinkRejected {
 		t.Fatalf("reason = %q, want %q", got.Annotations[AnnotationQuotaStatusReason], v1alpha1.ReasonUnsafeShrinkRejected)
 	}
+}
+
+// ageDir moves dir's modification time into the past, so that a later change
+// moves it whatever the filesystem's timestamp granularity is.
+func ageDir(t *testing.T, dir string) {
+	t.Helper()
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(dir, old, old); err != nil {
+		t.Fatalf("chtimes: %v", err)
+	}
+}
+
+// The operator's sequence: refused, PV deleted, directory removed and created
+// again, the same name applied again at once.
+func TestRecreatedDirectoryWithNewPVIsAppliedAtOnce(t *testing.T) {
+	withFakeRunner(t, xfsHappyRunner())
+	a, pv, localPath := snapshotFixture(t, 4*mib)
+	pv.UID = "first"
+	ageDir(t, localPath)
+	wantRefused(t, a, pv, localPath, a.ensureQuota(context.Background(), pv, 0), "holds 4.0 MiB")
+
+	recreate(t, localPath, 0)
+	pv.UID = "second"
+	if err := a.ensureQuota(context.Background(), pv, 0); err != nil {
+		t.Fatalf("new PV on a recreated directory: %v", err)
+	}
+}
+
+// A refusal served from the earlier measurement says when it was taken.
+func TestCachedRefusalNamesMeasurementTime(t *testing.T) {
+	withFakeRunner(t, xfsHappyRunner())
+	a, pv, localPath := snapshotFixture(t, 4*mib)
+	ctx := context.Background()
+
+	wantRefused(t, a, pv, localPath, a.ensureQuota(ctx, pv, 0), "holds 4.0 MiB")
+	wantRefused(t, a, pv, localPath, a.ensureQuota(ctx, pv, 0), "measured at ")
 }
