@@ -726,11 +726,58 @@ off writes." The guard now rejects (`ok=false || used > enforcedBytes`,
 confirmed, holding the previous quota rather than risking an unverified
 decrease.
 
+**A directory with no project is measured (#306).** The startup snapshot
+is never refreshed, so on its own it kept refusing a directory that had been
+removed and created again. When the claim is suspected brownfield and the
+report was read but has no row for the path, the agent walks the directory
+now, without holding `a.mu`, runs the attempt again and decides on what it
+measured: at or below the enforced limit it applies, and the measured usage
+replaces the snapshot entry, so a later smaller request is still guarded;
+above it, or when any part cannot be read, or when the path is not the same
+real directory before the walk, after it and when the attempt is run again, it
+refuses. Hard-linked files are counted once, as in the snapshot. A report that
+cannot be read still refuses without a walk.
+
+A refusal is reused, and its message says when the directory was measured,
+while the PV object (UID) and the directory (device and inode) are the same
+and less than 10 times the last walk's duration has passed, at least 30
+seconds and at most 5 minutes. Only a new PV object, another directory, or a
+larger limit that covers the last measurement ends that wait. A periodic sync
+pass with directories waiting (below) queues the first two behind them; the
+covering limit is walked without queuing, while the pass has walk time. Nothing
+inside the directory shortens the wait, its modification time included,
+because a tenant controls it: removing data, even a top-level file, is seen
+after that interval (30 seconds for a quick walk), plus the wait for the next
+reconcile.
+
+One walk, and all walks of one periodic sync pass together, are limited to
+`min(1m, sync interval x 4 / 2)`, half the liveness threshold: 10 seconds at
+`--sync-interval=5s`, 1 minute at 30 seconds or more. A directory the pass has
+no time left for keeps its earlier refusal, or is not measured yet, and joins a
+queue. While the queue is not empty, a pass walks only its earliest joiners and
+every other directory joins behind them, so it is served in arrival order: with
+n volumes each directory that needs a walk is walked within n+1 passes (one
+more for each queued volume that stops needing a walk). A walk that had a whole
+budget and did not finish is a refusal and leaves the queue. A directory not
+measured yet is not applied, but it is not a refusal either: no status, Event
+or warning is written for it (a PV saying applied is set to failed), so the one
+warning goes to the measured refusal. A watch event measures it outside the
+pass budget. A refusal that rests on the last recorded usage says whether that
+is the startup snapshot or a measurement, and when. The check runs between directory entries, so it cannot
+interrupt a hung system call or the listing of one very large directory. A
+tree that cannot be walked in time stays refused until the agent restarts,
+when the startup snapshot, which has no deadline, is taken again. A walk ended
+by shutdown or cancellation is not a refusal: nothing is cached, audited or
+written to the PV.
+
 **Known, accepted gap**: usage is sampled once, synchronously, inside the
 same `a.mu`-held critical section that then calls `applyQuota` — an NFS
 client can still write between the sample and the apply, so this narrows
 the unsafe-shrink window without closing it completely (closing it fully
 would need transactional filesystem semantics this agent doesn't have).
+A measured directory (#306) is sampled before the lock is retaken, so its
+window is longer; once the limit is applied, the kernel refuses further
+growth past it.
 The sparse/preallocated-file undercount risk described in earlier
 revisions of this section no longer applies to this guard specifically:
 `GetReportedUsage` reads the quota subsystem's own report

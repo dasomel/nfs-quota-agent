@@ -1633,7 +1633,7 @@ func TestCurrentUsageBytes_UnreadableBasePathReturnsNotOK(t *testing.T) {
 	a.nfsBasePath = filepath.Join(t.TempDir(), "does-not-exist")
 	a.fsType = quota.FSTypeXFS
 
-	if _, ok := a.currentUsageBytes(filepath.Join(a.nfsBasePath, "pvc-1")); ok {
+	if _, ok, _ := a.currentUsageBytes(filepath.Join(a.nfsBasePath, "pvc-1")); ok {
 		t.Fatalf("expected ok=false when the usage report's base path can't be read")
 	}
 }
