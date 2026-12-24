@@ -731,27 +731,35 @@ is never refreshed, so on its own it kept refusing a directory that had been
 removed and created again. When the claim is suspected brownfield and the
 report was read but has no row for the path, the agent walks the directory
 now, without holding `a.mu`, runs the attempt again and decides on what it
-measured: at or below the enforced limit it applies and forgets the snapshot
-entry; above it, or when any part cannot be read, or when the path is not a
-real directory, it refuses. A report that cannot be read still refuses without
-a walk.
+measured: at or below the enforced limit it applies, and the measured usage
+replaces the snapshot entry, so a later smaller request is still guarded;
+above it, or when any part cannot be read, or when the path is not the same
+real directory before the walk, after it and when the attempt is run again, it
+refuses. Hard-linked files are counted once, as in the snapshot. A report that
+cannot be read still refuses without a walk.
 
 A refusal is reused, and its message says when the directory was measured,
-only while all of these hold: same PV object (UID), same directory (device and
-inode), same directory modification time, and less than 10 times the last
-walk's duration has passed, at least 30 seconds and at most 5 minutes. So a
-new PV, a recreated directory, or an entry added, removed or renamed at the
-top level is measured on the next attempt. Data removed, truncated or
-rewritten deeper in the tree changes none of these: the refusal can lag it by
-that interval, plus the wait for the next reconcile (the sync interval). A
-larger limit that covers the last measurement is measured at once.
+while the PV object (UID) and the directory (device and inode) are the same
+and less than 10 times the last walk's duration has passed, at least 30
+seconds and at most 5 minutes. Only a new PV object, another directory, or a
+larger limit that covers the last measurement is measured at once. Nothing
+inside the directory shortens the wait, its modification time included,
+because a tenant controls it: removing data, even a top-level file, is seen
+after that interval (30 seconds for a quick walk), plus the wait for the next
+reconcile.
 
-A walk is cancelled after 1 minute and then refused. The check runs between
-directory entries, so it cannot interrupt a hung system call or the listing of
-one very large directory. A tree that cannot be walked in that time stays
-refused until the agent restarts, when the startup snapshot, which has no
-deadline, is taken again. The periodic sync waits for each walk, so several
-slow refused directories can delay one cycle by the sum of their walks.
+One walk, and all walks of one periodic sync pass together, are limited to
+`min(1m, sync interval x 4 / 2)`, half the liveness threshold: 10 seconds at
+`--sync-interval=5s`, 1 minute at 30 seconds or more. A directory the pass has
+no time left for keeps its earlier refusal, or is refused as not measured yet,
+and is tried in a later pass, ahead of directories that already have a
+refusal. A watch event measures it outside the pass budget. A walk past its own
+limit is refused. The check runs between directory entries, so it cannot
+interrupt a hung system call or the listing of one very large directory. A
+tree that cannot be walked in time stays refused until the agent restarts,
+when the startup snapshot, which has no deadline, is taken again. A walk ended
+by shutdown or cancellation is not a refusal: nothing is cached, audited or
+written to the PV.
 
 **Known, accepted gap**: usage is sampled once, synchronously, inside the
 same `a.mu`-held critical section that then calls `applyQuota` — an NFS

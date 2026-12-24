@@ -13,10 +13,14 @@ import (
 	"time"
 
 	v1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/dasomel/nfs-quota-agent/internal/apis/quota/v1alpha1"
+	"github.com/dasomel/nfs-quota-agent/internal/audit"
 	"github.com/dasomel/nfs-quota-agent/internal/quota"
 )
 
@@ -39,11 +43,12 @@ func snapshotFixture(t *testing.T, existing int64) (*QuotaAgent, *v1.PersistentV
 	return a, pv, localPath
 }
 
-// recreate replaces dir with a new directory holding size bytes.
+// recreate replaces dir with a new directory holding size bytes. The old one
+// is moved aside, not removed, so the new one cannot get its inode number.
 func recreate(t *testing.T, dir string, size int) {
 	t.Helper()
-	if err := os.RemoveAll(dir); err != nil {
-		t.Fatalf("remove: %v", err)
+	if err := os.Rename(dir, filepath.Join(t.TempDir(), "old")); err != nil {
+		t.Fatalf("move aside: %v", err)
 	}
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
@@ -88,8 +93,8 @@ func TestRecreatedDirectoryBelowLimitIsApplied(t *testing.T) {
 			if err := a.ensureQuota(context.Background(), pv, 0); err != nil {
 				t.Fatalf("ensureQuota: %v", err)
 			}
-			if _, ok := a.priorUsageFromDisk[localPath]; ok {
-				t.Fatal("stale snapshot entry kept after the limit is in force")
+			if got := a.priorUsageFromDisk[localPath]; got > uint64(mib) || (got == 0) != (size == 0) {
+				t.Fatalf("snapshot entry = %d after measuring %d bytes", got, size)
 			}
 		})
 	}
@@ -212,44 +217,42 @@ func TestRemeasureIntervalFollowsWalkDuration(t *testing.T) {
 	}
 }
 
-// Each visible change alone ends the reuse, with no time passing.
-func TestChangedDirectoryIsMeasuredAtOnce(t *testing.T) {
-	cases := map[string]func(t *testing.T, dir string){
-		"recreated, same PV": func(t *testing.T, dir string) { recreate(t, dir, 0) },
-		"top-level file removed": func(t *testing.T, dir string) {
-			if err := os.Remove(filepath.Join(dir, "existing-data.bin")); err != nil {
-				t.Fatalf("remove: %v", err)
-			}
-		},
-		// Only the inode differs.
-		"replaced, same modification time": func(t *testing.T, dir string) {
-			info, err := os.Lstat(dir)
-			if err != nil {
-				t.Fatalf("lstat: %v", err)
-			}
-			if err := os.Rename(dir, filepath.Join(t.TempDir(), "old")); err != nil {
-				t.Fatalf("rename: %v", err)
-			}
-			recreate(t, dir, 0)
-			if err := os.Chtimes(dir, info.ModTime(), info.ModTime()); err != nil {
-				t.Fatalf("chtimes: %v", err)
-			}
-		},
+// Only another directory ends the reuse before the interval.
+func TestAnotherDirectoryIsMeasuredAtOnce(t *testing.T) {
+	withFakeRunner(t, xfsHappyRunner())
+	a, pv, localPath := snapshotFixture(t, 4*mib)
+	stoppedClock(a)
+	pv.UID = "same"
+	ctx := context.Background()
+	wantRefused(t, a, pv, localPath, a.ensureQuota(ctx, pv, 0), "holds 4.0 MiB")
+	recreate(t, localPath, 0)
+	if err := a.ensureQuota(ctx, pv, 0); err != nil {
+		t.Fatalf("ensureQuota on another directory: %v", err)
 	}
-	for name, change := range cases {
-		t.Run(name, func(t *testing.T) {
-			withFakeRunner(t, xfsHappyRunner())
-			a, pv, localPath := snapshotFixture(t, 4*mib)
-			stoppedClock(a)
-			pv.UID = "same"
-			ageDir(t, localPath)
-			ctx := context.Background()
-			wantRefused(t, a, pv, localPath, a.ensureQuota(ctx, pv, 0), "holds 4.0 MiB")
-			change(t, localPath)
-			if err := a.ensureQuota(ctx, pv, 0); err != nil {
-				t.Fatalf("ensureQuota after the change: %v", err)
-			}
-		})
+}
+
+// Changing the volume's top level, which its tenant can do at will, does not
+// buy a walk before the interval.
+func TestModifiedDirectoryIsNotMeasuredBeforeTheInterval(t *testing.T) {
+	withFakeRunner(t, xfsHappyRunner())
+	a, pv, localPath := snapshotFixture(t, 4*mib)
+	advance := stoppedClock(a)
+	walks := countWalks(a)
+	ageDir(t, localPath)
+	ctx := context.Background()
+	wantRefused(t, a, pv, localPath, a.ensureQuota(ctx, pv, 0), "holds 4.0 MiB")
+
+	if err := os.Remove(filepath.Join(localPath, "existing-data.bin")); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	advance(remeasureFloor - time.Second)
+	wantRefused(t, a, pv, localPath, a.ensureQuota(ctx, pv, 0), "holds 4.0 MiB")
+	if got := walks.Load(); got != 1 {
+		t.Fatalf("walks = %d, want 1", got)
+	}
+	advance(time.Second)
+	if err := a.ensureQuota(ctx, pv, 0); err != nil {
+		t.Fatalf("after the interval: %v", err)
 	}
 }
 
@@ -531,4 +534,361 @@ func TestCachedRefusalNamesMeasurementTime(t *testing.T) {
 
 	wantRefused(t, a, pv, localPath, a.ensureQuota(ctx, pv, 0), "holds 4.0 MiB")
 	wantRefused(t, a, pv, localPath, a.ensureQuota(ctx, pv, 0), "measured at ")
+}
+
+// countWalks counts the directory walks a makes.
+func countWalks(a *QuotaAgent) *atomic.Int32 {
+	var n atomic.Int32
+	a.usageWalk = func(ctx context.Context, path string) (uint64, error) {
+		n.Add(1)
+		return walkUsage(ctx, path)
+	}
+	return &n
+}
+
+// deletePVAndMapping is what deleting a PV and cleaning up after it leaves: no
+// cache entry and no report row.
+func deletePVAndMapping(t *testing.T, a *QuotaAgent, pv *v1.PersistentVolume) {
+	t.Helper()
+	a.forgetAppliedQuotaForPV(pv)
+	writeEmptyProjectMappings(t, a)
+}
+
+func withCapacity(pv *v1.PersistentVolume, uid string, size int64) *v1.PersistentVolume {
+	next := pv.DeepCopy()
+	next.UID = types.UID(uid)
+	next.Annotations = nil
+	next.Spec.Capacity = v1.ResourceList{v1.ResourceStorage: *resource.NewQuantity(size, resource.DecimalSI)}
+	return next
+}
+
+// What an approval measured stays as evidence against a later, smaller request.
+func TestMeasuredUsageStillGuardsAfterApply(t *testing.T) {
+	withFakeRunner(t, xfsHappyRunner())
+	a, pv, localPath := snapshotFixture(t, 2*mib)
+	recreate(t, localPath, 900<<10)
+	ctx := context.Background()
+	if err := a.ensureQuota(ctx, pv, 0); err != nil {
+		t.Fatalf("first apply: %v", err)
+	}
+	deletePVAndMapping(t, a, pv)
+
+	next := withCapacity(pv, "second", 512<<10)
+	wantRefused(t, a, next, localPath, a.ensureQuota(ctx, next, 0), "holds 900.0 KiB")
+}
+
+func TestEmptyMeasurementAllowsLaterSmallerLimit(t *testing.T) {
+	withFakeRunner(t, xfsHappyRunner())
+	a, pv, localPath := snapshotFixture(t, 2*mib)
+	recreate(t, localPath, 0)
+	ctx := context.Background()
+	if err := a.ensureQuota(ctx, pv, 0); err != nil {
+		t.Fatalf("first apply: %v", err)
+	}
+	deletePVAndMapping(t, a, pv)
+
+	if err := a.ensureQuota(ctx, withCapacity(pv, "second", 512<<10), 0); err != nil {
+		t.Fatalf("smaller limit on an empty directory: %v", err)
+	}
+}
+
+// An approval holds only for the directory that was measured.
+func TestSwappedDirectoryIsNotApproved(t *testing.T) {
+	toOther := func(t *testing.T, dir string) { recreate(t, dir, 4*mib) }
+	toSymlink := func(t *testing.T, dir string) {
+		moved := filepath.Join(t.TempDir(), "moved")
+		if err := os.Rename(dir, moved); err != nil {
+			t.Errorf("rename: %v", err)
+		}
+		if err := os.Symlink(moved, dir); err != nil {
+			t.Errorf("symlink: %v", err)
+		}
+	}
+	for swapName, swap := range map[string]func(*testing.T, string){"directory": toOther, "symbolic link": toSymlink} {
+		t.Run("during the walk, "+swapName, func(t *testing.T) {
+			withFakeRunner(t, xfsHappyRunner())
+			a, pv, localPath := snapshotFixture(t, 2*mib)
+			recreate(t, localPath, 0)
+			a.usageWalk = func(ctx context.Context, path string) (uint64, error) {
+				used, err := walkUsage(ctx, path)
+				swap(t, path)
+				return used, err
+			}
+			wantRefused(t, a, pv, localPath, a.ensureQuota(context.Background(), pv, 0), "measuring")
+		})
+		t.Run("after the measurement, "+swapName, func(t *testing.T) {
+			withFakeRunner(t, xfsHappyRunner())
+			a, pv, localPath := snapshotFixture(t, 2*mib)
+			recreate(t, localPath, 0)
+			// The second clock read stamps a finished measurement.
+			var reads atomic.Int32
+			a.usageClock = func() time.Time {
+				if reads.Add(1) == 2 {
+					swap(t, localPath)
+				}
+				return time.Unix(0, 0)
+			}
+			wantRefused(t, a, pv, localPath, a.ensureQuota(context.Background(), pv, 0), "measuring")
+		})
+	}
+}
+
+func TestWalkOfNonDirectoryIsAnError(t *testing.T) {
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(t.TempDir(), link); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+	for _, path := range []string{link, filepath.Join(t.TempDir(), "gone")} {
+		if used, err := walkUsage(context.Background(), path); err == nil {
+			t.Errorf("walkUsage(%s) = %d, nil, want an error", path, used)
+		}
+	}
+}
+
+func TestHardLinksAreCountedOnce(t *testing.T) {
+	withFakeRunner(t, xfsHappyRunner())
+	a, pv, localPath := snapshotFixture(t, 2*mib)
+	recreate(t, localPath, 600<<10)
+	if err := os.Link(filepath.Join(localPath, "data"), filepath.Join(localPath, "again")); err != nil {
+		t.Fatalf("link: %v", err)
+	}
+	if err := a.ensureQuota(context.Background(), pv, 0); err != nil {
+		t.Fatalf("600 KiB linked twice against 1 MiB: %v", err)
+	}
+}
+
+func TestCancelledWalkIsNotARefusal(t *testing.T) {
+	withFakeRunner(t, xfsHappyRunner())
+	a, pv, localPath := snapshotFixture(t, 2*mib)
+	auditPath := filepath.Join(t.TempDir(), "audit.log")
+	logger, err := audit.NewLogger(audit.Config{Enabled: true, FilePath: auditPath, NodeName: "n", AgentID: "a"})
+	if err != nil {
+		t.Fatalf("audit logger: %v", err)
+	}
+	a.SetAuditLogger(logger)
+	ctx, cancel := context.WithCancel(context.Background())
+	a.usageWalk = func(walkCtx context.Context, _ string) (uint64, error) {
+		cancel()
+		select {
+		case <-walkCtx.Done():
+			return 0, walkCtx.Err()
+		case <-time.After(5 * time.Second):
+			t.Error("the walk was not stopped by the caller's cancellation")
+			return 4 * mib, nil
+		}
+	}
+
+	err = a.ensureQuota(ctx, pv, 0)
+	if !errors.Is(err, context.Canceled) || errors.Is(err, errUnsafeShrink) {
+		t.Fatalf("err = %v, want only context.Canceled", err)
+	}
+	if len(a.usageRefusals) != 0 {
+		t.Errorf("cached: %v", a.usageRefusals)
+	}
+	got, err := a.client.CoreV1().PersistentVolumes().Get(context.Background(), pv.Name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get pv: %v", err)
+	}
+	if len(got.Annotations) != 0 {
+		t.Errorf("PV status written: %v", got.Annotations)
+	}
+	if data, _ := os.ReadFile(auditPath); len(data) != 0 {
+		t.Errorf("audited: %s", data)
+	}
+	if _, ok := a.appliedQuotas[localPath]; ok {
+		t.Error("applied after cancellation")
+	}
+}
+
+// A walk never gets so long that it alone makes liveness fail.
+func TestWalkDeadlineFollowsSyncInterval(t *testing.T) {
+	for _, c := range []struct{ interval, want time.Duration }{
+		{5 * time.Second, 10 * time.Second},
+		{30 * time.Second, time.Minute},
+		{time.Hour, time.Minute},
+	} {
+		t.Run(c.interval.String(), func(t *testing.T) {
+			withFakeRunner(t, xfsHappyRunner())
+			a, pv, _ := snapshotFixture(t, 2*mib)
+			a.SetSyncInterval(c.interval)
+			var left time.Duration
+			a.usageWalk = func(ctx context.Context, _ string) (uint64, error) {
+				if deadline, ok := ctx.Deadline(); ok {
+					left = time.Until(deadline)
+				}
+				return 0, nil
+			}
+			if err := a.ensureQuota(context.Background(), pv, 0); err != nil {
+				t.Fatalf("ensureQuota: %v", err)
+			}
+			if left > c.want || left < c.want-time.Second {
+				t.Fatalf("walk deadline in %s, want %s", left, c.want)
+			}
+		})
+	}
+}
+
+// The walk runs without mu: another volume is served meanwhile.
+func TestWalkDoesNotBlockOtherVolumes(t *testing.T) {
+	withFakeRunner(t, xfsHappyRunner())
+	a, pv, localPath := snapshotFixture(t, 2*mib)
+	other, _ := brownfieldPV(t, filepath.Dir(localPath), "pv-2", mib, 0)
+	entered, release := make(chan struct{}), make(chan struct{})
+	a.usageWalk = func(context.Context, string) (uint64, error) {
+		close(entered)
+		<-release
+		return 0, nil
+	}
+	first := make(chan error, 1)
+	go func() { first <- a.ensureQuota(context.Background(), pv, 0) }()
+	<-entered
+
+	second := make(chan error, 1)
+	go func() { second <- a.ensureQuota(context.Background(), other, 0) }()
+	select {
+	case err := <-second:
+		if err != nil {
+			t.Errorf("other volume: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("another volume waited for the walk")
+	}
+	close(release)
+	if err := <-first; err != nil {
+		t.Errorf("measured volume: %v", err)
+	}
+}
+
+// The limit is compared as the filesystem enforces it, floored to whole KB.
+func TestMeasuredUsageIsComparedWithEnforcedValue(t *testing.T) {
+	for _, fsType := range []string{quota.FSTypeXFS, quota.FSTypeExt4} {
+		t.Run(fsType, func(t *testing.T) {
+			withFakeRunner(t, xfsHappyRunner())
+			a, pv, localPath := snapshotFixture(t, 2*mib)
+			a.fsType = fsType
+			a.usageWalk = func(context.Context, string) (uint64, error) { return mib + 500, nil }
+			pv = withCapacity(pv, "u", mib+1000)
+			wantRefused(t, a, pv, localPath, a.ensureQuota(context.Background(), pv, 0), "enforced as 1.0 MiB")
+		})
+	}
+}
+
+// slowFixture is n volumes pv-0.. whose directories the start-up snapshot saw
+// over their limit, and a walker that takes took of the agent's clock per
+// directory, within the deadline it is given.
+func slowFixture(t *testing.T, n int, took time.Duration, used func(path string) uint64) (a *QuotaAgent, paths []string, advance func(time.Duration), spent *time.Duration) {
+	t.Helper()
+	base := t.TempDir()
+	var objects []runtime.Object
+	for i := range n {
+		pv, localPath := brownfieldPV(t, base, "pv-"+strconv.Itoa(i), mib, 2*mib)
+		objects, paths = append(objects, pv), append(paths, localPath)
+	}
+	a = NewQuotaAgent(fake.NewSimpleClientset(objects...), base, "/exports", "example.com/nfs")
+	a.SetProjectsFile(filepath.Join(base, "projects"))
+	a.SetProjidFile(filepath.Join(base, "projid"))
+	a.SetStateDir(t.TempDir())
+	a.fsType = quota.FSTypeXFS
+	a.processAllNFS = true
+	writeEmptyProjectMappings(t, a)
+	a.primeAppliedQuotasFromDiskOnce()
+	advance = stoppedClock(a)
+	spent = new(time.Duration)
+	a.usageWalk = func(ctx context.Context, path string) (uint64, error) {
+		deadline, _ := ctx.Deadline()
+		if left := time.Until(deadline); took > left+time.Second {
+			*spent += left.Round(time.Second)
+			advance(left.Round(time.Second))
+			return 0, context.DeadlineExceeded
+		}
+		*spent += took
+		advance(took)
+		return used(path), nil
+	}
+	return a, paths, advance, spent
+}
+
+func quotaStatusOf(t *testing.T, a *QuotaAgent, name string) string {
+	t.Helper()
+	pv, err := a.client.CoreV1().PersistentVolumes().Get(context.Background(), name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get pv: %v", err)
+	}
+	return pv.Annotations[AnnotationQuotaStatus]
+}
+
+// Slow directories share one walk budget per sync pass.
+func TestSyncPassWalkTimeIsBounded(t *testing.T) {
+	withFakeRunner(t, xfsHappyRunner())
+	a, paths, advance, spent := slowFixture(t, 4, 40*time.Second, func(string) uint64 { return 4 * mib })
+	for pass := range 8 {
+		*spent = 0
+		if err := a.syncAllQuotas(context.Background()); err != nil {
+			t.Fatalf("sync: %v", err)
+		}
+		if *spent > usageWalkDeadline {
+			t.Fatalf("pass %d walked for %s, budget %s", pass, *spent, usageWalkDeadline)
+		}
+		if pass == 0 {
+			for i := range paths {
+				if got := quotaStatusOf(t, a, "pv-"+strconv.Itoa(i)); got != QuotaStatusFailed {
+					t.Errorf("pv-%d status = %q, want %q", i, got, QuotaStatusFailed)
+				}
+			}
+		}
+		advance(30 * time.Second)
+	}
+	for _, path := range paths {
+		if m, ok := a.usageRefusals[path]; !ok || m.used != 4*mib {
+			t.Errorf("%s was never measured: %+v", path, m)
+		}
+	}
+}
+
+// With passes further apart than any cached refusal lasts, a slow refused
+// directory still yields to one that is waiting for its measurement.
+func TestWaitingDirectoryIsNotStarved(t *testing.T) {
+	withFakeRunner(t, xfsHappyRunner())
+	a, paths, advance, _ := slowFixture(t, 2, time.Minute, func(string) uint64 { return 4 * mib })
+	walker := a.usageWalk
+	a.usageWalk = func(ctx context.Context, path string) (uint64, error) {
+		if path == paths[1] {
+			return 0, ctx.Err() // empty and quick, but after the slow one
+		}
+		return walker(ctx, path)
+	}
+	for range 3 {
+		if err := a.syncAllQuotas(context.Background()); err != nil {
+			t.Fatalf("sync: %v", err)
+		}
+		advance(remeasureCeiling * 2)
+	}
+	if _, ok := a.appliedQuotas[paths[1]]; !ok {
+		t.Fatal("the waiting directory was never measured")
+	}
+}
+
+// Only refusals are reused: after a failed apply the directory is walked again.
+func TestApprovalIsNotCached(t *testing.T) {
+	runner := xfsHappyRunner()
+	happy := runner.fn
+	runner.fn = func(name string, args ...string) ([]byte, error) {
+		if len(args) >= 3 && strings.HasPrefix(args[2], "limit ") {
+			return nil, errors.New("simulated limit failure")
+		}
+		return happy(name, args...)
+	}
+	withFakeRunner(t, runner)
+	a, pv, localPath := snapshotFixture(t, 2*mib)
+	stoppedClock(a)
+	walks := countWalks(a)
+	recreate(t, localPath, 0)
+	for range 2 {
+		if err := a.ensureQuota(context.Background(), pv, 0); err == nil {
+			t.Fatal("expected the limit command failure")
+		}
+	}
+	if got := walks.Load(); got != 2 {
+		t.Fatalf("walks = %d, want 2", got)
+	}
 }
