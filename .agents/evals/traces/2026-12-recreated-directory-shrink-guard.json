@@ -70,6 +70,30 @@
       ]
     },
     {
+      "id": "e4e",
+      "type": "reproduction",
+      "summary": "Review of fc245cf: new unit tests failed on it for sync-pass starvation (a small directory not measured within volumes+1 passes), a raised limit covering the last measurement being deferred, a deferral writing status and using up the one-time warning, and refusals calling a measured value the startup snapshot."
+    },
+    {
+      "id": "e4f",
+      "type": "bug_fix",
+      "summary": "Deferred directories form an arrival-order queue; while it is not empty only its earliest joiners are walked. A limit covering the last measurement does not queue. A deferral writes no status, Event or warning unless the PV says applied. Refusals name the source and time of the last recorded usage."
+    },
+    {
+      "id": "e4g",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "The new tests pass after the change. Removing the turn check, queueing as an unordered set, or removing the covering-limit exemption each made a test fail.",
+      "scope": "Unit tests with fake Kubernetes clients, a stubbed command runner, an injected clock and walker on macOS arm64. No real quota filesystem and no Air-Gap E2E.",
+      "evidence": [
+        "test:make-fmt-check-vet-rc-0",
+        "test:go-test-race-all-ok",
+        "test:go-test-count-20-internal-agent-ok",
+        "test:make-ci-selftest-ok",
+        "test:golangci-lint-linux-0-issues"
+      ]
+    },
+    {
       "id": "e5",
       "type": "completion_claim",
       "summary": "In the unit tests a recreated directory gets its limit without a restart and a directory holding more than the limit is still refused."

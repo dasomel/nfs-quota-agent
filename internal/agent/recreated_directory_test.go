@@ -21,6 +21,7 @@ import (
 
 	"github.com/dasomel/nfs-quota-agent/internal/apis/quota/v1alpha1"
 	"github.com/dasomel/nfs-quota-agent/internal/audit"
+	"github.com/dasomel/nfs-quota-agent/internal/events"
 	"github.com/dasomel/nfs-quota-agent/internal/quota"
 )
 
@@ -480,7 +481,7 @@ func TestUnreadableReportIsRefusedWithoutWalking(t *testing.T) {
 	runner.fn = func(string, ...string) ([]byte, error) { return nil, errors.New("simulated report failure") }
 
 	err := a.ensureQuota(context.Background(), pv, 0)
-	wantRefused(t, a, pv, localPath, err, "startup snapshot recorded 2.0 MiB")
+	wantRefused(t, a, pv, localPath, err, "last recorded usage (start-up snapshot) is 2.0 MiB")
 }
 
 func wantRefused(t *testing.T, a *QuotaAgent, pv *v1.PersistentVolume, localPath string, err error, message string) {
@@ -831,8 +832,12 @@ func TestSyncPassWalkTimeIsBounded(t *testing.T) {
 		}
 		if pass == 0 {
 			for i := range paths {
-				if got := quotaStatusOf(t, a, "pv-"+strconv.Itoa(i)); got != QuotaStatusFailed {
-					t.Errorf("pv-%d status = %q, want %q", i, got, QuotaStatusFailed)
+				want := "" // left for a later pass: nothing written yet
+				if i == 0 {
+					want = QuotaStatusFailed
+				}
+				if got := quotaStatusOf(t, a, "pv-"+strconv.Itoa(i)); got != want {
+					t.Errorf("pv-%d status = %q, want %q", i, got, want)
 				}
 			}
 		}
@@ -891,4 +896,226 @@ func TestApprovalIsNotCached(t *testing.T) {
 	if got := walks.Load(); got != 2 {
 		t.Fatalf("walks = %d, want 2", got)
 	}
+}
+
+// Volume kinds of TestEverySmallDirectoryIsMeasuredInBoundedPasses.
+const (
+	quickFailingApply = 'A' // fits; its apply always fails, so it is walked again
+	longFailingApply  = 'a' // the same, but the walk takes most of the budget
+	tooSlow           = 'S' // walk never fits one budget
+	quickHealthy      = 'F' // fits and applies
+)
+
+// Whatever is mixed with them, every directory that fits the walk budget is
+// measured within n+1 sync passes of n volumes, and one that keeps being
+// walked is walked again within n+1 passes.
+func TestEverySmallDirectoryIsMeasuredInBoundedPasses(t *testing.T) {
+	took := map[rune]time.Duration{
+		quickFailingApply: time.Second, longFailingApply: 40 * time.Second,
+		tooSlow: 2 * time.Minute, quickHealthy: time.Second,
+	}
+	for _, mix := range []string{"ASF", "AASF", "FSASF", "SSSF", "aaSF", "ASSaaF", "aaaaF", "SaSaSF"} {
+		t.Run(mix, func(t *testing.T) {
+			runner := xfsHappyRunner()
+			happy := runner.fn
+			var failing []string
+			runner.fn = func(name string, args ...string) ([]byte, error) {
+				for _, path := range failing {
+					if len(args) >= 3 && strings.HasPrefix(args[2], "project -s -p "+path+" ") {
+						return nil, errors.New("simulated apply failure")
+					}
+				}
+				return happy(name, args...)
+			}
+			withFakeRunner(t, runner)
+			kinds := []rune(mix)
+			a, paths, advance, spent := slowFixture(t, len(kinds), 0, nil)
+			kindOf := make(map[string]rune)
+			for i, path := range paths {
+				kindOf[path] = kinds[i]
+				if kinds[i] == quickFailingApply || kinds[i] == longFailingApply {
+					failing = append(failing, path)
+				}
+			}
+			pass := 0
+			walked := make(map[string]int) // pass of the last finished walk
+			bound := len(kinds) + 1
+			a.usageWalk = func(ctx context.Context, path string) (uint64, error) {
+				d := took[kindOf[path]]
+				deadline, _ := ctx.Deadline()
+				if left := time.Until(deadline); d > left+time.Second {
+					*spent += left.Round(time.Second)
+					advance(left.Round(time.Second))
+					return 0, context.DeadlineExceeded
+				}
+				*spent += d
+				advance(d)
+				if gap := pass - walked[path]; gap > bound {
+					t.Errorf("%s (%c): walked in pass %d, %d passes after pass %d, bound %d", filepath.Base(path), kindOf[path], pass, gap, walked[path], bound)
+				}
+				walked[path] = pass
+				return 0, nil
+			}
+			for pass = 1; pass <= 5*bound; pass++ {
+				*spent = 0
+				writeEmptyProjectMappings(t, a) // the stub keeps no row for a failed apply
+				if err := a.syncAllQuotas(context.Background()); err != nil {
+					t.Fatalf("sync: %v", err)
+				}
+				if *spent > usageWalkDeadline {
+					t.Fatalf("pass %d walked for %s", pass, *spent)
+				}
+				if pass == bound {
+					for _, path := range paths {
+						if kindOf[path] != tooSlow && walked[path] == 0 {
+							t.Errorf("%s (%c) not measured in %d passes", filepath.Base(path), kindOf[path], bound)
+						}
+					}
+				}
+				advance(30 * time.Second)
+			}
+			for _, path := range paths {
+				if kindOf[path] == quickFailingApply || kindOf[path] == longFailingApply {
+					if last := walked[path]; 5*bound-last > bound {
+						t.Errorf("%s (%c): last walked in pass %d of %d", filepath.Base(path), kindOf[path], last, 5*bound)
+					}
+				}
+				if m, ok := a.usageRefusals[path]; kindOf[path] == tooSlow && (!ok || !errors.Is(m.err, context.DeadlineExceeded)) {
+					t.Errorf("%s: too slow directory has no deadline refusal: %+v", filepath.Base(path), m)
+				}
+			}
+		})
+	}
+}
+
+func setCapacity(t *testing.T, a *QuotaAgent, name string, size int64) {
+	t.Helper()
+	pvs := a.client.CoreV1().PersistentVolumes()
+	pv, err := pvs.Get(context.Background(), name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get pv: %v", err)
+	}
+	pv.Spec.Capacity[v1.ResourceStorage] = *resource.NewQuantity(size, resource.DecimalSI)
+	if _, err := pvs.Update(context.Background(), pv, metav1.UpdateOptions{}); err != nil {
+		t.Fatalf("update pv: %v", err)
+	}
+}
+
+// A limit that covers the last measurement does not wait behind the queue.
+func TestRaisedLimitDoesNotYield(t *testing.T) {
+	withFakeRunner(t, xfsHappyRunner())
+	// The snapshot holds 2 MiB, the walk finds 1.5 MiB, the limit is raised
+	// from 1 MiB to 1.75 MiB: only the walk says it fits.
+	a, paths, advance, _ := slowFixture(t, 3, 40*time.Second, func(string) uint64 { return 3 * mib / 2 })
+	if err := a.syncAllQuotas(context.Background()); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	setCapacity(t, a, "pv-0", 7*mib/4)
+	advance(30 * time.Second)
+	if err := a.syncAllQuotas(context.Background()); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	if got := a.appliedQuotas[paths[0]].enforcedBytes; got != 7*mib/4 {
+		t.Fatalf("enforced = %d, want %d", got, 7*mib/4)
+	}
+}
+
+// A directory left for a later pass is not a refusal: nothing is written to
+// the PV or warned until the walk has said something.
+func TestDeferralDoesNotConsumeTheWarning(t *testing.T) {
+	withFakeRunner(t, xfsHappyRunner())
+	a, _, advance, _ := slowFixture(t, 2, 40*time.Second, func(string) uint64 { return 4 * mib })
+	rec := events.NewFake(0)
+	a.SetEventRecorder(rec)
+	if err := a.syncAllQuotas(context.Background()); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	if got := quotaStatusOf(t, a, "pv-1"); got != "" {
+		t.Errorf("status of a deferred PV = %q, want none", got)
+	}
+	if got := rec.Count("pv-1", events.QuotaShrinkRejected); got != 0 {
+		t.Errorf("events for a deferred PV = %d, want 0", got)
+	}
+	advance(30 * time.Second)
+	if err := a.syncAllQuotas(context.Background()); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	if got := rec.Count("pv-1", events.QuotaShrinkRejected); got != 1 {
+		t.Errorf("events after the measured refusal = %d, want 1 (%+v)", got, rec.Events)
+	}
+	if got := quotaStatusOf(t, a, "pv-1"); got != QuotaStatusFailed {
+		t.Errorf("status = %q, want %q", got, QuotaStatusFailed)
+	}
+}
+
+// A PV that still says applied does not keep saying so while it waits.
+func TestDeferredPVDoesNotStayApplied(t *testing.T) {
+	withFakeRunner(t, xfsHappyRunner())
+	a, _, _, _ := slowFixture(t, 2, 40*time.Second, func(string) uint64 { return 4 * mib })
+	pvs := a.client.CoreV1().PersistentVolumes()
+	pv, err := pvs.Get(context.Background(), "pv-1", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get pv: %v", err)
+	}
+	pv.Annotations = map[string]string{AnnotationQuotaStatus: QuotaStatusApplied}
+	if _, err := pvs.Update(context.Background(), pv, metav1.UpdateOptions{}); err != nil {
+		t.Fatalf("update pv: %v", err)
+	}
+	if err := a.syncAllQuotas(context.Background()); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	if got := quotaStatusOf(t, a, "pv-1"); got != QuotaStatusFailed {
+		t.Errorf("status = %q, want %q", got, QuotaStatusFailed)
+	}
+}
+
+// A waiting directory is walked on its turn even though it has an earlier
+// refusal, ahead of the one that was walked last.
+func TestWaitingDirectoryWithRefusalTakesItsTurn(t *testing.T) {
+	withFakeRunner(t, xfsHappyRunner())
+	a, paths, advance, _ := slowFixture(t, 2, 40*time.Second, func(string) uint64 { return 4 * mib })
+	for i := range paths {
+		pv, err := a.client.CoreV1().PersistentVolumes().Get(context.Background(), "pv-"+strconv.Itoa(i), metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("get pv: %v", err)
+		}
+		if err := a.ensureQuota(context.Background(), pv, 0); !errors.Is(err, errUnsafeShrink) {
+			t.Fatalf("watch apply: %v", err)
+		}
+	}
+	first := a.usageRefusals[paths[1]].at
+	for range 2 {
+		advance(remeasureCeiling)
+		if err := a.syncAllQuotas(context.Background()); err != nil {
+			t.Fatalf("sync: %v", err)
+		}
+	}
+	if !a.usageRefusals[paths[1]].at.After(first) {
+		t.Fatal("the waiting directory was not walked on its turn")
+	}
+}
+
+// A refusal that rests on the last recorded usage says where it came from.
+func TestRefusalNamesSourceOfLastRecordedUsage(t *testing.T) {
+	runner := xfsHappyRunner()
+	happy := runner.fn
+	var reportFails atomic.Bool
+	runner.fn = func(name string, args ...string) ([]byte, error) {
+		if reportFails.Load() {
+			return nil, errors.New("simulated report failure")
+		}
+		return happy(name, args...)
+	}
+	withFakeRunner(t, runner)
+	a, pv, localPath := snapshotFixture(t, 2*mib)
+	stoppedClock(a)
+	recreate(t, localPath, 900<<10)
+	ctx := context.Background()
+	if err := a.ensureQuota(ctx, pv, 0); err != nil {
+		t.Fatalf("first apply: %v", err)
+	}
+	deletePVAndMapping(t, a, pv)
+	reportFails.Store(true)
+	next := withCapacity(pv, "second", 512<<10)
+	wantRefused(t, a, next, localPath, a.ensureQuota(ctx, next, 0), "last recorded usage (measured at 2030-01-02T03:04:05Z) is 900.0 KiB")
 }
