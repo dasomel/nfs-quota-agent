@@ -483,7 +483,9 @@ func TestRunCleanup_PreDeleteRevalidation_SkipsNewlyActivePath(t *testing.T) {
 	out := captureStdout(t, func() {
 		var err error
 		// force=true so the run doesn't block on the interactive confirmation prompt.
-		result, err = RunCleanup(testOptions(base, kubeconfig, false, true))
+		opts := testOptions(base, kubeconfig, false, true)
+		opts.AllowEmptyPVList = true // the first list is empty on purpose
+		result, err = RunCleanup(opts)
 		if err != nil {
 			t.Fatalf("RunCleanup: %v", err)
 		}

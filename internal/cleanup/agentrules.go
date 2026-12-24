@@ -46,6 +46,7 @@ const (
 	// DefaultProvisionerName matches the run command's --provisioner-name.
 	DefaultProvisionerName = "cluster.local/nfs-subdir-external-provisioner"
 
+	csiNFSDriver          = "nfs.csi.k8s.io"
 	projectNameAnnotation = "nfs.io/project-name"
 	derivedProjectPrefix  = "pv_"
 	maxProjectIDProbe     = 4096
@@ -88,7 +89,13 @@ func findLivePaths(pvs []v1.PersistentVolume, nfsServerPath, basePath, provision
 	for i := range pvs {
 		pv := &pvs[i]
 		nfsPaths, noShare := pvpath.MountPaths(pv)
-		if noShare && pv.Spec.CSI.Driver == provisioner {
+		// D8: the agent's orphan rule (the configured provisioner), plus
+		// csi-driver-nfs whatever the flag says. Reason: that driver is the
+		// chart's default while the flag's default is the legacy name, and its
+		// volumes without share can only be NFS ones. Other drivers do not
+		// block. Cost: stricter than the agent for an nfs.csi.k8s.io volume.
+		// Escape hatch: the manual procedure in the README.
+		if noShare && (pv.Spec.CSI.Driver == provisioner || pv.Spec.CSI.Driver == csiNFSDriver) {
 			live.unknown = fmt.Errorf("PV %s: CSI volume has no share", pv.Name)
 		}
 		for _, nfsPath := range nfsPaths {
@@ -162,6 +169,12 @@ func checkNoSymlink(base, path string) error {
 	return nil
 }
 
+// agentDerived reports whether id is one the agent derives for its name.
+func agentDerived(name, id string) bool {
+	n, err := strconv.ParseUint(id, 10, 32)
+	return err == nil && strings.HasPrefix(name, derivedProjectPrefix) && uint32(n)-hashProjectName(name) < maxProjectIDProbe
+}
+
 // agentClaim returns the mapping lines of an unused project, or why it is left
 // alone. path and name are what the files record for id.
 //
@@ -181,8 +194,7 @@ func agentClaim(sets *activeSets, basePath, id, name, path string, opts Options)
 	case slices.Contains(strings.Split(path, "/"), ".."):
 		return quota.ProjectClaim{}, errors.New(`path contains ".."`)
 	}
-	n, err := strconv.ParseUint(id, 10, 32)
-	if err != nil || uint32(n)-hashProjectName(name) >= maxProjectIDProbe {
+	if !agentDerived(name, id) {
 		return quota.ProjectClaim{}, fmt.Errorf("project id %s is not one the agent derives for %q", id, name)
 	}
 	if sets.live.unknown != nil {

@@ -24,7 +24,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -32,6 +34,7 @@ import (
 	"strings"
 	"time"
 
+	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -48,7 +51,7 @@ import (
 type OrphanedQuota struct {
 	ProjectID   string
 	ProjectName string
-	Path        string
+	Path        string // "" for a half-removed project: a name line only
 	DirExists   bool
 	DirSize     uint64
 	// LimitBytes is the hard limit read from the filesystem, 0 if unreadable.
@@ -86,6 +89,7 @@ type activeSets struct {
 	ambiguous map[string]bool
 	names     map[string]bool // project names PVs map to
 	live      *livePaths
+	pvs       []v1.PersistentVolume
 }
 
 // buildActiveSets lists the current PVs and classifies each into confidently
@@ -93,7 +97,7 @@ type activeSets struct {
 // also used by internal/agent and internal/ui.
 func buildActiveSets(ctx context.Context, client kubernetes.Interface, basePath string, opts Options) (*activeSets, error) {
 	nfsServerPath := opts.NfsServerPath
-	pvList, err := client.CoreV1().PersistentVolumes().List(ctx, metav1.ListOptions{})
+	pvs, err := listPVs(ctx, client)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list PVs: %w", err)
 	}
@@ -102,12 +106,13 @@ func buildActiveSets(ctx context.Context, client kubernetes.Interface, basePath 
 		active:    make(map[string]bool),
 		ambiguous: make(map[string]bool),
 		names:     make(map[string]bool),
-		live:      findLivePaths(pvList.Items, nfsServerPath, basePath, opts.ProvisionerName),
+		live:      findLivePaths(pvs, nfsServerPath, basePath, opts.ProvisionerName),
+		pvs:       pvs,
 	}
 	owner := make(map[string]string) // local path -> PV name that confidently claimed it
 
-	for i := range pvList.Items {
-		pv := &pvList.Items[i]
+	for i := range pvs {
+		pv := &pvs[i]
 		sets.names[projectName(pv)] = true
 		nfsPath := pvpath.NFSPath(pv)
 		if nfsPath == "" {
@@ -146,6 +151,101 @@ func buildActiveSets(ctx context.Context, client kubernetes.Interface, basePath 
 	}
 
 	return sets, nil
+}
+
+const pvPageSize = 500
+
+// listPVs returns every PV: a page taken for the whole list would leave the
+// volumes on later pages looking deleted.
+func listPVs(ctx context.Context, client kubernetes.Interface) ([]v1.PersistentVolume, error) {
+	var pvs []v1.PersistentVolume
+	opts := metav1.ListOptions{Limit: pvPageSize}
+	for {
+		page, err := client.CoreV1().PersistentVolumes().List(ctx, opts)
+		if err != nil {
+			return nil, err
+		}
+		pvs = append(pvs, page.Items...)
+		if page.Continue == "" {
+			return pvs, nil
+		}
+		opts.Continue = page.Continue
+	}
+}
+
+// refusal is why nothing may be removed on this PV list, nil if it may.
+//
+// D6: the list must show that it belongs to this export: at least one listed
+// PV either has a project name found in projid, or has an NFS path under
+// --nfs-server-path (never the basename fallback) that maps below, not to,
+// --path and is there either as a directory or as a path in the projects file.
+// Reason: an empty list, or another or rebuilt cluster's, makes every project
+// look unused. Cost: after the last NFS PV of this export is deleted the run is
+// refused until the operator confirms; a foreign PV that happens to share a
+// directory or volume name passes. Escape hatch: --allow-empty-pv-list.
+func refusal(sets *activeSets, basePath string, projects, projids map[string]string, opts Options) error {
+	if opts.AllowEmptyPVList {
+		return nil
+	}
+	if len(sets.pvs) == 0 {
+		return errors.New("the cluster lists no PersistentVolumes; check --kubeconfig, or pass --allow-empty-pv-list if it really has none")
+	}
+	paths := make(map[string]bool, len(projects))
+	for _, p := range projects {
+		paths[filepath.Clean(p)] = true
+	}
+	names := make(map[string]bool, len(projids))
+	for _, name := range projids {
+		names[name] = true
+	}
+	base := filepath.Clean(basePath)
+	for i := range sets.pvs {
+		pv := &sets.pvs[i]
+		if names[projectName(pv)] {
+			return nil
+		}
+		nfsPath := pvpath.NFSPath(pv)
+		if nfsPath == "" {
+			continue
+		}
+		local := pvpath.ToLocal(nfsPath, opts.NfsServerPath, base)
+		if local.Fallback || local.Path == base || !pvpath.Contains(base, local.Path) {
+			continue
+		}
+		if info, err := os.Stat(local.Path); paths[local.Path] || err == nil && info.IsDir() {
+			return nil
+		}
+	}
+	return fmt.Errorf("none of the %d listed PersistentVolumes matches a directory under %s or a mapping line, so this does not look like the cluster of this export; check --kubeconfig, --path and --nfs-server-path, or pass --allow-empty-pv-list if it has no volume here", len(sets.pvs), base)
+}
+
+// halfRemoved lists the agent's name lines whose ID has no projects line: what
+// is left when removing the projid line failed. A name a PV derives is one the
+// agent may be adding right now (projid is written first), and an ID with a
+// second name is not provably the agent's.
+func halfRemoved(sets *activeSets, projects map[string]string, opts Options) ([]OrphanedQuota, error) {
+	data, err := os.ReadFile(filepath.Clean(opts.ProjidFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to read projid file: %w", err)
+	}
+	ids, names := map[string]int{}, map[string]int{}
+	quota.ForEachMappingLine(data, func(name, id string) bool {
+		names[name]++
+		ids[id]++
+		return true
+	})
+	var found []OrphanedQuota
+	quota.ForEachMappingLine(data, func(name, id string) bool {
+		_, mapped := projects[id]
+		if !mapped && ids[id] == 1 && names[name] == 1 && agentDerived(name, id) && !sets.names[name] {
+			found = append(found, OrphanedQuota{ProjectID: id, ProjectName: name})
+		}
+		return true
+	})
+	return found, nil
 }
 
 // classifyResult is what scanning one project entry from /etc/projects
@@ -193,6 +293,9 @@ type Options struct {
 	AuditLogPath string // "" records nothing
 	DryRun       bool
 	Force        bool // skip the confirmation prompt
+	// AllowEmptyPVList removes although the PV list shows no volume of this
+	// export (see refusal).
+	AllowEmptyPVList bool
 }
 
 const pvListTimeout = 30 * time.Second
@@ -257,11 +360,11 @@ func readMappings(opts Options) (projects, projids map[string]string, err error)
 // are now, then lifts its limit and removes its lines. skipped is why it was
 // left alone; err means the removal failed.
 //
-// D5: limit first, lines only after the limit is lifted. Reason: the lines are
-// the only record of which ID still holds a limit, so a failure can be retried.
-// Cost: if removing the projects line fails, an unlimited project stays listed
-// until the next run repeats both steps; if only the projid line fails, that
-// name-only line stays (it blocks nothing) and no later run lists it. Escape
+// D5: limit first, lines only after the limit reads back as lifted. Reason:
+// the lines are the only record of which ID still holds a limit, so a failure
+// can be retried. Cost: if removing the projects line fails, an unlimited
+// project stays listed until the next run repeats both steps; if only the
+// projid line fails, the next run lists that name line (halfRemoved). Escape
 // hatch: edit the file by hand; a .bak copy is under --state-dir.
 func removeOrphan(client kubernetes.Interface, basePath, fsType string, o OrphanedQuota, opts Options) (skipped string, err error) {
 	sets, err := listActiveSets(client, basePath, opts)
@@ -272,26 +375,84 @@ func removeOrphan(client kubernetes.Interface, basePath, fsType string, o Orphan
 	if err != nil {
 		return "", err
 	}
-	if projects[o.ProjectID] != o.Path || projids[o.ProjectID] != o.ProjectName {
-		return "mapping changed since it was listed", nil
+	if err := refusal(sets, basePath, projects, projids, opts); err != nil {
+		return "", fmt.Errorf("final pre-delete validation: %w", err)
 	}
-	if decision, reason := classifyProject(sets, basePath, o.Path); decision != classifyOrphaned {
-		if reason == "" {
-			reason = "path became active since the initial scan"
+	var claim quota.ProjectClaim
+	if o.Path == "" {
+		left, err := halfRemoved(sets, projects, opts)
+		if err != nil {
+			return "", err
 		}
-		return reason, nil
-	}
-	claim, err := agentClaim(sets, basePath, o.ProjectID, o.ProjectName, o.Path, opts)
-	if err != nil {
-		return err.Error(), nil
+		if !slices.Contains(left, OrphanedQuota{ProjectID: o.ProjectID, ProjectName: o.ProjectName}) {
+			return "mapping changed since it was listed", nil
+		}
+		claim = quota.ProjectClaim{IDs: []string{o.ProjectID}, Names: []string{o.ProjectName}}
+	} else {
+		if projects[o.ProjectID] != o.Path || projids[o.ProjectID] != o.ProjectName {
+			return "mapping changed since it was listed", nil
+		}
+		if decision, reason := classifyProject(sets, basePath, o.Path); decision != classifyOrphaned {
+			if reason == "" {
+				reason = "path became active since the initial scan"
+			}
+			return reason, nil
+		}
+		if claim, err = agentClaim(sets, basePath, o.ProjectID, o.ProjectName, o.Path, opts); err != nil {
+			return err.Error(), nil
+		}
 	}
 	if err := quota.RemoveQuotaByID(basePath, fsType, o.ProjectID); err != nil {
 		return "", err
+	}
+	if err := confirmLifted(basePath, fsType, o, opts); err != nil {
+		return "", fmt.Errorf("limit not confirmed as lifted, mapping lines kept: %w", err)
 	}
 	if err := quota.RetireProjects(claim, opts.ProjectsFile, opts.ProjidFile, opts.StateDir); err != nil {
 		return "", fmt.Errorf("limit lifted, but mapping lines remain: %w", err)
 	}
 	return "", nil
+}
+
+// confirmLifted reads the hard limit back and fails unless there is none.
+//
+// D7: xfs_quota exits 0 on errors too, so on XFS a missing row counts only
+// while the project quota state is also readable and enforced; repquota and
+// setquota report failure by exit status. Reason: a tool exiting 0 is not the
+// limit being gone. Cost: with enforcement off, XFS lines are kept; a
+// half-removed ext4 project has no path to read back and relies on setquota's
+// status; a non-default --projid-file naming projects differently from
+// /etc/projid hides an ext4 row. Escape hatch: the manual procedure in the
+// README.
+func confirmLifted(basePath, fsType string, o OrphanedQuota, opts Options) error {
+	var limit uint64
+	switch fsType {
+	case quota.FSTypeXFS:
+		n, err := strconv.ParseUint(o.ProjectID, 10, 32)
+		if err != nil {
+			return err
+		}
+		got, found, err := quota.GetXFSProjectHardLimit(basePath, uint32(n))
+		if err != nil {
+			return fmt.Errorf("read back: %w", err)
+		}
+		if !found {
+			return quota.CheckEnforcement(fsType, basePath)
+		}
+		limit = got
+	case quota.FSTypeExt4:
+		report, err := quota.GetExt4Limits(basePath, opts.ProjectsFile, opts.ProjidFile)
+		if err != nil {
+			return fmt.Errorf("read back: %w", err)
+		}
+		limit = report.ByPath[o.Path]
+	default:
+		return fmt.Errorf("cannot read back limits on %s", fsType)
+	}
+	if limit != 0 {
+		return fmt.Errorf("a limit of %s is still reported", util.FormatBytes(int64(limit)))
+	}
+	return nil
 }
 
 // RunCleanup lists the agent's project mappings that no PV uses and, unless
@@ -389,6 +550,11 @@ func RunCleanup(opts Options) (*Result, error) {
 		}
 		result.Orphans = append(result.Orphans, o)
 	}
+	left, err := halfRemoved(sets, projects, opts)
+	if err != nil {
+		return nil, err
+	}
+	result.Orphans = append(result.Orphans, left...)
 	result.OrphanedCount = len(result.Orphans)
 
 	if len(result.Skipped) > 0 {
@@ -414,18 +580,28 @@ func RunCleanup(opts Options) (*Result, error) {
 		if o.LimitBytes = limits[o.Path]; o.LimitBytes > 0 {
 			limit = util.FormatBytes(int64(o.LimitBytes))
 		}
-		st := "dir missing"
-		if o.DirExists {
+		path, st := o.Path, "dir missing"
+		if path == "" {
+			path, st = "(no projects line)", "leftover name line"
+		} else if o.DirExists {
 			st = fmt.Sprintf("dir exists (%s)", util.FormatBytes(int64(o.DirSize)))
 		}
-		fmt.Printf("%-12s %-35s %-12s %s  [%s]\n", o.ProjectID, o.ProjectName, limit, o.Path, st)
+		fmt.Printf("%-12s %-35s %-12s %s  [%s]\n", o.ProjectID, o.ProjectName, limit, path, st)
 	}
 	fmt.Println()
+
+	refused := refusal(sets, basePath, projects, projids, opts)
+	if refused != nil {
+		fmt.Printf("REFUSED: a real run would be refused and remove nothing: %v\n\n", refused)
+	}
 
 	if opts.DryRun {
 		fmt.Println("Dry-run mode: No changes made.")
 		fmt.Println("Run with --dry-run=false to remove orphaned quotas. Directories are not deleted.")
 		return &result, nil
+	}
+	if refused != nil {
+		return &result, fmt.Errorf("refusing to remove: %w", refused)
 	}
 
 	if !opts.Force {

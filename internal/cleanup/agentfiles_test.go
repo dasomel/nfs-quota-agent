@@ -25,6 +25,8 @@ type quotaStub struct {
 	report   string
 	failID   string
 	liftedID []string
+	stuck    bool  // the lift exits 0 but the report keeps the limit
+	readErr  error // returned by repquota once something was lifted
 }
 
 func (q *quotaStub) Run(name string, args ...string) ([]byte, error) {
@@ -34,6 +36,12 @@ func (q *quotaStub) Run(name string, args ...string) ([]byte, error) {
 	case "df":
 		return []byte("Filesystem Type 1K-blocks Used Available Use% Mounted on\n/dev/fake " + q.fsType + " 100 1 99 1% /data\n"), nil
 	case "repquota":
+		if len(q.liftedID) > 0 && q.readErr != nil {
+			return nil, q.readErr
+		}
+		if len(q.liftedID) > 0 && !q.stuck {
+			return nil, nil
+		}
 		return []byte(q.report), nil
 	case "setquota":
 		if args[1] == q.failID {
@@ -266,6 +274,7 @@ func TestCleanupFailureKeepsMappingAndAudits(t *testing.T) {
 	q := &quotaStub{fsType: "ext4", failID: bad.id}
 	stubQuota(t, q)
 	h.opts.DryRun = false
+	h.opts.AllowEmptyPVList = true
 	h.opts.AuditLogPath = filepath.Join(t.TempDir(), "audit.log")
 
 	res, out, err := run(t, h.opts)
@@ -306,6 +315,7 @@ func TestCleanupUnwritableAuditLogRemovesNothing(t *testing.T) {
 	q := &quotaStub{fsType: "ext4"}
 	stubQuota(t, q)
 	h.opts.DryRun = false
+	h.opts.AllowEmptyPVList = true
 	h.opts.AuditLogPath = t.TempDir() // a directory
 	if _, _, err := run(t, h.opts); err == nil || len(q.liftedID) != 0 {
 		t.Fatalf("err = %v, lifted %v; want an error and nothing lifted", err, q.liftedID)

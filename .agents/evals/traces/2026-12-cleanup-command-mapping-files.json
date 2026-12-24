@@ -17,6 +17,8 @@
       "internal/cleanup/agentrules_test.go",
       "internal/cleanup/cleanup.go",
       "internal/cleanup/cleanup_test.go",
+      "internal/cleanup/guards_test.go",
+      "internal/cleanup/refusal_test.go",
       "internal/completion/completion.go"
     ]
   },
@@ -34,7 +36,7 @@
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "The command reads /etc/projects and /etc/projid by default (flags override) and warns about differing files under the base path. It retires a project only with a pv_ name, a derived ID, one name, ID and path inside the base path, and no PV that may use the path or name; it lifts the limit before removing the lines, records audit entries and exits non-zero on failure."
+      "summary": "The command reads /etc/projects and /etc/projid by default (flags override) and warns about differing files under the base path. It retires a project only with a pv_ name, a derived ID, one name, ID and path inside the base path, and no PV that may use the path or name; it lists PVs through every page and refuses when the list is empty or shows nothing of this export (--allow-empty-pv-list overrides), treats a share-less CSI PV of the configured provisioner or nfs.csi.k8s.io as unlocatable, lists a half-removed name line as a leftover, lifts the limit and reads it back before removing the lines, records audit entries and exits non-zero on failure."
     },
     {
       "id": "e4",

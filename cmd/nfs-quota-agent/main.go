@@ -589,7 +589,7 @@ func runCleanup(args []string) {
 
 	fs.StringVar(&opts.BasePath, "path", "/data", "Export directory, spelled as in the projects file (the agent's --nfs-base-path)")
 	fs.StringVar(&opts.NfsServerPath, "nfs-server-path", "/data", "NFS server's export path (for path mapping)")
-	fs.StringVar(&opts.ProvisionerName, "provisioner-name", cleanup.DefaultProvisionerName, "The agent's --provisioner-name")
+	fs.StringVar(&opts.ProvisionerName, "provisioner-name", cleanup.DefaultProvisionerName, "Must equal the agent's --provisioner-name; the chart's default is nfs.csi.k8s.io, this default is the legacy name")
 	fs.StringVar(&opts.Kubeconfig, "kubeconfig", "", "Path to kubeconfig file (uses in-cluster config if not set)")
 	fs.StringVar(&opts.ProjectsFile, "projects-file", cleanup.DefaultProjectsFile, "Projects file the agent writes")
 	fs.StringVar(&opts.ProjidFile, "projid-file", cleanup.DefaultProjidFile, "Projid file the agent writes")
@@ -597,6 +597,7 @@ func runCleanup(args []string) {
 	fs.StringVar(&opts.StateDir, "state-dir", "/var/lib/nfs-quota-agent", "Host-backed directory for crash-recovery backups of the projects/projid files (empty disables the backup; useful when run standalone on a host without the agent's state directory)")
 	fs.BoolVar(&opts.DryRun, "dry-run", true, "Dry-run mode (no changes)")
 	fs.BoolVar(&opts.Force, "force", false, "Remove without asking for confirmation (needs --dry-run=false)")
+	fs.BoolVar(&opts.AllowEmptyPVList, "allow-empty-pv-list", false, "The cluster really has no PVs on this export: remove although the PV list is empty or matches nothing under --path")
 
 	fs.Usage = func() {
 		fmt.Println("Usage: nfs-quota-agent cleanup [flags]")
@@ -605,6 +606,9 @@ func runCleanup(args []string) {
 		fmt.Println("Only the agent's own projects (pv_ name, derived ID) are touched; XFS and ext4 only.")
 		fmt.Println("There is no lock against a running agent: run it when no PV is being created,")
 		fmt.Println("resized or deleted, and not on an HA standby.")
+		fmt.Println("--path must be exactly the agent's --nfs-base-path (not a parent of it); running")
+		fmt.Println("inside the agent pod is recommended. Removal is refused when the PV list is empty")
+		fmt.Println("or shows no volume of this export (--allow-empty-pv-list overrides).")
 		fmt.Println("\nFlags:")
 		fs.PrintDefaults()
 		fmt.Println("\nExamples (inside the agent pod of a chart install):")
