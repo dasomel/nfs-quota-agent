@@ -16,6 +16,164 @@ Kubernetes에서 NFS 기반 스토리지([csi-driver-nfs](https://github.com/kub
 2. PV 용량에 기반한 프로젝트 쿼타 자동 적용 (XFS, ext4, Btrfs 지원)
 3. PV 어노테이션을 통한 쿼타 상태 추적
 
+## 빠른 시작
+
+기존 NFS export에서 시작해 한도 초과 쓰기가 거부되는 것까지 확인합니다. 예시는 export 디렉토리 `/srv/nfs/k8s`를 사용합니다. 사용자 환경의 경로로 바꾸십시오.
+
+### 시작하기 전에 (NFS 서버 노드에서)
+
+- [ ] NFS 서버가 Kubernetes 클러스터(v1.29+)의 노드이고, `kubectl`과 OCI를 지원하는 버전의 Helm이 있습니다. 클라이언트 노드는 NFS를 마운트할 수 있습니다.
+- [ ] export가 XFS, ext4 또는 Btrfs에 있고, 파일시스템이 프로젝트 쿼타를 강제합니다 (Btrfs: 쿼타 활성화):
+
+  ```bash
+  findmnt -T /srv/nfs/k8s -o TARGET,FSTYPE,OPTIONS
+  # XFS / ext4: 기대 출력 "Enforcement: ON"
+  sudo xfs_quota -x -f -c 'state -p' "$(findmnt -no TARGET -T /srv/nfs/k8s)"
+  # Btrfs: 명령이 성공해야 합니다
+  sudo btrfs qgroup show /srv/nfs/k8s
+  ```
+
+  아니라면 [프로젝트 쿼타 활성화](#프로젝트-쿼타-활성화)를 참고하십시오.
+- [ ] 디렉토리가 export되어 있고 `root_squash`(기본값)입니다 ([ext4 보안 참고](#ext4-파일시스템)):
+
+  ```bash
+  sudo exportfs -v
+  ```
+
+- [ ] 노드에 레이블이 있습니다:
+
+  ```bash
+  kubectl label node <nfs-server-node> nfs-server=true
+  kubectl get nodes -l nfs-server=true
+  ```
+
+### 1. 배포된 차트로 설치
+
+```bash
+kubectl create namespace nfs-quota-agent
+kubectl label namespace nfs-quota-agent pod-security.kubernetes.io/enforce=privileged
+
+helm install nfs-quota-agent oci://ghcr.io/dasomel/charts/nfs-quota-agent \
+  --version 0.7.0 \
+  --namespace nfs-quota-agent \
+  --set config.nfsServerPath=/srv/nfs/k8s \
+  --set nfsExport.hostPath=/srv/nfs/k8s \
+  --set config.processAllNFS=true
+
+kubectl -n nfs-quota-agent rollout status daemonset/nfs-quota-agent --timeout=180s
+```
+
+`config.nfsServerPath`는 PV가 가리키는 서버 경로입니다. `nfsExport.hostPath`는 노드에 있는 같은 디렉토리입니다. `config.processAllNFS=true`는 아래 테스트처럼 직접 작성한 NFS PV도 처리합니다. 이 설정은 클러스터의 모든 NFS PV를 처리하게 합니다. csi-driver-nfs 볼륨만 쓴다면 생략할 수 있습니다.
+
+### 2. 쿼타 강제 확인
+
+NFS 서버에서 버려도 되는 디렉토리를 만듭니다:
+
+```bash
+sudo mkdir /srv/nfs/k8s/quota-test     # Btrfs: sudo btrfs subvolume create /srv/nfs/k8s/quota-test
+sudo chmod 0777 /srv/nfs/k8s/quota-test
+```
+
+100 MiB PV, PVC, 비-root 파드를 만듭니다. `<nfs-server-ip>`를 바꾸십시오:
+
+```bash
+kubectl apply -f - <<'EOF'
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: quota-test
+spec:
+  capacity:
+    storage: 100Mi
+  accessModes: [ReadWriteMany]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  mountOptions: [nfsvers=4.1]
+  nfs:
+    server: <nfs-server-ip>
+    path: /srv/nfs/k8s/quota-test
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: quota-test
+  namespace: default
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  volumeName: quota-test
+  resources:
+    requests:
+      storage: 100Mi
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: quota-test
+  namespace: default
+spec:
+  restartPolicy: Never
+  securityContext:
+    runAsUser: 65534
+    runAsGroup: 65534
+    runAsNonRoot: true
+  containers:
+    - name: writer
+      image: busybox:1.36
+      command: ["sleep", "3600"]
+      volumeMounts:
+        - name: data
+          mountPath: /data
+  volumes:
+    - name: data
+      persistentVolumeClaim:
+        claimName: quota-test
+EOF
+kubectl wait --for=condition=Ready pod/quota-test --timeout=120s
+```
+
+동기화 주기(기본 30초) 안에 PV에 다음이 표시됩니다:
+
+```bash
+kubectl get pv quota-test -o jsonpath='{.metadata.annotations.nfs\.io/quota-status}{"\n"}'
+# applied
+kubectl get pv quota-test -o jsonpath='{.metadata.annotations.nfs\.io/enforced-limit-bytes}{"\n"}'
+# 104857600
+```
+
+한도보다 많이 씁니다. 쓰기가 실패해야 합니다:
+
+```bash
+kubectl exec quota-test -- dd if=/dev/zero of=/data/over-limit bs=1M count=200
+# XFS:          No space left on device
+# ext4 / Btrfs: Disk quota exceeded
+```
+
+테스트 오브젝트를 지웁니다. 테스트 쿼타와 `/etc/projects` 항목은 호스트에 남습니다 ([삭제](#삭제) 참고).
+
+```bash
+kubectl delete pod/quota-test pvc/quota-test pv/quota-test
+sudo rm -rf /srv/nfs/k8s/quota-test     # Btrfs: sudo btrfs subvolume delete /srv/nfs/k8s/quota-test
+```
+
+### Ready가 되지 않으면
+
+`/ready`(메트릭 포트 9090, 준비되면 `200`, 아니면 `503`)의 본문에 이유가 있습니다. Ready가 아닌 파드는 Service 트래픽을 받지 않으므로 파드로 직접 포워딩합니다:
+
+```bash
+POD=$(kubectl -n nfs-quota-agent get pod -l app.kubernetes.io/name=nfs-quota-agent -o jsonpath='{.items[0].metadata.name}')
+kubectl -n nfs-quota-agent port-forward "pod/$POD" 9090:9090 &
+curl -i http://localhost:9090/ready
+
+kubectl -n nfs-quota-agent logs "$POD"                 # 재시작 중이면 --previous 추가
+kubectl -n nfs-quota-agent describe daemonset nfs-quota-agent   # 파드가 아예 없을 때
+kubectl get pv -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.metadata.annotations.nfs\.io/quota-status}{"\t"}{.metadata.annotations.nfs\.io/quota-status-reason}{"\n"}{end}'
+```
+
+`failed` PV는 `nfs.io/quota-status-reason`에 고정된 원인 값을 가집니다(예: `LimitsNotEnforced`). [원인 목록](docs/integration-contract.md#reasons-for-failed)(영문)과 [문제 해결](#문제-해결)을 참고하십시오.
+
+원인이 한도 미강제라면 에이전트가 실행 중인 상태에서 마운트만 고쳐서는 해결되지 않습니다. 파드가 export의 마운트를 따로 잡고 있기 때문입니다. [에이전트를 먼저 중지](#에이전트를-먼저-중지) 절차대로 중지하고 다시 마운트한 뒤 에이전트를 시작하십시오.
+
 ## 사전 요구사항
 
 - Kubernetes 클러스터 (v1.29+; 차트는 QuotaPolicy CRD를 항상 설치하며, 이 CRD의 검증 규칙이 CEL `quantity()` 라이브러리를 사용합니다. 검증된 환경은 kind 1.32·kind 1.37(XFS만)·k3s 1.34(CI Air-Gap E2E)와 k3s 1.35·1.36(수동)입니다 — [`hack/compatibility-matrix.json`](hack/compatibility-matrix.json) 참고)
@@ -30,6 +188,19 @@ Kubernetes에서 NFS 기반 스토리지([csi-driver-nfs](https://github.com/kub
 | XFS | `xfs_quota` | `prjquota` | 2.6+ | |
 | ext4 | `setquota` | `prjquota` | 4.5+ | |
 | Btrfs | `btrfs` | N/A | 3.4+ | qgroup 기반; 'btrfs quota enable' 필요; 대상은 반드시 서브볼륨이어야 함 |
+
+**지원하지 않음** (쿼타가 강제되지 않거나 에이전트가 거부함):
+
+- XFS, ext4, Btrfs 이외의 파일시스템(예: ZFS, 다른 NFS 마운트를 백엔드로 하는 export). 에이전트는 `unsupported filesystem type`으로 중지합니다.
+- 서브볼륨이 아닌 일반 디렉토리인 Btrfs 대상.
+- `no_root_squash`에서 root가 쓰는 ext4 (아래 보안 참고).
+- `quota_tree` / `quota_v2` 커널 모듈이 없는 ext4 호스트.
+- NFS 서버 노드에서 privileged가 아닌 에이전트.
+
+**구현되었지만 검증되지 않음** (근거와 전체 목록: [docs/cncf-readiness-draft.md, 7절](docs/cncf-readiness-draft.md#7-unsupported-and-unverified-combinations)):
+
+- ext4 또는 Btrfs의 NFS-Ganesha. XFS에서만 검증되었고, 커널 NFS 서버는 세 파일시스템 모두에서 검증되었습니다.
+- kind와 k3s 이외의 Kubernetes 배포판(kubeadm, OpenShift, 관리형 서비스).
 
 ### 프로젝트 쿼타 활성화
 
@@ -98,64 +269,103 @@ btrfs quota enable /data
 
 ## 설치
 
-### 1. NFS 서버 노드에 레이블 추가
+가장 짧은 경로는 [빠른 시작](#빠른-시작)입니다. 여기서는 다른 선택지를 설명합니다. 차트는 `oci://ghcr.io/dasomel/charts/nfs-quota-agent`, 이미지는 `ghcr.io/dasomel/nfs-quota-agent`입니다. 직접 빌드한 이미지를 쓰려면 [개발](#자체-이미지-빌드-및-푸시)을 참고하십시오.
+
+### 사용자 values로 설치
 
 ```bash
 kubectl label node <nfs-server-node> nfs-server=true
-```
 
-### 2. 컨테이너 이미지 빌드 및 푸시
-
-```bash
-# 로컬 빌드
-make build
-
-# Docker 이미지 빌드 및 푸시
-make docker-build docker-push REGISTRY=your-registry.io VERSION=v1.0.0
-
-# 또는 멀티 아키텍처 이미지 빌드
-make docker-buildx REGISTRY=your-registry.io VERSION=v1.0.0
-```
-
-### 3. Kubernetes에 배포
-
-#### Helm Chart 사용
-
-```bash
-# 기본값으로 설치
-helm install nfs-quota-agent ./charts/nfs-quota-agent \
-  --namespace nfs-quota-agent \
-  --create-namespace
-
-# 커스텀 값으로 설치
-helm install nfs-quota-agent ./charts/nfs-quota-agent \
-  --namespace nfs-quota-agent \
-  --create-namespace \
-  --set config.nfsBasePath=/export \
-  --set config.nfsServerPath=/data \
-  --set nfsExport.hostPath=/data \
-  --set config.provisionerName=cluster.local/nfs-subdir-external-provisioner
-
-# 커스텀 values 파일로 설치
-helm install nfs-quota-agent ./charts/nfs-quota-agent \
+helm show values oci://ghcr.io/dasomel/charts/nfs-quota-agent --version 0.7.0 > my-values.yaml
+helm install nfs-quota-agent oci://ghcr.io/dasomel/charts/nfs-quota-agent \
+  --version 0.7.0 \
   --namespace nfs-quota-agent \
   --create-namespace \
   -f my-values.yaml
+```
 
-# 업그레이드
-helm upgrade nfs-quota-agent ./charts/nfs-quota-agent \
-  --namespace nfs-quota-agent
+네임스페이스는 `privileged` Pod Security Standard를 허용해야 합니다([이유](docs/security.md)).
 
-# 삭제
+### 이미지 서명 검증
+
+```bash
+docker buildx imagetools inspect ghcr.io/dasomel/nfs-quota-agent:0.7.0     # Digest를 확인
+cosign verify \
+  --certificate-identity-regexp '^https://github.com/dasomel/nfs-quota-agent/\.github/workflows/release\.yaml@refs/tags/v0\.7\.0$' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  ghcr.io/dasomel/nfs-quota-agent@<digest>
+```
+
+### 업그레이드
+
+Helm은 차트의 `crds/` 디렉토리를 최초 설치 때만 설치합니다. `helm upgrade`는 갱신하지 않으므로 CRD를 먼저 직접 적용하십시오. CRD는 v0.6.0과 v0.7.0 사이에 바뀌었습니다. values는 파일로 보관해 다시 전달하십시오.
+
+```bash
+# 1. CRD
+helm show crds oci://ghcr.io/dasomel/charts/nfs-quota-agent --version <new-version> | kubectl apply -f -
+# 2. 릴리스
+helm upgrade nfs-quota-agent oci://ghcr.io/dasomel/charts/nfs-quota-agent \
+  --version <new-version> \
+  --namespace nfs-quota-agent \
+  -f my-values.yaml
+kubectl -n nfs-quota-agent rollout status daemonset/nfs-quota-agent
+```
+
+- v0.7.0부터, 리밋을 강제하지 않는 파일시스템의 에이전트는 Ready가 아니며 해당 PV는 원인 `LimitsNotEnforced`로 `failed`가 됩니다. 업그레이드 전에 강제 여부를 확인하십시오([방법](#리밋이-강제되는지-확인)). `probes.readiness.enabled=false`는 readiness probe만 제거합니다. PV는 계속 `failed`입니다.
+- v0.4.0 이전 릴리스(`Deployment`로 실행)에서 업그레이드하면, Helm이 `Deployment`를 삭제하고 `DaemonSet`(`nodeSelector`에 맞는 노드당 파드 1개)을 만듭니다. 롤링 업데이트가 아닙니다.
+
+### 삭제
+
+```bash
 helm uninstall nfs-quota-agent -n nfs-quota-agent
 ```
 
-#### Helm Chart Values
+에이전트는 종료할 때 호스트나 PV에서 아무것도 지우지 않습니다. `helm uninstall` 후에 남는 것:
+
+| 남는 것 | 위치 |
+|---|---|
+| 쿼타 리밋(계속 강제됨)과 디렉토리의 프로젝트 ID | 파일시스템 |
+| 프로젝트 항목 (`/export/...` 같은 컨테이너 경로) | NFS 서버의 `/etc/projects`, `/etc/projid` |
+| `nfs.io/*` 어노테이션 | PersistentVolume |
+| 상태 디렉토리(`state.hostPath`), 감사 로그(`audit.hostPath`) | NFS 서버 |
+| CRD와 `QuotaPolicy` 오브젝트 | 클러스터 |
+| 네임스페이스와 노드 레이블 | 클러스터 |
+
+다시 설치할 계획이면 그대로 두십시오. 직접 지우려면 먼저 삭제한 뒤 다음을 실행합니다:
+
+```bash
+# NFS 서버에서: 에이전트의 프로젝트를 찾습니다 (nfs.io/project-name을 지정하지 않았다면 이름이 pv_로 시작)
+sudo cp -p /etc/projects /etc/projects.bak
+sudo cp -p /etc/projid /etc/projid.bak
+grep ':/export/' /etc/projects        # <id>:/export/<dir>
+grep ':<id>$' /etc/projid             # <name>:<id>
+
+# 각 리밋을 해제합니다 (파일시스템의 마운트 지점을 사용)
+sudo xfs_quota -x -c 'limit -p bhard=0 <id>' /srv/nfs/k8s     # XFS
+sudo setquota -P <id> 0 0 0 0 /srv/nfs/k8s                    # ext4
+sudo btrfs qgroup limit none /srv/nfs/k8s/<dir>               # Btrfs
+
+# 그 다음 해당 줄을 /etc/projects에서 먼저, /etc/projid에서 나중에 지웁니다. 다른 줄은 두십시오
+
+# PV 어노테이션 (직접 지정한 nfs.io/project-name은 유지)
+kubectl annotate pv <pv-name> nfs.io/quota-status- nfs.io/quota-status-reason- \
+  nfs.io/enforced-limit-bytes- nfs.io/policy-decision-
+
+# 상태, 로그, 모든 QuotaPolicy까지 지울 때만
+sudo rm -rf /var/lib/nfs-quota-agent /var/log/nfs-quota-agent
+kubectl delete crd quotapolicies.quota.nfs.io
+```
+
+### Helm Chart Values
 
 | 키 | 기본값 | 설명 |
 |----|--------|------|
 | `image.repository` | `ghcr.io/dasomel/nfs-quota-agent` | 이미지 저장소 |
+| `imagePullSecrets` | `[]` | 이미지 pull secret |
+| `nameOverride` | `""` | 리소스 이름의 차트 이름 재정의 |
+| `fullnameOverride` | `""` | 전체 리소스 이름 재정의 |
 | `image.tag` | `""` (appVersion) | 이미지 태그 |
+| `image.digest` | `""` | digest로 이미지를 고정(`sha256:<64 hex>`). 설정하면 `repository@digest`로 렌더링하고 `tag`는 무시. `hack/update-chart-digest.py`로 기록 가능 |
 | `config.nfsBasePath` | `/export` | 컨테이너 내 마운트 경로 |
 | `config.nfsServerPath` | `/data` | NFS 서버 export 경로 |
 | `config.provisionerName` | `nfs.csi.k8s.io` | 필터링할 프로비저너 |
@@ -169,21 +379,56 @@ helm uninstall nfs-quota-agent -n nfs-quota-agent
 | `webUI.auth.secretKey` | `token` | 해당 Secret의 키 |
 | `audit.enabled` | `false` | 감사 로깅 활성화 |
 | `audit.logPath` | `/var/log/nfs-quota-agent/audit.log` | 감사 로그 파일 경로 |
+| `audit.hostPath` | `/var/log/nfs-quota-agent` | 감사 로그 호스트 경로. 컨테이너의 `/var/log/nfs-quota-agent`에 마운트되므로 `audit.logPath`는 그 아래에 두십시오 |
 | `cleanup.enabled` | `false` | 고아 디렉토리 자동 정리 활성화 |
 | `cleanup.interval` | `1h` | 정리 실행 주기 |
 | `cleanup.gracePeriod` | `24h` | 삭제 전 유예 기간 |
 | `cleanup.dryRun` | `true` | 드라이런 모드 (실제 삭제 안함) |
+| `state.hostPath` | `/var/lib/nfs-quota-agent` | 상태 볼륨의 호스트 경로 (항상 마운트) |
+| `state.path` | `/var/lib/nfs-quota-agent` | 상태 볼륨의 마운트 경로. `--state-dir` 값 |
+| `ha.activeFile` | `""` | HA 활성 표시 파일의 컨테이너 내부 경로(예: `state.path` 아래). 비어 있으면 HA 게이트 비활성화. [ha-dr](docs/ha-dr.md) 참고 |
 | `history.enabled` | `false` | 사용량 히스토리 추적 활성화 |
 | `history.path` | `/var/lib/nfs-quota-agent/history.json` | 히스토리 파일 경로 |
 | `history.interval` | `5m` | 히스토리 스냅샷 주기 |
 | `history.retention` | `720h` | 히스토리 보관 기간 (30일) |
 | `policy.enabled` | `false` | 웹 UI의 자문(advisory)용 네임스페이스 쿼터 정책/위반 조회 활성화 (정보 제공용, 실제 쿼터 크기에는 영향 없음) |
+| `quotaPolicy.enabled` | `false` | `QuotaPolicy` 커스텀 리소스 적용 |
+| `quotaPolicy.singleWriter` | `false` | `QuotaPolicy` status 기록. `quotaPolicy.enabled`인 노드가 정확히 하나일 때만 |
 | `events.enabled` | `false` | PV별 쿼터 처리 결과를 `events.k8s.io/v1` Kubernetes Event로 발행 ([ADR-0002](docs/adr/0002-kubernetes-events-and-retry-metrics.md) 참조); true일 때만 `events.k8s.io` create/patch ClusterRole 규칙도 함께 렌더링됨 — 권한 확장 변경이므로 멀티테넌트 클러스터에서는 활성화 전 리뷰 필요 |
 | `nfsExport.hostPath` | `/data` | NFS export 호스트 경로 |
 | `nodeSelector` | `nfs-server: "true"` | 노드 셀렉터 |
+| `tolerations` | control-plane `NoSchedule` | 기본값: `node-role.kubernetes.io/control-plane` 허용 (`Exists`, `NoSchedule`) |
+| `affinity` | `{}` | 파드 affinity |
+| `serviceAccount.create` | `true` | ServiceAccount 생성 |
+| `serviceAccount.annotations` | `{}` | ServiceAccount 어노테이션 |
+| `serviceAccount.name` | `""` | ServiceAccount 이름 (비어 있으면 릴리스 전체 이름, 생성하지 않으면 `default`) |
+| `securityContext.privileged` | `true` | 컨테이너 보안 컨텍스트. 쿼타 명령에 privileged 필요 |
+| `podSecurityContext` | `{}` | 파드 보안 컨텍스트 |
+| `podAnnotations` | `{}` | 파드 어노테이션 |
+| `podLabels` | `{}` | 파드 라벨 |
+| `hostPID` | `false` | 호스트 PID 네임스페이스 공유. 에이전트에는 필요 없음 |
+| `probes.startup.enabled` | `true` | startup probe 활성화 (메트릭 포트의 `/health`) |
+| `probes.startup.initialDelaySeconds` | `0` | startup probe `initialDelaySeconds` |
+| `probes.startup.periodSeconds` | `10` | startup probe `periodSeconds` |
+| `probes.startup.timeoutSeconds` | `5` | startup probe `timeoutSeconds` |
+| `probes.startup.failureThreshold` | `30` | startup probe `failureThreshold` |
+| `probes.liveness.enabled` | `true` | liveness probe 활성화 (메트릭 포트의 `/health`) |
+| `probes.liveness.initialDelaySeconds` | `0` | liveness probe `initialDelaySeconds` |
+| `probes.liveness.periodSeconds` | `20` | liveness probe `periodSeconds` |
+| `probes.liveness.timeoutSeconds` | `5` | liveness probe `timeoutSeconds` |
+| `probes.liveness.failureThreshold` | `3` | liveness probe `failureThreshold` |
+| `probes.readiness.enabled` | `true` | readiness probe 활성화 (메트릭 포트의 `/ready`) |
+| `probes.readiness.initialDelaySeconds` | `0` | readiness probe `initialDelaySeconds` |
+| `probes.readiness.periodSeconds` | `10` | readiness probe `periodSeconds` |
+| `probes.readiness.timeoutSeconds` | `5` | readiness probe `timeoutSeconds` |
+| `probes.readiness.failureThreshold` | `3` | readiness probe `failureThreshold` |
+| `updateStrategy.type` | `RollingUpdate` | DaemonSet 롤아웃 전략 |
+| `updateStrategy.rollingUpdate.maxUnavailable` | `1` | 롤링 업데이트 중 동시에 갱신하는 최대 노드 수 |
 | `service.enabled` | `true` | 메트릭 서비스 활성화 |
 | `service.type` | `ClusterIP` | 서비스 타입 |
 | `service.port` | `9090` | 서비스 포트 |
+| `service.uiPort` | `8080` | 웹 UI의 서비스 포트 (`webUI.enabled`일 때만) |
+| `service.annotations` | `{}` | Service 어노테이션 |
 | `resources.limits.memory` | `128Mi` | 메모리 제한 |
 | `resources.limits.cpu` | `100m` | CPU 제한 |
 | `resources.requests.memory` | `64Mi` | 메모리 요청량 |
@@ -198,15 +443,33 @@ helm uninstall nfs-quota-agent -n nfs-quota-agent
 | `dashboard.enabled` | `false` | Grafana 대시보드 ConfigMap 배포 |
 | `dashboard.labels` | `{}` | 대시보드 ConfigMap 추가 라벨 |
 | `dashboard.annotations` | `{}` | 대시보드 ConfigMap 어노테이션 |
-| `podDisruptionBudget.enabled` | `false` | PodDisruptionBudget 활성화 |
-| `podDisruptionBudget.minAvailable` | `1` | 최소 가용 팟 개수 |
+| `podDisruptionBudget.enabled` | `true` | PodDisruptionBudget 생성. `kubectl drain`은 막지 않으며, 에이전트 파드의 직접 eviction은 거부됨 |
+| `podDisruptionBudget.maxUnavailable` | `1` | 최대 비가용 파드 수 |
 | `networkPolicy.enabled` | `false` | NetworkPolicy 활성화 |
 | `networkPolicy.annotations` | `{}` | NetworkPolicy 어노테이션 |
 | `networkPolicy.ingress.from` | `[]` | 선택적 인그레스 'from' 셀렉터 목록 (빈 목록 시 모든 소스 허용) |
 | `networkPolicy.egress.enabled` | `false` | NetworkPolicy 이그레스 규칙 활성화 (DNS UDP/TCP 53 및 API 서버) |
 | `networkPolicy.egress.apiServer` | `[]` | 허용할 API 서버 CIDR/포트 목록 (빈 목록 시 모든 목적지 허용) |
 
+### 에어갭 설치
 
+태그된 릴리스마다 `nfs-quota-agent-<version>-offline.tar.gz`를 배포합니다. **외부 네트워크 접속이 전혀 없는** 클러스터에 설치하기 위한 번들로, OCI 아카이브 형태의 멀티 아키텍처 에이전트 이미지, 패키징된 Helm 차트, `hack/verify-release.py`, `hack/compatibility-matrix.json`이 들어 있습니다. 전체 절차는 번들의 `BUNDLE-README.md`를 참고하십시오(`skopeo copy`로 사설 레지스트리에 이미지를 올리고, `hack/update-chart-digest.py` 또는 `--set image.digest=...`로 차트를 그 digest에 고정한 뒤 `helm install`).
+
+사용하기 전에 내려받은 번들을 검증하십시오:
+
+```bash
+# 신뢰할 수 있는 별도 체크아웃을 사용하십시오. 검증 대상 번들에 들어 있는
+# verifier나 trusted root는 쓰지 마십시오.
+git clone --depth 1 --branch v<version> https://github.com/dasomel/nfs-quota-agent.git /tmp/nfs-quota-agent-verify
+
+python3 /tmp/nfs-quota-agent-verify/hack/verify-release.py \
+  --bundle nfs-quota-agent-<version>-offline.tar.gz \
+  --manifest release-manifest.json \
+  --trusted-root /tmp/nfs-quota-agent-verify/hack/sigstore-trusted-root.json \
+  --require-signatures
+```
+
+번들 아카이브의 체크섬, OCI 아카이브의 이미지 digest와 릴리스 매니페스트의 일치, 번들 안 차트 `.tgz`와 매니페스트의 차트 체크섬 일치를 확인하며, 매니페스트와 번들 모두에 유효한 cosign 서명을 요구합니다. 번들을 로컬에서 만들려면 `make help`의 `release-bundle` 타깃을 참고하십시오(이미 빌드된 이미지 참조와 패키징된 차트가 필요: `IMAGE_REF=... CHART_TGZ=...`).
 
 ## 설정
 
@@ -262,9 +525,9 @@ Helm의 선택값 `kubeAPI.qps` / `kubeAPI.burst`는 설정했을 때만 플래�
 
 ### 네임스페이스 쿼터 정책
 
-정책 기능 활성화 시, 에이전트는 다음 우선순위로 Kubernetes 네이티브 리소스에서 쿼터 제한을 읽습니다:
+`--enable-policy`(`policy.enabled`)를 켜면 웹 UI가 네임스페이스별 스토리지 정책과 이를 위반한 클레임을 보여줍니다. LimitRange, ResourceQuota, 네임스페이스 어노테이션을 읽습니다. 이 화면은 정보 제공용이며, 에이전트는 이 값으로 쿼타 크기를 정하지 않습니다. 쿼타는 PV 용량 또는 [`QuotaPolicy`](#quotapolicy-선언적-filesystem-quota-policy)를 따릅니다.
 
-**우선순위: LimitRange > Namespace Annotation > Global Default**
+**표시되는 최소/기본/최대값의 우선순위: LimitRange > Namespace Annotation.** 전역 기본값은 없습니다.
 
 #### 1. LimitRange (권장)
 
@@ -303,16 +566,16 @@ spec:
 
 #### 3. 네임스페이스 어노테이션 (폴백)
 
-LimitRange가 없는 경우 네임스페이스 어노테이션을 사용합니다:
+PVC용 LimitRange가 없으면 이 화면은 네임스페이스 어노테이션을 사용합니다:
 
 | 어노테이션 | 설명 |
 |------------|------|
-| `nfs.io/default-quota` | 이 네임스페이스 PVC의 기본 쿼터 (예: `10Gi`) |
-| `nfs.io/max-quota` | 이 네임스페이스 PVC의 최대 허용 쿼터 (예: `100Gi`) |
+| `nfs.io/default-quota` | 네임스페이스에 표시되는 기본 크기 (예: `10Gi`). 어떤 볼륨에도 적용되지 않음 |
+| `nfs.io/max-quota` | 표시되는 최대값. 더 큰 클레임은 위반으로 표시되며 제한되지는 않음 (예: `100Gi`) |
 
 ## 동작 원리
 
-1. **파일시스템 감지**: 시작 시 파일시스템 타입(XFS 또는 ext4) 자동 감지
+1. **파일시스템 감지**: 시작 시 파일시스템 타입(XFS, ext4 또는 Btrfs) 자동 감지
 
 2. **PV 감지**: 다음 조건의 NFS PersistentVolume 감시:
    - `Bound` 상태
@@ -329,7 +592,8 @@ LimitRange가 없는 경우 네임스페이스 어노테이션을 사용합니�
 5. **쿼타 적용**:
    - **XFS**: `xfs_quota`를 사용하여 프로젝트 초기화 및 블록 제한 설정
    - **ext4**: `chattr`로 프로젝트 속성 설정, `setquota`로 제한 설정
-   - `projects`와 `projid` 파일에 프로젝트 항목 생성
+   - **Btrfs**: 서브볼륨에 `btrfs qgroup limit` 설정
+   - XFS와 ext4는 `projects`와 `projid` 파일에 프로젝트 항목 생성
 
 6. **상태 추적**: 쿼타 상태를 반영하여 PV 어노테이션 업데이트
 
@@ -345,13 +609,13 @@ LimitRange가 없는 경우 네임스페이스 어노테이션을 사용합니�
 │  ┌────────────────────────────────────────────────────────┐ │
 │  │              nfs-quota-agent (Pod)                     │ │
 │  │                                                        │ │
-│  │   xfs_quota / setquota 명령어                          │ │
+│  │   xfs_quota / setquota / btrfs 명령어                  │ │
 │  │              ↓                                         │ │
 │  │   hostPath: /data  →  container: /export               │ │
 │  └────────────────────────────────────────────────────────┘ │
 │                          ↓                                  │
 │  ┌────────────────────────────────────────────────────────┐ │
-│  │          XFS/ext4 파일시스템 (/data)                    │ │
+│  │          XFS/ext4/Btrfs 파일시스템 (/data)              │ │
 │  │   프로젝트 쿼타는 로컬 파일시스템에서만 설정 가능          │ │
 │  └────────────────────────────────────────────────────────┘ │
 └─────────────────────────────────────────────────────────────┘
@@ -359,7 +623,7 @@ LimitRange가 없는 경우 네임스페이스 어노테이션을 사용합니�
 
 | 제약 사항 | 설명 |
 |-----------|------|
-| **쿼타 명령은 로컬 전용** | `xfs_quota`와 `setquota`는 로컬 파일시스템에서만 동작 |
+| **쿼타 명령은 로컬 전용** | `xfs_quota`, `setquota`, `btrfs`는 로컬 파일시스템에서만 동작 |
 | **NFS 클라이언트에서 쿼타 설정 불가** | NFS 마운트를 통해서는 쿼타 명령이 작동하지 않음 |
 | **직접 파일시스템 접근 필요** | 에이전트는 실제 디스크에 대한 hostPath 접근 필요 |
 
@@ -393,6 +657,7 @@ volumes:
 | `dev` | `/dev` | Directory | 쿼타 명령을 위한 블록 디바이스 접근 |
 | `etc-projects` | `/etc/projects` | FileOrCreate | 프로젝트 ID와 경로 매핑 파일 |
 | `etc-projid` | `/etc/projid` | FileOrCreate | 프로젝트 이름과 ID 매핑 파일 |
+| `state` | `/var/lib/nfs-quota-agent` | DirectoryOrCreate | 위 두 파일의 백업과 사용량 히스토리 |
 
 Helm 차트는 이러한 마운트를 자동으로 구성합니다. 수동 배포 시:
 
@@ -409,6 +674,8 @@ spec:
           mountPath: /etc/projects
         - name: etc-projid
           mountPath: /etc/projid
+        - name: state
+          mountPath: /var/lib/nfs-quota-agent
   volumes:
     - name: nfs-export
       hostPath:
@@ -426,6 +693,10 @@ spec:
       hostPath:
         path: /etc/projid
         type: FileOrCreate
+    - name: state
+      hostPath:
+        path: /var/lib/nfs-quota-agent
+        type: DirectoryOrCreate
 ```
 
 **참고:** `/etc/projects`와 `/etc/projid` 파일은 XFS 및 ext4 프로젝트 쿼타 시스템에서 프로젝트 ID와 관련 경로를 추적하는 데 사용됩니다.
@@ -472,12 +743,17 @@ sudo systemctl enable --now nfs-quota-agent
 
 ```bash
 # NFS 서버에서
+sudo touch /etc/projects /etc/projid   # 파일이 없으면 Docker가 디렉토리를 만듭니다
 docker run -d \
   --name nfs-quota-agent \
   --privileged \
   -v /data:/export \
+  -v /dev:/dev \
+  -v /etc/projects:/etc/projects \
+  -v /etc/projid:/etc/projid \
+  -v /var/lib/nfs-quota-agent:/var/lib/nfs-quota-agent \
   -v /path/to/kubeconfig:/kubeconfig:ro \
-  nfs-quota-agent:latest \
+  ghcr.io/dasomel/nfs-quota-agent:0.7.0 \
   --kubeconfig=/kubeconfig \
   --nfs-base-path=/export \
   --nfs-server-path=/data
@@ -657,7 +933,8 @@ Prebound E2E phase 2는 히스토그램 차이를 `phase_seconds_total`, `phase_
 
 ```bash
 # csi-driver-nfs용 에이전트 설정
-helm install nfs-quota-agent ./charts/nfs-quota-agent \
+helm install nfs-quota-agent oci://ghcr.io/dasomel/charts/nfs-quota-agent \
+  --version 0.7.0 \
   --namespace nfs-quota-agent \
   --create-namespace \
   --set config.provisionerName=nfs.csi.k8s.io
@@ -793,7 +1070,8 @@ spec:
 기본값은 off이며, 명시적으로 활성화해야 하고, 노드가 여러 대라면 status write-back을 담당할 노드를 정확히 하나만 지정해야 합니다:
 
 ```bash
-helm install nfs-quota-agent ./charts/nfs-quota-agent \
+helm install nfs-quota-agent oci://ghcr.io/dasomel/charts/nfs-quota-agent \
+  --version 0.7.0 \
   --namespace nfs-quota-agent \
   --create-namespace \
   --set quotaPolicy.enabled=true \
@@ -847,6 +1125,19 @@ spec:
   priority: 50
   maxQuota: 10Gi
   enforceMax: true
+---
+# StorageClass는 추가 AND selector입니다. 바인딩된 PV의 spec에서만 읽으며
+# StorageClass 오브젝트나 추가 RBAC는 쓰지 않습니다.
+apiVersion: quota.nfs.io/v1alpha1
+kind: QuotaPolicy
+metadata:
+  name: team-a-nfs-csi
+  namespace: team-a
+spec:
+  selector:
+    storageClassNames: [nfs-csi]
+  maxQuota: 50Gi
+  enforceMax: true
 ```
 
 컨트롤러가 실제로 해석한 결과 확인:
@@ -856,7 +1147,7 @@ kubectl get quotapolicy -n team-a
 kubectl get quotapolicy team-a-default -n team-a -o yaml   # status.conditions, .status.failingClaims, .status.driftedClaims
 ```
 
-`status.conditions`는 `Ready`, `Applied`, `Degraded`, `Drifted`, `LimitRangeConflict`를 보고합니다 — 각각의 의미와 고정된 `reason` 어휘는 `docs/quotapolicy-design.md` §5를 참고하세요.
+`status.conditions`는 `Ready`, `Applied`, `Degraded`, `Drifted`, `LimitRangeConflict`와, class 제한 정책의 경우 `StorageClassBinding`을 보고합니다 — 각각의 의미와 고정된 `reason` 어휘는 `docs/quotapolicy-design.md` §5를 참고하세요.
 
 ### 쿼타 상태 확인
 
@@ -905,6 +1196,19 @@ kubectl exec -it my-pod -- dd if=/dev/zero of=/data/test bs=1M count=15000
 ```
 
 ## 개발
+
+### 자체 이미지 빌드 및 푸시
+
+```bash
+make docker-build docker-push REGISTRY=your-registry.io VERSION=dev
+# 또는 멀티 아키텍처
+make docker-buildx REGISTRY=your-registry.io VERSION=dev
+
+helm install nfs-quota-agent ./charts/nfs-quota-agent \
+  --namespace nfs-quota-agent --create-namespace \
+  --set image.repository=<your-image-repository> \
+  --set image.tag=dev
+```
 
 ### 빌드
 
@@ -995,6 +1299,10 @@ make lint
    ```bash
    tune2fs -V
    ```
+
+## 문서
+
+[문서 색인](docs/README.md)을 참고하십시오.
 
 ## 라이선스
 

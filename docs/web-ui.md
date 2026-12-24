@@ -96,7 +96,7 @@ Main quota monitoring view showing all directories with quotas.
 | Quota | Configured quota limit |
 | Remaining | Remaining storage space (Quota - Used) |
 | Usage | Percentage bar with numeric value |
-| Quota Status | The actual quota enforcement status: `Applied` (green), `Pending` (yellow), or `Failed` (red) |
+| Quota Status | The actual quota enforcement status: `Applied` (green) or `Failed` (red); `-` if the PV has no status yet |
 | Status | OK / Warning / Exceeded / No Quota |
 
 #### File Browser
@@ -266,7 +266,7 @@ Tabs appear based on enabled features:
 
 1. Check if NFS path is correctly mounted
 2. Verify project quota is enabled on filesystem
-3. Check agent logs: `kubectl logs -n nfs-quota-agent deploy/nfs-quota-agent`
+3. Check agent logs: `kubectl logs -n nfs-quota-agent daemonset/nfs-quota-agent`
 
 ### Delete button not showing
 

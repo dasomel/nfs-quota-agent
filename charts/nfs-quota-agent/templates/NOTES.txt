@@ -1,12 +1,5 @@
 NFS Quota Agent "{{ include "nfs-quota-agent.fullname" . }}" has been deployed to namespace "{{ .Release.Namespace }}"!
 
-{{- if .Release.IsUpgrade }}
-NOTE: nfs-quota-agent now runs as a DaemonSet instead of a Deployment.
-`helm upgrade` cannot convert a Deployment in place — Helm deleted the old
-Deployment (and its ReplicaSet/pod) and created a DaemonSet. If you were
-running a pre-DaemonSet release, expect the old pod to be replaced by a
-new one on each labeled NFS server node rather than a rolling update.
-{{- end }}
 
 *** This agent requires the "privileged" Pod Security Standard. ***
 If you see 0 pods after install, this is the most likely reason: the
@@ -40,8 +33,8 @@ over-limit write test against production data.
 
 5. Verify the agent applied the filesystem quota and published the enforced
    hard limit, in bytes, for that PV:
-   kubectl get pv <pv-name> -o jsonpath='{.metadata.annotations.nfs\.io/quota-status}{"\\n"}'
-   kubectl get pv <pv-name> -o jsonpath='{.metadata.annotations.nfs\.io/enforced-limit-bytes}{"\\n"}'
+   kubectl get pv <pv-name> -o jsonpath='{.metadata.annotations.nfs\.io/quota-status}{"\n"}'
+   kubectl get pv <pv-name> -o jsonpath='{.metadata.annotations.nfs\.io/enforced-limit-bytes}{"\n"}'
 
    Expected: status `applied` and a positive enforced-limit-bytes value.
 
@@ -56,6 +49,22 @@ over-limit write test against production data.
 If you install from an offline release bundle, verify it before deployment:
    python3 hack/verify-release.py --bundle nfs-quota-agent-<version>-offline.tar.gz
 
+IF THE POD IS NOT READY
+=======================
+{{- if .Values.config.metricsAddr }}
+The body of /ready (metrics port; 200 when ready, 503 otherwise) says why.
+A not-ready pod gets no Service traffic, so forward to the pod:
+   POD=$(kubectl -n {{ .Release.Namespace }} get pod -l "app.kubernetes.io/name={{ include "nfs-quota-agent.name" . }},app.kubernetes.io/instance={{ .Release.Name }}" -o jsonpath='{.items[0].metadata.name}')
+   kubectl -n {{ .Release.Namespace }} port-forward "pod/$POD" {{ (split ":" .Values.config.metricsAddr)._1 | default 9090 }}
+   curl -i http://localhost:{{ (split ":" .Values.config.metricsAddr)._1 | default 9090 }}/ready   # in another terminal
+{{- else }}
+config.metricsAddr is empty, so there is no /ready endpoint and no readiness
+probe. Use the logs below.
+{{- end }}
+
+Read the status and failure reason of every PV:
+   kubectl get pv -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.metadata.annotations.nfs\.io/quota-status}{"\t"}{.metadata.annotations.nfs\.io/quota-status-reason}{"\n"}{end}'
+
 TROUBLESHOOTING
 ===============
 
@@ -67,9 +76,6 @@ If pods don't appear, the real error is on the DaemonSet, not on any
 Check the agent logs:
    kubectl logs -n {{ .Release.Namespace }} -l "app.kubernetes.io/name={{ include "nfs-quota-agent.name" . }}"
 
-List quota status and enforced limits on all PVs:
-   kubectl get pv -o jsonpath='{range .items[*]}{.metadata.name}: {.metadata.annotations.nfs\.io/quota-status}{"\n"}{end}'
-
 Configuration:
   - NFS Base Path: {{ .Values.config.nfsBasePath }}
   - NFS Server Path: {{ .Values.config.nfsServerPath }}
@@ -77,8 +83,12 @@ Configuration:
   - Process All NFS: {{ .Values.config.processAllNFS }}
   - Sync Interval: {{ .Values.config.syncInterval }}
 
-Prerequisites:
-  - Filesystem must be mounted with 'prjquota' where required
-  - XFS: mount -o prjquota /dev/sdX /data
-  - ext4: tune2fs -O project,quota /dev/sdX && mount -o prjquota /dev/sdX /data
-  - Btrfs: quota enabled and target paths must be subvolumes
+Host preparation (on the NFS server node):
+  - The filesystem must enforce project quotas. Check XFS or ext4 with:
+      xfs_quota -x -f -c 'state -p' <mount-point>    # "Enforcement: ON"
+  - XFS reads prjquota only on a fresh mount; "remount,prjquota" changes nothing:
+      umount <mount-point> && mount -o prjquota /dev/sdX <mount-point>
+  - ext4 (unmounted; kernel modules quota_tree and quota_v2 must be available):
+      umount <mount-point> && tune2fs -O project,quota /dev/sdX && mount -o prjquota /dev/sdX <mount-point>
+  - Stop the agent before unmounting: its pod holds its own mount of the export.
+  - Btrfs: run "btrfs quota enable <mount-point>"; each volume directory must be a subvolume.

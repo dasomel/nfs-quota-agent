@@ -16,6 +16,164 @@ When using NFS-based storage in Kubernetes (such as with [csi-driver-nfs](https:
 2. Automatically applying project quotas based on PV capacity (supports XFS, ext4, and Btrfs)
 3. Tracking quota status via PV annotations
 
+## Quick Start
+
+From an existing NFS export to a rejected over-limit write. The examples use the export directory `/srv/nfs/k8s`; replace it with yours.
+
+### Before you start (on the NFS server node)
+
+- [ ] The NFS server is a node of a Kubernetes cluster (v1.29+), and you have `kubectl` and a Helm version with OCI support. Client nodes can mount NFS.
+- [ ] The export is on XFS, ext4 or Btrfs, and the filesystem enforces project quotas (Btrfs: quotas enabled):
+
+  ```bash
+  findmnt -T /srv/nfs/k8s -o TARGET,FSTYPE,OPTIONS
+  # XFS / ext4: expect "Enforcement: ON"
+  sudo xfs_quota -x -f -c 'state -p' "$(findmnt -no TARGET -T /srv/nfs/k8s)"
+  # Btrfs: the command succeeds
+  sudo btrfs qgroup show /srv/nfs/k8s
+  ```
+
+  If not, see [Enabling Project Quota](#enabling-project-quota).
+- [ ] The directory is exported, with `root_squash` (the default; see the [ext4 security note](#ext4-filesystem)):
+
+  ```bash
+  sudo exportfs -v
+  ```
+
+- [ ] The node is labelled:
+
+  ```bash
+  kubectl label node <nfs-server-node> nfs-server=true
+  kubectl get nodes -l nfs-server=true
+  ```
+
+### 1. Install from the published chart
+
+```bash
+kubectl create namespace nfs-quota-agent
+kubectl label namespace nfs-quota-agent pod-security.kubernetes.io/enforce=privileged
+
+helm install nfs-quota-agent oci://ghcr.io/dasomel/charts/nfs-quota-agent \
+  --version 0.7.0 \
+  --namespace nfs-quota-agent \
+  --set config.nfsServerPath=/srv/nfs/k8s \
+  --set nfsExport.hostPath=/srv/nfs/k8s \
+  --set config.processAllNFS=true
+
+kubectl -n nfs-quota-agent rollout status daemonset/nfs-quota-agent --timeout=180s
+```
+
+`config.nfsServerPath` is the path your PVs point at on the server. `nfsExport.hostPath` is the same directory on the node. `config.processAllNFS=true` also handles hand-written NFS PVs like the test below. It makes the agent process every NFS PV in the cluster; with csi-driver-nfs volumes only, you can leave it out.
+
+### 2. Verify enforcement
+
+On the NFS server, create a disposable directory:
+
+```bash
+sudo mkdir /srv/nfs/k8s/quota-test     # Btrfs: sudo btrfs subvolume create /srv/nfs/k8s/quota-test
+sudo chmod 0777 /srv/nfs/k8s/quota-test
+```
+
+Create a 100 MiB PV, a PVC and a non-root pod. Replace `<nfs-server-ip>`:
+
+```bash
+kubectl apply -f - <<'EOF'
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: quota-test
+spec:
+  capacity:
+    storage: 100Mi
+  accessModes: [ReadWriteMany]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  mountOptions: [nfsvers=4.1]
+  nfs:
+    server: <nfs-server-ip>
+    path: /srv/nfs/k8s/quota-test
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: quota-test
+  namespace: default
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  volumeName: quota-test
+  resources:
+    requests:
+      storage: 100Mi
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: quota-test
+  namespace: default
+spec:
+  restartPolicy: Never
+  securityContext:
+    runAsUser: 65534
+    runAsGroup: 65534
+    runAsNonRoot: true
+  containers:
+    - name: writer
+      image: busybox:1.36
+      command: ["sleep", "3600"]
+      volumeMounts:
+        - name: data
+          mountPath: /data
+  volumes:
+    - name: data
+      persistentVolumeClaim:
+        claimName: quota-test
+EOF
+kubectl wait --for=condition=Ready pod/quota-test --timeout=120s
+```
+
+Within one sync interval (30s by default) the PV shows:
+
+```bash
+kubectl get pv quota-test -o jsonpath='{.metadata.annotations.nfs\.io/quota-status}{"\n"}'
+# applied
+kubectl get pv quota-test -o jsonpath='{.metadata.annotations.nfs\.io/enforced-limit-bytes}{"\n"}'
+# 104857600
+```
+
+Write more than the limit. The write must fail:
+
+```bash
+kubectl exec quota-test -- dd if=/dev/zero of=/data/over-limit bs=1M count=200
+# XFS:          No space left on device
+# ext4 / Btrfs: Disk quota exceeded
+```
+
+Remove the test objects. The test quota and its `/etc/projects` entry stay on the host (see [Uninstall](#uninstall)).
+
+```bash
+kubectl delete pod/quota-test pvc/quota-test pv/quota-test
+sudo rm -rf /srv/nfs/k8s/quota-test     # Btrfs: sudo btrfs subvolume delete /srv/nfs/k8s/quota-test
+```
+
+### If it is not Ready
+
+The body of `/ready` (metrics port 9090; `200` when ready, `503` otherwise) says why. A not-ready pod does not receive Service traffic, so forward to the pod:
+
+```bash
+POD=$(kubectl -n nfs-quota-agent get pod -l app.kubernetes.io/name=nfs-quota-agent -o jsonpath='{.items[0].metadata.name}')
+kubectl -n nfs-quota-agent port-forward "pod/$POD" 9090:9090 &
+curl -i http://localhost:9090/ready
+
+kubectl -n nfs-quota-agent logs "$POD"                 # add --previous if it restarts
+kubectl -n nfs-quota-agent describe daemonset nfs-quota-agent   # when there is no pod at all
+kubectl get pv -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.metadata.annotations.nfs\.io/quota-status}{"\t"}{.metadata.annotations.nfs\.io/quota-status-reason}{"\n"}{end}'
+```
+
+A `failed` PV has a fixed cause in `nfs.io/quota-status-reason`, for example `LimitsNotEnforced`. See [the reasons](docs/integration-contract.md#reasons-for-failed). More in [Troubleshooting](#troubleshooting).
+
+If the cause is that limits are not enforced, fixing the mount while the agent runs does not help: the pod keeps its own mount of the export. Follow [Stop the agent first](#stop-the-agent-first), remount, then let the agent start again.
+
 ## Prerequisites
 
 - Kubernetes cluster (v1.29+; the chart always installs the QuotaPolicy CRD, whose validation rules use the CEL `quantity()` library. Verified on kind 1.32, kind 1.37 (XFS only) and k3s 1.34 (CI Air-Gap E2E) and k3s 1.35/1.36 (manual) — see [`hack/compatibility-matrix.json`](hack/compatibility-matrix.json))
@@ -111,69 +269,101 @@ btrfs quota enable /data
 
 ## Installation
 
-### 1. Label your NFS server node
+The [Quick Start](#quick-start) is the shortest path. This section covers the other options. The chart is published at `oci://ghcr.io/dasomel/charts/nfs-quota-agent`; the image is `ghcr.io/dasomel/nfs-quota-agent`. To run an image you built yourself, see [Development](#build-and-push-your-own-image).
+
+### Install with your own values
 
 ```bash
 kubectl label node <nfs-server-node> nfs-server=true
-```
 
-### 2. Build and push the container image
-
-```bash
-# Build locally
-make build
-
-# Build and push Docker image
-make docker-build docker-push REGISTRY=your-registry.io VERSION=v1.0.0
-
-# Or build multi-arch image
-make docker-buildx REGISTRY=your-registry.io VERSION=v1.0.0
-```
-
-### 3. Deploy to Kubernetes
-
-#### Using Helm Chart
-
-```bash
-# Install with default values
-helm install nfs-quota-agent ./charts/nfs-quota-agent \
-  --namespace nfs-quota-agent \
-  --create-namespace
-
-# Install with custom values
-helm install nfs-quota-agent ./charts/nfs-quota-agent \
-  --namespace nfs-quota-agent \
-  --create-namespace \
-  --set config.nfsBasePath=/export \
-  --set config.nfsServerPath=/data \
-  --set nfsExport.hostPath=/data \
-  --set config.provisionerName=cluster.local/nfs-subdir-external-provisioner
-
-# Install with custom values file
-helm install nfs-quota-agent ./charts/nfs-quota-agent \
+helm show values oci://ghcr.io/dasomel/charts/nfs-quota-agent --version 0.7.0 > my-values.yaml
+helm install nfs-quota-agent oci://ghcr.io/dasomel/charts/nfs-quota-agent \
+  --version 0.7.0 \
   --namespace nfs-quota-agent \
   --create-namespace \
   -f my-values.yaml
+```
 
-# Upgrade
-helm upgrade nfs-quota-agent ./charts/nfs-quota-agent \
-  --namespace nfs-quota-agent
+The namespace must allow the `privileged` Pod Security Standard ([why](docs/security.md)).
 
-# Uninstall
+### Verify the image signature
+
+```bash
+docker buildx imagetools inspect ghcr.io/dasomel/nfs-quota-agent:0.7.0     # note the Digest
+cosign verify \
+  --certificate-identity-regexp '^https://github.com/dasomel/nfs-quota-agent/\.github/workflows/release\.yaml@refs/tags/v0\.7\.0$' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  ghcr.io/dasomel/nfs-quota-agent@<digest>
+```
+
+### Upgrade
+
+Helm installs the files in a chart's `crds/` directory only on first install. `helm upgrade` does not update them, so apply the CRD yourself first. The CRD changed between v0.6.0 and v0.7.0. Keep your values in a file and pass it again.
+
+```bash
+# 1. CRD
+helm show crds oci://ghcr.io/dasomel/charts/nfs-quota-agent --version <new-version> | kubectl apply -f -
+# 2. the release
+helm upgrade nfs-quota-agent oci://ghcr.io/dasomel/charts/nfs-quota-agent \
+  --version <new-version> \
+  --namespace nfs-quota-agent \
+  -f my-values.yaml
+kubectl -n nfs-quota-agent rollout status daemonset/nfs-quota-agent
+```
+
+- Since v0.7.0, an agent on a filesystem that does not enforce limits is not Ready, and the affected PVs are `failed` with reason `LimitsNotEnforced`. Check enforcement before upgrading ([how](#check-that-limits-are-enforced)). `probes.readiness.enabled=false` removes the readiness probe; the PVs stay `failed`.
+- Upgrading from a release older than v0.4.0 (which ran a `Deployment`): Helm deletes the `Deployment` and creates a `DaemonSet`, one pod per node matching `nodeSelector`. It is not a rolling update.
+
+### Uninstall
+
+```bash
 helm uninstall nfs-quota-agent -n nfs-quota-agent
 ```
 
-> **Note:** `nfs-quota-agent` runs as a `DaemonSet`, not a `Deployment` — one pod
-> per node matching `nodeSelector`, with no `replicaCount` to configure. If you
-> are upgrading from a release older than the DaemonSet change, `helm upgrade`
-> cannot convert the existing `Deployment` in place: Helm deletes it (and its
-> ReplicaSet/pod) and creates the `DaemonSet` instead.
+The agent removes nothing from the host or from PVs when it stops. `helm uninstall` leaves:
 
-#### Helm Chart Values
+| Left behind | Where |
+|---|---|
+| Quota limits (still enforced) and directory project IDs | The filesystem |
+| Project entries, with container paths such as `/export/...` | `/etc/projects`, `/etc/projid` on the NFS server |
+| `nfs.io/*` annotations | PersistentVolumes |
+| State directory (`state.hostPath`), audit logs (`audit.hostPath`) | The NFS server |
+| The CRD and your `QuotaPolicy` objects | The cluster |
+| The namespace and the node label | The cluster |
+
+Keep them if you plan to install again. To remove them by hand, uninstall first, then:
+
+```bash
+# on the NFS server: find the agent's projects (names start with pv_, unless set with nfs.io/project-name)
+sudo cp -p /etc/projects /etc/projects.bak
+sudo cp -p /etc/projid /etc/projid.bak
+grep ':/export/' /etc/projects        # <id>:/export/<dir>
+grep ':<id>$' /etc/projid             # <name>:<id>
+
+# lift each limit (use the mount point of the filesystem)
+sudo xfs_quota -x -c 'limit -p bhard=0 <id>' /srv/nfs/k8s     # XFS
+sudo setquota -P <id> 0 0 0 0 /srv/nfs/k8s                    # ext4
+sudo btrfs qgroup limit none /srv/nfs/k8s/<dir>               # Btrfs
+
+# then delete those lines from /etc/projects first, then /etc/projid; leave other lines alone
+
+# PV annotations (keep nfs.io/project-name if you set it yourself)
+kubectl annotate pv <pv-name> nfs.io/quota-status- nfs.io/quota-status-reason- \
+  nfs.io/enforced-limit-bytes- nfs.io/policy-decision-
+
+# only if you want the state, the logs and every QuotaPolicy gone
+sudo rm -rf /var/lib/nfs-quota-agent /var/log/nfs-quota-agent
+kubectl delete crd quotapolicies.quota.nfs.io
+```
+
+### Helm Chart Values
 
 | Key | Default | Description |
 |-----|---------|-------------|
 | `image.repository` | `ghcr.io/dasomel/nfs-quota-agent` | Image repository |
+| `imagePullSecrets` | `[]` | Image pull secrets |
+| `nameOverride` | `""` | Override the chart name in resource names |
+| `fullnameOverride` | `""` | Override the full resource name |
 | `image.tag` | `""` (appVersion) | Image tag |
 | `image.digest` | `""` | Pin the image by digest (`sha256:<64 hex>`) for an immutable, air-gap-safe install; when set, renders `repository@digest` and ignores `tag` entirely. `hack/update-chart-digest.py` can resolve and write it for you |
 | `config.nfsBasePath` | `/export` | Mount path in container |
@@ -189,23 +379,56 @@ helm uninstall nfs-quota-agent -n nfs-quota-agent
 | `webUI.auth.secretKey` | `token` | Key in that Secret |
 | `audit.enabled` | `false` | Enable audit logging |
 | `audit.logPath` | `/var/log/nfs-quota-agent/audit.log` | Audit log file path |
+| `audit.hostPath` | `/var/log/nfs-quota-agent` | Host path for audit logs, mounted at `/var/log/nfs-quota-agent` in the container; keep `audit.logPath` under that directory |
 | `cleanup.enabled` | `false` | Enable auto orphan cleanup |
 | `cleanup.interval` | `1h` | Cleanup run interval |
 | `cleanup.gracePeriod` | `24h` | Grace period before deletion |
 | `cleanup.dryRun` | `true` | Dry-run mode (no deletion) |
+| `state.hostPath` | `/var/lib/nfs-quota-agent` | Host path of the state volume (always mounted) |
+| `state.path` | `/var/lib/nfs-quota-agent` | Mount path of the state volume, passed as `--state-dir` |
+| `ha.activeFile` | `""` | HA active marker; a path in the container (e.g. under `state.path`). Empty disables HA gating. See [ha-dr](docs/ha-dr.md) |
 | `history.enabled` | `false` | Enable usage history tracking |
 | `history.path` | `/var/lib/nfs-quota-agent/history.json` | History file path |
 | `history.interval` | `5m` | History snapshot interval |
 | `history.retention` | `720h` | History retention (30 days) |
 | `policy.enabled` | `false` | Enable the web UI's advisory namespace quota policy/violations views (informational only, does not affect quota sizing) |
+| `quotaPolicy.enabled` | `false` | Enforce `QuotaPolicy` custom resources |
+| `quotaPolicy.singleWriter` | `false` | Write `QuotaPolicy` status; only when exactly one node runs with `quotaPolicy.enabled` |
 | `events.enabled` | `false` | Emit `events.k8s.io/v1` Kubernetes Events about per-PV quota outcomes (see [ADR-0002](docs/adr/0002-kubernetes-events-and-retry-metrics.md)); also renders the `events.k8s.io` create/patch ClusterRole rule only when true — a privilege-widening change, review before enabling on a multi-tenant cluster |
 | `nfsExport.hostPath` | `/data` | Host path to NFS export |
 | `nodeSelector` | `nfs-server: "true"` | Node selector; DaemonSet pods land on every matching node, so this must not be empty (rejected at render time) |
+| `tolerations` | control-plane `NoSchedule` | Default: tolerate `node-role.kubernetes.io/control-plane` (`Exists`, `NoSchedule`) |
+| `affinity` | `{}` | Pod affinity |
+| `serviceAccount.create` | `true` | Create the ServiceAccount |
+| `serviceAccount.annotations` | `{}` | ServiceAccount annotations |
+| `serviceAccount.name` | `""` | ServiceAccount name (empty: the release's full name, or `default` if not created) |
+| `securityContext.privileged` | `true` | Container security context; quota commands need privileged |
+| `podSecurityContext` | `{}` | Pod security context |
+| `podAnnotations` | `{}` | Pod annotations |
+| `podLabels` | `{}` | Pod labels |
+| `hostPID` | `false` | Share the host PID namespace; the agent does not need it |
+| `probes.startup.enabled` | `true` | Enable the startup probe (`/health` on the metrics port) |
+| `probes.startup.initialDelaySeconds` | `0` | Startup probe `initialDelaySeconds` |
+| `probes.startup.periodSeconds` | `10` | Startup probe `periodSeconds` |
+| `probes.startup.timeoutSeconds` | `5` | Startup probe `timeoutSeconds` |
+| `probes.startup.failureThreshold` | `30` | Startup probe `failureThreshold` |
+| `probes.liveness.enabled` | `true` | Enable the liveness probe (`/health` on the metrics port) |
+| `probes.liveness.initialDelaySeconds` | `0` | Liveness probe `initialDelaySeconds` |
+| `probes.liveness.periodSeconds` | `20` | Liveness probe `periodSeconds` |
+| `probes.liveness.timeoutSeconds` | `5` | Liveness probe `timeoutSeconds` |
+| `probes.liveness.failureThreshold` | `3` | Liveness probe `failureThreshold` |
+| `probes.readiness.enabled` | `true` | Enable the readiness probe (`/ready` on the metrics port) |
+| `probes.readiness.initialDelaySeconds` | `0` | Readiness probe `initialDelaySeconds` |
+| `probes.readiness.periodSeconds` | `10` | Readiness probe `periodSeconds` |
+| `probes.readiness.timeoutSeconds` | `5` | Readiness probe `timeoutSeconds` |
+| `probes.readiness.failureThreshold` | `3` | Readiness probe `failureThreshold` |
 | `updateStrategy.type` | `RollingUpdate` | DaemonSet rollout strategy |
 | `updateStrategy.rollingUpdate.maxUnavailable` | `1` | Max nodes updated concurrently during a rolling update |
 | `service.enabled` | `true` | Enable metrics service |
 | `service.type` | `ClusterIP` | Service type |
 | `service.port` | `9090` | Service port |
+| `service.uiPort` | `8080` | Service port of the web UI (only with `webUI.enabled`) |
+| `service.annotations` | `{}` | Service annotations |
 | `resources.limits.memory` | `128Mi` | Memory limit |
 | `resources.limits.cpu` | `100m` | CPU limit |
 | `resources.requests.memory` | `64Mi` | Memory request |
@@ -220,8 +443,8 @@ helm uninstall nfs-quota-agent -n nfs-quota-agent
 | `dashboard.enabled` | `false` | Deploy Grafana dashboard ConfigMap |
 | `dashboard.labels` | `{}` | Additional labels for dashboard ConfigMap |
 | `dashboard.annotations` | `{}` | Annotations for dashboard ConfigMap |
-| `podDisruptionBudget.enabled` | `false` | Enable PodDisruptionBudget |
-| `podDisruptionBudget.minAvailable` | `1` | Minimum available pods |
+| `podDisruptionBudget.enabled` | `true` | Create a PodDisruptionBudget. It does not block `kubectl drain`; direct evictions of the agent pod are refused |
+| `podDisruptionBudget.maxUnavailable` | `1` | Maximum unavailable pods |
 | `networkPolicy.enabled` | `false` | Enable NetworkPolicy |
 | `networkPolicy.annotations` | `{}` | Annotations for NetworkPolicy |
 | `networkPolicy.ingress.from` | `[]` | Optional list of ingress 'from' selectors (empty allows all sources) |
@@ -317,9 +540,9 @@ The agent uses the following annotations on PersistentVolumes:
 
 ### Namespace Quota Policy
 
-When policy feature is enabled, the agent reads quota limits from Kubernetes native resources with the following priority:
+With `--enable-policy` (`policy.enabled`), the web UI shows each namespace's storage policy and the claims that violate it. It reads LimitRange, ResourceQuota and namespace annotations. This view is informational: the agent never sizes a quota from it. A quota follows the PV's capacity, or a [`QuotaPolicy`](#quotapolicy-declarative-filesystem-quota-policy).
 
-**Priority: LimitRange > Namespace Annotation > Global Default**
+**Priority of the min/default/max shown: LimitRange > Namespace Annotation.** There is no global default.
 
 #### 1. LimitRange (Recommended)
 
@@ -358,16 +581,16 @@ spec:
 
 #### 3. Namespace Annotations (Fallback)
 
-If no LimitRange is defined, the agent falls back to namespace annotations:
+If no LimitRange is defined for PVCs, the view uses namespace annotations:
 
 | Annotation | Description |
 |------------|-------------|
-| `nfs.io/default-quota` | Default quota for PVCs in this namespace (e.g., `10Gi`) |
-| `nfs.io/max-quota` | Maximum allowed quota for PVCs in this namespace (e.g., `100Gi`) |
+| `nfs.io/default-quota` | Default size shown for the namespace (e.g., `10Gi`); it is not applied to any volume |
+| `nfs.io/max-quota` | Maximum shown; larger claims are listed as violations, not limited (e.g., `100Gi`) |
 
 ## How It Works
 
-1. **Filesystem Detection**: The agent automatically detects the filesystem type (XFS or ext4) at startup
+1. **Filesystem Detection**: The agent automatically detects the filesystem type (XFS, ext4 or Btrfs) at startup
 
 2. **PV Detection**: The agent watches for NFS PersistentVolumes that are:
    - In `Bound` state
@@ -384,7 +607,8 @@ If no LimitRange is defined, the agent falls back to namespace annotations:
 5. **Quota Application**:
    - **XFS**: Uses `xfs_quota` to initialize projects and set block limits
    - **ext4**: Uses `chattr` to set project attributes and `setquota` for limits
-   - Creates project entries in `projects` and `projid` files
+   - **Btrfs**: Uses `btrfs qgroup limit` on the subvolume
+   - For XFS and ext4, creates project entries in `projects` and `projid` files
 
 6. **Status Tracking**: Updates PV annotations to reflect quota status
 
@@ -400,13 +624,13 @@ The agent **must** run on the NFS server node. This is not optional.
 │  ┌────────────────────────────────────────────────────────┐ │
 │  │              nfs-quota-agent (Pod)                     │ │
 │  │                                                        │ │
-│  │   xfs_quota / setquota commands                        │ │
+│  │   xfs_quota / setquota / btrfs commands                │ │
 │  │              ↓                                         │ │
 │  │   hostPath: /data  →  container: /export               │ │
 │  └────────────────────────────────────────────────────────┘ │
 │                          ↓                                  │
 │  ┌────────────────────────────────────────────────────────┐ │
-│  │          XFS/ext4 Filesystem (/data)                   │ │
+│  │          XFS/ext4/Btrfs Filesystem (/data)             │ │
 │  │   Project quota can ONLY be set on local filesystem    │ │
 │  └────────────────────────────────────────────────────────┘ │
 └─────────────────────────────────────────────────────────────┘
@@ -414,7 +638,7 @@ The agent **must** run on the NFS server node. This is not optional.
 
 | Constraint | Description |
 |------------|-------------|
-| **Quota commands are local-only** | `xfs_quota` and `setquota` only work on local filesystems |
+| **Quota commands are local-only** | `xfs_quota`, `setquota` and `btrfs` only work on local filesystems |
 | **NFS client cannot set quotas** | Quota commands do not work over NFS mounts |
 | **Direct filesystem access required** | The agent needs hostPath access to the actual disk |
 
@@ -448,6 +672,7 @@ The agent requires specific volume mounts and host access to execute quota comma
 | `dev` | `/dev` | Directory | Access to block devices for quota commands |
 | `etc-projects` | `/etc/projects` | FileOrCreate | Project ID to path mapping file |
 | `etc-projid` | `/etc/projid` | FileOrCreate | Project name to ID mapping file |
+| `state` | `/var/lib/nfs-quota-agent` | DirectoryOrCreate | Backups of the two files above, and usage history |
 
 The Helm chart automatically configures these mounts. For manual deployment:
 
@@ -464,6 +689,8 @@ spec:
           mountPath: /etc/projects
         - name: etc-projid
           mountPath: /etc/projid
+        - name: state
+          mountPath: /var/lib/nfs-quota-agent
   volumes:
     - name: nfs-export
       hostPath:
@@ -481,6 +708,10 @@ spec:
       hostPath:
         path: /etc/projid
         type: FileOrCreate
+    - name: state
+      hostPath:
+        path: /var/lib/nfs-quota-agent
+        type: DirectoryOrCreate
 ```
 
 **Note:** The `/etc/projects` and `/etc/projid` files are used by XFS and ext4 project quota systems to track project IDs and their associated paths.
@@ -527,12 +758,17 @@ sudo systemctl enable --now nfs-quota-agent
 
 ```bash
 # On the NFS server
+sudo touch /etc/projects /etc/projid   # without the files, Docker creates directories
 docker run -d \
   --name nfs-quota-agent \
   --privileged \
   -v /data:/export \
+  -v /dev:/dev \
+  -v /etc/projects:/etc/projects \
+  -v /etc/projid:/etc/projid \
+  -v /var/lib/nfs-quota-agent:/var/lib/nfs-quota-agent \
   -v /path/to/kubeconfig:/kubeconfig:ro \
-  nfs-quota-agent:latest \
+  ghcr.io/dasomel/nfs-quota-agent:0.7.0 \
   --kubeconfig=/kubeconfig \
   --nfs-base-path=/export \
   --nfs-server-path=/data
@@ -726,7 +962,8 @@ Missing scrapes/series or counter resets produce nulls, without failing the stag
 
 ```bash
 # Configure agent for csi-driver-nfs
-helm install nfs-quota-agent ./charts/nfs-quota-agent \
+helm install nfs-quota-agent oci://ghcr.io/dasomel/charts/nfs-quota-agent \
+  --version 0.7.0 \
   --namespace nfs-quota-agent \
   --create-namespace \
   --set config.provisionerName=nfs.csi.k8s.io
@@ -862,7 +1099,8 @@ spec:
 Enable it explicitly (off by default) and pick exactly one node to own status write-back if you run more than one:
 
 ```bash
-helm install nfs-quota-agent ./charts/nfs-quota-agent \
+helm install nfs-quota-agent oci://ghcr.io/dasomel/charts/nfs-quota-agent \
+  --version 0.7.0 \
   --namespace nfs-quota-agent \
   --create-namespace \
   --set quotaPolicy.enabled=true \
@@ -988,6 +1226,19 @@ kubectl exec -it my-pod -- dd if=/dev/zero of=/data/test bs=1M count=15000
 
 ## Development
 
+### Build and push your own image
+
+```bash
+make docker-build docker-push REGISTRY=your-registry.io VERSION=dev
+# or multi-arch
+make docker-buildx REGISTRY=your-registry.io VERSION=dev
+
+helm install nfs-quota-agent ./charts/nfs-quota-agent \
+  --namespace nfs-quota-agent --create-namespace \
+  --set image.repository=<your-image-repository> \
+  --set image.tag=dev
+```
+
 ### Build
 
 ```bash
@@ -1077,6 +1328,10 @@ The agent requires privileged access to run quota commands. Ensure:
    ```bash
    tune2fs -V
    ```
+
+## Documentation
+
+See the [documentation index](docs/README.md).
 
 ## License
 
