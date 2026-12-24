@@ -169,12 +169,13 @@ func TestRunCleanup_NoOrphans(t *testing.T) {
 	defer srv.Close()
 	kubeconfig := writeKubeconfig(t, srv.URL)
 
-	// basePath has no "projects"/"projid" files, so ReadProjectsFile /
-	// ReadProjidFile return empty maps and no orphans are found.
+	// Empty mapping files: nothing to find.
+	base := t.TempDir()
+	writeProjectFiles(t, base, nil, nil)
 	var result *Result
 	out := captureStdout(t, func() {
 		var err error
-		result, err = RunCleanup(testOptions(t.TempDir(), kubeconfig, true, false))
+		result, err = RunCleanup(testOptions(base, kubeconfig, true, false))
 		if err != nil {
 			t.Fatalf("RunCleanup: %v", err)
 		}

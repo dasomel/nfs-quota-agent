@@ -48,6 +48,8 @@ const (
 
 	csiNFSDriver          = "nfs.csi.k8s.io"
 	projectNameAnnotation = "nfs.io/project-name"
+	quotaStatusAnnotation = "nfs.io/quota-status"
+	quotaStatusApplied    = "applied"
 	derivedProjectPrefix  = "pv_"
 	maxProjectIDProbe     = 4096
 )
@@ -207,6 +209,10 @@ func agentClaim(sets *activeSets, basePath, id, name, path string, opts Options)
 		return quota.ProjectClaim{}, errors.New("a PV's data may be at, under or above this path")
 	}
 	if err := checkNoSymlink(base, clean); err != nil {
+		return quota.ProjectClaim{}, err
+	}
+
+	if err := exactLines(id, opts); err != nil {
 		return quota.ProjectClaim{}, err
 	}
 

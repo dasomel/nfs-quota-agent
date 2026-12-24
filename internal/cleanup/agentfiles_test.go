@@ -27,6 +27,7 @@ type quotaStub struct {
 	liftedID []string
 	stuck    bool  // the lift exits 0 but the report keeps the limit
 	readErr  error // returned by repquota once something was lifted
+	noState  bool  // xfs_quota prints no project quota state
 }
 
 func (q *quotaStub) Run(name string, args ...string) ([]byte, error) {
@@ -43,6 +44,11 @@ func (q *quotaStub) Run(name string, args ...string) ([]byte, error) {
 			return nil, nil
 		}
 		return []byte(q.report), nil
+	case "xfs_quota": // the enforcement state, also asked for on ext4
+		if q.noState {
+			return nil, nil
+		}
+		return []byte("Project quota state on /x (/dev/fake)\n  Enforcement: ON\n"), nil
 	case "setquota":
 		if args[1] == q.failID {
 			return []byte("boom"), errors.New("exit status 1")

@@ -52,6 +52,23 @@ func GetExt4Limits(basePath, projectsFile, projidFile string) (LimitReport, erro
 		})
 }
 
+// GetExt4ProjectHardLimit returns the hard limit in bytes repquota reports for
+// one project, found by "#id" or name, for callers with no path for it. listed
+// is false when the report has no row for it.
+func GetExt4ProjectHardLimit(basePath, projectID, name string) (limit uint64, listed bool, err error) {
+	if err := validateQuotaArg("basePath", basePath); err != nil {
+		return 0, false, err
+	}
+	output, err := defaultRunner.Run("repquota", "-P", basePath)
+	if err != nil {
+		return 0, false, err
+	}
+	const key = "project"
+	limits, used := parseExt4Rows(output, map[string]string{projectID: key}, map[string]string{name: key}, nil)
+	_, listed = used[key]
+	return limits[key], listed || limits[key] > 0, nil
+}
+
 func getLimits(basePath, projectsFile, projidFile, command string, args []string,
 	parse func(output []byte, names, ids map[string]string, unplaced func()) map[string]uint64) (LimitReport, error) {
 	if err := validateQuotaArg("basePath", basePath); err != nil {
