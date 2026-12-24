@@ -13,6 +13,9 @@
       "README.md",
       "charts/nfs-quota-agent/templates/NOTES.txt",
       "charts/nfs-quota-agent/templates/_helpers.tpl",
+      "charts/nfs-quota-agent/templates/daemonset.yaml",
+      "charts/nfs-quota-agent/templates/prometheusrule.yaml",
+      "charts/nfs-quota-agent/templates/servicemonitor.yaml",
       "charts/nfs-quota-agent/values.schema.json",
       "charts/nfs-quota-agent/values.yaml",
       "docs/cncf-readiness-draft.md",
@@ -23,7 +26,7 @@
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "A values schema, a table test wired into the existing helm CI job, a NOTES.txt sentence, comments and docs. No template that renders an object changes; no argv, RBAC or privilege change."
+      "summary": "A values schema, a table test wired into the existing helm CI job, NOTES.txt, comments and docs. Templates: the DaemonSet always passes --metrics-addr (empty turns the endpoint off), and ServiceMonitor / PrometheusRule refuse an empty config.metricsAddr. No Go, argv validation, RBAC or privilege change."
     },
     {
       "id": "e2",
@@ -33,14 +36,14 @@
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "values.schema.json (draft-07): types, Go durations, paths, listen addresses, on/off strings, enumerations and ranges, with feature keys checked only while the feature is on and unknown keys allowed."
+      "summary": "values.schema.json (draft-07): types, Go durations (negative grace period and retention accepted, as the agent runs with them), paths, listen addresses, on/off strings, enumerations and ranges, feature keys checked only while the feature is on, unknown keys allowed, the key named on the first error line. An empty config.metricsAddr now reaches the agent as --metrics-addr= instead of leaving it on :9090."
     },
     {
       "id": "e4",
       "type": "regression_verification",
       "status": "passed",
-      "summary": "The table passed; removing constraints one at a time failed it; accepted cases rendered identically with and without the schema on the previous chart; values.yaml of the tagged releases passed; the helm checks, rule tests, CI self-tests, Go tests and citation check passed.",
-      "scope": "macOS with local helm and promtool. No cluster: the claims that rejected values are broken at apply or pod start come from reading the agent, Kubernetes and runc sources, not from running them.",
+      "summary": "The table passed after failing first on the reviewed revision; each changed constraint weakened by hand failed it; the schema restructure gave the same accept/reject and render as the reviewed one over the table and random combinations; renders accepted on main are identical except the added --metrics-addr= argument for an empty address; values.yaml of the tagged releases passed; the helm checks, rule tests, CI self-tests, Go tests and citation check passed.",
+      "scope": "macOS with local helm and promtool. No cluster. The agent binary was run locally with --metrics-addr= (no metrics server started); negative history retention was measured with a temporary Go test. Claims that rejected values break at apply or pod start come from reading the sources.",
       "evidence": [
         "test:make-helm-schema-test-ok",
         "test:make-helm-checks-ok",
@@ -52,7 +55,7 @@
     {
       "id": "e5",
       "type": "completion_claim",
-      "summary": "Values of the listed classes now stop helm install, upgrade, lint and template with a message naming the key."
+      "summary": "Values of the listed classes stop helm install, upgrade, lint and template with a message naming the key, and an empty config.metricsAddr turns the metrics endpoint off."
     },
     {
       "id": "e6",

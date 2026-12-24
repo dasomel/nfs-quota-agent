@@ -303,12 +303,14 @@ The namespace must allow the `privileged` Pod Security Standard ([why](docs/secu
 The chart's `values.schema.json` is checked by `helm install`, `upgrade`, `lint` and `template`, and a rejection names the key. It checks:
 
 - value types (a section or an annotation / label map must be a map, a list a list);
-- durations: `config.syncInterval`, `cleanup.interval` and `history.interval` are positive Go durations (`30s`, `1.5m`, `1h30m`; no `d`); `cleanup.gracePeriod` and `history.retention` may also be `0`;
+- durations: `config.syncInterval`, `cleanup.interval` and `history.interval` are positive Go durations (`30s`, `1.5m`, `1h30m`; no `d`); `cleanup.gracePeriod` and `history.retention` may also be `0` or negative;
 - paths: `nfsExport.hostPath`, `state.hostPath` and `audit.hostPath` are absolute; `config.nfsBasePath`, `state.path`, `audit.logPath` and `history.path` are not empty;
-- `config.metricsAddr` and `webUI.addr` are `host:port` or `:port`; `config.metricsAddr` may be empty, which turns off the metrics endpoint **and all three probes**;
+- `config.metricsAddr` and `webUI.addr` are `host:port` or `:port`; `config.metricsAddr` may be empty (also `false`, `0` or `null`), which turns off the metrics endpoint, `/ready`, **all three probes** (a stuck agent is then not restarted), usage sampling and usage Events. `metrics.serviceMonitor.enabled` and `metrics.prometheusRule.enabled` cannot be combined with it: the render stops;
 - `image.repository` and `image.tag` (strings), `image.pullPolicy`, `service.type`, `updateStrategy.type`, service ports, probe timings and `kubeAPI.qps` / `burst`.
 
-A feature's settings are checked only while the feature is on. **Unknown keys are not rejected**, so a misspelled key is still ignored silently. It does not check that `config.nfsBasePath`, `config.nfsServerPath` and `nfsExport.hostPath` agree with each other or with the server.
+Types are always checked: a map or list where a single value belongs, or the reverse, is refused even for a feature that is off. The formats and allowed values of these are checked only while their feature is on: `webUI.addr`, `audit.hostPath`, `audit.logPath`, `cleanup.interval` / `gracePeriod` / `dryRun`, `history.path` / `interval` / `retention`, `quotaPolicy.singleWriter`, `service.type` / `port`, `service.uiPort` (needs `webUI.enabled` too), `metrics.serviceMonitor.honorLabels`, `networkPolicy.egress.enabled`, and the `probes.*` settings (while `config.metricsAddr` is set; timings while that probe is on).
+
+A value is meant to be refused only if it already failed. The exception is type errors that happened to render: `[]` or `{}` for a single value or an on/off key, and odd spellings such as `+9090`, `0x2382` or `" 9090"` for a service port, `:09090` for an address, or a path with literal quotes (`--set-string 'nfsExport.hostPath="/data"'`). Write the plain value. **Unknown keys are not rejected**, so a misspelled key is still ignored silently. It does not check that `config.nfsBasePath`, `config.nfsServerPath` and `nfsExport.hostPath` agree with each other or with the server.
 
 ### Verify the image signature
 
@@ -341,7 +343,8 @@ kubectl -n nfs-quota-agent rollout status daemonset/nfs-quota-agent
 - Releases after v0.7.0 derive alert timing from `config.syncInterval`. With `metrics.prometheusRule.enabled=true`, a value not written in whole h/m/s (`1.5m`, `500ms`) now fails the render: write it as `90s`, or set `metrics.prometheusRule.syncStaleSeconds`.
 - Releases after v0.7.0 add `pv`, `pvc` and `namespace` labels to `nfs_quota_used_bytes`, `nfs_quota_limit_bytes` and `nfs_quota_used_percent`. No label or metric is removed, but the series are new ones to Prometheus: history splits at the upgrade and pending `for:` timers restart. With the chart's ServiceMonitor the `namespace` of a claimed volume's series changes from the agent's to the claim's, so check queries, dashboards and Alertmanager routes that select on it. Directories that no PV names and that share a basename are represented by one series: the one with a limit, then the highest percentage, bytes used and first path ([details](#prometheus-metrics)).
 - Releases after v0.7.0 collect usage in the background, once per `config.syncInterval`, instead of on each scrape. Collection now runs every interval whether or not anything scrapes, where before it ran only when scraped: two commands per collection (`df` and the quota report, 240 an hour at 30s) plus the directory reads. The disk and directory usage series are absent until the first sample completes after a start, and a scrape no longer triggers a collection ([details](#prometheus-metrics)). With `events.enabled=true`, volumes near or at their limit now get `QuotaNearLimit` and `QuotaExceeded` Events, up to 50 per sync interval after a start.
-- Releases after v0.7.0 [validate values](#values-are-validated), so `helm upgrade` now stops on a value that was silently broken before: a duration, path, address, port, number or enumeration as listed there that the agent or Kubernetes would not accept; `--set image.tag=306` (a number; use `--set-string`); an on/off key given a string such as `"false"`, which turned the feature **on**; and `--set key={}` for a map, which renders a list (use `key=null`).
+- Releases after v0.7.0 turn the metrics endpoint off when `config.metricsAddr` is empty (or `false`, `0`, `null`). Until then such an installation still served `/metrics`, `/health` and `/ready` on `:9090`, without probes; it stops serving them, and with them usage sampling and usage Events. Set `config.metricsAddr=:9090` to keep the endpoint (this also adds the probes). `metrics.serviceMonitor.enabled` or `metrics.prometheusRule.enabled` with an empty address now fails the render.
+- Releases after v0.7.0 [validate values](#values-are-validated), so `helm upgrade` now stops on a value that was silently broken before: a duration, path, address, port, number or enumeration as listed there that the agent or Kubernetes would not accept; `--set image.tag=306` (a number; use `--set-string`); an on/off key given a string such as `"false"`, which turned the feature **on**; and `--set key={}` for a map, which renders a list (use `key=null`). The few values that rendered before and are refused now are listed under [Values are validated](#values-are-validated).
 - Upgrading from a release older than v0.4.0 (which ran a `Deployment`): Helm deletes the `Deployment` and creates a `DaemonSet`, one pod per node matching `nodeSelector`. It is not a rolling update.
 
 ### Uninstall
@@ -467,7 +470,7 @@ kubectl delete crd quotapolicies.quota.nfs.io
 | `config.processAllNFS` | `false` | Process all NFS PVs |
 | `config.syncInterval` | `30s` | Sync interval |
 | `kubeAPI.qps` / `kubeAPI.burst` | unset | Kubernetes API client limits; unset uses binary defaults (50/100) |
-| `config.metricsAddr` | `:9090` | Metrics server address |
+| `config.metricsAddr` | `:9090` | Metrics server address; empty turns the endpoint off |
 | `webUI.enabled` | `false` | Enable web UI dashboard |
 | `webUI.addr` | `:8080` | Web UI listen address |
 | `webUI.auth.existingSecret` | `""` | Existing Secret holding the dashboard API bearer token; empty leaves the API unauthenticated |

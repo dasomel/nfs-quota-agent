@@ -74,9 +74,8 @@ spec:
             {{- if .Values.ha.activeFile }}
             - --ha-active-file={{ .Values.ha.activeFile }}
             {{- end }}
-            {{- if .Values.config.metricsAddr }}
-            - --metrics-addr={{ .Values.config.metricsAddr }}
-            {{- end }}
+            {{- /* Always given: without the flag the agent serves on its default, :9090. */}}
+            - --metrics-addr={{ .Values.config.metricsAddr | default "" }}
             {{- if .Values.config.processAllNFS }}
             - --process-all-nfs
             {{- end }}

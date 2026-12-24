@@ -1,15 +1,22 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "nfs-quota-agent chart values",
-  "$comment": "D1 (#304): a value is rejected only if it already breaks the render, the pod or the agent; unknown keys stay allowed so upgrades keep working. Constraints on a feature's keys apply only while the feature is on. Cases: scripts/ci/test-helm-schema.sh (make helm-schema-test).",
+  "$comment": "D1 (#304): a value is rejected only if it already breaks the render, the pod or the agent; unknown keys stay allowed so upgrades keep working. Constraints on a feature's keys apply only while the feature is on. Rules spanning two sections are at the end, not under allOf, whose error line would come before the key. Cases: scripts/ci/test-helm-schema.sh (make helm-schema-test).",
   "type": "object",
   "definitions": {
+    "on": {
+      "$comment": "A feature's enabled key turns it on, as the templates read it.",
+      "required": ["enabled"],
+      "properties": {"enabled": {"not": {"enum": [null, "", false, 0]}}}
+    },
     "switch": {
       "description": "On/off. A string that reads as off is rejected: any non-empty string turns the switch on.",
       "type": ["boolean", "string", "number", "null"],
-      "not": {
+      "$comment": "if/then, not not: the error then reads 'got string, want boolean'.",
+      "if": {
         "enum": ["false", "False", "FALSE", "f", "F", "0", "no", "No", "NO", "n", "N", "off", "Off", "OFF"]
-      }
+      },
+      "then": {"type": "boolean"}
     },
     "scalar": {"type": ["string", "number", "boolean", "null"]},
     "map": {
@@ -29,15 +36,28 @@
       "pattern": "^\\+?(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))*([0-9]*[1-9][0-9]*(\\.[0-9]*)?|[0-9]*\\.[0-9]*[1-9][0-9]*)(ns|us|µs|μs|ms|s|m|h)(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))*[ \\t\\r\\n]*$",
       "description": "Positive Go duration, e.g. 30s, 1.5m, 1h30m."
     },
-    "nonNegativeDuration": {
-      "description": "Zero or a positive Go duration.",
+    "duration": {
+      "description": "Go duration. Negative is allowed: the agent runs with it.",
       "anyOf": [
         {
           "type": "string",
-          "pattern": "^([+-]?0|\\+?(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+|-((0+(\\.0*)?|\\.0+)(ns|us|µs|μs|ms|s|m|h))+)[ \\t\\r\\n]*$"
+          "pattern": "^[+-]?(0|(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)[ \\t\\r\\n]*$"
         },
         {"enum": [0]}
       ]
+    },
+    "nonEmptyIfString": {"if": {"type": "string"}, "then": {"minLength": 1}},
+    "probe": {
+      "properties": {"enabled": {"$ref": "#/definitions/switch"}},
+      "if": {"$ref": "#/definitions/on"},
+      "then": {
+        "properties": {
+          "initialDelaySeconds": {"$ref": "#/definitions/probeNumber"},
+          "periodSeconds": {"$ref": "#/definitions/probeNumber"},
+          "timeoutSeconds": {"$ref": "#/definitions/probeNumber"},
+          "failureThreshold": {"$ref": "#/definitions/probeNumber"}
+        }
+      }
     },
     "port": {
       "description": "Port number 1-65535.",
@@ -66,7 +86,10 @@
         "pullPolicy": {"enum": ["Always", "Never", "IfNotPresent", "", null]},
         "tag": {"$ref": "#/definitions/scalar"},
         "digest": {"$ref": "#/definitions/scalar"}
-      }
+      },
+      "$comment": "Without a digest the tag is used: a non-zero number or true renders a tag that cannot be pulled.",
+      "if": {"properties": {"digest": {"enum": [null, "", false, 0]}}},
+      "then": {"properties": {"tag": {"if": {"not": {"enum": [false, 0, null]}}, "then": {"type": "string"}}}}
     },
     "imagePullSecrets": {"$ref": "#/definitions/list"},
     "nameOverride": {"$ref": "#/definitions/scalar"},
@@ -80,7 +103,7 @@
         "processAllNFS": {"$ref": "#/definitions/switch"},
         "syncInterval": {"$ref": "#/definitions/positiveDuration"},
         "metricsAddr": {
-          "description": "host:port or :port; empty turns the endpoint and the probes off.",
+          "description": "host:port or :port; empty, false, 0 or null turns the metrics endpoint off, with /ready, the probes, usage sampling and usage Events.",
           "anyOf": [
             {
               "type": "string",
@@ -133,6 +156,15 @@
             {"enum": ["", null, false, 0]}
           ]
         }
+      },
+      "if": {"$ref": "#/definitions/on"},
+      "then": {
+        "properties": {
+          "addr": {
+            "type": "string",
+            "pattern": ":([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])[ \\t\\r\\n]*$"
+          }
+        }
       }
     },
     "audit": {
@@ -141,6 +173,13 @@
         "enabled": {"$ref": "#/definitions/switch"},
         "logPath": {"$ref": "#/definitions/scalar"},
         "hostPath": {"$ref": "#/definitions/scalar"}
+      },
+      "if": {"$ref": "#/definitions/on"},
+      "then": {
+        "properties": {
+          "hostPath": {"$ref": "#/definitions/hostPath"},
+          "logPath": {"$ref": "#/definitions/nonEmptyIfString"}
+        }
       }
     },
     "cleanup": {
@@ -150,6 +189,14 @@
         "interval": {"$ref": "#/definitions/scalar"},
         "gracePeriod": {"$ref": "#/definitions/scalar"},
         "dryRun": {"$ref": "#/definitions/scalar"}
+      },
+      "if": {"$ref": "#/definitions/on"},
+      "then": {
+        "properties": {
+          "interval": {"$ref": "#/definitions/positiveDuration"},
+          "gracePeriod": {"$ref": "#/definitions/duration"},
+          "dryRun": {"$ref": "#/definitions/switch"}
+        }
       }
     },
     "state": {
@@ -167,6 +214,14 @@
         "path": {"$ref": "#/definitions/scalar"},
         "interval": {"$ref": "#/definitions/scalar"},
         "retention": {"$ref": "#/definitions/scalar"}
+      },
+      "if": {"$ref": "#/definitions/on"},
+      "then": {
+        "properties": {
+          "path": {"$ref": "#/definitions/nonEmptyIfString"},
+          "interval": {"$ref": "#/definitions/positiveDuration"},
+          "retention": {"$ref": "#/definitions/duration"}
+        }
       }
     },
     "policy": {"type": "object", "properties": {"enabled": {"$ref": "#/definitions/switch"}}},
@@ -175,6 +230,10 @@
       "properties": {
         "enabled": {"$ref": "#/definitions/switch"},
         "singleWriter": {"$ref": "#/definitions/scalar"}
+      },
+      "if": {"$ref": "#/definitions/on"},
+      "then": {
+        "properties": {"singleWriter": {"$ref": "#/definitions/switch"}}
       }
     },
     "events": {"type": "object", "properties": {"enabled": {"$ref": "#/definitions/switch"}}},
@@ -186,6 +245,13 @@
         "port": {"$ref": "#/definitions/scalar"},
         "uiPort": {"$ref": "#/definitions/scalar"},
         "annotations": {"$ref": "#/definitions/map"}
+      },
+      "if": {"$ref": "#/definitions/on"},
+      "then": {
+        "properties": {
+          "type": {"enum": ["ClusterIP", "NodePort", "LoadBalancer", "", null]},
+          "port": {"$ref": "#/definitions/port"}
+        }
       }
     },
     "nfsExport": {"type": "object", "properties": {"hostPath": {"$ref": "#/definitions/hostPath"}}},
@@ -269,7 +335,9 @@
             "scrapeTimeout": {"$ref": "#/definitions/scalar"},
             "labels": {"$ref": "#/definitions/map"},
             "honorLabels": {"$ref": "#/definitions/scalar"}
-          }
+          },
+          "if": {"$ref": "#/definitions/on"},
+          "then": {"properties": {"honorLabels": {"type": ["boolean", "null"]}}}
         },
         "prometheusRule": {
           "type": "object",
@@ -307,411 +375,44 @@
           "type": ["object", "null"],
           "properties": {"enabled": {"$ref": "#/definitions/scalar"}, "apiServer": {"$ref": "#/definitions/list"}}
         }
+      },
+      "if": {"$ref": "#/definitions/on"},
+      "then": {
+        "properties": {"egress": {"properties": {"enabled": {"$ref": "#/definitions/switch"}}}}
       }
     }
   },
-  "allOf": [
-    {
-      "if": {"properties": {"image": {"properties": {"digest": {"enum": [null, "", false, 0]}}}}},
-      "then": {
-        "properties": {
-          "image": {"properties": {"tag": {"anyOf": [{"type": ["string", "null"]}, {"enum": [false, 0]}]}}}
-        }
+  "if": {
+    "required": ["config"],
+    "properties": {
+      "config": {
+        "type": "object",
+        "required": ["metricsAddr"],
+        "properties": {"metricsAddr": {"not": {"enum": [null, "", false, 0]}}}
       }
-    },
-    {
-      "if": {
-        "required": ["webUI"],
+    }
+  },
+  "then": {
+    "properties": {
+      "probes": {
         "properties": {
-          "webUI": {
-            "type": "object",
-            "required": ["enabled"],
-            "properties": {"enabled": {"not": {"enum": [null, "", false, 0]}}}
-          }
-        }
-      },
-      "then": {
-        "properties": {
-          "webUI": {
-            "properties": {
-              "addr": {
-                "type": "string",
-                "pattern": ":([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])[ \\t\\r\\n]*$"
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "if": {
-        "required": ["audit"],
-        "properties": {
-          "audit": {
-            "type": "object",
-            "required": ["enabled"],
-            "properties": {"enabled": {"not": {"enum": [null, "", false, 0]}}}
-          }
-        }
-      },
-      "then": {
-        "properties": {
-          "audit": {
-            "properties": {"hostPath": {"$ref": "#/definitions/hostPath"}, "logPath": {"not": {"enum": [""]}}}
-          }
-        }
-      }
-    },
-    {
-      "if": {
-        "required": ["cleanup"],
-        "properties": {
-          "cleanup": {
-            "type": "object",
-            "required": ["enabled"],
-            "properties": {"enabled": {"not": {"enum": [null, "", false, 0]}}}
-          }
-        }
-      },
-      "then": {
-        "properties": {
-          "cleanup": {
-            "properties": {
-              "interval": {"$ref": "#/definitions/positiveDuration"},
-              "gracePeriod": {"$ref": "#/definitions/nonNegativeDuration"},
-              "dryRun": {"$ref": "#/definitions/switch"}
-            }
-          }
-        }
-      }
-    },
-    {
-      "if": {
-        "required": ["history"],
-        "properties": {
-          "history": {
-            "type": "object",
-            "required": ["enabled"],
-            "properties": {"enabled": {"not": {"enum": [null, "", false, 0]}}}
-          }
-        }
-      },
-      "then": {
-        "properties": {
-          "history": {
-            "properties": {
-              "path": {"not": {"enum": [""]}},
-              "interval": {"$ref": "#/definitions/positiveDuration"},
-              "retention": {"$ref": "#/definitions/nonNegativeDuration"}
-            }
-          }
-        }
-      }
-    },
-    {
-      "if": {
-        "required": ["quotaPolicy"],
-        "properties": {
-          "quotaPolicy": {
-            "type": "object",
-            "required": ["enabled"],
-            "properties": {"enabled": {"not": {"enum": [null, "", false, 0]}}}
-          }
-        }
-      },
-      "then": {
-        "properties": {"quotaPolicy": {"properties": {"singleWriter": {"$ref": "#/definitions/switch"}}}}
-      }
-    },
-    {
-      "if": {
-        "required": ["service"],
-        "properties": {
-          "service": {
-            "type": "object",
-            "required": ["enabled"],
-            "properties": {"enabled": {"not": {"enum": [null, "", false, 0]}}}
-          }
-        }
-      },
-      "then": {
-        "properties": {
-          "service": {
-            "properties": {
-              "type": {"enum": ["ClusterIP", "NodePort", "LoadBalancer", "", null]},
-              "port": {"$ref": "#/definitions/port"}
-            }
-          }
-        }
-      }
-    },
-    {
-      "if": {
-        "allOf": [
-          {
-            "required": ["service"],
-            "properties": {
-              "service": {
-                "type": "object",
-                "required": ["enabled"],
-                "properties": {"enabled": {"not": {"enum": [null, "", false, 0]}}}
-              }
-            }
-          },
-          {
-            "required": ["webUI"],
-            "properties": {
-              "webUI": {
-                "type": "object",
-                "required": ["enabled"],
-                "properties": {"enabled": {"not": {"enum": [null, "", false, 0]}}}
-              }
-            }
-          }
-        ]
-      },
-      "then": {"properties": {"service": {"properties": {"uiPort": {"$ref": "#/definitions/port"}}}}}
-    },
-    {
-      "if": {
-        "required": ["metrics"],
-        "properties": {
-          "metrics": {
-            "type": "object",
-            "required": ["serviceMonitor"],
-            "properties": {
-              "serviceMonitor": {
-                "type": "object",
-                "required": ["enabled"],
-                "properties": {"enabled": {"not": {"enum": [null, "", false, 0]}}}
-              }
-            }
-          }
-        }
-      },
-      "then": {
-        "properties": {
-          "metrics": {
-            "properties": {"serviceMonitor": {"properties": {"honorLabels": {"type": ["boolean", "null"]}}}}
-          }
-        }
-      }
-    },
-    {
-      "if": {
-        "required": ["networkPolicy"],
-        "properties": {
-          "networkPolicy": {
-            "type": "object",
-            "required": ["enabled"],
-            "properties": {"enabled": {"not": {"enum": [null, "", false, 0]}}}
-          }
-        }
-      },
-      "then": {
-        "properties": {
-          "networkPolicy": {"properties": {"egress": {"properties": {"enabled": {"$ref": "#/definitions/switch"}}}}}
-        }
-      }
-    },
-    {
-      "if": {
-        "required": ["config"],
-        "properties": {
-          "config": {
-            "type": "object",
-            "required": ["metricsAddr"],
-            "properties": {"metricsAddr": {"not": {"enum": [null, "", false, 0]}}}
-          }
-        }
-      },
-      "then": {
-        "properties": {
-          "probes": {"properties": {"startup": {"properties": {"enabled": {"$ref": "#/definitions/switch"}}}}}
-        }
-      }
-    },
-    {
-      "if": {
-        "allOf": [
-          {
-            "required": ["config"],
-            "properties": {
-              "config": {
-                "type": "object",
-                "required": ["metricsAddr"],
-                "properties": {"metricsAddr": {"not": {"enum": [null, "", false, 0]}}}
-              }
-            }
-          },
-          {
-            "required": ["probes"],
-            "properties": {
-              "probes": {
-                "type": "object",
-                "required": ["startup"],
-                "properties": {
-                  "startup": {
-                    "type": "object",
-                    "required": ["enabled"],
-                    "properties": {"enabled": {"not": {"enum": [null, "", false, 0]}}}
-                  }
-                }
-              }
-            }
-          }
-        ]
-      },
-      "then": {
-        "properties": {
-          "probes": {
-            "properties": {
-              "startup": {
-                "properties": {
-                  "initialDelaySeconds": {"$ref": "#/definitions/probeNumber"},
-                  "periodSeconds": {"$ref": "#/definitions/probeNumber"},
-                  "timeoutSeconds": {"$ref": "#/definitions/probeNumber"},
-                  "failureThreshold": {"$ref": "#/definitions/probeNumber"}
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "if": {
-        "required": ["config"],
-        "properties": {
-          "config": {
-            "type": "object",
-            "required": ["metricsAddr"],
-            "properties": {"metricsAddr": {"not": {"enum": [null, "", false, 0]}}}
-          }
-        }
-      },
-      "then": {
-        "properties": {
-          "probes": {
-            "properties": {"liveness": {"properties": {"enabled": {"$ref": "#/definitions/switch"}}}}
-          }
-        }
-      }
-    },
-    {
-      "if": {
-        "allOf": [
-          {
-            "required": ["config"],
-            "properties": {
-              "config": {
-                "type": "object",
-                "required": ["metricsAddr"],
-                "properties": {"metricsAddr": {"not": {"enum": [null, "", false, 0]}}}
-              }
-            }
-          },
-          {
-            "required": ["probes"],
-            "properties": {
-              "probes": {
-                "type": "object",
-                "required": ["liveness"],
-                "properties": {
-                  "liveness": {
-                    "type": "object",
-                    "required": ["enabled"],
-                    "properties": {"enabled": {"not": {"enum": [null, "", false, 0]}}}
-                  }
-                }
-              }
-            }
-          }
-        ]
-      },
-      "then": {
-        "properties": {
-          "probes": {
-            "properties": {
-              "liveness": {
-                "properties": {
-                  "initialDelaySeconds": {"$ref": "#/definitions/probeNumber"},
-                  "periodSeconds": {"$ref": "#/definitions/probeNumber"},
-                  "timeoutSeconds": {"$ref": "#/definitions/probeNumber"},
-                  "failureThreshold": {"$ref": "#/definitions/probeNumber"}
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "if": {
-        "required": ["config"],
-        "properties": {
-          "config": {
-            "type": "object",
-            "required": ["metricsAddr"],
-            "properties": {"metricsAddr": {"not": {"enum": [null, "", false, 0]}}}
-          }
-        }
-      },
-      "then": {
-        "properties": {
-          "probes": {
-            "properties": {"readiness": {"properties": {"enabled": {"$ref": "#/definitions/switch"}}}}
-          }
-        }
-      }
-    },
-    {
-      "if": {
-        "allOf": [
-          {
-            "required": ["config"],
-            "properties": {
-              "config": {
-                "type": "object",
-                "required": ["metricsAddr"],
-                "properties": {"metricsAddr": {"not": {"enum": [null, "", false, 0]}}}
-              }
-            }
-          },
-          {
-            "required": ["probes"],
-            "properties": {
-              "probes": {
-                "type": "object",
-                "required": ["readiness"],
-                "properties": {
-                  "readiness": {
-                    "type": "object",
-                    "required": ["enabled"],
-                    "properties": {"enabled": {"not": {"enum": [null, "", false, 0]}}}
-                  }
-                }
-              }
-            }
-          }
-        ]
-      },
-      "then": {
-        "properties": {
-          "probes": {
-            "properties": {
-              "readiness": {
-                "properties": {
-                  "initialDelaySeconds": {"$ref": "#/definitions/probeNumber"},
-                  "periodSeconds": {"$ref": "#/definitions/probeNumber"},
-                  "timeoutSeconds": {"$ref": "#/definitions/probeNumber"},
-                  "failureThreshold": {"$ref": "#/definitions/probeNumber"}
-                }
-              }
-            }
-          }
+          "startup": {"$ref": "#/definitions/probe"},
+          "liveness": {"$ref": "#/definitions/probe"},
+          "readiness": {"$ref": "#/definitions/probe"}
         }
       }
     }
-  ]
+  },
+  "dependencies": {
+    "webUI": {
+      "if": {
+        "required": ["service"],
+        "properties": {
+          "service": {"type": "object", "allOf": [{"$ref": "#/definitions/on"}]},
+          "webUI": {"type": "object", "allOf": [{"$ref": "#/definitions/on"}]}
+        }
+      },
+      "then": {"properties": {"service": {"properties": {"uiPort": {"$ref": "#/definitions/port"}}}}}
+    }
+  }
 }

@@ -62,9 +62,10 @@ The readiness probe is disabled; to query /ready, forward to the pod:
    kubectl -n {{ .Release.Namespace }} port-forward "pod/$POD" {{ (split ":" .Values.config.metricsAddr)._1 | default 9090 }}
    curl -i http://localhost:{{ (split ":" .Values.config.metricsAddr)._1 | default 9090 }}/ready   # in another terminal
 {{- else }}
-config.metricsAddr is empty, so there is no /ready endpoint and the chart renders
-no startup, liveness or readiness probe: a stuck agent is not restarted and
-reports Ready. There are no metrics either. Use the logs below.
+config.metricsAddr is empty, so the agent serves no metrics endpoint: no metrics,
+no /ready, no usage sampling and no usage Events. The chart renders no startup,
+liveness or readiness probe, so a stuck agent is not restarted and reports Ready.
+Use the logs below.
 {{- end }}
 
 Read the status and failure reason of every PV:

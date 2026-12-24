@@ -1,4 +1,7 @@
 {{- if .Values.metrics.serviceMonitor.enabled }}
+{{- if not .Values.config.metricsAddr }}
+{{- fail "metrics.serviceMonitor.enabled needs config.metricsAddr: an empty config.metricsAddr turns the metrics endpoint off, so there is nothing to scrape. Set config.metricsAddr (default :9090) or metrics.serviceMonitor.enabled=false." }}
+{{- end }}
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:

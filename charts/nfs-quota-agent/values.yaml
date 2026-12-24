@@ -46,8 +46,10 @@ config:
   processAllNFS: false
   # Interval between quota syncs (a positive duration)
   syncInterval: 30s
-  # Metrics server address, host:port or :port. Empty disables it, and with it
-  # the metrics port and all three probes.
+  # Metrics server address, host:port or :port. Empty (also false, 0, null) turns
+  # the endpoint off, and with it /ready, the metrics port, all three probes (a
+  # stuck agent is then not restarted), usage sampling and usage Events.
+  # metrics.serviceMonitor and metrics.prometheusRule cannot be enabled then.
   metricsAddr: ":9090"
 
 # Kubernetes API client limits. Unset values use binary defaults (50 QPS/100 burst).
@@ -82,7 +84,8 @@ cleanup:
   enabled: false
   # Interval between cleanup runs (positive duration, e.g. 1h, 30m)
   interval: 1h
-  # Grace period before deleting orphaned directories (duration, 0 or more)
+  # Grace period before deleting orphaned directories (a duration; a negative one
+  # acts like 0: an orphan can be deleted as soon as it is found)
   gracePeriod: 24h
   # Dry-run mode: log what would be deleted but don't actually delete
   dryRun: true
@@ -131,7 +134,9 @@ history:
   interval: 5m
   # How long to keep history data. Every snapshot is kept for 25h, then one
   # an hour up to 8 days and one per 6h up to 30 days; past the retention only
-  # each directory's 30-day baseline stays. At most 400000 samples are held:
+  # each directory's 30-day baseline stays. 0 keeps only the newest sample of
+  # each directory; a negative value keeps that or nothing, deleting the stored
+  # history. At most 400000 samples are held:
   # these periods fit about 700 directories at these defaults and double (up to
   # 8 times) beyond, keeping a 30-day baseline for up to 5000 directories.
   retention: 720h  # 30 days

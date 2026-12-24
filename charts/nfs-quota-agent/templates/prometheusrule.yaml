@@ -1,4 +1,7 @@
 {{- if .Values.metrics.prometheusRule.enabled }}
+{{- if not .Values.config.metricsAddr }}
+{{- fail "metrics.prometheusRule.enabled needs config.metricsAddr: an empty config.metricsAddr turns the metrics endpoint off, so there is nothing to scrape. Set config.metricsAddr (default :9090) or metrics.prometheusRule.enabled=false." }}
+{{- end }}
 {{- /* D2 (#302): the sync alerts' timing follows config.syncInterval, read as
 whole h/m/s (30s, 1m30s): stale after 10 intervals. Cost: another duration form
 (1.5m, 500ms) fails the render. Escape hatch: syncStaleSeconds.

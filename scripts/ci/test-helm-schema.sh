@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Table test for charts/nfs-quota-agent/values.schema.json (#304): which values
-# `helm template` / `helm lint` accept, and that a rejection names the key.
-# A rejection must come from the schema, so a template error does not count.
+# `helm template` / `helm lint` accept, and that a rejection names the key, its
+# first error line being at the key or at a section holding it. A rejection must come from the schema, so a template error
+# does not count. Also what config.metricsAddr renders, and what it refuses.
 # Needs helm; no cluster.
 set -uo pipefail
 
@@ -24,15 +25,65 @@ ok() {
 
 # bad <key> <helm template args...>
 bad() {
-  local key="$1"
+  local key="$1" first
   shift
   if out="$(helm template t "$CHART" "$@" 2>&1)"; then
     failed "accepted, want rejected on $key: $*"
   elif ! echo "$out" | grep -q "values don't meet the specifications" ||
     ! echo "$out" | grep -qE "${key//./[./]}"; then
     failed "rejection does not name $key: $* -- $out"
+  elif first="$(echo "$out" | grep -m1 -- '- at ' | cut -d"'" -f2)" &&
+    { [ -z "$first" ] || [[ "/${key//.//}/" != "$first"/* ]]; }; then
+    failed "first error line is at '$first', not on the way to $key: $* -- $out"
   else
     PASS=$((PASS + 1))
+  fi
+}
+
+# hint <text> <helm template args...>: the rejection says what is wanted.
+hint() {
+  local want="$1"
+  shift
+  if out="$(helm template t "$CHART" "$@" 2>&1)"; then
+    failed "accepted, want rejected: $*"
+  elif echo "$out" | grep -qF -- "$want"; then
+    PASS=$((PASS + 1))
+  else
+    failed "rejection does not say '$want': $* -- $out"
+  fi
+}
+
+# refuses <key> <helm template args...>: the template stops the render and names
+# both config.metricsAddr and <key>.
+refuses() {
+  local key="$1"
+  shift
+  if out="$(helm template t "$CHART" "$@" 2>&1)"; then
+    failed "rendered, want refused for $key: $*"
+  elif echo "$out" | grep -qF config.metricsAddr && echo "$out" | grep -qF "$key"; then
+    PASS=$((PASS + 1))
+  else
+    failed "refusal does not name config.metricsAddr and $key: $* -- $out"
+  fi
+}
+
+# daemonset <on|off> <addr> <helm template args...>: the agent is given
+# --metrics-addr=<addr>; the metrics port and the three probes render when on.
+daemonset() {
+  local state="$1" addr="$2" wantPort=0 wantProbes=0 port probes
+  shift 2
+  [ "$state" = on ] && wantPort=1 wantProbes=3
+  if ! out="$(helm template t "$CHART" --show-only templates/daemonset.yaml "$@" 2>&1)"; then
+    failed "rejected, want rendered: $* -- $out"
+    return
+  fi
+  port="$(echo "$out" | grep -cE '^ +- name: metrics$')"
+  probes="$(echo "$out" | grep -cE '^ +(startup|liveness|readiness)Probe:$')"
+  if echo "$out" | grep -qxF -- "            - --metrics-addr=$addr" &&
+    [ "$port" -eq "$wantPort" ] && [ "$probes" -eq "$wantProbes" ]; then
+    PASS=$((PASS + 1))
+  else
+    failed "metrics $state, want --metrics-addr=$addr: $* -- port=$port probes=$probes $(echo "$out" | grep -e --metrics-addr)"
   fi
 }
 
@@ -75,7 +126,12 @@ for k in cleanup.gracePeriod history.retention; do
   ok "${en[@]}" --set "$k=0s"
   ok "${en[@]}" --set "$k=1m30s"
   bad "$k" "${en[@]}" --set "$k=1d"
-  bad "$k" "${en[@]}" --set "$k=-1h"
+  # The agent takes a negative duration (values.yaml says what it does).
+  ok "${en[@]}" --set "$k=-1h"
+  ok "${en[@]}" --set-string "$k=-1h30m"
+  ok "${en[@]}" --set "$k=-.5s"
+  bad "$k" "${en[@]}" --set "$k=-1d"
+  bad "$k" "${en[@]}" --set "$k=-30"
   bad "$k" "${en[@]}" --set "$k=30"
   ok --set "$k=1d"
 done
@@ -139,6 +195,24 @@ bad webUI.addr "${UI[@]}" --set webUI.addr=
 bad webUI.addr "${UI[@]}" --set-string webUI.addr=8080
 ok --set webUI.addr=8080
 
+# --- an empty config.metricsAddr reaches the agent: without the flag it listens
+# on its default, :9090.
+daemonset on :9090
+daemonset on 0.0.0.0:9100 --set config.metricsAddr=0.0.0.0:9100
+for v in '' false 0 null; do
+  daemonset off '' --set "config.metricsAddr=$v"
+done
+daemonset off '' --set-json 'config.metricsAddr=""'
+
+# Objects that only scrape or alert on the endpoint cannot work without it. The
+# Service and the NetworkPolicy stay: the Service is on by default.
+refuses metrics.serviceMonitor.enabled --set config.metricsAddr= "${SM[@]}"
+refuses metrics.prometheusRule.enabled --set config.metricsAddr= "${PR[@]}"
+refuses metrics.serviceMonitor.enabled --set config.metricsAddr=false "${SM[@]}"
+refuses metrics.prometheusRule.enabled --set config.metricsAddr=0 "${PR[@]}"
+ok --set config.metricsAddr= --set service.enabled=true "${NP[@]}"
+ok --set config.metricsAddr= --set service.enabled=false "${UI[@]}" "${NP[@]}"
+
 # --- switches: a string that reads as "off" turns the switch on
 for k in config.processAllNFS hostPID webUI.enabled audit.enabled cleanup.enabled \
   history.enabled policy.enabled quotaPolicy.enabled events.enabled service.enabled \
@@ -163,6 +237,12 @@ for p in startup liveness readiness; do
 done
 bad metrics.serviceMonitor.honorLabels "${SM[@]}" --set-string metrics.serviceMonitor.honorLabels=false
 ok "${SM[@]}" --set metrics.serviceMonitor.honorLabels=false
+ok --set-string metrics.serviceMonitor.honorLabels=false
+
+hint "at '/webUI/enabled': got string, want boolean" --set-string webUI.enabled=off
+hint "at '/cleanup/dryRun': got string, want boolean" "${CL[@]}" --set-string cleanup.dryRun=false
+hint "at '/image/tag': got number, want string" --set image.tag=306
+hint "at '/image/tag': got boolean, want string" --set image.tag=true
 
 # --- enumerations
 for t in ClusterIP NodePort LoadBalancer ''; do ok --set "service.type=$t"; done
@@ -194,6 +274,7 @@ for k in service.port service.uiPort; do
   ok --set service.enabled=false --set "$k=0"
 done
 ok --set service.uiPort=0
+ok "${UI[@]}" --set service.enabled=false --set service.uiPort=0
 for k in initialDelaySeconds periodSeconds timeoutSeconds failureThreshold; do
   for p in startup liveness readiness; do
     ok --set "probes.$p.$k=0"
