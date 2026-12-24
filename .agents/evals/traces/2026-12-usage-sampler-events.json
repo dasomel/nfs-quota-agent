@@ -1,0 +1,87 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-usage-sampler-events",
+  "task": "Serve usage metrics from a background sample and emit the QuotaNearLimit and QuotaExceeded events (issue #302, last part).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-usage-sampler-events.json",
+      "README-ko.md",
+      "README.md",
+      "charts/nfs-quota-agent/templates/prometheusrule.yaml",
+      "charts/nfs-quota-agent/values.yaml",
+      "cmd/nfs-quota-agent/main.go",
+      "cmd/nfs-quota-agent/metrics_start_test.go",
+      "docs/cncf-readiness-draft.md",
+      "docs/integration-contract.md",
+      "hack/prometheusrule_test.yaml",
+      "internal/agent/agent.go",
+      "internal/agent/policy.go",
+      "internal/agent/sync_status.go",
+      "internal/agent/usage_events.go",
+      "internal/agent/usage_events_test.go",
+      "internal/agent/usage_sampler.go",
+      "internal/agent/usage_sampler_test.go",
+      "internal/agent/volume_labels_test.go",
+      "internal/events/events.go",
+      "internal/metrics/metrics.go",
+      "internal/metrics/metrics_test.go",
+      "internal/metrics/usage_labels_test.go",
+      "internal/metrics/usage_sample_test.go",
+      "internal/pvpath/precedes_test.go",
+      "internal/pvpath/pvpath.go",
+      "internal/status/dir.go",
+      "internal/status/sample.go",
+      "internal/ui/server.go",
+      "internal/ui/server_rows_test.go"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "A usage sampler in the agent, scrape formatting of its sample, usage events, one alert with rule tests, the Released PV ordering and policy refusal, and docs. No argv, validateQuotaArg, mapping files, RBAC or chart privilege change; the collection runs the same commands and directory walks as a scrape did."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "On the unchanged code new tests showed five scrapes running df and the quota report, a pre-bound Available PV taking a directory from a Released one in the metrics labels and the dashboard API, and a Released basename mapping that a StorageClass policy refuses still naming the directory."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Collection moved to internal/status and run by one sampler per sync interval, every completed collection published and stamped with its start; scrapes format the last sample; events on entry into near limit and exceeded with a re-arm margin, daily repeat, per-sample cap and standby silence; NFSQuotaUsageSampleStale; Released ranked above other non-Bound phases and refused for a StorageClass-bound basename mapping."
+    },
+    {
+      "id": "e3b",
+      "type": "bug_fix",
+      "summary": "Review fixes: late samples are published with a rate-limited warning; the stale alert also requires no new sample within its window; QuotaExceeded follows its own repeat period; a removed limit (not a failed report) clears event state; a collection panic is recovered; the sampler start in run is covered by tests."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "Go tests with race, the sampler and event tests repeated 20 times, vet, Linux vet and lint, CI self-tests, helm checks, promtool rule tests, dashboard and citation checks passed; the hand-made mutants of the new conditions each failed a test.",
+      "scope": "macOS arm64 with stubbed quota commands, a fake event recorder, local helm and promtool; no cluster or quota filesystem.",
+      "evidence": [
+        "test:go-test-race-all-ok",
+        "test:make-fmt-check-vet-ok",
+        "test:make-ci-selftest-ok",
+        "test:golangci-lint-linux-0-issues",
+        "test:make-helm-checks-ok",
+        "test:promtool-test-rules-success"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Scrapes read a sample with a stated maximum age, and volumes near or at their limit raise events."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Implementation, tests and documentation in place; Events and the sampler are not verified in a cluster or on a real quota filesystem."
+    }
+  ]
+}

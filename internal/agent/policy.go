@@ -393,6 +393,23 @@ func (c *quotaPolicyCycle) resolve(pv *v1.PersistentVolume) (effectiveBytes int6
 	return effective, res.Winner, decision
 }
 
+// bindsStorageClass reports whether the policy winning pv's claim selects by
+// StorageClass, which refuses a basename mapping. It records nothing: it is
+// asked for PVs the pass does not enforce, such as a Released one.
+func (c *quotaPolicyCycle) bindsStorageClass(pv *v1.PersistentVolume) bool {
+	if c == nil || pv.Spec.ClaimRef == nil {
+		return false
+	}
+	ns, name := pv.Spec.ClaimRef.Namespace, pv.Spec.ClaimRef.Name
+	res := quotapolicy.Resolve(quotapolicy.Claim{
+		Namespace:        ns,
+		Name:             name,
+		Labels:           c.pvcLabels[ns+"/"+name],
+		StorageClassName: pv.Spec.StorageClassName,
+	}, c.byNamespace[ns])
+	return res.Winner != nil && len(res.Winner.Spec.Selector.StorageClassNames) > 0
+}
+
 // recordEnforcement records the enforcement outcome (ensureQuota's error,
 // if any) for pv's winning QuotaPolicy, once it's known. winner is exactly
 // what resolve returned for this same pv earlier in the same loop

@@ -417,10 +417,11 @@ func runAgent(args []string) {
 		slog.Info("Kubernetes Events enabled", "reportingController", events.ReportingController)
 	}
 
-	// Start metrics server if address is set
-	if metricsAddr != "" {
-		go metrics.StartServer(metricsAddr, ag, version)
-	}
+	// Handle signals
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer cancel()
+
+	startMetrics(ctx, ag, metricsAddr, version)
 
 	// Start UI server if enabled
 	if enableUI {
@@ -439,14 +440,22 @@ func runAgent(args []string) {
 		}()
 	}
 
-	// Handle signals
-	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer cancel()
-
 	if err := ag.Run(ctx); err != nil {
 		slog.Error("Agent failed", "error", err)
 		os.Exit(1)
 	}
+}
+
+// startMetrics serves the metrics endpoint at addr and samples usage for it,
+// since a scrape only formats the last sample. An empty addr does neither and
+// returns nil; otherwise the channel is the sampler's (StartUsageSampler).
+func startMetrics(ctx context.Context, ag *agent.QuotaAgent, addr, version string) <-chan struct{} {
+	if addr == "" {
+		return nil
+	}
+	sampling := ag.StartUsageSampler(ctx)
+	go metrics.StartServer(addr, ag, version)
+	return sampling
 }
 
 func runStatus(args []string) {

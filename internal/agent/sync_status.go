@@ -20,6 +20,7 @@ import (
 	"errors"
 
 	v1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/dasomel/nfs-quota-agent/internal/apis/quota/v1alpha1"
 	"github.com/dasomel/nfs-quota-agent/internal/pvpath"
@@ -82,19 +83,27 @@ func (a *QuotaAgent) PVStatusCounts() status.PVStatusCounts {
 	return status.PVStatusCounts{}
 }
 
+// volumeSnapshot is what one sync found about each local directory: the names
+// for the usage metrics, and the PV for the usage events. It is not written
+// after it is published.
+type volumeSnapshot struct {
+	labels  map[string]status.VolumeLabels
+	objects map[string]*v1.PersistentVolume // name and UID only
+}
+
 // volumeLabels maps each local directory to the PV and claim that name it in
-// the usage metrics. others is the index of pvs; refused is the PVs this pass
+// the usage metrics and events. others is the index of pvs; refused is the PVs
 // rejected for a reason that only the apply knows.
 //
 // D3 (#302): a PV names a directory only if this agent would limit it: managed,
 // and its path not refused. Phase is the exception: a released claim keeps the
 // name of data that no Bound PV uses. pvpath.Precedes picks among several,
-// except that two basename mappings of one phase class name none: they are two
+// except that two basename mappings, both Bound or both not, name none: they are two
 // guesses, and the wrong one would charge a tenant for another's data. Cost:
 // the dashboard names PVs this leaves out. As for quotas, the NFS server of a
 // PV is not compared, so another server's PV with the same path is not told
 // apart. Escape hatch: processAllNFS=false, or distinct export paths.
-func (a *QuotaAgent) volumeLabels(pvs []v1.PersistentVolume, others *volumeDirs, refused map[string]bool) map[string]status.VolumeLabels {
+func (a *QuotaAgent) volumeLabels(pvs []v1.PersistentVolume, others *volumeDirs, refused map[string]bool) *volumeSnapshot {
 	type pick struct {
 		pv              *v1.PersistentVolume
 		bound, fallback bool
@@ -119,13 +128,16 @@ func (a *QuotaAgent) volumeLabels(pvs []v1.PersistentVolume, others *volumeDirs,
 			best.n = 0
 		}
 		best.n++
-		if best.pv == nil || pvpath.Precedes(bound, local.Fallback, pv.Name, best.bound, best.fallback, best.pv.Name) {
+		if best.pv == nil || pvpath.Precedes(pv.Status.Phase, local.Fallback, pv.Name, best.pv.Status.Phase, best.fallback, best.pv.Name) {
 			best.pv, best.bound, best.fallback = pv, bound, local.Fallback
 		}
 		picks[local.Path] = best
 	}
 
-	out := make(map[string]status.VolumeLabels, len(picks))
+	out := &volumeSnapshot{
+		labels:  make(map[string]status.VolumeLabels, len(picks)),
+		objects: make(map[string]*v1.PersistentVolume, len(picks)),
+	}
 	for path, best := range picks {
 		// A Bound PV of somebody else on the directory ends the released
 		// claim's hold on it, without giving that PV a name here.
@@ -136,7 +148,10 @@ func (a *QuotaAgent) volumeLabels(pvs []v1.PersistentVolume, others *volumeDirs,
 		if claim := best.pv.Spec.ClaimRef; claim != nil {
 			labels.PVC, labels.Namespace = claim.Name, claim.Namespace
 		}
-		out[path] = labels
+		out.labels[path] = labels
+		out.objects[path] = &v1.PersistentVolume{
+			ObjectMeta: metav1.ObjectMeta{Name: best.pv.Name, UID: best.pv.UID},
+		}
 	}
 	return out
 }
@@ -151,8 +166,8 @@ func (a *QuotaAgent) volumeLabels(pvs []v1.PersistentVolume, others *volumeDirs,
 // named until the first sync of a process ends. Escape hatch: a shorter
 // syncInterval; NFSQuotaSyncStale reports failing syncs.
 func (a *QuotaAgent) VolumeLabels() map[string]status.VolumeLabels {
-	if m := a.volumeLabelSnapshot.Load(); m != nil {
-		return *m
+	if snap := a.volumeSnapshot.Load(); snap != nil {
+		return snap.labels
 	}
 	return nil
 }
