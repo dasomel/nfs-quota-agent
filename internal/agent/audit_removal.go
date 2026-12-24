@@ -55,7 +55,7 @@ func (a *QuotaAgent) trackQuotaOwnerLocked(pv *v1.PersistentVolume, owner quotaO
 	if previous, ok := a.quotaOwners[pv.Name]; ok && previous.uid != pv.UID {
 		// Written under mu, like the CREATE and UPDATE entries of this same
 		// apply, which already wait for the audit writer here.
-		a.takeDeletedOwnerLocked(pv.Name)()
+		a.takeDeletedOwnerLocked(pv.Name, false)()
 	}
 	a.quotaOwners[pv.Name] = owner
 }
@@ -64,15 +64,34 @@ func (a *QuotaAgent) trackQuotaOwnerLocked(pv *v1.PersistentVolume, owner quotaO
 // once. The limit and mapping stay on disk until a takeover or orphan clean-up
 // removes them, each with an entry of its own. Caller holds mu.
 //
+// keepPath leaves what is known about the path, which another PV is on
+// (forgetAppliedQuotaForPV).
+//
 // D11: the caller writes after releasing mu, so that a slow audit disk does not
 // stop other PVs from being applied. Cost: the entry can land in the log after
 // one written for a later apply.
-func (a *QuotaAgent) takeDeletedOwnerLocked(name string) (write func()) {
+func (a *QuotaAgent) takeDeletedOwnerLocked(name string, keepPath bool) (write func()) {
 	owner, ok := a.quotaOwners[name]
 	if !ok {
 		return func() {}
 	}
 	delete(a.quotaOwners, name)
+	// D2 (#318): what is cached for the deleted PV goes with it, also when the
+	// watch missed the deletion and another PV is on the path already: a PV
+	// of the same name would be served by its cache entry and get no limit.
+	// Cost: after a missed deletion, data written after the agent started is
+	// not refused to a new PV on the path, of the same name (any filesystem)
+	// or a new one (btrfs): it is applied and reported as UsageAboveLimit,
+	// where the applied cache refused it. A delivered delete event has the
+	// same outcome. A PV that shared the path all along loses that guard
+	// too. Only PVs this process applied are known here. Escape hatch: the
+	// sync drops the start-up limit of a path no PV names.
+	if !keepPath {
+		delete(a.priorEnforcedFromDisk, owner.path)
+		if a.appliedQuotas[owner.path].pvName == name {
+			delete(a.appliedQuotas, owner.path)
+		}
+	}
 	return func() {
 		if a.auditLogger != nil {
 			a.auditLogger.LogQuotaDelete(name, owner.path, owner.project, owner.projectID, nil,
@@ -106,7 +125,7 @@ func (a *QuotaAgent) recordMissedDeletions(before map[string]types.UID, listed [
 			continue
 		}
 		if owner, ok := a.quotaOwners[name]; ok && owner.uid == uid {
-			writes = append(writes, a.takeDeletedOwnerLocked(name))
+			writes = append(writes, a.takeDeletedOwnerLocked(name, false))
 		}
 	}
 	a.mu.Unlock()

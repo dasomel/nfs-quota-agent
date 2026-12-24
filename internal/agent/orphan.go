@@ -482,6 +482,10 @@ func (a *QuotaAgent) detachOrphan(path string) (trash string, err error) {
 	// requested capacity for a path; leaving a stale entry here means a PV
 	// that later lands on this same path is skipped and never gets a quota.
 	delete(a.appliedQuotas, path)
+	// Nor anything the start-up snapshot saw in it (#318).
+	delete(a.priorEnforcedFromDisk, path)
+	delete(a.priorUsageFromDisk, path)
+	delete(a.priorUsageMeasuredAt, path)
 
 	// The path is free from here on: a directory created there is a new one,
 	// with a grace period of its own.

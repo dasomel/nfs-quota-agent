@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -200,7 +201,10 @@ type QuotaAgent struct {
 	// ambiguous claim, so a burst of many first-touches (many new PVs at
 	// once, or a restart with many pre-existing ones) costs one report
 	// fetch, not N. See primeAppliedQuotasFromDiskOnce.
-	priorEnforcedFromDisk map[string]uint64
+	priorEnforcedFromDisk map[string]startupLimit
+	// boundPaths is the local path of each PV the last sync listed as Bound,
+	// less those deleted since; see sharedPathLocked. Guarded by mu.
+	boundPaths map[string]string
 
 	// priorUsageFromDisk is priorEnforcedFromDisk's sibling snapshot, taken
 	// in the same primeAppliedQuotasFromDiskOnce pass at zero extra
@@ -445,7 +449,7 @@ func NewQuotaAgent(client kubernetes.Interface, nfsBasePath, nfsServerPath, prov
 		syncInterval:                    30 * time.Second,
 		appliedQuotas:                   make(map[string]appliedQuota),
 		quotaOwners:                     make(map[string]quotaOwner),
-		priorEnforcedFromDisk:           make(map[string]uint64),
+		priorEnforcedFromDisk:           make(map[string]startupLimit),
 		priorUsageFromDisk:              make(map[string]uint64),
 		usageRefusals:                   make(map[string]usageMeasurement),
 		usageDeferred:                   make(map[string]uint64),
@@ -693,15 +697,34 @@ func (a *QuotaAgent) forgetAppliedQuotaForPV(pv *v1.PersistentVolume) {
 		a.mu.Unlock()
 		record()
 	}()
+	var localPath string
+	if nfsPath := a.getNFSPath(pv); nfsPath != "" {
+		localPath = a.nfsPathToLocal(nfsPath)
+	}
+	delete(a.boundPaths, pv.Name)
+	shared := localPath != "" && a.sharedPathLocked(localPath, pv.Name)
 	if owner, ok := a.quotaOwners[pv.Name]; ok && owner.uid == pv.UID {
-		record = a.takeDeletedOwnerLocked(pv.Name)
+		record = a.takeDeletedOwnerLocked(pv.Name, shared)
 	}
 
-	nfsPath := a.getNFSPath(pv)
-	if nfsPath == "" {
+	if localPath == "" {
 		return
 	}
-	delete(a.appliedQuotas, a.nfsPathToLocal(nfsPath))
+	if !shared {
+		delete(a.appliedQuotas, localPath)
+		delete(a.priorEnforcedFromDisk, localPath)
+		return
+	}
+	// D3 (#318): another PV is on the path, so the limit stays known. The
+	// deleted PV's entry is kept as evidence only, without its policy
+	// decision: it serves no PV until applied again, not even a new one of
+	// the same name. Cost: the other PV is judged against the deleted one's
+	// limit (D4 in ensureQuotaAttempt when the report has no row). Escape
+	// hatch: restart the agent.
+	if entry := a.appliedQuotas[localPath]; entry.pvName == pv.Name {
+		entry.pvName, entry.reapply, entry.decision = "", true, ""
+		a.appliedQuotas[localPath] = entry
+	}
 }
 
 // recordHeartbeat marks the periodic sync loop as having made progress.
@@ -1101,6 +1124,7 @@ func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 		return fmt.Errorf("failed to list PVs: %w", err)
 	}
 	a.recordMissedDeletions(owners, pvList.Items)
+	a.noteBoundPaths(pvList.Items)
 
 	// Retry the shrink guard's brownfield-snapshot prime every cycle while
 	// still unprimed (#93) -- a no-op single a.mu check once it has
@@ -1168,7 +1192,9 @@ func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 	haSkippedCount := 0
 	live := make(map[string]struct{}, len(pvList.Items))
 	liveNames := make(map[string]struct{}, len(pvList.Items))
+	named := make(map[string]struct{}, len(pvList.Items)) // by any PV
 	for _, pv := range pvList.Items {
+		named[a.mapPV(&pv).Path] = struct{}{}
 		if !a.shouldProcessPV(&pv) {
 			continue
 		}
@@ -1338,6 +1364,7 @@ func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 	}
 
 	a.pruneAppliedQuotas(live, liveNames)
+	a.pruneStartupLimits(named)
 	if rq := a.reconcileQueue.Load(); rq != nil {
 		// Bounds the reconcile queue's latest cache the same way
 		// pruneAppliedQuotas bounds appliedQuotas: entries for PVs the
@@ -2064,7 +2091,7 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	// Run() does, rather than relying on it firing implicitly.
 	currentEnforced := uint64(oldQuota)
 	if currentEnforced == 0 {
-		currentEnforced = a.priorEnforcedFromDisk[localPath]
+		currentEnforced = a.startupLimitLocked(localPath)
 	}
 	if unproven {
 		// The live report was just read; it outranks cache and snapshot.
@@ -2101,6 +2128,14 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	// ever been recorded for this claim at all, in this process or on disk.
 	isShrink := currentEnforced > 0 && uint64(enforcedBytes) < currentEnforced
 	suspectBrownfield := currentEnforced == 0 && a.priorUsageFromDisk[localPath] > uint64(enforcedBytes)
+	// D4 (#318): a limit no PV's entry owns (the start-up snapshot, or a
+	// deleted PV's) may outlive its mapping, and a report without a row can
+	// then never confirm it: measure the directory, like a brownfield claim.
+	// Until measured, nothing is applied (the report shows no row either), and
+	// per D13 a PV saying applied turns failed, any other keeps its status.
+	// Cost: a directory walk. Escape hatch: restart the agent.
+	unownedShrink := isShrink && a.appliedQuotas[localPath].pvName == ""
+	measurable := suspectBrownfield || unownedShrink
 
 	// Re-applying the limit already in force cannot make anything worse.
 	if !reassert && (isShrink || suspectBrownfield) {
@@ -2116,7 +2151,7 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		// comment for why that's safe here.
 		// A measurement exists only because the first pass read the report and
 		// found no row, so it is not read again (#92: one read per attempt).
-		measuredNow := fresh != nil && fresh.path == localPath && suspectBrownfield
+		measuredNow := fresh != nil && fresh.path == localPath && measurable
 		var used uint64
 		var ok bool
 		var reportErr error
@@ -2128,13 +2163,14 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		// since have been removed and created again. When the report was read
 		// and has no row for this path (no project), measure the directory now
 		// and decide on that. Only then: a failed report still refuses (#90(b)),
-		// a path with a row keeps using it, and a real shrink is unchanged.
+		// a path with a row keeps using it, and a shrink of a limit this
+		// process applied for a PV is unchanged (D4, #318).
 		// Cost: a directory walk. Escape hatch: a failed or partial walk
 		// refuses, as before.
 		usageSource := "quota report"
 		var measureErr error
 		var measured string // when the walk was made; empty without one
-		if !ok && reportErr == nil && suspectBrownfield {
+		if !ok && reportErr == nil && measurable {
 			// D2 (#306): a refusal is reused only for the PV object and the
 			// directory it was measured on, and only for a while (see
 			// usageMeasurement.reusable). Only a refusal is ever reused, so a
@@ -2202,6 +2238,9 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 				priorSource = "measured at " + at.UTC().Format(time.RFC3339)
 			}
 			recorded := fmt.Sprintf("last recorded usage (%s) is %s", priorSource, util.FormatBytes(int64(priorUsage)))
+			if unownedShrink {
+				recorded = "last known limit is " + util.FormatBytes(int64(currentEnforced))
+			}
 			var shrinkErr error
 			switch {
 			case errors.Is(measureErr, errNotMeasuredYet):
@@ -2836,6 +2875,7 @@ func (a *QuotaAgent) primeAppliedQuotasFromDiskOnce() {
 		return
 	}
 
+	before := a.dirIdentities()
 	usages, err := status.GetDirUsagesStrict(a.nfsBasePath, a.fsType, a.projectsFile, a.projidFile)
 	if err != nil {
 		n := a.primeFailures.Add(1)
@@ -2846,12 +2886,27 @@ func (a *QuotaAgent) primeAppliedQuotasFromDiskOnce() {
 		return
 	}
 
+	limits := make(map[string]startupLimit)
+	for _, u := range usages {
+		if u.Quota == 0 {
+			continue
+		}
+		// An error means the directory has gone since the report; another
+		// directory than before it means the limit may be the old one's.
+		info, err := os.Lstat(u.Path)
+		if err != nil {
+			continue
+		}
+		if old, ok := before[u.Path]; ok && !os.SameFile(old, info) {
+			continue
+		}
+		limits[u.Path] = startupLimit{bytes: u.Quota, dir: info}
+	}
+
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	maps.Copy(a.priorEnforcedFromDisk, limits)
 	for _, u := range usages {
-		if u.Quota > 0 {
-			a.priorEnforcedFromDisk[u.Path] = u.Quota
-		}
 		// Recorded for every path, not just quota>0: see
 		// priorUsageFromDisk's doc comment on the QuotaAgent struct for
 		// why this closes the brownfield shrink-guard gap (#90) at zero
