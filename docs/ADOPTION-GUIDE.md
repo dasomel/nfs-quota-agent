@@ -38,7 +38,7 @@ Only the last class proves actual quota enforcement.
 - `docs/feature-guide.md` — features and configuration
 - `docs/security.md` — privileged/runtime boundary
 - `docs/ha-dr.md` — resilience
-- `docs/quotapolicy-design.md` — advisory policy design
+- `docs/quotapolicy-design.md` — `QuotaPolicy` enforcement design
 
 ## 5. Known boundary
 
