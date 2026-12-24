@@ -201,6 +201,13 @@ func TestPVReconcileQueueCoalescesDuplicateEnqueues(t *testing.T) {
 		return a.appliedQuotas[localPath].enforcedBytes == 2*1024*1024*1024
 	})
 
+	// The worker counts a reconcile after ensureQuota returns, so the cache
+	// entry above can be visible before the counter moves.
+	waitFor(t, 2*time.Second, func() bool {
+		total, _, _ := a.ReconcileStats()
+		return total >= 1
+	})
+
 	total, errs, _ := a.ReconcileStats()
 	if total != 1 {
 		t.Errorf("expected exactly 1 reconcile to have run (duplicate events coalesced), got %d", total)

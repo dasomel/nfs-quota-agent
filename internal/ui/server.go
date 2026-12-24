@@ -924,7 +924,9 @@ func (ui *Server) handleAPIHistory(w http.ResponseWriter, r *http.Request) {
 		"start":   start.Format(time.RFC3339),
 		"end":     end.Format(time.RFC3339),
 		"history": h,
-		"stats":   ui.historyStore.GetHistoryStats(),
+		// Says when the samples do not reach back to start.
+		"coverage": ui.historyStore.Coverage(path, start),
+		"stats":    ui.historyStore.GetHistoryStats(),
 	})
 }
 
@@ -947,6 +949,16 @@ func (ui *Server) handleAPIHistoryStats(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
+// handleAPITrends serves history.TrendData. A change is not always measured
+// over the time its name says, and these fields say what it was:
+//   - changeWindows["24h"|"7d"|"30d"].spanSeconds: time between the baseline
+//     sample and the current one. Older samples are thinned, so it can be
+//     somewhat longer than the window.
+//   - changeWindows[...].complete: false when no sample is as old as the
+//     window; the change then covers only spanSeconds.
+//
+// /api/history reports the same for its requested start as coverage
+// (availableFrom, complete).
 func (ui *Server) handleAPITrends(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 

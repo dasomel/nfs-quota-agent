@@ -18,6 +18,7 @@ package agent
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -25,6 +26,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -32,6 +34,7 @@ import (
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/dasomel/nfs-quota-agent/internal/audit"
 	"github.com/dasomel/nfs-quota-agent/internal/pvpath"
 	"github.com/dasomel/nfs-quota-agent/internal/quota"
 	"github.com/dasomel/nfs-quota-agent/internal/status"
@@ -151,6 +154,18 @@ func checkNoSymlink(base, path string) error {
 // trashPrefix names a directory set aside for deletion. Every scan skips names
 // with a leading dot, so only sweepLeftovers looks at one again.
 const trashPrefix = ".nqa-delete-"
+
+// newTrashName and isTrashName are the one definition of a leftover's name:
+// the prefix and a correlation ID. D13: the sweep takes nothing else, so a
+// directory someone merely named alike is neither deleted nor audited. Every
+// release that wrote leftovers used this format.
+func newTrashName() string { return trashPrefix + newCorrelationID() }
+
+func isTrashName(name string) bool {
+	id, ok := strings.CutPrefix(name, trashPrefix)
+	b, err := hex.DecodeString(id)
+	return ok && err == nil && len(b) == correlationIDBytes && id == strings.ToLower(id)
+}
 
 // Test seams for the two filesystem steps of a removal.
 var (
@@ -369,8 +384,15 @@ func (a *QuotaAgent) trackOrphan(path, dirName string, now time.Time) *ui.Orphan
 	}
 }
 
-// RemoveOrphan removes an orphaned directory
-func (a *QuotaAgent) RemoveOrphan(orphan ui.OrphanInfo) error {
+// RemoveOrphan removes an orphaned directory. A failure is audited here; the
+// caller audits success.
+func (a *QuotaAgent) RemoveOrphan(orphan ui.OrphanInfo) (err error) {
+	defer func() {
+		// A standby instance refuses by design and attempts nothing.
+		if err != nil && !errors.Is(err, ErrHAStandby) && a.auditLogger != nil {
+			a.auditLogger.LogCleanup(orphan.Path, orphan.DirName, 0, err)
+		}
+	}()
 	trash, err := a.detachOrphan(orphan.Path)
 	if err != nil {
 		return err
@@ -393,8 +415,13 @@ func (a *QuotaAgent) RemoveOrphan(orphan ui.OrphanInfo) error {
 // renamed out of the way and its mapping and cache entry are dropped. It
 // returns what is left to delete.
 func (a *QuotaAgent) detachOrphan(path string) (trash string, err error) {
+	// Written after mu is released, see takeDeletedOwnerLocked.
+	record := func() {}
 	a.mu.Lock()
-	defer a.mu.Unlock()
+	defer func() {
+		a.mu.Unlock()
+		record()
+	}()
 
 	// Same HA standby gate as ensureQuota (agent.go). Orphan removal is
 	// destructive filesystem mutation too, so a standby instance must not
@@ -411,7 +438,7 @@ func (a *QuotaAgent) detachOrphan(path string) (trash string, err error) {
 		return "", err
 	}
 
-	trash = filepath.Join(filepath.Dir(path), trashPrefix+newCorrelationID())
+	trash = filepath.Join(filepath.Dir(path), newTrashName())
 	switch err := renameBelowBase(a.nfsBasePath, path, trash); {
 	case errors.Is(err, fs.ErrNotExist):
 		trash = ""
@@ -435,9 +462,18 @@ func (a *QuotaAgent) detachOrphan(path string) (trash string, err error) {
 		// why that path's project ID later gets rejected by
 		// checkProjectIdentityConflict's path->id check when a new PV
 		// claims the same path.
-		if err := a.removeQuotaForPath(path); err != nil {
+		id, name := a.projectOfPath(path)
+		removeErr := a.removeProject(id, name)
+		if removeErr != nil {
 			slog.Error("Failed to remove project metadata for orphan; directory removal will still proceed",
-				"path", path, "error", err)
+				"path", path, "error", removeErr)
+		}
+		if id != "" && a.auditLogger != nil {
+			n, _ := strconv.ParseUint(id, 10, 32) // 0, omitted, if not a number
+			record = func() {
+				a.auditLogger.LogQuotaDelete("", path, name, uint32(n), removeErr,
+					audit.Removal{Reason: audit.ReasonOrphanRemoved, FSType: a.fsType})
+			}
 		}
 	}
 
@@ -465,7 +501,13 @@ func (a *QuotaAgent) leftovers() []string {
 			continue
 		}
 		for _, match := range matches {
-			found = append(found, filepath.Join(a.nfsBasePath, match))
+			path := filepath.Join(a.nfsBasePath, match)
+			if !isTrashName(filepath.Base(path)) {
+				continue
+			}
+			if info, err := os.Lstat(path); err == nil && info.IsDir() {
+				found = append(found, path)
+			}
 		}
 	}
 	return found
@@ -476,12 +518,17 @@ func (a *QuotaAgent) sweepLeftovers() {
 	if a.cleanupDryRun || !a.HAActive() {
 		return
 	}
-	for _, path := range a.leftovers() {
+	found := a.leftovers()
+	a.forgetGoneLeftovers(found)
+	for _, path := range found {
 		a.mu.Lock()
 		err := a.checkOrphanRemovable(path)
 		a.mu.Unlock()
+		// A refusal attempts nothing, so it is not audited: a PV's owner can
+		// make such directories inside their volume.
 		if err == nil {
 			err = removeTree(a.nfsBasePath, path)
+			a.recordSwept(path, err)
 		}
 		if err != nil {
 			slog.Warn("Could not remove a directory left by an interrupted cleanup", "path", path, "error", err)
@@ -534,15 +581,12 @@ func (a *QuotaAgent) checkOrphanRemovable(path string) error {
 	return nil
 }
 
-// removeQuotaForPath removes quota for a specific path
-func (a *QuotaAgent) removeQuotaForPath(path string) error {
+// projectOfPath returns the project mapped to path, "" if there is none.
+func (a *QuotaAgent) projectOfPath(path string) (projectID, projectName string) {
 	projectsData, err := os.ReadFile(a.projectsFile)
 	if err != nil {
-		return nil
+		return "", ""
 	}
-
-	var projectID string
-	var projectName string
 
 	quota.ForEachMappingLine(projectsData, func(id, p string) bool {
 		if p == path {
@@ -553,7 +597,7 @@ func (a *QuotaAgent) removeQuotaForPath(path string) error {
 	})
 
 	if projectID == "" {
-		return nil
+		return "", ""
 	}
 
 	projidData, err := os.ReadFile(a.projidFile)
@@ -565,6 +609,19 @@ func (a *QuotaAgent) removeQuotaForPath(path string) error {
 			}
 			return true
 		})
+	}
+	return projectID, projectName
+}
+
+// removeQuotaForPath removes quota for a specific path
+func (a *QuotaAgent) removeQuotaForPath(path string) error {
+	return a.removeProject(a.projectOfPath(path))
+}
+
+// removeProject removes a project's lines from both mapping files.
+func (a *QuotaAgent) removeProject(projectID, projectName string) error {
+	if projectID == "" {
+		return nil
 	}
 
 	var errs []error

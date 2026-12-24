@@ -147,7 +147,9 @@ type QuotaAgent struct {
 	// two), because nothing enforced that every write site touched all
 	// three. One struct-valued map makes that class of drift impossible:
 	// there is only one entry to write, delete, or reset per path.
-	appliedQuotas   map[string]appliedQuota
+	appliedQuotas map[string]appliedQuota
+	// quotaOwners is keyed by PV name and guarded by mu; see quotaOwner.
+	quotaOwners     map[string]quotaOwner
 	knownProjectIDs map[uint32]string // cache of projid file; refreshed once per sync cycle
 	auditLogger     *audit.Logger
 
@@ -330,6 +332,9 @@ type QuotaAgent struct {
 	cleanupDryRun     bool
 	orphanLastSeen    map[string]time.Time
 	orphanMu          sync.Mutex
+	// leftoverFailures is the last recorded error per leftover; guarded by
+	// orphanMu. See recordSwept.
+	leftoverFailures map[string]string
 
 	// History configuration
 	historyStore *history.Store
@@ -413,6 +418,7 @@ func NewQuotaAgent(client kubernetes.Interface, nfsBasePath, nfsServerPath, prov
 		stateDir:                        "/var/lib/nfs-quota-agent",
 		syncInterval:                    30 * time.Second,
 		appliedQuotas:                   make(map[string]appliedQuota),
+		quotaOwners:                     make(map[string]quotaOwner),
 		priorEnforcedFromDisk:           make(map[string]uint64),
 		priorUsageFromDisk:              make(map[string]uint64),
 		usageRefusals:                   make(map[string]usageMeasurement),
@@ -426,6 +432,7 @@ func NewQuotaAgent(client kubernetes.Interface, nfsBasePath, nfsServerPath, prov
 		orphanGracePeriod:               24 * time.Hour,
 		cleanupDryRun:                   true,
 		orphanLastSeen:                  make(map[string]time.Time),
+		leftoverFailures:                make(map[string]string),
 		eventRecorder:                   events.NewNoop(),
 	}
 }
@@ -650,15 +657,21 @@ func (a *QuotaAgent) forgetAppliedQuotaForPV(pv *v1.PersistentVolume) {
 	// in the first place) must not also skip this.
 	a.eventRecorder.Forget(pv.Name)
 
+	record := func() {}
+	a.mu.Lock()
+	defer func() {
+		a.mu.Unlock()
+		record()
+	}()
+	if owner, ok := a.quotaOwners[pv.Name]; ok && owner.uid == pv.UID {
+		record = a.takeDeletedOwnerLocked(pv.Name)
+	}
+
 	nfsPath := a.getNFSPath(pv)
 	if nfsPath == "" {
 		return
 	}
-	localPath := a.nfsPathToLocal(nfsPath)
-
-	a.mu.Lock()
-	delete(a.appliedQuotas, localPath)
-	a.mu.Unlock()
+	delete(a.appliedQuotas, a.nfsPathToLocal(nfsPath))
 }
 
 // recordHeartbeat marks the periodic sync loop as having made progress.
@@ -1052,10 +1065,12 @@ func (a *QuotaAgent) requireReapply(localPath string) {
 func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 	a.refreshEnforcement()
 
+	owners := a.quotaOwnerUIDs()
 	pvList, err := a.client.CoreV1().PersistentVolumes().List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return fmt.Errorf("failed to list PVs: %w", err)
 	}
+	a.recordMissedDeletions(owners, pvList.Items)
 
 	// Retry the shrink guard's brownfield-snapshot prime every cycle while
 	// still unprimed (#93) -- a no-op single a.mu check once it has
@@ -1497,6 +1512,8 @@ type policyAttempt struct {
 	decision quotapolicy.BoundDecision
 }
 
+const correlationIDBytes = 16
+
 // newCorrelationID generates a fresh opaque per-attempt identifier (#14):
 // 16 random bytes (crypto/rand, stdlib only -- no new dependency), hex
 // encoded. Agent-side and ephemeral -- never derived from or persisted to
@@ -1512,7 +1529,7 @@ type policyAttempt struct {
 // exactly what the correlation ID's per-attempt uniqueness guarantee
 // forbids.
 func newCorrelationID() string {
-	var b [16]byte
+	var b [correlationIDBytes]byte
 	_, _ = rand.Read(b[:])
 	return hex.EncodeToString(b[:])
 }
@@ -2195,6 +2212,7 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	} else {
 		newEntry.decision = previous.decision
 	}
+	a.trackQuotaOwnerLocked(pv, quotaOwner{path: localPath, project: projectName, projectID: projectID, enforcedBytes: enforcedBytes})
 	if withheld {
 		// The limit is in force again but is not what was asked for; the PV
 		// never says applied in between.
