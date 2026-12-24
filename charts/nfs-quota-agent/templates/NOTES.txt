@@ -65,7 +65,7 @@ The readiness probe is disabled; to query /ready, forward to the pod:
 config.metricsAddr is empty, so the agent serves no metrics endpoint: no metrics,
 no /ready, no usage sampling and no usage Events. The chart renders no startup,
 liveness or readiness probe, so a stuck agent is not restarted and reports Ready.
-Use the logs below.
+If the metrics Service is enabled, its port has no target. Use the logs below.
 {{- end }}
 
 Read the status and failure reason of every PV:

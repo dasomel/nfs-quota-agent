@@ -310,7 +310,7 @@ helm install nfs-quota-agent oci://ghcr.io/dasomel/charts/nfs-quota-agent \
 
 타입은 항상 검사합니다. 단일 값 자리에 맵이나 목록을 주거나 그 반대면, 꺼진 기능이라도 거부합니다. 다음 설정의 형식과 허용 값은 해당 기능이 켜져 있을 때만 검사합니다: `webUI.addr`, `audit.hostPath`, `audit.logPath`, `cleanup.interval` / `gracePeriod` / `dryRun`, `history.path` / `interval` / `retention`, `quotaPolicy.singleWriter`, `service.type` / `port`, `service.uiPort`(`webUI.enabled`도 필요), `metrics.serviceMonitor.honorLabels`, `networkPolicy.egress.enabled`, `probes.*` 설정(`config.metricsAddr`이 있을 때만. 시간 값은 그 probe가 켜져 있을 때만).
 
-거부 대상은 원래부터 실패하던 값입니다. 예외는 렌더는 되던 타입 오류입니다: 단일 값이나 on/off 키에 준 `[]`, `{}`, 그리고 서비스 포트의 `+9090`, `0x2382`, `" 9090"`, 주소의 `:09090`, 따옴표가 값에 들어간 경로(`--set-string 'nfsExport.hostPath="/data"'`) 같은 특이한 표기입니다. 값을 그대로 쓰십시오. **알 수 없는 키는 거부하지 않으므로** 오타가 난 키는 여전히 조용히 무시됩니다. `config.nfsBasePath`, `config.nfsServerPath`, `nfsExport.hostPath`가 서로 또는 서버와 맞는지는 검사하지 않습니다.
+거부 대상은 원래부터 실패하던 값입니다. 예외는 렌더는 되던 타입 오류입니다: 단일 값이나 on/off 키에 준 `[]`, `{}`, 그리고 서비스 포트의 `+9090`, `0x2382`, `" 9090"`, 프로브 주기의 `+5`, `0x0A`, 주소의 `:09090`, 따옴표가 값에 들어간 경로(`--set-string 'nfsExport.hostPath="/data"'`) 같은 특이한 표기입니다. 값을 그대로 쓰십시오. **알 수 없는 키는 거부하지 않으므로** 오타가 난 키는 여전히 조용히 무시됩니다. `config.nfsBasePath`, `config.nfsServerPath`, `nfsExport.hostPath`가 서로 또는 서버와 맞는지는 검사하지 않습니다.
 
 ### 이미지 서명 검증
 
