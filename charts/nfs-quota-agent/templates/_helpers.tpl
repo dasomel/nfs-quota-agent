@@ -71,9 +71,9 @@ here avoids two different "canonical" spellings of a pinned image existing
 side by side. Kubernetes/containerd would resolve either form to the same
 content since the digest always wins, but keeping one convention is less
 surprising for anyone diffing rendered manifests against verify-release.py
-output. digest is validated here (not in a values.schema.json, which this
-chart does not have) so a malformed value fails render instead of being
-silently passed to the container runtime as part of an invalid reference.
+output. digest is validated here (values.schema.json leaves its format to this
+helper) so a malformed value fails render instead of being silently passed to
+the container runtime as part of an invalid reference.
 */}}
 {{- define "nfs-quota-agent.image" -}}
 {{- if .Values.image.digest }}

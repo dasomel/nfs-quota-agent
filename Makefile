@@ -23,7 +23,7 @@ CHART_FILE?=charts/$(BINARY_NAME)/Chart.yaml
 .PHONY: all build build-linux clean test test-coverage bench fmt fmt-check vet tidy lint verify ci-selftest \
 	license sbom generate compat-matrix compat-matrix-validate verify-release verify-published-digests \
 	docker-build docker-push docker-buildx \
-	helm-lint helm-rbac-check helm-auth-check helm-alerts-check helm-rules-test helm-package helm-install helm-uninstall update-chart-digest \
+	helm-lint helm-rbac-check helm-auth-check helm-alerts-check helm-schema-test helm-rules-test helm-package helm-install helm-uninstall update-chart-digest \
 	release-bundle release-manifest-local release-preflight
 
 # values.yaml to write image.digest into -- see update-chart-digest below.
@@ -411,6 +411,10 @@ helm-alerts-check:
 	@$(RULE_RENDER) --set config.syncInterval=500ms >/dev/null 2>&1 && { echo "500ms rendered without syncStaleSeconds"; exit 1; } || true
 	@$(RULE_RENDER) --set config.syncInterval=500ms --set metrics.prometheusRule.syncStaleSeconds=600 | grep -q '> 600$$'
 	@echo "helm-alerts-check OK"
+
+# Which values values.schema.json accepts, and that a rejection names the key.
+helm-schema-test:
+	bash scripts/ci/test-helm-schema.sh
 
 # promtool unit tests over the rules the chart renders. Skipped without
 # promtool unless REQUIRE_PROMTOOL is set, as CI sets it.

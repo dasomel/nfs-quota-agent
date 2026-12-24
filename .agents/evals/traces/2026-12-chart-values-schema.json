@@ -1,0 +1,67 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-chart-values-schema",
+  "task": "Validate chart values at helm install / template time with values.schema.json (issue #304, chart part).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-chart-values-schema.json",
+      ".github/workflows/ci.yaml",
+      "CONTRIBUTING.md",
+      "Makefile",
+      "README-ko.md",
+      "README.md",
+      "charts/nfs-quota-agent/templates/NOTES.txt",
+      "charts/nfs-quota-agent/templates/_helpers.tpl",
+      "charts/nfs-quota-agent/templates/daemonset.yaml",
+      "charts/nfs-quota-agent/templates/prometheusrule.yaml",
+      "charts/nfs-quota-agent/templates/servicemonitor.yaml",
+      "charts/nfs-quota-agent/values.schema.json",
+      "charts/nfs-quota-agent/values.yaml",
+      "docs/cncf-readiness-draft.md",
+      "scripts/ci/test-helm-schema.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "A values schema, a table test wired into the existing helm CI job, NOTES.txt, comments and docs. Templates: the DaemonSet always passes --metrics-addr (empty turns the endpoint off), and ServiceMonitor / PrometheusRule refuse an empty config.metricsAddr. No Go, argv validation, RBAC or privilege change."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Before the schema the table showed config.syncInterval=abc, nfsExport.hostPath=data and the other rejected cases rendering or failing without the schema naming the key."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "values.schema.json (draft-07): types, Go durations (negative grace period and retention accepted, as the agent runs with them), paths, listen addresses, on/off strings, enumerations and ranges, feature keys checked only while the feature is on, unknown keys allowed, the key named on the first error line. An empty config.metricsAddr now reaches the agent as --metrics-addr= instead of leaving it on :9090."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "The table passed after failing first on the reviewed revision; each changed constraint weakened by hand failed it; the schema restructure gave the same accept/reject and render as the reviewed one over the table and random combinations; renders accepted on main are identical except the added --metrics-addr= argument for an empty address; values.yaml of the tagged releases passed; the helm checks, rule tests, CI self-tests, Go tests and citation check passed.",
+      "scope": "macOS with local helm and promtool. No cluster. The agent binary was run locally with --metrics-addr= (no metrics server started); negative history retention was measured with a temporary Go test. Claims that rejected values break at apply or pod start come from reading the sources.",
+      "evidence": [
+        "test:make-helm-schema-test-ok",
+        "test:make-helm-checks-ok",
+        "test:promtool-test-rules-success",
+        "test:make-ci-selftest-ok",
+        "test:go-test-all-ok"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Values of the listed classes stop helm install, upgrade, lint and template with a message naming the key, and an empty config.metricsAddr turns the metrics endpoint off."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Schema, tests and documentation in place; not verified by installing into a cluster."
+    }
+  ]
+}

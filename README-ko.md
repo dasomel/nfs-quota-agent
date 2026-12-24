@@ -298,6 +298,20 @@ helm install nfs-quota-agent oci://ghcr.io/dasomel/charts/nfs-quota-agent \
 
 네임스페이스는 `privileged` Pod Security Standard를 허용해야 합니다([이유](docs/security.md)).
 
+#### values 검증
+
+`helm install`, `upgrade`, `lint`, `template`은 차트의 `values.schema.json`으로 values를 검사하며, 거부할 때는 키를 알려 줍니다. 검사 항목:
+
+- 값의 타입(섹션과 어노테이션/라벨 맵은 맵, 목록은 목록);
+- 기간: `config.syncInterval`, `cleanup.interval`, `history.interval`은 양수 Go duration(`30s`, `1.5m`, `1h30m`, `d`는 불가). `cleanup.gracePeriod`, `history.retention`은 `0`과 음수도 가능;
+- 경로: `nfsExport.hostPath`, `state.hostPath`, `audit.hostPath`는 절대 경로. `config.nfsBasePath`, `state.path`, `audit.logPath`, `history.path`는 비어 있으면 안 됨;
+- `config.metricsAddr`, `webUI.addr`은 `host:port` 또는 `:port`. `config.metricsAddr`은 비울 수 있으며(`false`, `0`, `null`도 동일), 이 경우 메트릭 endpoint, `/ready`, **probe 3개 모두**(멈춘 에이전트가 재시작되지 않음), 사용량 샘플링, 사용량 Event가 꺼짐. `metrics.serviceMonitor.enabled`, `metrics.prometheusRule.enabled`와는 함께 쓸 수 없으며 렌더가 중단됨;
+- `image.repository`, `image.tag`(문자열), `image.pullPolicy`, `service.type`, `updateStrategy.type`, 서비스 포트, probe 시간 값, `kubeAPI.qps` / `burst`.
+
+타입은 항상 검사합니다. 단일 값 자리에 맵이나 목록을 주거나 그 반대면, 꺼진 기능이라도 거부합니다. 다음 설정의 형식과 허용 값은 해당 기능이 켜져 있을 때만 검사합니다: `webUI.addr`, `audit.hostPath`, `audit.logPath`, `cleanup.interval` / `gracePeriod` / `dryRun`, `history.path` / `interval` / `retention`, `quotaPolicy.singleWriter`, `service.type` / `port`, `service.uiPort`(`webUI.enabled`도 필요), `metrics.serviceMonitor.honorLabels`, `networkPolicy.egress.enabled`, `probes.*` 설정(`config.metricsAddr`이 있을 때만. 시간 값은 그 probe가 켜져 있을 때만).
+
+거부 대상은 원래부터 실패하던 값입니다. 예외는 렌더는 되던 타입 오류입니다: 단일 값이나 on/off 키에 준 `[]`, `{}`, 그리고 서비스 포트의 `+9090`, `0x2382`, `" 9090"`, 프로브 주기의 `+5`, `0x0A`, 주소의 `:09090`, 따옴표가 값에 들어간 경로(`--set-string 'nfsExport.hostPath="/data"'`) 같은 특이한 표기입니다. 값을 그대로 쓰십시오. **알 수 없는 키는 거부하지 않으므로** 오타가 난 키는 여전히 조용히 무시됩니다. `config.nfsBasePath`, `config.nfsServerPath`, `nfsExport.hostPath`가 서로 또는 서버와 맞는지는 검사하지 않습니다.
+
 ### 이미지 서명 검증
 
 ```bash
@@ -329,6 +343,8 @@ kubectl -n nfs-quota-agent rollout status daemonset/nfs-quota-agent
 - v0.7.0 이후 릴리스는 경보 시간을 `config.syncInterval`에서 계산합니다. `metrics.prometheusRule.enabled=true`인 경우, 정수 h/m/s로 쓰지 않은 값(`1.5m`, `500ms`)은 이제 렌더에 실패합니다. `90s`처럼 쓰거나 `metrics.prometheusRule.syncStaleSeconds`를 설정하십시오.
 - v0.7.0 이후 릴리스는 `nfs_quota_used_bytes`, `nfs_quota_limit_bytes`, `nfs_quota_used_percent`에 `pv`, `pvc`, `namespace` 라벨을 추가합니다. 제거되는 라벨이나 메트릭은 없지만 Prometheus에는 새 시계열이므로, 업그레이드 시점에 이력이 나뉘고 대기 중인 `for:` 타이머가 다시 시작됩니다. 차트의 ServiceMonitor를 쓰면 claim이 있는 볼륨 시계열의 `namespace`가 에이전트의 것에서 claim의 것으로 바뀌므로, 이를 선택 조건으로 쓰는 쿼리, 대시보드, Alertmanager 라우트를 확인하십시오. 어느 PV도 지정하지 않고 basename이 같은 디렉토리들은 시계열 하나로 대표됩니다. 리밋이 있는 것, 그다음 사용률, 사용 바이트, 경로 순서로 고릅니다([자세히](#prometheus-메트릭)).
 - v0.7.0 이후 릴리스는 사용량을 scrape마다 수집하지 않고 `config.syncInterval`마다 백그라운드에서 한 번 수집합니다. 이전에는 scrape할 때만 수집했지만 이제는 scrape 여부와 관계없이 주기마다 수집합니다. 수집 1회당 명령 2개(`df`와 쿼터 리포트, 30초 주기면 시간당 240개)와 디렉토리 읽기가 실행됩니다. 시작 후 첫 샘플이 끝나기 전에는 디스크·디렉토리 사용량 시계열이 없으며, scrape는 더 이상 수집을 일으키지 않습니다([자세히](#prometheus-메트릭)). `events.enabled=true`이면 리밋에 가깝거나 도달한 볼륨에 `QuotaNearLimit`, `QuotaExceeded` Event가 새로 발행되며, 시작 직후에는 동기화 주기당 최대 50건입니다.
+- v0.7.0 이후 릴리스는 `config.metricsAddr`이 비어 있으면(`false`, `0`, `null` 포함) 메트릭 엔드포인트를 끕니다. 그전까지 이런 설치는 probe 없이 `:9090`에서 `/metrics`, `/health`, `/ready`를 제공했습니다. 업그레이드하면 더 이상 제공하지 않으며 사용량 샘플링과 사용량 Event도 멈춥니다. 엔드포인트를 유지하려면 `config.metricsAddr=:9090`을 설정하십시오(probe도 추가됩니다). 빈 주소에 `metrics.serviceMonitor.enabled`나 `metrics.prometheusRule.enabled`를 함께 쓰면 이제 렌더에 실패합니다.
+- v0.7.0 이후 릴리스는 [values를 검증](#values-검증)하므로, 이전에는 조용히 깨져 있던 값이 있으면 `helm upgrade`가 중단됩니다: 위 항목의 기간, 경로, 주소, 포트, 숫자, 열거값 중 에이전트나 Kubernetes가 받아들이지 않는 값; `--set image.tag=306`(숫자이므로 `--set-string` 사용); `"false"` 같은 문자열을 준 on/off 키(실제로는 기능이 **켜졌습니다**); 맵에 `--set key={}`(목록으로 렌더되므로 `key=null` 사용). 이전에는 렌더되었지만 이제 거부되는 일부 값은 [values 검증](#values-검증)에 적혀 있습니다.
 - v0.4.0 이전 릴리스(`Deployment`로 실행)에서 업그레이드하면, Helm이 `Deployment`를 삭제하고 `DaemonSet`(`nodeSelector`에 맞는 노드당 파드 1개)을 만듭니다. 롤링 업데이트가 아닙니다.
 
 ### 삭제
@@ -454,7 +470,7 @@ kubectl delete crd quotapolicies.quota.nfs.io
 | `config.processAllNFS` | `false` | 모든 NFS PV 처리 여부 |
 | `config.syncInterval` | `30s` | 동기화 주기 |
 | `kubeAPI.qps` / `kubeAPI.burst` | unset | Kubernetes API 클라이언트 제한; 미설정 시 바이너리 기본값 (50/100) |
-| `config.metricsAddr` | `:9090` | 메트릭 서버 주소 |
+| `config.metricsAddr` | `:9090` | 메트릭 서버 주소. 비우면 엔드포인트 끔 |
 | `webUI.enabled` | `false` | 웹 UI 대시보드 활성화 |
 | `webUI.addr` | `:8080` | 웹 UI 리슨 주소 |
 | `webUI.auth.existingSecret` | `""` | 대시보드 API 베어러 토큰을 담은 기존 Secret. 비어 있으면 API에 인증 없음 |

@@ -346,7 +346,7 @@ jobs:
         run: helm lint ./charts/nfs-quota-agent
 
       - name: Check the rendered chart's guarded wiring
-        run: make helm-rbac-check helm-auth-check helm-alerts-check
+        run: make helm-rbac-check helm-auth-check helm-alerts-check helm-schema-test
 
       # Pinned release, checked against the sha256 it publishes. The download
       # redirects to *.githubusercontent.com, already allowed above.
