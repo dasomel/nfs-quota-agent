@@ -14,7 +14,8 @@
       "internal/agent/stale_startup_limit_test.go",
       "internal/agent/stale_startup_shared_test.go",
       "internal/agent/startup_snapshot.go",
-      "internal/agent/usage_above_limit_cases_test.go"
+      "internal/agent/usage_above_limit_cases_test.go",
+      "internal/agent/stale_startup_unowned_test.go"
     ]
   },
   "events": [
@@ -37,6 +38,11 @@
       "id": "e3b",
       "type": "bug_fix",
       "summary": "Review round: a delete event keeps the limit and applied entry while another Bound or applied PV is on the path, and the start-up snapshot skips a directory replaced while the report was read. Both were reproduced by failing tests first."
+    },
+    {
+      "id": "e3c",
+      "type": "bug_fix",
+      "summary": "Review round: an ownerless or snapshot-only limit over a path the report has no row for is now measured through the existing brownfield walk instead of being refused for good, and the ownerless entry drops the deleted PV's policy decision. Reproduced by failing tests first on XFS and ext4. A limit this process applied for the same PV is still refused without a walk."
     },
     {
       "id": "e4",

@@ -716,12 +716,13 @@ func (a *QuotaAgent) forgetAppliedQuotaForPV(pv *v1.PersistentVolume) {
 		return
 	}
 	// D3 (#318): another PV is on the path, so the limit stays known. The
-	// deleted PV's entry is kept as evidence only: it serves no PV until
-	// applied again, not even a new one of the same name. Cost: the other PV
-	// is judged against the deleted one's limit. Escape hatch: restart the
-	// agent.
+	// deleted PV's entry is kept as evidence only, without its policy
+	// decision: it serves no PV until applied again, not even a new one of
+	// the same name. Cost: the other PV is judged against the deleted one's
+	// limit (D4 in ensureQuotaAttempt when the report has no row). Escape
+	// hatch: restart the agent.
 	if entry := a.appliedQuotas[localPath]; entry.pvName == pv.Name {
-		entry.pvName, entry.reapply = "", true
+		entry.pvName, entry.reapply, entry.decision = "", true, ""
 		a.appliedQuotas[localPath] = entry
 	}
 }
@@ -2127,6 +2128,14 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	// ever been recorded for this claim at all, in this process or on disk.
 	isShrink := currentEnforced > 0 && uint64(enforcedBytes) < currentEnforced
 	suspectBrownfield := currentEnforced == 0 && a.priorUsageFromDisk[localPath] > uint64(enforcedBytes)
+	// D4 (#318): a limit no PV's entry owns (the start-up snapshot, or a
+	// deleted PV's) may outlive its mapping, and a report without a row can
+	// then never confirm it: measure the directory, like a brownfield claim.
+	// Until measured, nothing is applied (the report shows no row either), and
+	// per D13 a PV saying applied turns failed, any other keeps its status.
+	// Cost: a directory walk. Escape hatch: restart the agent.
+	unownedShrink := isShrink && a.appliedQuotas[localPath].pvName == ""
+	measurable := suspectBrownfield || unownedShrink
 
 	// Re-applying the limit already in force cannot make anything worse.
 	if !reassert && (isShrink || suspectBrownfield) {
@@ -2142,7 +2151,7 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		// comment for why that's safe here.
 		// A measurement exists only because the first pass read the report and
 		// found no row, so it is not read again (#92: one read per attempt).
-		measuredNow := fresh != nil && fresh.path == localPath && suspectBrownfield
+		measuredNow := fresh != nil && fresh.path == localPath && measurable
 		var used uint64
 		var ok bool
 		var reportErr error
@@ -2154,13 +2163,14 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		// since have been removed and created again. When the report was read
 		// and has no row for this path (no project), measure the directory now
 		// and decide on that. Only then: a failed report still refuses (#90(b)),
-		// a path with a row keeps using it, and a real shrink is unchanged.
+		// a path with a row keeps using it, and a shrink of a limit this
+		// process applied for a PV is unchanged (D4, #318).
 		// Cost: a directory walk. Escape hatch: a failed or partial walk
 		// refuses, as before.
 		usageSource := "quota report"
 		var measureErr error
 		var measured string // when the walk was made; empty without one
-		if !ok && reportErr == nil && suspectBrownfield {
+		if !ok && reportErr == nil && measurable {
 			// D2 (#306): a refusal is reused only for the PV object and the
 			// directory it was measured on, and only for a while (see
 			// usageMeasurement.reusable). Only a refusal is ever reused, so a
@@ -2228,6 +2238,9 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 				priorSource = "measured at " + at.UTC().Format(time.RFC3339)
 			}
 			recorded := fmt.Sprintf("last recorded usage (%s) is %s", priorSource, util.FormatBytes(int64(priorUsage)))
+			if unownedShrink {
+				recorded = "last known limit is " + util.FormatBytes(int64(currentEnforced))
+			}
 			var shrinkErr error
 			switch {
 			case errors.Is(measureErr, errNotMeasuredYet):
