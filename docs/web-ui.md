@@ -50,19 +50,15 @@ With or without a token, the server answers `403` to a browser request other tha
 
 ![Dashboard Overview](screenshots/01-dashboard-quotas.png)
 
-The dashboard displays real-time NFS quota status with the following summary cards:
+The first screen of the Quotas tab answers which volumes are in trouble, why, and what to do:
 
-| Card | Description |
-|------|-------------|
-| **Total Disk** | Total disk capacity of NFS export |
-| **Used** | Current disk usage with percentage |
-| **Remaining** | Visual hero stat showing available disk space and free percentage |
-| **Directories** | Number of quota-managed directories |
-| **Warning** | Directories using 90-99% of quota |
-| **Exceeded** | Directories exceeding quota limit |
+1. A one-line disk summary: total, used, remaining, and the number of directories with a quota.
+2. State chips with counts: **Failed**, **Exceeded** (100% or more), **Warning** (90% or more), **OK** and **No quota**. Click a chip to filter the table; click it again to clear.
+3. **Needs attention**: failed, then exceeded, then warning volumes, with PVC (or directory), used and limit, the reason in one sentence, the next step, and a button that copies the PV name.
 
-### Namespace Summary
-Below the summary cards, a **Usage by Namespace** panel displays aggregate storage consumption per Kubernetes namespace. The aggregate usage is represented as a visual progress bar indicating the total consumed quota within each namespace, allowing quick multi-tenant capacity checks.
+A failed volume is one whose PV has `nfs.io/quota-status: failed`; a failed volume whose directory is gone is listed too. The reasons are those of the [integration contract](integration-contract.md#reasons-for-failed), and an unknown reason reads as `EnforcementFailed`. The standalone `ui` command has no Kubernetes client, so it says that apply status is unavailable instead of reporting that nothing is wrong.
+
+The disk donut, **Usage by Namespace** (PVCs only) and the top-directory chart are under **Charts** below the table, collapsed until you open it.
 
 ### Common UI Features
 - **Language Toggle**: Switch between English (`🇺🇸 EN`) and Korean (`🇰🇷 KO`) using the button in the header. The setting is saved in `localStorage`.
@@ -77,18 +73,20 @@ Below the summary cards, a **Usage by Namespace** panel displays aggregate stora
 Main quota monitoring view showing all directories with quotas.
 
 **Features:**
-- **Sortable columns**: Click any header to sort. The sorting state is preserved during refresh.
+- **Sortable columns**: Click any header to sort. The default is by severity (failed, exceeded, warning, OK, no quota), then usage. Sort, search and the state filter are kept during refresh.
 - **Search**: Filter directories by name or path.
 - **Expandable rows**: Click a row to view directory contents via the integrated File Browser.
 - **Usage bar**: Visual representation of quota usage.
 - **CSV Export**: Click the **📥 Export CSV** button to download a client-side generated CSV report of current quotas.
-- **Status badges**: OK (green), Warning (yellow), Exceeded (red).
+- **Status badges**: one per volume: Failed, Exceeded, Warning, OK or No quota. A failed volume shows its reason; hover for the explanation and next step.
+- **Copy**: long names are truncated; hover for the full name or use the copy button.
 - **Disk Usage Donut**: Displays used vs remaining storage ring with state-colored progress arc. Center shows used percentage, and hover tooltip shows bytes and human units.
 - **Directory Usage Horizontal Bar**: Shows top 8 directories by used capacity (folding rest into "Other"). Clicking a bar filters the directory search.
 
 **Columns:**
 | Column | Description |
 |--------|-------------|
+| Status | Failed / Exceeded / Warning / OK / No quota (first column) |
 | Directory | Directory name (click to expand file list) |
 | PV | PersistentVolume name and binding status |
 | PVC | PersistentVolumeClaim name and namespace |
@@ -96,8 +94,6 @@ Main quota monitoring view showing all directories with quotas.
 | Quota | Configured quota limit |
 | Remaining | Remaining storage space (Quota - Used) |
 | Usage | Percentage bar with numeric value |
-| Quota Status | The actual quota enforcement status: `Applied` (green), `Pending` (yellow), or `Failed` (red) |
-| Status | OK / Warning / Exceeded / No Quota |
 
 #### File Browser
 
@@ -221,7 +217,8 @@ The Web UI uses the following REST APIs:
 | Endpoint | Method | Description |
 |----------|--------|-------------|
 | `/api/status` | GET | Disk and quota summary |
-| `/api/quotas` | GET | List all quotas |
+| `/api/quotas` | GET | List all quotas, with each PV's apply status, failure reason and enforced limit |
+| `/api/quota-reasons` | GET | Explanation and next step per failure reason (English and Korean) |
 | `/api/config` | GET | Feature flags |
 | `/api/audit` | GET | Audit log entries |
 | `/api/orphans` | GET | Orphan directories |
@@ -244,8 +241,9 @@ The Web UI uses the following REST APIs:
 | `R` | Refresh data |
 | `1-5` | Switch tabs |
 | `/` | Focus search |
+| `?` | Show or hide the shortcut list (`Esc` closes) |
 
-*Note: Keyboard shortcuts are automatically disabled when typing in inputs, textareas, or select elements.*
+*Note: Key presses with Cmd, Ctrl or Alt are left to the browser. Keyboard shortcuts are automatically disabled when typing in inputs, textareas, or select elements.*
 
 ---
 

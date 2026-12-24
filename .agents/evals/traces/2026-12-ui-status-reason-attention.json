@@ -1,0 +1,59 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-ui-status-reason-attention",
+  "task": "Show on the dashboard which volumes are in trouble, why, and what to do (issue #301).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-ui-status-reason-attention.json",
+      "docs/web-ui.md",
+      "docs/web-ui_ko.md",
+      "internal/ui/dashboard.html",
+      "internal/ui/reasons.go",
+      "internal/ui/reasons_test.go",
+      "internal/ui/server.go"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "API: reason, enforced limit, per-status counts, a reason catalogue endpoint, rows for failed PVs without a listed directory. Page: state chips, needs-attention list, one status column, wrong numbers, modifier keys. Not touched: internal/quota, internal/agent, internal/history, internal/audit, charts, workflows, and the CLI status command, which has no Kubernetes client."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Issue #301 records the previous behaviour: no reason in /api/quotas, a failed volume far down the table, a table wider than its container, unsigned negative changes, zero-height namespace bars and intercepted Cmd and Ctrl shortcuts. It was not re-run in this task."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "The dashboard receives and shows failure reasons with a next step, leads with counts and a needs-attention list, and the listed number and keyboard defects are corrected."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "Go tests, CI self-tests, lint and a headless browser run with stubbed API data behaved as required.",
+      "scope": "macOS arm64. The browser run used the ui subcommand with /api/quotas, /api/status, /api/config and trend endpoints stubbed over CDP at 1440, 1024 and 390 pixels; no cluster, real PVs or quota filesystem.",
+      "evidence": [
+        "test:go-test-race-all-ok",
+        "test:make-fmt-check-vet-ok",
+        "test:make-ci-selftest-ok",
+        "test:golangci-lint-linux-0-issues",
+        "test:headless-chromium-stubbed-api"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "An operator sees failed, exceeded and warning volumes with their reason and next step on the first screen."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Implementation, tests and documentation in place; behaviour against a real cluster is not verified."
+    }
+  ]
+}

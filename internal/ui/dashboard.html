@@ -183,29 +183,6 @@
             display: block;
         }
         
-        .dashboard-hero-layout {
-            display: grid;
-            grid-template-columns: 2fr 1.2fr;
-            gap: var(--spacing-lg);
-            margin-bottom: var(--spacing-lg);
-        }
-        @media (max-width: 1024px) {
-            .dashboard-hero-layout {
-                grid-template-columns: 1fr;
-            }
-        }
-        
-        .cards {
-            display: grid;
-            grid-template-columns: repeat(2, 1fr);
-            gap: var(--spacing-md);
-        }
-        @media (max-width: 600px) {
-            .cards {
-                grid-template-columns: 1fr;
-            }
-        }
-        
         .card {
             background: var(--color-surface-card);
             border-radius: var(--rounding-lg);
@@ -252,39 +229,119 @@
             margin-top: var(--spacing-xs);
         }
         
-        .status-cards {
-            display: grid;
-            grid-template-columns: repeat(3, 1fr);
-            gap: var(--spacing-md);
-            margin-bottom: var(--spacing-lg);
+        .disk-line {
+            display: flex;
+            flex-wrap: wrap;
+            gap: var(--spacing-xs) var(--spacing-md);
+            align-items: baseline;
+            margin-bottom: var(--spacing-md);
+            font-size: 13px;
+            color: var(--color-ink-secondary);
         }
-        .status-card {
+        .disk-line strong { color: var(--color-ink-primary); }
+        .disk-line .card-mono-val { margin-top: 0; }
+        .chips {
+            display: flex;
+            flex-wrap: wrap;
+            gap: var(--spacing-sm);
+            margin-bottom: var(--spacing-md);
+        }
+        .chip {
+            display: flex;
+            align-items: baseline;
+            gap: var(--spacing-sm);
+            padding: 6px 16px;
             background: var(--color-surface-card);
-            border-radius: var(--rounding-lg);
-            padding: var(--spacing-md);
-            text-align: center;
             border: 1px solid var(--color-border-strong);
-            box-shadow: 0 1px 2px rgb(0 0 0 / 4%);
+            border-radius: var(--rounding-pill);
+            color: var(--color-ink-secondary);
+            font: 600 12px var(--font-body);
+            cursor: pointer;
         }
-        .status-card.ok { border-top: 4px solid var(--color-status-good); }
-        .status-card.warning { border-top: 4px solid var(--color-status-warning); }
-        .status-card.exceeded { border-top: 4px solid var(--color-status-critical); }
-        
-        .status-count {
-            font-size: 32px;
-            font-weight: 700;
+        .chip-count { font-size: 20px; font-weight: 700; }
+        .chip.failed .chip-count, .chip.exceeded .chip-count { color: var(--color-status-critical); }
+        .chip.warning .chip-count { color: var(--color-status-warning); }
+        .chip.ok .chip-count { color: var(--color-status-good); }
+        .chip.no_quota .chip-count { color: var(--color-ink-muted); }
+        .chip[aria-pressed="true"] {
+            border: 2px solid var(--color-accent);
+            padding: 5px 15px;
+            color: var(--color-ink-primary);
         }
-        .status-card.ok .status-count { color: var(--color-status-good); }
-        .status-card.warning .status-count { color: var(--color-status-warning); }
-        .status-card.exceeded .status-count { color: var(--color-status-critical); }
-        .status-label {
+        .attention {
+            background: var(--color-surface-card);
+            border: 1px solid var(--color-border-strong);
+            border-radius: var(--rounding-lg);
+            margin-bottom: var(--spacing-md);
+        }
+        .attention h2 {
+            font-size: 15px;
+            padding: var(--spacing-sm) var(--spacing-md);
+            border-bottom: 1px solid var(--color-border);
+        }
+        /* D20: the list scrolls inside itself, so the chips and the top of the
+           list stay on the first screen however many volumes are in trouble. */
+        .attention-list { max-height: 440px; overflow-y: auto; list-style: none; }
+        .attention-list li {
+            display: grid;
+            grid-template-columns: 96px minmax(0, 1.5fr) 140px minmax(0, 2.5fr) 180px;
+            gap: var(--spacing-md);
+            align-items: start;
+            padding: var(--spacing-sm) var(--spacing-md);
+            border-top: 1px solid var(--color-border);
+            font-size: 13px;
+        }
+        .attention-list li:first-child { border-top: none; }
+        .attention-list li > :last-child { overflow-wrap: anywhere; }
+        .attention-note, .attention-empty { padding: var(--spacing-sm) var(--spacing-md); color: var(--color-ink-secondary); }
+        .secondary { color: var(--color-ink-secondary); font-size: 12px; }
+        .truncate {
+            display: inline-block;
+            max-width: 100%;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            vertical-align: bottom;
+        }
+        .name-line { display: flex; align-items: center; gap: var(--spacing-xs); min-width: 0; }
+        .name-line .truncate { flex: 0 1 auto; min-width: 0; }
+        .copy-btn {
+            flex: none;
+            background: transparent;
+            border: 1px solid var(--color-border-strong);
+            border-radius: var(--rounding-sm);
             color: var(--color-ink-secondary);
             font-size: 11px;
-            font-weight: 600;
-            text-transform: uppercase;
-            letter-spacing: 0.06em;
-            margin-top: var(--spacing-xs);
+            padding: 0 6px;
+            cursor: pointer;
         }
+        #quotaTableEl { table-layout: fixed; min-width: 940px; }
+        #quotaTableEl th, #quotaTableEl td { padding-left: 10px; padding-right: 10px; overflow-wrap: anywhere; }
+        #quotaTableEl td { padding-top: 10px; padding-bottom: 10px; }
+        #chartsPanel > summary {
+            cursor: pointer;
+            font-size: 15px;
+            font-weight: 600;
+            margin-bottom: var(--spacing-md);
+        }
+        .ns-bar-bg {
+            height: 8px;
+            background: var(--color-track);
+            border-radius: var(--rounding-pill);
+            overflow: hidden;
+        }
+        .shortcut-help {
+            position: fixed;
+            right: var(--spacing-lg);
+            top: 72px;
+            z-index: 500;
+            background: var(--color-surface-card);
+            border: 1px solid var(--color-border-strong);
+            border-radius: var(--rounding-md);
+            padding: var(--spacing-md);
+            font-size: 13px;
+        }
+        kbd { font-family: var(--font-mono); font-weight: 700; margin-right: var(--spacing-sm); }
         
         .table-container {
             background: var(--color-surface-card);
@@ -583,9 +640,10 @@
         }
 
         @media (max-width: 768px) {
-            .status-cards {
-                grid-template-columns: 1fr;
-            }
+            header, header > div, .tabs { flex-wrap: wrap; }
+            .container { padding: var(--spacing-md); }
+            .attention-list li { grid-template-columns: minmax(0, 1fr); gap: var(--spacing-xs); }
+            .attention-list li > .badge { justify-self: start; }
             .search-input {
                 width: 100%;
                 margin-top: 12px;
@@ -609,6 +667,7 @@
                 <button id="langToggleBtn" class="theme-toggle" onclick="toggleLanguage()" title="Toggle Language">🇰🇷 KO</button>
                 <button id="refreshBtn" class="theme-toggle" onclick="refreshData()" title="Refresh now">🔄</button>
                 <button id="themeToggleBtn" class="theme-toggle" onclick="toggleTheme()" title="Toggle theme">🌙</button>
+                <button id="shortcutBtn" class="theme-toggle" onclick="toggleShortcutHelp()" title="Keyboard shortcuts (?)" aria-expanded="false">?</button>
                 <div class="refresh-info">
                     <span data-i18n="lastUpdated">Last updated</span>: <span id="lastUpdate">-</span>
                     <div style="display: flex; align-items: center; gap: 6px; margin-top: 4px;">
@@ -625,6 +684,13 @@
             </div>
         </header>
 
+        <div id="shortcutHelp" class="shortcut-help" style="display: none;">
+            <div><kbd>R</kbd><span data-i18n="keyRefresh">Refresh data</span></div>
+            <div><kbd>/</kbd><span data-i18n="keySearch">Focus search</span></div>
+            <div><kbd>1-5</kbd><span data-i18n="keyTabs">Switch tabs</span></div>
+            <div><kbd>?</kbd><span data-i18n="keyHelp">Show or hide this list (Esc closes)</span></div>
+        </div>
+
         <div id="error" class="error" role="alert" style="display: none;"></div>
 
         <div class="tabs">
@@ -637,70 +703,27 @@
         </div>
 
         <div id="tab-quotas" class="tab-content active">
-        <div class="dashboard-hero-layout">
-            <div class="cards">
-                <div class="card">
-                    <div>
-                        <div class="card-title" data-i18n="cardDiskTotal">Disk Total</div>
-                        <div class="card-value" id="diskTotal">-</div>
-                    </div>
-                    <div class="card-mono-val" id="diskPath">-</div>
-                </div>
-                <div class="card">
-                    <div>
-                        <div class="card-title" data-i18n="cardDiskUsed">Disk Used</div>
-                        <div class="card-value" id="diskUsed">-</div>
-                    </div>
-                    <div class="card-subtitle" id="diskUsedPct">-</div>
-                </div>
-                <div class="card hero-card" id="diskRemainingCard">
-                    <div>
-                        <div class="card-title" data-i18n="Remaining">Remaining Capacity</div>
-                        <div class="card-value" id="diskAvailable">-</div>
-                    </div>
-                    <div class="footnote" id="diskRemainingPct">-</div>
-                </div>
-                <div class="card">
-                    <div>
-                        <div class="card-title" data-i18n="cardTotalDirs">Total Directories</div>
-                        <div class="card-value" id="totalDirs">-</div>
-                    </div>
-                    <div class="card-subtitle" data-i18n="cardWithQuotas">with quotas configured</div>
-                </div>
-            </div>
-            
-            <div class="card" style="align-items: center; justify-content: center; position: relative; min-height: 220px;">
-                <div class="card-title" style="align-self: flex-start;" data-i18n="donutChartTitle">Disk Usage Overview</div>
-                <div id="donut-chart-wrapper" style="width: 100%; height: 160px; position: relative; display: flex; align-items: center; justify-content: center; margin-top: 10px;">
-                    <!-- Inline SVG Donut Chart -->
-                </div>
-            </div>
+        <div class="disk-line">
+            <span><span data-i18n="cardDiskTotal">Disk Total</span> <strong id="diskTotal">-</strong></span>
+            <span><span data-i18n="cardDiskUsed">Disk Used</span> <strong id="diskUsed">-</strong> (<span id="diskUsedPct">-</span>)</span>
+            <span><span data-i18n="Remaining">Remaining</span> <strong id="diskAvailable">-</strong> <span class="footnote" id="diskRemainingPct">-</span></span>
+            <span><span data-i18n="cardTotalDirs">Total Directories</span> <strong id="totalDirs">-</strong> <span id="quotaDirs"></span></span>
+            <span class="card-mono-val" id="diskPath">-</span>
         </div>
 
-        <div class="status-cards">
-            <div class="status-card ok">
-                <div class="status-count" id="okCount">0</div>
-                <div class="status-label" data-i18n="statusOk">OK (&lt;90%)</div>
-            </div>
-            <div class="status-card warning">
-                <div class="status-count" id="warningCount">0</div>
-                <div class="status-label" data-i18n="statusWarning">Warning (≥90%)</div>
-            </div>
-            <div class="status-card exceeded">
-                <div class="status-count" id="exceededCount">0</div>
-                <div class="status-label" data-i18n="statusExceeded">Exceeded (≥100%)</div>
-            </div>
+        <div class="chips" role="group">
+            <button type="button" class="chip failed" data-state="failed" aria-pressed="false" onclick="toggleStateFilter('failed')"><span class="chip-count" id="failedCount">-</span><span data-i18n="stateFailed">Failed</span></button>
+            <button type="button" class="chip exceeded" data-state="exceeded" aria-pressed="false" onclick="toggleStateFilter('exceeded')"><span class="chip-count" id="exceededCount">-</span><span data-i18n="statusExceeded">Exceeded (≥100%)</span></button>
+            <button type="button" class="chip warning" data-state="warning" aria-pressed="false" onclick="toggleStateFilter('warning')"><span class="chip-count" id="warningCount">-</span><span data-i18n="statusWarning">Warning (≥90%)</span></button>
+            <button type="button" class="chip ok" data-state="ok" aria-pressed="false" onclick="toggleStateFilter('ok')"><span class="chip-count" id="okCount">-</span><span data-i18n="statusOk">OK (&lt;90%)</span></button>
+            <button type="button" class="chip no_quota" data-state="no_quota" aria-pressed="false" onclick="toggleStateFilter('no_quota')"><span class="chip-count" id="noQuotaCount">-</span><span data-i18n="stateNoQuota">No quota</span></button>
         </div>
 
-        <div id="namespace-summary-container" class="card" style="margin-bottom: 30px; display: none;">
-            <div class="card-title" data-i18n="usageByNamespace">Usage by Namespace</div>
-            <div id="namespace-summary-bars" style="display: flex; flex-direction: column; gap: 12px; margin-top: 16px;"></div>
-        </div>
-
-        <div id="dir-bar-chart-container" class="card" style="margin-bottom: 30px; display: none;">
-            <div class="card-title" data-i18n="dirUsageChartTitle">Top Directory Usage</div>
-            <div id="dir-bar-chart-wrapper" style="width: 100%; height: auto; position: relative; margin-top: 16px;"></div>
-        </div>
+        <section class="attention" aria-labelledby="attentionTitle">
+            <h2 id="attentionTitle" data-i18n="attentionTitle">Needs attention</h2>
+            <div class="attention-note" id="attentionNote" style="display:none;" data-i18n="pvStatusUnavailable">Volume apply status is unavailable, so failed volumes cannot be listed here.</div>
+            <div id="attentionBody"><div class="loading" data-i18n="loading">Loading...</div></div>
+        </section>
 
         <div class="table-container">
             <div class="table-header">
@@ -710,25 +733,42 @@
                     <input type="text" class="search-input" id="searchInput" placeholder="Search directories..." data-i18n-placeholder="searchPlaceholder">
                 </div>
             </div>
-            <table>
+            <table id="quotaTableEl">
                 <thead>
                     <tr>
-                        <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('directory')" data-i18n="thDirectory">Directory <span class="sort-icon">↕</span></th>
-                        <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('pvName')" data-i18n="thPV">PV <span class="sort-icon">↕</span></th>
-                        <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('pvcName')" data-i18n="thPVC">PVC <span class="sort-icon">↕</span></th>
-                        <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('used')" data-i18n="thUsed">Used <span class="sort-icon">↕</span></th>
-                        <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('quota')" data-i18n="thQuota">Quota <span class="sort-icon">↕</span></th>
-                        <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('remaining')" data-i18n="Remaining">Remaining <span class="sort-icon">↕</span></th>
-                        <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('usedPct')" data-i18n="thUsage">Usage <span class="sort-icon">↕</span></th>
-                        <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('quotaStatus')" data-i18n="thQuotaStatus">Quota Status <span class="sort-icon">↕</span></th>
-                        <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('status')" data-i18n="thStatus">Status <span class="sort-icon">↕</span></th>
+                        <th class="sortable" style="width:17%" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('status')" data-i18n="thStatus">Status <span class="sort-icon">↕</span></th>
+                        <th class="sortable" style="width:18%" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('directory')" data-i18n="thDirectory">Directory <span class="sort-icon">↕</span></th>
+                        <th class="sortable" style="width:14%" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('pvcName')" data-i18n="thPVC">PVC <span class="sort-icon">↕</span></th>
+                        <th class="sortable" style="width:15%" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('pvName')" data-i18n="thPV">PV <span class="sort-icon">↕</span></th>
+                        <th class="sortable" style="width:8%" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('used')" data-i18n="thUsed">Used <span class="sort-icon">↕</span></th>
+                        <th class="sortable" style="width:8%" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('quota')" data-i18n="thQuota">Quota <span class="sort-icon">↕</span></th>
+                        <th class="sortable" style="width:9%" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('remaining')" data-i18n="Remaining">Remaining <span class="sort-icon">↕</span></th>
+                        <th class="sortable" style="width:11%" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('usedPct')" data-i18n="thUsage">Usage <span class="sort-icon">↕</span></th>
                     </tr>
                 </thead>
                 <tbody id="quotaTable">
-                    <tr><td colspan="9" class="loading" data-i18n="loading">Loading...</td></tr>
+                    <tr><td colspan="8" class="loading" data-i18n="loading">Loading...</td></tr>
                 </tbody>
             </table>
         </div>
+
+        <details id="chartsPanel">
+            <summary data-i18n="chartsTitle">Charts</summary>
+            <div class="card" style="align-items: center; margin-bottom: var(--spacing-lg);">
+                <div class="card-title" style="align-self: flex-start;" data-i18n="donutChartTitle">Disk Usage Overview</div>
+                <div id="donut-chart-wrapper" style="width: 100%; height: 160px; position: relative; display: flex; align-items: center; justify-content: center; margin-top: 10px;">
+                    <!-- Inline SVG Donut Chart -->
+                </div>
+            </div>
+            <div id="namespace-summary-container" class="card" style="margin-bottom: 30px; display: none;">
+                <div class="card-title" data-i18n="usageByNamespace">Usage by Namespace</div>
+                <div id="namespace-summary-bars" style="display: flex; flex-direction: column; gap: 12px; margin-top: 16px;"></div>
+            </div>
+            <div id="dir-bar-chart-container" class="card" style="margin-bottom: 30px; display: none;">
+                <div class="card-title" data-i18n="dirUsageChartTitle">Top Directory Usage</div>
+                <div id="dir-bar-chart-wrapper" style="width: 100%; height: auto; position: relative; margin-top: 16px;"></div>
+            </div>
+        </details>
         </div>
 
         <div id="tab-orphans" class="tab-content">
@@ -996,7 +1036,11 @@
     <script>
         function esc(v) { return String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
         let allQuotas = [];
-        let currentSort = { field: 'usedPct', order: 'desc' };
+        let currentSort = { field: 'status', order: 'asc' };
+        let stateFilter = '';
+        let reasonCatalogue = null;
+        let pvStatusAvailable = true;
+        let quotasLoaded = false;
         let allOrphans = [];
         let orphanSort = { field: 'age', order: 'desc' };
         let allTrends = [];
@@ -1136,7 +1180,27 @@
                 cardDiskUsed: "Disk Used",
                 cardDiskAvailable: "Disk Available",
                 cardTotalDirs: "Total Directories",
-                cardWithQuotas: "with quotas configured",
+                cardWithQuotas: "{n} with a quota",
+                stateFailed: "Failed",
+                stateNoQuota: "No quota",
+                attentionTitle: "Needs attention",
+                attentionEmpty: "Nothing needs attention",
+                pvStatusUnavailable: "Volume apply status is unavailable, so failed volumes cannot be listed here.",
+                nextStep: "Next step",
+                nearLimit: "Usage is at least 90% of the limit; writes fail once it is reached.",
+                atLimit: "Usage has reached the limit, so further writes are likely to fail.",
+                sizeAction: "Free space on the volume or request a larger one.",
+                lastLimit: "Last applied limit",
+                syncPending: "Apply pending",
+                syncUnknown: "Apply status unknown",
+                noPV: "No PV",
+                copy: "Copy",
+                copied: "Copied",
+                chartsTitle: "Charts",
+                keyRefresh: "Refresh data",
+                keySearch: "Focus search",
+                keyTabs: "Switch tabs",
+                keyHelp: "Show or hide this list (Esc closes)",
                 statusOk: "OK (<90%)",
                 statusWarning: "Warning (≥90%)",
                 statusExceeded: "Exceeded (≥100%)",
@@ -1293,7 +1357,27 @@
                 cardDiskUsed: "디스크 사용량",
                 cardDiskAvailable: "디스크 여유 공간",
                 cardTotalDirs: "총 디렉토리 수",
-                cardWithQuotas: "쿼터 설정됨",
+                cardWithQuotas: "쿼터 설정 {n}개",
+                stateFailed: "실패",
+                stateNoQuota: "쿼터 없음",
+                attentionTitle: "조치 필요",
+                attentionEmpty: "조치가 필요한 볼륨이 없습니다",
+                pvStatusUnavailable: "볼륨 적용 상태를 알 수 없어 실패한 볼륨은 여기에 표시되지 않습니다.",
+                nextStep: "다음 조치",
+                nearLimit: "사용량이 한도의 90% 이상입니다. 한도에 도달하면 쓰기가 실패합니다.",
+                atLimit: "사용량이 한도에 도달해 추가 쓰기가 실패할 수 있습니다.",
+                sizeAction: "볼륨의 공간을 비우거나 더 큰 용량을 요청하세요.",
+                lastLimit: "마지막 적용 한도",
+                syncPending: "적용 대기 중",
+                syncUnknown: "적용 상태 알 수 없음",
+                noPV: "PV 없음",
+                copy: "복사",
+                copied: "복사됨",
+                chartsTitle: "차트",
+                keyRefresh: "데이터 새로고침",
+                keySearch: "검색창 포커스",
+                keyTabs: "탭 전환",
+                keyHelp: "이 목록 열기/닫기 (Esc로 닫기)",
                 statusOk: "정상 (<90%)",
                 statusWarning: "경고 (≥90%)",
                 statusExceeded: "초과 (≥100%)",
@@ -1468,7 +1552,58 @@
             }
         }
 
+        // helpers:start (no DOM; exercised by TestDashboardHelpers)
+        function formatSize(bytes) {
+            if (bytes === 0) return '0 B';
+            const k = 1024;
+            const sizes = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+            const i = Math.floor(Math.log(bytes) / Math.log(k));
+            return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+        }
+
+        function formatChange(bytes) {
+            if (bytes === 0) return '-';
+            return (bytes > 0 ? '+' : '-') + formatSize(Math.abs(bytes));
+        }
+
+        // A volume without a quota shows a dash, never "0 B".
+        function quotaText(quota, str) {
+            return quota > 0 ? str : '-';
+        }
+
+        // D21: one state per volume. A failed apply outranks usage, because the
+        // usage figure says nothing about a limit that may not be in force.
+        function rowState(q) {
+            return q.quotaStatus === 'failed' ? 'failed' : q.status;
+        }
+
+        const STATE_RANK = { failed: 0, exceeded: 1, warning: 2, ok: 3, no_quota: 4 };
+
+        function compareSeverity(a, b) {
+            return (STATE_RANK[rowState(a)] - STATE_RANK[rowState(b)]) || (b.usedPct - a.usedPct);
+        }
+
+        // Rows without a namespace (no PV, or an unclaimed one) belong to none.
+        function namespaceTotals(quotas) {
+            const totals = {};
+            quotas.forEach(q => {
+                if (!q.namespace) return;
+                const t = totals[q.namespace] || (totals[q.namespace] = { used: 0, quota: 0 });
+                t.used += q.used || 0;
+                t.quota += q.quota || 0;
+            });
+            return totals;
+        }
+
+        function hasModifier(e) {
+            return Boolean(e.metaKey || e.ctrlKey || e.altKey);
+        }
+        // helpers:end
+
         function sortCompare(a, b, field, order) {
+            if (field === 'status') {
+                return order === 'asc' ? compareSeverity(a, b) : compareSeverity(b, a);
+            }
             let valA = a[field];
             let valB = b[field];
 
@@ -1501,9 +1636,7 @@
             }
 
             updateSortIcons('quotaTable', field, currentSort.order);
-
-            const sorted = [...allQuotas].sort((a, b) => sortCompare(a, b, field, currentSort.order));
-            renderQuotas(sorted);
+            applyQuotaView();
         }
 
         function updateSortIcons(tableId, field, order) {
@@ -1593,15 +1726,31 @@
             startAutoRefreshTimer();
         }
 
+        function toggleShortcutHelp(show) {
+            const panel = document.getElementById('shortcutHelp');
+            const open = show === undefined ? panel.style.display === 'none' : show;
+            panel.style.display = open ? '' : 'none';
+            document.getElementById('shortcutBtn').setAttribute('aria-expanded', String(open));
+        }
+
         document.addEventListener('keydown', (e) => {
             if (authPending) return; // signed out: no refresh or tab switching
+            // Browser shortcuts such as Cmd+R, Ctrl+R and Cmd+1 are not ours.
+            if (hasModifier(e)) return;
+            if (e.key === 'Escape') {
+                toggleShortcutHelp(false);
+                return;
+            }
             const tag = document.activeElement.tagName;
             if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') {
                 return;
             }
 
             const key = e.key.toLowerCase();
-            if (key === 'r') {
+            if (key === '?') {
+                e.preventDefault();
+                toggleShortcutHelp();
+            } else if (key === 'r') {
                 e.preventDefault();
                 refreshData();
             } else if (key === '/') {
@@ -1716,6 +1865,10 @@
                 currentLang = savedLang;
             }
             updateLanguage();
+            updateSortIcons('quotaTable', currentSort.field, currentSort.order);
+            const charts = document.getElementById('chartsPanel');
+            charts.open = sessionStorage.getItem('chartsOpen') === 'true';
+            charts.addEventListener('toggle', () => sessionStorage.setItem('chartsOpen', String(charts.open)));
             initAutoRefresh();
         });
 
@@ -1748,12 +1901,13 @@
                 const usedPct = data.disk.usedPct;
                 const freePct = 100 - usedPct;
                 
-                document.getElementById('diskUsedPct').textContent = usedPct.toFixed(1) + '% ' + (currentLang === 'en' ? 'used' : '사용량');
+                document.getElementById('diskUsedPct').textContent = usedPct.toFixed(1) + '%';
                 document.getElementById('diskPath').textContent = data.path;
                 document.getElementById('totalDirs').textContent = data.summary.totalDirectories;
-                document.getElementById('okCount').textContent = data.summary.okCount;
-                document.getElementById('warningCount').textContent = data.summary.warningCount;
-                document.getElementById('exceededCount').textContent = data.summary.exceededCount;
+                document.getElementById('quotaDirs').textContent = '(' + translations[currentLang].cardWithQuotas.replace('{n}', data.summary.quotaDirectories) + ')';
+                pvStatusAvailable = data.pvStatusAvailable !== false;
+                document.getElementById('attentionNote').style.display = pvStatusAvailable ? 'none' : '';
+                if (quotasLoaded) renderAttention();
                 document.getElementById('lastUpdate').textContent = new Date().toLocaleTimeString();
 
                 // Determine disk status based on thresholds (<80 good, 80-90 warning, 90-95 serious, >=95 critical)
@@ -1802,14 +1956,132 @@
                 }
 
                 allQuotas = Array.isArray(data) ? data : [];
-                
-                const sorted = [...allQuotas].sort((a, b) => sortCompare(a, b, currentSort.field, currentSort.order));
-                renderQuotas(sorted);
-                renderNamespaceSummary(sorted);
-                drawDirBarChart(sorted);
+                quotasLoaded = true;
+                if (!reasonCatalogue) await fetchReasons();
+
+                renderChips();
+                renderAttention();
+                applyQuotaView();
+                const measured = allQuotas.filter(q => q.usageKnown !== false);
+                renderNamespaceSummary(measured);
+                drawDirBarChart(measured);
             } catch (err) {
                 showError(translations[currentLang].errorPrefix + 'fetchQuotas: ' + err.message);
             }
+        }
+
+        async function fetchReasons() {
+            try {
+                const response = await apiFetch('/api/quota-reasons');
+                if (response.ok) reasonCatalogue = await response.json();
+            } catch (err) {
+                console.error('Failed to fetch quota reasons:', err);
+            }
+        }
+
+        // Unknown or missing reasons read as EnforcementFailed, as
+        // docs/integration-contract.md asks of consumers.
+        function reasonText(reason) {
+            if (!reasonCatalogue) return { explanation: '', nextStep: '' };
+            const entry = reasonCatalogue[reason] || reasonCatalogue.EnforcementFailed;
+            return entry[currentLang] || entry.en;
+        }
+
+        // The single entry point for what the table shows, so search, chip
+        // filter and sort survive every refresh.
+        function applyQuotaView() {
+            const query = document.getElementById('searchInput').value.toLowerCase();
+            const rows = allQuotas.filter(q =>
+                (!stateFilter || rowState(q) === stateFilter) &&
+                (q.directory.toLowerCase().includes(query) || q.path.toLowerCase().includes(query)));
+            rows.sort((a, b) => sortCompare(a, b, currentSort.field, currentSort.order));
+            renderQuotas(rows);
+        }
+
+        function toggleStateFilter(state) {
+            stateFilter = stateFilter === state ? '' : state;
+            renderChips();
+            applyQuotaView();
+        }
+
+        function renderChips() {
+            const counts = { failed: 0, exceeded: 0, warning: 0, ok: 0, no_quota: 0 };
+            allQuotas.forEach(q => { counts[rowState(q)]++; });
+            const ids = { failed: 'failedCount', exceeded: 'exceededCount', warning: 'warningCount', ok: 'okCount', no_quota: 'noQuotaCount' };
+            Object.keys(ids).forEach(k => { document.getElementById(ids[k]).textContent = counts[k]; });
+            document.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-pressed', String(c.dataset.state === stateFilter)));
+        }
+
+        function copyButton(value) {
+            const label = esc(translations[currentLang].copy + ': ' + value);
+            return '<button type="button" class="copy-btn" data-copy="' + esc(value) + '" title="' + label + '" aria-label="' + label +
+                '" onclick="event.stopPropagation(); copyValue(this)">⧉</button>';
+        }
+
+        function nameLine(value) {
+            return '<div class="name-line"><span class="truncate" title="' + esc(value) + '">' + esc(value) + '</span>' + copyButton(value) + '</div>';
+        }
+
+        async function copyValue(button) {
+            const value = button.dataset.copy;
+            try {
+                // navigator.clipboard exists only on https and localhost.
+                if (navigator.clipboard) {
+                    await navigator.clipboard.writeText(value);
+                } else {
+                    const area = document.createElement('textarea');
+                    area.value = value;
+                    document.body.appendChild(area);
+                    area.select();
+                    const ok = document.execCommand('copy');
+                    area.remove();
+                    if (!ok) return;
+                }
+                button.textContent = '✓';
+                button.title = translations[currentLang].copied;
+            } catch (err) {
+                console.error('Failed to copy:', err);
+            }
+        }
+
+        function stateBadge(state) {
+            const cls = state === 'failed' ? 'exceeded' : state;
+            return '<span class="badge ' + esc(cls) + '">' + esc(formatStatus(state)) + '</span>';
+        }
+
+        function renderAttention() {
+            const dict = translations[currentLang];
+            const body = document.getElementById('attentionBody');
+            const items = allQuotas.filter(q => STATE_RANK[rowState(q)] <= STATE_RANK.warning).sort(compareSeverity);
+            // A refresh must not move a list the operator has scrolled.
+            const scroll = body.firstElementChild ? body.firstElementChild.scrollTop : 0;
+            if (items.length === 0) {
+                // Without apply status an empty list is not "all clear".
+                body.innerHTML = pvStatusAvailable ? '<div class="attention-empty">' + esc(dict.attentionEmpty) + '</div>' : '';
+                return;
+            }
+            body.innerHTML = '<ul class="attention-list">' + items.map(q => {
+                const state = rowState(q);
+                let why = state === 'warning' ? dict.nearLimit : dict.atLimit;
+                let next = dict.sizeAction;
+                let code = '';
+                if (state === 'failed') {
+                    const text = reasonText(q.quotaStatusReason);
+                    why = text.explanation;
+                    next = text.nextStep;
+                    code = q.quotaStatusReason || '';
+                }
+                let limit = quotaText(q.quota, q.quotaStr);
+                if (!q.quota && q.enforcedLimitBytes > 0) limit = q.enforcedLimitStr;
+                const who = q.pvcName ? q.namespace + '/' + q.pvcName : q.directory;
+                const pv = q.pvName ? '<div class="secondary">PV</div>' + nameLine(q.pvName) : '<div class="secondary">' + esc(dict.noPV) + '</div>';
+                return '<li class="attention-item ' + esc(state) + '">' + stateBadge(state) +
+                    '<div style="min-width:0"><div class="truncate" title="' + esc(who) + '"><strong>' + esc(who) + '</strong></div>' + pv + '</div>' +
+                    '<div>' + esc(q.usageKnown === false ? '-' : q.usedStr) + ' / ' + esc(limit) + '</div>' +
+                    '<div><div>' + esc(why) + '</div><div class="secondary"><strong>' + esc(dict.nextStep) + ':</strong> ' + esc(next) + '</div></div>' +
+                    '<div class="secondary">' + esc(code) + '</div></li>';
+            }).join('') + '</ul>';
+            body.firstElementChild.scrollTop = scroll;
         }
 
         function renderNamespaceSummary(quotas) {
@@ -1820,15 +2092,7 @@
                 return;
             }
 
-            const nsMap = {};
-            quotas.forEach(q => {
-                const ns = q.namespace || 'default';
-                if (!nsMap[ns]) {
-                    nsMap[ns] = { used: 0, quota: 0 };
-                }
-                nsMap[ns].used += q.used || 0;
-                nsMap[ns].quota += q.quota || 0;
-            });
+            const nsMap = namespaceTotals(quotas);
 
             const nsList = Object.keys(nsMap).map(ns => {
                 const item = nsMap[ns];
@@ -1876,73 +2140,66 @@
             const dict = translations[currentLang];
 
             if (!quotas || quotas.length === 0) {
-                tbody.innerHTML = `<tr><td colspan="9" class="loading">${dict.noQuotas}</td></tr>`;
+                tbody.innerHTML = `<tr><td colspan="8" class="loading">${dict.noQuotas}</td></tr>`;
                 return;
             }
 
             tbody.innerHTML = quotas.map((q, idx) => {
                 const pctStr = q.quota > 0 ? q.usedPct.toFixed(1) + '%' : '-';
-                const quotaStr = q.quota > 0 ? esc(q.quotaStr) : '-';
-                const statusClass = q.status;
                 const barWidth = q.quota > 0 ? Math.min(q.usedPct, 100) : 0;
                 const barColor = getStatusColor(q.status);
                 const rowId = 'quota-row-' + idx;
+                const state = rowState(q);
+                const hasFiles = q.usageKnown !== false;
 
-                const pvStatus = q.pvStatus || 'orphaned';
-                const pvBadge = pvStatus === 'bound'
-                    ? `<span class="badge bound">${currentLang === 'en' ? 'Bound' : '연결됨'}</span>`
-                    : `<span class="badge orphaned">${currentLang === 'en' ? 'Orphaned' : '고아 상태'}</span>`;
-                const pvDisplay = q.pvName
-                    ? '<div class="pv-info" title="' + esc(q.pvName) + '">' + esc(truncate(q.pvName, 20)) + '</div>'
+                let note = '';
+                let tip = '';
+                if (state === 'failed') {
+                    const text = reasonText(q.quotaStatusReason);
+                    note = q.quotaStatusReason || '';
+                    tip = text.explanation + ' ' + dict.nextStep + ': ' + text.nextStep;
+                } else if (q.quotaStatus === 'pending') {
+                    note = dict.syncPending;
+                } else if (q.pvName && !q.quotaStatus) {
+                    note = dict.syncUnknown;
+                }
+
+                const pvDisplay = q.pvName ? nameLine(q.pvName)
+                    : `<span class="badge orphaned">${esc(dict.noPV)}</span>`;
+                const pvcDisplay = q.pvcName
+                    ? nameLine(q.pvcName) + '<div class="pvc-ns truncate" title="' + esc(q.namespace || '') + '">' + esc(q.namespace || '') + '</div>'
                     : '-';
 
-                let pvcDisplay = '-';
-                if (q.pvcName) {
-                    pvcDisplay = '<div class="pvc-info">' + esc(truncate(q.pvcName, 18)) +
-                        '<div class="pvc-ns">' + esc(q.namespace || '') + '</div></div>';
-                }
-
-                let quotaStatusBadge = '-';
-                if (q.quotaStatus === 'applied') {
-                    quotaStatusBadge = `<span class="badge ok">${currentLang === 'en' ? 'Applied' : '적용됨'}</span>`;
-                } else if (q.quotaStatus === 'pending') {
-                    quotaStatusBadge = `<span class="badge warning">${currentLang === 'en' ? 'Pending' : '대기 중'}</span>`;
-                } else if (q.quotaStatus === 'failed') {
-                    quotaStatusBadge = `<span class="badge exceeded">${currentLang === 'en' ? 'Failed' : '실패'}</span>`;
-                }
-
-                // Calculate Remaining for directory quotas table
                 let remainingStr = '-';
                 if (q.quota > 0) {
                     const remainingBytes = q.quota - q.used;
-                    if (remainingBytes <= 0) {
-                        remainingStr = `<span class="badge exceeded" style="font-family: var(--font-mono); font-size: 12px; padding: 1px 6px;">0</span>`;
-                    } else {
-                        remainingStr = `<span style="font-family: var(--font-mono); font-size: 12px;">${formatSize(remainingBytes)}</span>`;
-                    }
+                    remainingStr = remainingBytes <= 0 ? '<span class="badge exceeded">0</span>' : formatSize(remainingBytes);
                 }
+                const limitTip = q.enforcedLimitBytes > 0 ? dict.lastLimit + ': ' + q.enforcedLimitStr : '';
+                const expand = hasFiles
+                    ? `class="expandable-row" tabindex="0" aria-expanded="false" onclick="toggleFileList(this)" data-row-id="${rowId}" data-path="${esc(q.path)}"`
+                    : '';
 
                 return `
-                    <tr class="expandable-row" tabindex="0" aria-expanded="false" onclick="toggleFileList(this)" data-row-id="${rowId}" data-path="${esc(q.path)}">
-                        <td><span class="expand-icon" id="icon-${rowId}" aria-hidden="true">▶</span><span class="dir-name" title="${esc(q.path)}">${esc(q.directory)}</span></td>
-                        <td>${pvDisplay}<div style="margin-top:4px">${pvBadge}</div></td>
+                    <tr ${expand}>
+                        <td title="${esc(tip)}">${stateBadge(state)}<div class="secondary">${esc(note)}</div></td>
+                        <td><div class="name-line"><span class="expand-icon" id="icon-${rowId}" aria-hidden="true">${hasFiles ? '▶' : ''}</span><span class="dir-name truncate" title="${esc(q.path)}">${esc(q.directory)}</span>${copyButton(q.directory)}</div></td>
                         <td>${pvcDisplay}</td>
+                        <td>${pvDisplay}</td>
                         <td>${esc(q.usedStr)}</td>
-                        <td>${quotaStr}</td>
+                        <td title="${esc(limitTip)}">${esc(quotaText(q.quota, q.quotaStr))}</td>
                         <td>${remainingStr}</td>
                         <td>
-                            <div style="display: flex; align-items: center; gap: 8px;">
-                                <div class="usage-bar">
+                            <div style="display: flex; align-items: center; gap: 6px;">
+                                <div class="usage-bar" style="width: 48px;">
                                     <div class="usage-fill" style="width: ${barWidth}%; background: ${barColor};"></div>
                                 </div>
                                 <span>${pctStr}</span>
                             </div>
                         </td>
-                        <td>${quotaStatusBadge}</td>
-                        <td><span class="badge ${statusClass}">${formatStatus(q.status)}</span></td>
                     </tr>
                     <tr class="file-list-row" id="${rowId}" style="display:none;">
-                        <td colspan="9">
+                        <td colspan="8">
                             <div class="file-list" id="files-${rowId}">
                                 <div class="loading" data-i18n="loading">${dict.loading}</div>
                             </div>
@@ -2033,10 +2290,11 @@
         function formatStatus(status) {
             const dict = translations[currentLang];
             switch (status) {
+                case 'failed': return dict.stateFailed;
                 case 'exceeded': return dict.statusExceeded.split(' ')[0];
                 case 'warning': return dict.statusWarning.split(' ')[0];
                 case 'ok': return dict.statusOk.split(' ')[0];
-                case 'no_quota': return currentLang === 'en' ? 'No Quota' : '쿼터 없음';
+                case 'no_quota': return dict.stateNoQuota;
                 default: return status;
             }
         }
@@ -2051,14 +2309,7 @@
             document.getElementById('error').style.display = 'none';
         }
 
-        document.getElementById('searchInput').addEventListener('input', (e) => {
-            const query = e.target.value.toLowerCase();
-            const filtered = allQuotas.filter(q =>
-                q.directory.toLowerCase().includes(query) ||
-                q.path.toLowerCase().includes(query)
-            );
-            renderQuotas(filtered);
-        });
+        document.getElementById('searchInput').addEventListener('input', applyQuotaView);
 
         function switchTab(tabName) {
             currentTab = tabName;
@@ -2167,14 +2418,6 @@
                     </td>
                 </tr>
             `;
-        }
-
-        function formatSize(bytes) {
-            if (bytes === 0) return '0 B';
-            const k = 1024;
-            const sizes = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
-            const i = Math.floor(Math.log(bytes) / Math.log(k));
-            return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
         }
 
         function refreshData() {
@@ -2897,7 +3140,7 @@
                     <tr>
                         <td class="dir-name" title="${esc(t.path || t.dirName)}">${esc(t.dirName)}</td>
                         <td>${esc(t.currentStr)}</td>
-                        <td>${esc(t.quotaStr || '-')}</td>
+                        <td>${esc(quotaText(t.quota, t.quotaStr))}</td>
                         <td>${formatChange(t.change24h)}</td>
                         <td>${formatChange(t.change7d)}</td>
                         <td>${formatChange(t.change30d)}</td>
@@ -2905,12 +3148,6 @@
                     </tr>
                 `;
             }).join('');
-        }
-
-        function formatChange(bytes) {
-            if (bytes === 0) return '-';
-            const sign = bytes > 0 ? '+' : '';
-            return sign + formatSize(Math.abs(bytes));
         }
 
         function sortOrphans(field) {
@@ -3433,6 +3670,7 @@
         }
 
         fetchConfig();
+        fetchReasons();
         fetchStatus();
         fetchQuotas();
     </script>
