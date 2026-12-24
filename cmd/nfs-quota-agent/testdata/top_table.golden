@@ -1,0 +1,6 @@
+NFS Quota Top - <time>
+Path: $BASE | <disk>
+
+#  DIRECTORY  USED       QUOTA    USED%  BAR
+1  pvc-full   944.0 KiB  1.0 MiB  92.2%  [██████████████████░░]!
+2  pvc-low    4.0 KiB    1.0 GiB  0.0%   [░░░░░░░░░░░░░░░░░░░░]

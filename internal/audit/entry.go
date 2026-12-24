@@ -40,6 +40,12 @@ const (
 	ActionDecisionUpdated Action = "decision_updated"
 )
 
+// Actions lists every Action, for `audit --action` and shell completion.
+var Actions = []Action{
+	ActionCreate, ActionUpdate, ActionDelete, ActionCleanup, ActionAllocate,
+	ActionVerifyFailed, ActionBindingRejected, ActionDecisionUpdated,
+}
+
 // Reasons of a DELETE entry.
 const (
 	// ReasonPVDeleted means the PV is gone. Its limit and mapping stay on disk

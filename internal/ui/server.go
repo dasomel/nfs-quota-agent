@@ -672,7 +672,7 @@ func (ui *Server) handleAPIAudit(w http.ResponseWriter, r *http.Request) {
 		EndTime:   endTime,
 	}
 
-	entries, err := audit.QueryLog(ui.auditLogPath, filter)
+	entries, skipped, err := audit.QueryLog(ui.auditLogPath, filter)
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{
@@ -693,6 +693,7 @@ func (ui *Server) handleAPIAudit(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
 		"total":   len(entries),
 		"entries": entries,
+		"skipped": skipped, // unreadable lines in the log file
 	})
 }
 

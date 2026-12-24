@@ -1,0 +1,5 @@
+Found 3 audit entries:
+
+[2026-01-02T03:04:05Z] CREATE: pv-a -> "/export/pvc-a" (success=true)
+[2026-01-02T04:00:00Z] DELETE: pv-b -> "/export/pvc-b" (success=true) reason=pv_deleted
+[2026-01-03T00:00:00Z] UPDATE: pv-a -> "/export/pvc-a" (success=false)

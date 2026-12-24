@@ -169,7 +169,7 @@ func TestPolicyDecision_CacheHitRefreshesDecisionOnGenerationChange(t *testing.T
 	}
 
 	// Audit log must carry a decision_updated entry for generation 7
-	entries, err := audit.QueryLog(logPath, audit.Filter{Action: audit.ActionDecisionUpdated})
+	entries, _, err := audit.QueryLog(logPath, audit.Filter{Action: audit.ActionDecisionUpdated})
 	if err != nil {
 		t.Fatalf("QueryLog: %v", err)
 	}
@@ -526,7 +526,7 @@ func TestPolicyDecision_CacheHitTransientPVUpdateFailureRetriedOnNextSync(t *tes
 	}
 
 	// 2. Requirement (b): on the failed attempt no decision_updated success entry is recorded
-	failedEntries, err := audit.QueryLog(logPath, audit.Filter{Action: audit.ActionDecisionUpdated})
+	failedEntries, _, err := audit.QueryLog(logPath, audit.Filter{Action: audit.ActionDecisionUpdated})
 	if err != nil {
 		t.Fatalf("QueryLog: %v", err)
 	}
@@ -566,7 +566,7 @@ func TestPolicyDecision_CacheHitTransientPVUpdateFailureRetriedOnNextSync(t *tes
 	}
 
 	// 2. Exactly one decision_updated audit entry exists with Success: true
-	retryEntries, err := audit.QueryLog(logPath, audit.Filter{Action: audit.ActionDecisionUpdated})
+	retryEntries, _, err := audit.QueryLog(logPath, audit.Filter{Action: audit.ActionDecisionUpdated})
 	if err != nil {
 		t.Fatalf("QueryLog after retry: %v", err)
 	}
@@ -622,7 +622,7 @@ func TestPolicyDecision_CacheHitFailedUpdateDoesNotRecordSuccessAudit(t *testing
 	_ = a.syncAllQuotas(ctx)
 
 	// Verify no decision_updated audit entry with Success: true is recorded
-	entries, err := audit.QueryLog(logPath, audit.Filter{Action: audit.ActionDecisionUpdated})
+	entries, _, err := audit.QueryLog(logPath, audit.Filter{Action: audit.ActionDecisionUpdated})
 	if err != nil {
 		t.Fatalf("QueryLog: %v", err)
 	}

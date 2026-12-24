@@ -47,27 +47,43 @@ var newStatusClient = func(kubeconfig string) (kubernetes.Interface, error) {
 // missing failures would read as "nothing failed". The exit code is unchanged.
 // Needs nothing but list persistentvolumes.
 func statusPVs(kubeconfig, nfsServerPath, basePath string) []status.PVStatus {
+	return statusPVData(kubeconfig, nfsServerPath, basePath).PVs
+}
+
+// statusPVData is statusPVs with what the JSON document also reports: whether
+// the PVs could be listed, and the warnings printed on stderr.
+func statusPVData(kubeconfig, nfsServerPath, basePath string) status.PVData {
+	var data status.PVData
+	warn := func(msg string) {
+		fmt.Fprintf(os.Stderr, "Warning: %s\n", msg)
+		data.Warnings = append(data.Warnings, msg)
+	}
 	client, err := newStatusClient(kubeconfig)
 	if kubeconfig == "" && errors.Is(err, rest.ErrNotInCluster) {
-		return nil
+		return data
 	}
-	var pvs []status.PVStatus
 	if err == nil {
 		ctx, cancel := context.WithTimeout(context.Background(), statusPVTimeout)
 		defer cancel()
-		pvs, err = listPVStatuses(ctx, client, nfsServerPath, basePath)
+		data.PVs, err = listPVs(ctx, client, nfsServerPath, basePath, warn)
+		data.Available = err == nil
 	}
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: cannot list PersistentVolumes, apply status is not shown: %s\n",
-			status.Sanitize(err.Error()))
+		warn("cannot list PersistentVolumes, apply status is not shown: " + status.Sanitize(err.Error()))
 	}
-	return pvs
+	return data
 }
 
 // listPVStatuses maps PVs to local directories the way the dashboard does:
 // direct mappings before basename fallbacks, then by name, and no path for a
 // result outside basePath.
 func listPVStatuses(ctx context.Context, client kubernetes.Interface, nfsServerPath, basePath string) ([]status.PVStatus, error) {
+	return listPVs(ctx, client, nfsServerPath, basePath, func(msg string) { fmt.Fprintf(os.Stderr, "Warning: %s\n", msg) })
+}
+
+// listPVs is listPVStatuses with the caller receiving the warnings.
+func listPVs(ctx context.Context, client kubernetes.Interface, nfsServerPath, basePath string,
+	warn func(string)) ([]status.PVStatus, error) {
 	list, err := client.CoreV1().PersistentVolumes().List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, err
@@ -89,9 +105,9 @@ func listPVStatuses(ctx context.Context, client kubernetes.Interface, nfsServerP
 		// D28: as the agent warns for the same mapping; once per run is enough.
 		if local.Fallback && nfsPath != "" && !warned {
 			warned = true
-			fmt.Fprintf(os.Stderr, "Warning: PV %s path %s is not under --nfs-server-path %s, so it is matched to a "+
-				"directory by its last path element only; set --nfs-server-path to the NFS server's export path.\n",
-				status.Sanitize(pv.Name), status.Sanitize(nfsPath), status.Sanitize(nfsServerPath))
+			warn(fmt.Sprintf("PV %s path %s is not under --nfs-server-path %s, so it is matched to a "+
+				"directory by its last path element only; set --nfs-server-path to the NFS server's export path.",
+				status.Sanitize(pv.Name), status.Sanitize(nfsPath), status.Sanitize(nfsServerPath)))
 		}
 		m := mapped{PVStatus: status.PVStatus{PVName: pv.Name, Failed: failed}, fallback: local.Fallback}
 		if nfsPath != "" && pvpath.Contains(basePath, local.Path) {

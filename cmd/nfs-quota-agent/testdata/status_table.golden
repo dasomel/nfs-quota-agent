@@ -1,0 +1,22 @@
+NFS Quota Status
+================
+
+Path:       $BASE
+Filesystem: btrfs
+Total:      <disk>
+Used:       <disk>
+Available:  <disk>
+
+Directory Quotas (3 total)
+--------------------------------------------------------------------------------
+DIRECTORY  USED       QUOTA    USED%  STATUS
+pvc-full   944.0 KiB  1.0 MiB  92.2%  WARNING
+pvc-low    4.0 KiB    1.0 GiB  0.0%   OK
+pvc-none   100 B      -        -      no quota
+
+Summary:
+  Total directories: 3
+  Total used:        948.1 KiB
+  Total quota:       1.0 GiB
+  Warnings:          1 (>90% used)
+  Exceeded:          0 (>100% used)

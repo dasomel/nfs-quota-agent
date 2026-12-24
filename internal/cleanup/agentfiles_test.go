@@ -298,7 +298,7 @@ func TestCleanupFailureKeepsMappingAndAudits(t *testing.T) {
 		t.Errorf("the other entry should be removed: %q", projects)
 	}
 
-	entries, err := audit.QueryLog(h.opts.AuditLogPath, audit.Filter{})
+	entries, _, err := audit.QueryLog(h.opts.AuditLogPath, audit.Filter{})
 	if err != nil {
 		t.Fatal(err)
 	}
