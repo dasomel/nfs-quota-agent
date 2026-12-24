@@ -268,7 +268,7 @@ Tabs appear based on enabled features:
 
 1. Check if NFS path is correctly mounted
 2. Verify project quota is enabled on filesystem
-3. Check agent logs: `kubectl logs -n nfs-quota-agent deploy/nfs-quota-agent`
+3. Check agent logs: `kubectl logs -n nfs-quota-agent daemonset/nfs-quota-agent`
 
 ### Delete button not showing
 

@@ -268,7 +268,7 @@ Quotas 탭의 첫 화면은 어떤 볼륨에 문제가 있는지, 왜 그런지,
 
 1. NFS 경로가 올바르게 마운트되었는지 확인
 2. 파일시스템에 프로젝트 쿼터가 활성화되었는지 확인
-3. 에이전트 로그 확인: `kubectl logs -n nfs-quota-agent deploy/nfs-quota-agent`
+3. 에이전트 로그 확인: `kubectl logs -n nfs-quota-agent daemonset/nfs-quota-agent`
 
 ### 삭제 버튼이 보이지 않는 경우
 
