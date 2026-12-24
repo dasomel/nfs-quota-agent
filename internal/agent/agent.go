@@ -3087,7 +3087,7 @@ func (a *QuotaAgent) applyQuota(path, projectName string, projectID uint32, size
 // reportUsageAboveLimit says so when the directory already holds more than the
 // limit just applied (#311): it is over its limit from the first moment.
 //
-// D1 (#311): apply and report, never refuse, because a refused volume has no
+// D1 (#311): apply and report, no refusal beyond the start-up guard, because a refused volume has no
 // limit at all and could grow without bound. Cost: judged only when a limit is
 // applied, from that read-back, so it can lag behind the directory. Escape
 // hatch: the usage metrics and the dashboard are live.
