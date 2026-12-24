@@ -892,17 +892,79 @@ nfs-quota-agent report --path=/data --format=json
 nfs-quota-agent report --path=/data --format=yaml --output=report.yaml
 nfs-quota-agent report --path=/data --format=csv --output=quotas.csv
 
-# 고아 쿼타 정리 (기본: dry-run)
-nfs-quota-agent cleanup --path=/data --kubeconfig=~/.kube/config
-
-# 실제 삭제 실행
-nfs-quota-agent cleanup --path=/data --kubeconfig=~/.kube/config --dry-run=false
-
-# 확인 없이 강제 삭제
-nfs-quota-agent cleanup --path=/data --kubeconfig=~/.kube/config --dry-run=false --force
-
 # 웹 UI 대시보드 실행
 nfs-quota-agent ui --path=/data --addr=:8080
+```
+
+### `cleanup` 명령어
+
+`cleanup`은 어떤 PV도 디렉토리를 쓰지 않는 프로젝트의 리밋을 해제하고(PV를 삭제해도 리밋은 남습니다) `/etc/projects`, `/etc/projid`의 해당 줄을 지웁니다. 디렉토리는 삭제하지 않습니다. XFS와 ext4 전용이며, Btrfs에서는 지원하지 않는다고 알리고 아무것도 하지 않습니다.
+
+`--dry-run=false`를 주지 않으면 드라이런이고, 주면 삭제 전에 확인을 묻습니다(`--force`는 확인 생략). 드라이런은 삭제 대상의 ID, 이름, 현재 리밋, 경로와, 그 밖의 미사용 매핑을 건너뛰는 이유와 함께 보여 줍니다.
+
+차트로 설치했다면 NFS 서버 노드의 에이전트 파드 안에서 실행하십시오(권장). 파일에는 에이전트가 보는 경로(`/export/...`)가 기록되므로 `--path`는 에이전트의 `--nfs-base-path`와 정확히 같아야 합니다. 상위 디렉토리를 주면 PV 경로가 해당 디렉토리를 보호하지 못하고 프로젝트 이름만 남습니다. `--nfs-server-path`도 에이전트와 같아야 하며, `--provisioner-name`은 에이전트의 값과 같아야 합니다(차트 기본값은 `nfs.csi.k8s.io`, 바이너리 기본값은 레거시 `cluster.local/nfs-subdir-external-provisioner`).
+
+```bash
+# 드라이런
+kubectl exec -n nfs-quota-agent ds/nfs-quota-agent -- /nfs-quota-agent cleanup \
+  --path=/export --nfs-server-path=/data --provisioner-name=nfs.csi.k8s.io
+
+# 확인 후 삭제
+kubectl exec -it -n nfs-quota-agent ds/nfs-quota-agent -- /nfs-quota-agent cleanup \
+  --path=/export --nfs-server-path=/data --provisioner-name=nfs.csi.k8s.io --dry-run=false
+```
+
+| 플래그 | 기본값 | |
+|---|---|---|
+| `--projects-file`, `--projid-file` | `/etc/projects`, `/etc/projid` | 에이전트가 쓰는 파일. 이전 릴리스가 읽던 `<path>/projects`, `<path>/projid`는 더 이상 읽지 않으며, 존재하고 내용이 다르면 경고합니다. 두 파일은 반드시 있어야 하며, 없으면 드라이런도 오류로 중단합니다 |
+| `--audit-log` | 비어 있음(기록 안 함) | 삭제와 실패를 reason `cleanup_command`인 `DELETE` 항목으로 기록합니다. `audit.enabled`라면 `/var/log/nfs-quota-agent/audit.log` |
+| `--state-dir` | `/var/lib/nfs-quota-agent` | 매핑 파일을 다시 쓰기 전의 백업 |
+| `--allow-empty-pv-list` | 꺼짐 | 클러스터에 이 export의 PV가 정말 없을 때: PV 목록이 비었거나 이 export의 것이 없어도 삭제합니다(아래 참고) |
+
+다음을 모두 만족하는 프로젝트만 삭제하고, 아니면 건너뜁니다.
+
+- 이름이 `pv_`로 시작하고 ID가 에이전트가 그 이름에서 만드는 값이어야 합니다. 커스텀 `nfs.io/project-name`은 삭제하지 않습니다
+- 이름과 경로가 정확히 하나씩이고 경로가 `--path` 안에 있어야 합니다
+- 어떤 PV의 데이터도 그 경로나 그 하위·상위에 있을 수 없고, 그 이름을 쓰는 PV가 없어야 합니다(각 삭제 직전에 다시 확인)
+- `--provisioner-name` 드라이버나 `nfs.csi.k8s.io`의 CSI PV 중 `share`가 없는 것이 없어야 합니다. 데이터 위치를 알 수 없으므로 아무것도 삭제하지 않습니다. 다른 드라이버(블록 스토리지)의 그런 PV는 막지 않습니다
+
+`/etc/projects` 줄이 이미 없는 프로젝트(이전에 `/etc/projid` 줄 삭제가 실패한 경우)는, 그 이름을 만드는 PV가 없고 ID에 다른 이름이 없으면 남은 이름 줄로 나열합니다. 남은 줄에는 리밋을 설정하지 않습니다. 해당 ID의 리밋이 없다고 다시 읽힐 때만 줄을 지웁니다(ext4는 ID나 이름으로 읽으며, 보고서에 행이 없으면 project quota가 enforce 상태일 때만). 그렇지 않으면 줄을 남기고 건너뛴 항목으로 나열합니다. 위의 차단 조건은 남은 줄에도 똑같이 적용됩니다.
+
+줄은 에이전트가 쓰는 형태일 때만 인정합니다. 앞에 공백이 없고 ID는 순수 10진수(부호, 앞자리 0, 앞뒤 공백 없음)여야 합니다. 해당 ID에 다른 형태의 줄이 있는 프로젝트는 건드리지 않습니다.
+
+PV 목록이 이 export의 클러스터로 보이지 않으면 실행 전체를 거부하고 0이 아닌 코드로 종료합니다. 목록이 비어 있거나, 어느 PV도 `/etc/projid`에 있는 프로젝트 이름을 갖지 않고, `--nfs-server-path` 아래 경로가 `--path` 하위의 존재하는 디렉토리나 `/etc/projects` 줄에 대응하지도 않는 경우입니다. 드라이런은 삭제 대상을 그대로 나열하고 거부될 것임을 알립니다. `--kubeconfig`, `--path`, `--nfs-server-path`를 확인한 뒤에만 `--allow-empty-pv-list`를 주십시오(예: 이 export의 마지막 PV를 삭제한 경우). 우연히 디렉토리나 볼륨 이름이 겹치는 다른 클러스터는 이 검사를 통과합니다.
+
+`nfs.io/quota-status: applied` 어노테이션이 있는 PV의 프로젝트가 `/etc/projects`에 `--path`와 `--nfs-server-path`로 계산한 경로와 다른 경로로 기록되어 있어도 실행을 거부합니다. 플래그 중 하나가 틀린 것이며, 메시지에 두 경로가 모두 나옵니다. `--allow-empty-pv-list`로도 무시할 수 없습니다. 이 어노테이션을 가진 채 새 경로로 복원된 볼륨은 에이전트가 적용하기 전까지 거부를 일으킵니다. 적용되고 매핑된 볼륨이 하나도 없으면 틀린 플래그를 이 방법으로 찾지 못합니다.
+
+리밋을 먼저 해제한 뒤 다시 읽어 확인합니다. 해제가 실패하거나, 다시 읽기가 실패하거나 리밋이 여전히 보이면(XFS에서는 project quota가 enforce 상태가 아닐 때도) 줄을 남기고 실패를 보고하며 종료 코드가 0이 아닙니다. 남겨진 디렉토리는 이후 무제한입니다.
+
+명령어와 에이전트 사이에는 잠금이 없습니다. PV가 생성·변경·삭제되지 않을 때 실행하고, HA standby에서는 실행하지 마십시오.
+
+드라이런 예:
+
+```
+NFS Quota Cleanup
+=================
+
+Path: /export
+NFS server path: /data
+Mode: DRY-RUN (no changes)
+
+Mapping files: /etc/projects, /etc/projid
+Found 2 confidently active NFS PersistentVolume path(s), 0 ambiguous
+
+Skipped 1 project(s) instead of guessing:
+
+  [SKIP] 7 (webroot) /export/webroot — project name "webroot" was not derived by the agent (no "pv_" prefix)
+
+Found 1 orphaned quotas:
+
+PROJECT_ID   PROJECT_NAME                        LIMIT        PATH
+------------------------------------------------------------------------------------------
+<id>         pv_deleted_app_data                 10.0 GiB     /export/deleted-app-data  [dir exists (2.5 GiB)]
+
+Dry-run mode: No changes made.
+Run with --dry-run=false to remove orphaned quotas. Directories are not deleted.
 ```
 
 ### 웹 UI 대시보드
@@ -948,28 +1010,6 @@ default-pvc-abc123         8.5 GiB   10 GiB    85.0%   OK
 prod-data-xyz789           9.8 GiB   10 GiB    98.0%   WARNING
 dev-logs-def456            5.2 GiB   5 GiB     104.0%  EXCEEDED
 ...
-```
-
-**cleanup 명령어:**
-```
-NFS Quota Cleanup
-=================
-
-Path: /data
-Mode: DRY-RUN (no changes)
-
-Found 25 NFS PersistentVolumes in cluster
-
-Found 3 orphaned quotas:
-
-PROJECT_ID   PROJECT_NAME              PATH                                     STATUS
-------------------------------------------------------------------------------------------
-1234567890   pv_old_namespace_pvc_xxx  /data/old-namespace-pvc-xxx              dir missing
-2345678901   pv_deleted_app_data       /data/deleted-app-data                   dir exists (2.5 GiB)
-3456789012   pv_test_volume            /data/test-volume                        dir missing
-
-Dry-run mode: No changes made.
-Run with --dry-run=false to remove orphaned quotas.
 ```
 
 **top 명령어:**

@@ -1,0 +1,367 @@
+package cleanup
+
+import (
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	v1 "k8s.io/api/core/v1"
+
+	"github.com/dasomel/nfs-quota-agent/internal/quota"
+)
+
+// leftoverHost is a host whose only candidate is the name line of pv_left.
+func leftoverHost(t *testing.T, pvs ...v1.PersistentVolume) (hostLayout, string, *quotaStub) {
+	t.Helper()
+	h := newHostLayout(t, append([]v1.PersistentVolume{nfsPV("here", "/exports/here")}, pvs...)...)
+	if err := os.Mkdir(filepath.Join(h.base, "here"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	line := "pv_left:" + agentID("pv_left") + "\n"
+	writeFile(t, h.opts.ProjectsFile, "")
+	writeFile(t, h.opts.ProjidFile, line)
+	q := &quotaStub{fsType: "ext4"}
+	stubQuota(t, q)
+	h.opts.DryRun = false
+	return h, line, q
+}
+
+// wantLineKept checks that the run lifted nothing and left projid alone.
+func wantLineKept(t *testing.T, h hostLayout, q *quotaStub, want, out string) {
+	t.Helper()
+	if len(q.liftedID) != 0 {
+		t.Errorf("lifted %v, want nothing\n%s", q.liftedID, out)
+	}
+	if got := readFile(t, h.opts.ProjidFile); got != want {
+		t.Errorf("projid = %q, want %q\n%s", got, want, out)
+	}
+}
+
+func TestCleanupStopsOnAMissingMappingFile(t *testing.T) {
+	for _, which := range []string{"projects", "projid"} {
+		for _, dryRun := range []bool{true, false} {
+			t.Run(which+map[bool]string{true: " dry", false: " live"}[dryRun], func(t *testing.T) {
+				h, line, q := leftoverHost(t)
+				h.opts.DryRun = dryRun
+				missing := filepath.Join(t.TempDir(), "typo")
+				if which == "projects" {
+					h.opts.ProjectsFile = missing
+				} else {
+					h.opts.ProjidFile = missing
+				}
+				_, out, err := run(t, h.opts)
+				if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), missing) || !strings.Contains(err.Error(), "--"+which+"-file") {
+					t.Fatalf("err = %v, want a missing-file error naming %s\n%s", err, missing, out)
+				}
+				if which == "projects" {
+					wantLineKept(t, h, q, line, out)
+				}
+			})
+		}
+	}
+}
+
+func TestCleanupKeepsLeftoversWhenAPVCannotBeLocated(t *testing.T) {
+	h, line, q := leftoverHost(t, csiNoSharePV("nfs.csi.k8s.io"))
+	res, out, err := run(t, h.opts)
+	if err != nil || res.OrphanedCount != 0 || !strings.Contains(skipReason(res, agentID("pv_left")), "no share") {
+		t.Fatalf("err = %v, result %+v\n%s", err, res, out)
+	}
+	wantLineKept(t, h, q, line, out)
+}
+
+func TestCleanupKeepsALeftoverUnlessNoLimitIsConfirmed(t *testing.T) {
+	id := agentID("pv_left")
+	for label, tc := range map[string]struct {
+		report  string
+		noState bool
+		reason  string // "" removes the line
+	}{
+		"limit by name":           {"pv_left -- 4 0 102400 1 0 0\n", false, "100.0 MiB"},
+		"limit by id":             {"#" + id + " -- 4 0 102400 1 0 0\n", false, "100.0 MiB"},
+		"state cannot be read":    {"", true, "not enforced"},
+		"no row":                  {"", false, ""},
+		"row without a limit":     {"pv_left -- 4 0 0 1 0 0\n", false, ""},
+		"another project's limit": {"pv_other -- 4 0 102400 1 0 0\n", false, ""},
+	} {
+		t.Run(label, func(t *testing.T) {
+			h, line, q := leftoverHost(t)
+			q.report, q.noState = tc.report, tc.noState
+			res, out, err := run(t, h.opts)
+			if err != nil || res.FailedCount != 0 {
+				t.Fatalf("err = %v, result %+v\n%s", err, res, out)
+			}
+			if tc.reason == "" {
+				if res.CleanedCount != 1 {
+					t.Fatalf("result %+v\n%s", res, out)
+				}
+				wantLineKept(t, h, q, "", out)
+				return
+			}
+			if res.CleanedCount != 0 || !strings.Contains(skipReason(res, id), tc.reason) {
+				t.Fatalf("result %+v, want skipped for %q\n%s", res, tc.reason, out)
+			}
+			wantLineKept(t, h, q, line, out)
+		})
+	}
+}
+
+func TestCleanupKeepsALeftoverWhenTheReportFails(t *testing.T) {
+	h, line, q := leftoverHost(t)
+	t.Cleanup(quota.SetCommandRunnerForTesting(failing{q, "repquota"}))
+	res, out, err := run(t, h.opts)
+	if err != nil || res.CleanedCount != 0 || !strings.Contains(skipReason(res, agentID("pv_left")), "exit status 1") {
+		t.Fatalf("err = %v, result %+v\n%s", err, res, out)
+	}
+	wantLineKept(t, h, q, line, out)
+}
+
+func TestCleanupIgnoresLinesTheRemoverCannotDelete(t *testing.T) {
+	id := agentID("pv_old")
+	for label, projid := range map[string]string{
+		"indented name line":  "  pv_old:" + id + "\n",
+		"leading zero":        "pv_old:0" + id + "\n",
+		"plus sign":           "pv_old:+" + id + "\n",
+		"space before id":     "pv_old: " + id + "\n",
+		"space after id":      "pv_old:" + id + " \n",
+		"duplicate name line": "pv_old:" + id + "\n  pv_old:5\n",
+	} {
+		t.Run(label, func(t *testing.T) {
+			h, _, q := leftoverHost(t)
+			writeFile(t, h.opts.ProjidFile, projid)
+			res, out, err := run(t, h.opts)
+			if err != nil || res.OrphanedCount != 0 {
+				t.Fatalf("err = %v, result %+v\n%s", err, res, out)
+			}
+			wantLineKept(t, h, q, projid, out)
+		})
+	}
+}
+
+// Another spelling of a number is still a claim on that project.
+func TestCleanupNeverLiftsAnIDSpelledTwoWays(t *testing.T) {
+	id := agentID("pv_old")
+	for label, tc := range map[string]func(dir, live string) (projects, projid string){
+		"leftover spelled with a zero": func(_, live string) (string, string) {
+			return id + ":" + live + "\n", "pv_old:0" + id + "\n"
+		},
+		"second path under a zero": func(dir, live string) (string, string) {
+			return id + ":" + dir + "\n0" + id + ":" + live + "\n", "pv_old:" + id + "\n"
+		},
+		"zero in both files": func(dir, _ string) (string, string) {
+			return "0" + id + ":" + dir + "\n", "pv_old:0" + id + "\n"
+		},
+		"indented projects line": func(dir, _ string) (string, string) {
+			return "  " + id + ":" + dir + "\n", "pv_old:" + id + "\n"
+		},
+	} {
+		t.Run(label, func(t *testing.T) {
+			h, _, q := leftoverHost(t)
+			projects, projid := tc(filepath.Join(h.base, "old"), filepath.Join(h.base, "here"))
+			writeFile(t, h.opts.ProjectsFile, projects)
+			writeFile(t, h.opts.ProjidFile, projid)
+			res, out, err := run(t, h.opts)
+			if err != nil || res.CleanedCount != 0 {
+				t.Fatalf("err = %v, result %+v\n%s", err, res, out)
+			}
+			wantLineKept(t, h, q, projid, out)
+			if got := readFile(t, h.opts.ProjectsFile); got != projects {
+				t.Errorf("projects = %q, want %q", got, projects)
+			}
+		})
+	}
+}
+
+func appliedPV(name, path string) v1.PersistentVolume {
+	pv := nfsPV(name, path)
+	pv.Annotations = map[string]string{"nfs.io/quota-status": "applied"}
+	return pv
+}
+
+// The agent exports base/data; the command is given base.
+func TestCleanupRefusesWhenTheFlagsContradictTheMappingFiles(t *testing.T) {
+	h := newHostLayout(t, appliedPV("a", "/exports/a"))
+	a := h.agentEntry("pv_a", "data/a")
+	stale := h.agentEntry("pv_old", "data/live")
+	h.write(t, a, stale)
+	q := &quotaStub{fsType: "ext4"}
+	stubQuota(t, q)
+	h.opts.DryRun, h.opts.AllowEmptyPVList = false, true
+	before := readFile(t, h.opts.ProjidFile)
+
+	res, out, err := run(t, h.opts)
+	if err == nil || res.CleanedCount != 0 {
+		t.Fatalf("err = %v, result %+v\n%s", err, res, out)
+	}
+	for _, want := range []string{a.path, filepath.Join(h.base, "a")} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not name %s", err, want)
+		}
+	}
+	wantLineKept(t, h, q, before, out)
+
+	h.opts.DryRun = true
+	if _, out, err = run(t, h.opts); err != nil || !strings.Contains(out, "would be refused") {
+		t.Fatalf("dry run: err = %v\n%s", err, out)
+	}
+}
+
+func TestCleanupAcceptsLegitimatePathDifferences(t *testing.T) {
+	elsewhere := nfsPV("a", "/exports/new") // recreated, not applied yet
+	for label, tc := range map[string]struct {
+		pvs []v1.PersistentVolume
+		dir string
+	}{
+		"basename fallback":             {[]v1.PersistentVolume{appliedPV("a", "/wrong/x/a")}, "a"},
+		"recreated volume not applied":  {[]v1.PersistentVolume{elsewhere}, "a"},
+		"one of two names matches":      {[]v1.PersistentVolume{appliedPV("a", "/exports/a"), appliedPV("a", "/exports/b")}, "a"},
+		"server path with trailing dot": {[]v1.PersistentVolume{appliedPV("a", "/exports/./a/")}, "a"},
+	} {
+		t.Run(label, func(t *testing.T) {
+			h := newHostLayout(t, tc.pvs...)
+			gone := h.agentEntry("pv_gone", "gone")
+			h.write(t, h.agentEntry("pv_a", tc.dir), gone)
+			q := &quotaStub{fsType: "ext4"}
+			stubQuota(t, q)
+			h.opts.DryRun = false
+			res, out, err := run(t, h.opts)
+			if err != nil || res.CleanedCount != 1 {
+				t.Fatalf("err = %v, result %+v\n%s", err, res, out)
+			}
+		})
+	}
+}
+
+// The recheck before each removal applies the same blocks.
+func TestCleanupRechecksALeftover(t *testing.T) {
+	here := nfsPV("here", "/exports/here")
+	for label, tc := range map[string]struct {
+		change func(h hostLayout)
+		second []v1.PersistentVolume
+		reason string
+	}{
+		"name now derived by a PV": {func(hostLayout) {}, []v1.PersistentVolume{here, nfsPV("left", "/exports/left")}, "changed since"},
+		"projects line appeared": {func(h hostLayout) {
+			writeFile(t, h.opts.ProjectsFile, agentID("pv_left")+":"+h.base+"/left\n")
+		}, []v1.PersistentVolume{here}, "changed since"},
+		"a PV cannot be located": {func(hostLayout) {}, []v1.PersistentVolume{here, csiNoSharePV("nfs.csi.k8s.io")}, "no share"},
+	} {
+		t.Run(label, func(t *testing.T) {
+			h, line, q := leftoverHost(t)
+			srv := apiServer(t, func(n int, _ *http.Request) *v1.PersistentVolumeList {
+				if n == 1 {
+					return &v1.PersistentVolumeList{Items: []v1.PersistentVolume{here}}
+				}
+				tc.change(h)
+				return &v1.PersistentVolumeList{Items: tc.second}
+			})
+			h.opts.Kubeconfig = writeKubeconfig(t, srv.URL)
+			res, out, err := run(t, h.opts)
+			if err != nil || res.CleanedCount != 0 || !strings.Contains(skipReason(res, agentID("pv_left")), tc.reason) {
+				t.Fatalf("err = %v, result %+v\n%s", err, res, out)
+			}
+			wantLineKept(t, h, q, line, out)
+		})
+	}
+}
+
+func TestCleanupRefusalStopsTheRunBeforeAnyRemoval(t *testing.T) {
+	h, gone, q := goneOnDisk(t)
+	res, out, err := run(t, h.opts)
+	if err == nil || !strings.HasPrefix(err.Error(), "refusing to remove") || res.FailedCount != 0 || len(q.liftedID) != 0 {
+		t.Fatalf("err = %v, result %+v\n%s", err, res, out)
+	}
+	if strings.Contains(out, "Cleaning up") {
+		t.Errorf("a refused run started removing:\n%s", out)
+	}
+	wantKept(t, h, gone)
+}
+
+// What ties a cluster to this export, and what does not.
+func TestCleanupRefusalTies(t *testing.T) {
+	for label, tc := range map[string]struct {
+		pv       v1.PersistentVolume
+		dir      string // created under base
+		projects string // extra projects line path, relative to base ("." is base)
+		projid   string // extra projid name
+		leftover bool   // add a name line, a candidate no PV path protects
+		tied     bool
+	}{
+		"fallback path is no tie":   {pv: nfsPV("x", "/other/x"), dir: "x"},
+		"the base path is no tie":   {pv: nfsPV("x", "/exports"), projects: ".", leftover: true},
+		"project name alone ties":   {pv: nfsPV("x", "/exports/x"), projid: "pv_x", tied: true},
+		"projects line alone ties":  {pv: nfsPV("x", "/exports/x"), projects: "x", tied: true},
+		"directory alone ties":      {pv: nfsPV("x", "/exports/x"), dir: "x", tied: true},
+		"nothing of this cluster's": {pv: nfsPV("x", "/exports/x")},
+	} {
+		t.Run(label, func(t *testing.T) {
+			h := newHostLayout(t, tc.pv)
+			gone := h.agentEntry("pv_gone", "gone")
+			h.write(t, gone)
+			if tc.projects != "" {
+				appendFile(t, h.opts.ProjectsFile, "7:"+filepath.Join(h.base, tc.projects)+"\n")
+			}
+			if tc.projid != "" {
+				appendFile(t, h.opts.ProjidFile, tc.projid+":9\n")
+			}
+			if tc.leftover {
+				appendFile(t, h.opts.ProjidFile, "pv_left:"+agentID("pv_left")+"\n")
+			}
+			if tc.dir != "" {
+				if err := os.Mkdir(filepath.Join(h.base, tc.dir), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stubQuota(t, &quotaStub{fsType: "ext4"})
+			_, out, err := run(t, h.opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if refused := strings.Contains(out, "none of the 1 listed"); refused == tc.tied {
+				t.Errorf("refused = %v, want tied %v\n%s", refused, tc.tied, out)
+			}
+		})
+	}
+}
+
+func appendFile(t *testing.T, path, content string) {
+	t.Helper()
+	writeFile(t, path, readFile(t, path)+content)
+}
+
+type failing struct {
+	quota.CommandRunner
+	command string
+}
+
+func (f failing) Run(name string, args ...string) ([]byte, error) {
+	if name == f.command {
+		return nil, errors.New("exit status 1")
+	}
+	return f.CommandRunner.Run(name, args...)
+}
+
+func TestVerifyRetiredReportsALineStillThere(t *testing.T) {
+	h := newHostLayout(t)
+	claim := quota.ProjectClaim{IDs: []string{"9"}, Names: []string{"pv_a"}, Paths: []string{"/x/a"}}
+	for label, tc := range map[string]struct {
+		projects, projid string
+		left             bool
+	}{
+		"gone":                     {"", "web:7\n", false},
+		"projects line":            {"  9:/x/a\n", "", true},
+		"projects line with zeros": {"09:/x/a\n", "", true},
+		"name line":                {"", "  pv_a:9\n", true},
+	} {
+		t.Run(label, func(t *testing.T) {
+			writeFile(t, h.opts.ProjectsFile, tc.projects)
+			writeFile(t, h.opts.ProjidFile, tc.projid)
+			if err := verifyRetired(claim, h.opts); (err != nil) != tc.left {
+				t.Errorf("err = %v, want a remaining line %v", err, tc.left)
+			}
+		})
+	}
+}

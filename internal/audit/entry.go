@@ -50,6 +50,9 @@ const (
 	ReasonPathTakenOver = "path_taken_over"
 	// ReasonOrphanRemoved means the mapping went with an orphan directory.
 	ReasonOrphanRemoved = "orphan_removed"
+	// ReasonCleanupCommand means the cleanup command lifted the limit of a
+	// project no PV used and removed its mapping.
+	ReasonCleanupCommand = "cleanup_command"
 )
 
 // Entry represents a single audit log entry

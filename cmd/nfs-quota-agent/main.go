@@ -107,11 +107,11 @@ Examples:
   # Generate JSON report
   nfs-quota-agent report --path=/data --format=json
 
-  # Cleanup orphaned quotas (dry-run)
-  nfs-quota-agent cleanup --path=/data --kubeconfig=~/.kube/config
+  # List quotas of the agent that no PV uses (dry-run, the default)
+  nfs-quota-agent cleanup --path=/export --nfs-server-path=/data
 
-  # Cleanup orphaned quotas (force)
-  nfs-quota-agent cleanup --path=/data --kubeconfig=~/.kube/config --force
+  # Remove them without asking
+  nfs-quota-agent cleanup --path=/export --nfs-server-path=/data --dry-run=false --force
 
   # Start web UI
   nfs-quota-agent ui --path=/data --addr=:8080
@@ -585,41 +585,49 @@ func runUI(args []string) {
 func runCleanup(args []string) {
 	fs := flag.NewFlagSet("cleanup", flag.ExitOnError)
 
-	var (
-		path          string
-		nfsServerPath string
-		kubeconfig    string
-		stateDir      string
-		dryRun        bool
-		force         bool
-	)
+	var opts cleanup.Options
 
-	fs.StringVar(&path, "path", "/data", "NFS export path")
-	fs.StringVar(&nfsServerPath, "nfs-server-path", "/data", "NFS server's export path (for path mapping)")
-	fs.StringVar(&kubeconfig, "kubeconfig", "", "Path to kubeconfig file")
-	fs.StringVar(&stateDir, "state-dir", "/var/lib/nfs-quota-agent", "Host-backed directory for crash-recovery backups of the projects/projid files (empty disables the backup; useful when run standalone on a host without the agent's state directory)")
-	fs.BoolVar(&dryRun, "dry-run", true, "Dry-run mode (no changes)")
-	fs.BoolVar(&force, "force", false, "Force cleanup without confirmation")
+	fs.StringVar(&opts.BasePath, "path", "/data", "Export directory, spelled as in the projects file (the agent's --nfs-base-path)")
+	fs.StringVar(&opts.NfsServerPath, "nfs-server-path", "/data", "NFS server's export path (for path mapping)")
+	fs.StringVar(&opts.ProvisionerName, "provisioner-name", cleanup.DefaultProvisionerName, "Must equal the agent's --provisioner-name; the chart's default is nfs.csi.k8s.io, this default is the legacy name")
+	fs.StringVar(&opts.Kubeconfig, "kubeconfig", "", "Path to kubeconfig file (uses in-cluster config if not set)")
+	fs.StringVar(&opts.ProjectsFile, "projects-file", cleanup.DefaultProjectsFile, "Projects file the agent writes")
+	fs.StringVar(&opts.ProjidFile, "projid-file", cleanup.DefaultProjidFile, "Projid file the agent writes")
+	fs.StringVar(&opts.AuditLogPath, "audit-log", "", "Audit log file to record removals in (empty records nothing)")
+	fs.StringVar(&opts.StateDir, "state-dir", "/var/lib/nfs-quota-agent", "Host-backed directory for crash-recovery backups of the projects/projid files (empty disables the backup; useful when run standalone on a host without the agent's state directory)")
+	fs.BoolVar(&opts.DryRun, "dry-run", true, "Dry-run mode (no changes)")
+	fs.BoolVar(&opts.Force, "force", false, "Remove without asking for confirmation (needs --dry-run=false)")
+	fs.BoolVar(&opts.AllowEmptyPVList, "allow-empty-pv-list", false, "The cluster really has no PVs on this export: remove although the PV list is empty or matches nothing under --path")
 
 	fs.Usage = func() {
 		fmt.Println("Usage: nfs-quota-agent cleanup [flags]")
-		fmt.Println("\nRemove orphaned quotas that have no matching PV in Kubernetes")
+		fmt.Println("\nRemove orphaned quotas that have no matching PV in Kubernetes: lift the limit")
+		fmt.Println("and remove the /etc/projects and /etc/projid lines. Directories are not deleted.")
+		fmt.Println("Only the agent's own projects (pv_ name, derived ID) are touched; XFS and ext4 only.")
+		fmt.Println("There is no lock against a running agent: run it when no PV is being created,")
+		fmt.Println("resized or deleted, and not on an HA standby.")
+		fmt.Println("--path must be exactly the agent's --nfs-base-path (not a parent of it); running")
+		fmt.Println("inside the agent pod is recommended. Removal is refused when the PV list is empty")
+		fmt.Println("or shows no volume of this export (--allow-empty-pv-list overrides), or when an")
+		fmt.Println("applied PV's recorded path contradicts --path/--nfs-server-path. Both mapping")
+		fmt.Println("files must exist. A leftover name line goes only if no limit is read back for it.")
 		fmt.Println("\nFlags:")
 		fs.PrintDefaults()
-		fmt.Println("\nExamples:")
+		fmt.Println("\nExamples (inside the agent pod of a chart install):")
 		fmt.Println("  # Dry-run (default, shows what would be removed)")
-		fmt.Println("  nfs-quota-agent cleanup --path=/data --kubeconfig=~/.kube/config")
+		fmt.Println("  nfs-quota-agent cleanup --path=/export --provisioner-name=nfs.csi.k8s.io")
 		fmt.Println("")
-		fmt.Println("  # Actually remove orphaned quotas")
-		fmt.Println("  nfs-quota-agent cleanup --path=/data --kubeconfig=~/.kube/config --dry-run=false")
+		fmt.Println("  # Remove, after a confirmation prompt, and record it")
+		fmt.Println("  nfs-quota-agent cleanup --path=/export --provisioner-name=nfs.csi.k8s.io \\")
+		fmt.Println("    --dry-run=false --audit-log=/var/log/nfs-quota-agent/audit.log")
 		fmt.Println("")
-		fmt.Println("  # Force remove without confirmation")
-		fmt.Println("  nfs-quota-agent cleanup --path=/data --kubeconfig=~/.kube/config --dry-run=false --force")
+		fmt.Println("  # Remove without confirmation")
+		fmt.Println("  nfs-quota-agent cleanup --path=/export --provisioner-name=nfs.csi.k8s.io --dry-run=false --force")
 	}
 
 	_ = fs.Parse(args)
 
-	if _, err := cleanup.RunCleanup(path, nfsServerPath, kubeconfig, stateDir, dryRun, force); err != nil {
+	if _, err := cleanup.RunCleanup(opts); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}

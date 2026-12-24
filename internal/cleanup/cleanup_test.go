@@ -24,6 +24,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -76,6 +77,18 @@ func captureStdout(t *testing.T, fn func()) string {
 	return <-outCh
 }
 
+// testOptions points the mapping files at base/projects and base/projid.
+func testOptions(base, kubeconfig string, dryRun, force bool) Options {
+	return Options{
+		BasePath: base, NfsServerPath: "/exports", Kubeconfig: kubeconfig,
+		ProjectsFile: filepath.Join(base, "projects"), ProjidFile: filepath.Join(base, "projid"),
+		DryRun: dryRun, Force: force,
+	}
+}
+
+// agentID is the project ID the agent derives for name.
+func agentID(name string) string { return strconv.FormatUint(uint64(hashProjectName(name)), 10) }
+
 // writeKubeconfig writes a minimal kubeconfig pointing at the given server.
 func writeKubeconfig(t *testing.T, server string) string {
 	t.Helper()
@@ -104,7 +117,7 @@ users:
 }
 
 func TestRunCleanup_InvalidKubeconfig(t *testing.T) {
-	result, err := RunCleanup(t.TempDir(), "/exports", filepath.Join(t.TempDir(), "does-not-exist"), t.TempDir(), true, false)
+	result, err := RunCleanup(testOptions(t.TempDir(), filepath.Join(t.TempDir(), "does-not-exist"), true, false))
 	if err == nil {
 		t.Fatal("expected error for a nonexistent kubeconfig path")
 	}
@@ -121,7 +134,7 @@ func TestRunCleanup_PVListFailure(t *testing.T) {
 	// should fail fast (connection refused) instead of hanging.
 	kubeconfig := writeKubeconfig(t, "https://127.0.0.1:1")
 
-	result, err := RunCleanup(t.TempDir(), "/exports", kubeconfig, t.TempDir(), true, false)
+	result, err := RunCleanup(testOptions(t.TempDir(), kubeconfig, true, false))
 	if err == nil {
 		t.Fatal("expected error when the API server is unreachable")
 	}
@@ -156,12 +169,13 @@ func TestRunCleanup_NoOrphans(t *testing.T) {
 	defer srv.Close()
 	kubeconfig := writeKubeconfig(t, srv.URL)
 
-	// basePath has no "projects"/"projid" files, so ReadProjectsFile /
-	// ReadProjidFile return empty maps and no orphans are found.
+	// Empty mapping files: nothing to find.
+	base := t.TempDir()
+	writeProjectFiles(t, base, nil, nil)
 	var result *Result
 	out := captureStdout(t, func() {
 		var err error
-		result, err = RunCleanup(t.TempDir(), "/exports", kubeconfig, t.TempDir(), true, false)
+		result, err = RunCleanup(testOptions(base, kubeconfig, true, false))
 		if err != nil {
 			t.Fatalf("RunCleanup: %v", err)
 		}
@@ -189,17 +203,17 @@ func TestRunCleanup_DryRunReportsOrphan(t *testing.T) {
 	// TestRunCleanup_PathOutsideRootSkipped), which real /etc/projects
 	// entries for this tool always do anyway.
 	orphanPath := filepath.Join(base, "pvc-orphan")
-	if err := os.WriteFile(filepath.Join(base, "projects"), []byte("100:"+orphanPath+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(base, "projects"), []byte(agentID("pv_orphan")+":"+orphanPath+"\n"), 0o644); err != nil {
 		t.Fatalf("write projects file: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(base, "projid"), []byte("pvc-orphan:100\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(base, "projid"), []byte("pv_orphan:"+agentID("pv_orphan")+"\n"), 0o644); err != nil {
 		t.Fatalf("write projid file: %v", err)
 	}
 
 	var result *Result
 	out := captureStdout(t, func() {
 		var err error
-		result, err = RunCleanup(base, "/exports", kubeconfig, t.TempDir(), true, false)
+		result, err = RunCleanup(testOptions(base, kubeconfig, true, false))
 		if err != nil {
 			t.Fatalf("RunCleanup: %v", err)
 		}
@@ -219,14 +233,6 @@ func TestRunCleanup_DryRunReportsOrphan(t *testing.T) {
 		t.Fatalf("dry-run should not attempt removal:\n%s", out)
 	}
 }
-
-// The force/non-dry-run *removal* path (actually calling quota.RemoveQuotaByID)
-// is not covered here: it shells out to xfs_quota/repquota binaries
-// (internal/quota, owned by another lane in this refactor) and isn't safely
-// exercisable without real quota tooling or a mocked command runner.
-// TestRunCleanup_PreDeleteRevalidation_SkipsNewlyActivePath below does
-// exercise the force/live code path up to (but never reaching) that call,
-// because its one candidate turns out to still be active at delete time.
 
 // fakeAPIServerSequence serves a different PersistentVolumeList on each
 // successive request, so tests can simulate cluster state changing between
@@ -295,7 +301,7 @@ func TestRunCleanup_CSIActivePVNotOrphaned(t *testing.T) {
 	var result *Result
 	_ = captureStdout(t, func() {
 		var err error
-		result, err = RunCleanup(base, "/exports", kubeconfig, t.TempDir(), true, false)
+		result, err = RunCleanup(testOptions(base, kubeconfig, true, false))
 		if err != nil {
 			t.Fatalf("RunCleanup: %v", err)
 		}
@@ -328,7 +334,7 @@ func TestRunCleanup_CSIShareOnlyActivePVNotOrphaned(t *testing.T) {
 	var result *Result
 	_ = captureStdout(t, func() {
 		var err error
-		result, err = RunCleanup(base, "/exports", kubeconfig, t.TempDir(), true, false)
+		result, err = RunCleanup(testOptions(base, kubeconfig, true, false))
 		if err != nil {
 			t.Fatalf("RunCleanup: %v", err)
 		}
@@ -358,7 +364,7 @@ func TestRunCleanup_NativeNFSActivePVNotOrphaned(t *testing.T) {
 	var result *Result
 	_ = captureStdout(t, func() {
 		var err error
-		result, err = RunCleanup(base, "/exports", kubeconfig, t.TempDir(), true, false)
+		result, err = RunCleanup(testOptions(base, kubeconfig, true, false))
 		if err != nil {
 			t.Fatalf("RunCleanup: %v", err)
 		}
@@ -389,14 +395,14 @@ func TestRunCleanup_SameBasenameFullPathIdentity(t *testing.T) {
 	kubeconfig := writeKubeconfig(t, srv.URL)
 
 	writeProjectFiles(t, base,
-		map[string]string{"100": activePath, "200": orphanPath},
-		map[string]string{"team-a-data": "100", "team-b-data": "200"},
+		map[string]string{"100": activePath, agentID("pv_team_b"): orphanPath},
+		map[string]string{"team-a-data": "100", "pv_team_b": agentID("pv_team_b")},
 	)
 
 	var result *Result
 	_ = captureStdout(t, func() {
 		var err error
-		result, err = RunCleanup(base, "/exports", kubeconfig, t.TempDir(), true, false)
+		result, err = RunCleanup(testOptions(base, kubeconfig, true, false))
 		if err != nil {
 			t.Fatalf("RunCleanup: %v", err)
 		}
@@ -426,7 +432,7 @@ func TestRunCleanup_PathOutsideRootSkipped(t *testing.T) {
 	var result *Result
 	out := captureStdout(t, func() {
 		var err error
-		result, err = RunCleanup(base, "/exports", kubeconfig, t.TempDir(), true, false)
+		result, err = RunCleanup(testOptions(base, kubeconfig, true, false))
 		if err != nil {
 			t.Fatalf("RunCleanup: %v", err)
 		}
@@ -469,7 +475,7 @@ func TestRunCleanup_PreDeleteRevalidation_SkipsNewlyActivePath(t *testing.T) {
 	defer srv.Close()
 	kubeconfig := writeKubeconfig(t, srv.URL)
 
-	writeProjectFiles(t, base, map[string]string{"500": localPath}, map[string]string{"pvc-race": "500"})
+	writeProjectFiles(t, base, map[string]string{agentID("pv_old"): localPath}, map[string]string{"pv_old": agentID("pv_old")})
 
 	restore := quota.SetCommandRunnerForTesting(fakeDFRunner{})
 	defer restore()
@@ -478,7 +484,9 @@ func TestRunCleanup_PreDeleteRevalidation_SkipsNewlyActivePath(t *testing.T) {
 	out := captureStdout(t, func() {
 		var err error
 		// force=true so the run doesn't block on the interactive confirmation prompt.
-		result, err = RunCleanup(base, "/exports", kubeconfig, t.TempDir(), false, true)
+		opts := testOptions(base, kubeconfig, false, true)
+		opts.AllowEmptyPVList = true // the first list is empty on purpose
+		result, err = RunCleanup(opts)
 		if err != nil {
 			t.Fatalf("RunCleanup: %v", err)
 		}

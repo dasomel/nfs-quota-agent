@@ -109,3 +109,29 @@ func TestGetLimits(t *testing.T) {
 		})
 	}
 }
+
+func TestGetExt4ProjectHardLimit(t *testing.T) {
+	for label, tc := range map[string]struct {
+		rows   string
+		limit  uint64
+		listed bool
+	}{
+		"by name":            {"vol -- 4 0 100 1 0 0\n", 102400, true},
+		"by id":              {"#9 +- 4 0 100 1 0 0\n", 102400, true},
+		"listed, no limit":   {"vol -- 4 0 0 1 0 0\n", 0, true},
+		"another project":    {"other -- 4 0 100 1 0 0\n#8 -- 4 0 100 1 0 0\n", 0, false},
+		"header and nothing": {"Project used soft hard grace used soft hard\n---\n", 0, false},
+	} {
+		t.Run(label, func(t *testing.T) {
+			withFakeRunner(t, &fakeRunner{fn: func(string, ...string) ([]byte, error) { return []byte(tc.rows), nil }})
+			limit, listed, err := GetExt4ProjectHardLimit("/data", "9", "vol")
+			if err != nil || limit != tc.limit || listed != tc.listed {
+				t.Fatalf("= %d, %v, %v; want %d, %v", limit, listed, err, tc.limit, tc.listed)
+			}
+		})
+	}
+	withFakeRunner(t, &fakeRunner{fn: func(string, ...string) ([]byte, error) { return nil, errors.New("exit status 1") }})
+	if _, _, err := GetExt4ProjectHardLimit("/data", "9", "vol"); err == nil {
+		t.Fatal("want the repquota error")
+	}
+}
