@@ -211,6 +211,12 @@ type QuotaAgent struct {
 	// and applies as today: it has no on-disk history to be suspicious of.
 	priorUsageFromDisk map[string]uint64
 
+	// usageRefusals holds, per localPath, the last directory measurement the
+	// shrink guard refused on, so it is not walked again for
+	// remeasureInterval. Never used to approve. Guarded by mu; pruned with
+	// appliedQuotas.
+	usageRefusals map[string]usageMeasurement
+
 	// primed is true once primeAppliedQuotasFromDiskOnce has successfully
 	// filled priorEnforcedFromDisk/priorUsageFromDisk from a nil-error
 	// report read -- guarded by mu, not a sync.Once: a sync.Once fires
@@ -409,6 +415,7 @@ func NewQuotaAgent(client kubernetes.Interface, nfsBasePath, nfsServerPath, prov
 		appliedQuotas:                   make(map[string]appliedQuota),
 		priorEnforcedFromDisk:           make(map[string]uint64),
 		priorUsageFromDisk:              make(map[string]uint64),
+		usageRefusals:                   make(map[string]usageMeasurement),
 		shrinkGuardRejectWarned:         make(map[string]struct{}),
 		notEnforcedWarned:               make(map[string]struct{}),
 		policyUnavailableWarned:         make(map[string]struct{}),
@@ -1342,6 +1349,11 @@ func (a *QuotaAgent) pruneAppliedQuotas(live map[string]struct{}, liveNames map[
 			delete(a.shrinkGuardRejectWarned, path)
 		}
 	}
+	for path := range a.usageRefusals {
+		if _, ok := live[path]; !ok {
+			delete(a.usageRefusals, path)
+		}
+	}
 	for name := range a.policyUnavailableWarned {
 		if _, ok := liveNames[name]; !ok {
 			delete(a.policyUnavailableWarned, name)
@@ -1571,6 +1583,25 @@ func (a *QuotaAgent) liveLimit(localPath string, snap *passUsageSnapshot) (limit
 // produces -- populated by syncAllQuotas' PV loop and watch.go via
 // reconcile_queue.go's ensureQuotaWith.
 //
+// D3 (#306): when the shrink guard needs a directory measured, the attempt
+// gives up mu and returns measurementNeededError; the walk then runs
+// unlocked and the whole attempt is run again, so nothing read before the
+// walk (cache entry, project ID, enforcement state, another goroutine's apply
+// of this same PV) is trusted after it. Cost: one repeated attempt, only in
+// that case. Escape hatch: none needed; the second attempt never asks again.
+func (a *QuotaAgent) ensureQuotaMutatedWith(ctx context.Context, pv *v1.PersistentVolume, effectiveBytes int64, snap *passUsageSnapshot, pa *policyAttempt) (mutated bool, err error) {
+	mutated, err = a.ensureQuotaAttempt(ctx, pv, effectiveBytes, snap, pa, nil)
+	var needed *measurementNeededError
+	if errors.As(err, &needed) {
+		fresh := measureUsage(needed.path)
+		mutated, err = a.ensureQuotaAttempt(ctx, pv, effectiveBytes, snap, pa, &fresh)
+	}
+	return mutated, err
+}
+
+// ensureQuotaAttempt is one pass of ensureQuotaMutatedWith. fresh is the
+// directory measurement taken for this call, nil on the first pass.
+//
 // Every call to this function is one reconcile attempt for pv (#14): a
 // fresh correlationID is generated here, once, at entry, and threaded into
 // every audit entry and structured slog line this specific call emits, so
@@ -1580,7 +1611,7 @@ func (a *QuotaAgent) liveLimit(localPath string, snap *passUsageSnapshot) (limit
 // syncAllQuotas path go through, which is why generating it here -- rather
 // than in either caller -- covers both without changing either caller's
 // signature.
-func (a *QuotaAgent) ensureQuotaMutatedWith(ctx context.Context, pv *v1.PersistentVolume, effectiveBytes int64, snap *passUsageSnapshot, pa *policyAttempt) (mutated bool, err error) {
+func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVolume, effectiveBytes int64, snap *passUsageSnapshot, pa *policyAttempt, fresh *usageMeasurement) (mutated bool, err error) {
 	correlationID := newCorrelationID()
 
 	// policyProv is nil whenever pa is nil or matched no policy (pa.winner
@@ -1957,11 +1988,67 @@ func (a *QuotaAgent) ensureQuotaMutatedWith(ctx context.Context, pv *v1.Persiste
 		// this immediately put the volume over its new limit." usageForGuard
 		// (#92) consults snap first when one was given -- see its doc
 		// comment for why that's safe here.
-		used, ok := a.usageForGuard(localPath, snap)
+		// A measurement exists only because the first pass read the report and
+		// found no row, so it is not read again (#92: one read per attempt).
+		measuredNow := fresh != nil && fresh.path == localPath && suspectBrownfield
+		var used uint64
+		var ok bool
+		var reportErr error
+		if !measuredNow {
+			used, ok, reportErr = a.usageForGuard(localPath, snap)
+		}
+
+		// D1 (#306): the startup snapshot alone refuses a directory that may
+		// since have been removed and created again. When the report was read
+		// and has no row for this path (no project), measure the directory now
+		// and decide on that. Only then: a failed report still refuses (#90(b)),
+		// a path with a row keeps using it, and a real shrink is unchanged.
+		// Cost: a directory walk. Escape hatch: a failed or partial walk
+		// refuses, as before.
+		usageSource := "quota report"
+		var measureErr error
+		if !ok && reportErr == nil && suspectBrownfield {
+			// D2 (#306): a refused path is walked again at most once per
+			// remeasureInterval; only a refusal is ever reused, so a larger
+			// limit that covers the last measurement is measured at once.
+			// Cost: data removed by an operator is noticed up to that interval
+			// late. Escape hatch: restart the agent.
+			var m usageMeasurement
+			last, cached := a.usageRefusals[localPath]
+			switch {
+			case measuredNow:
+				m = *fresh
+			case cached && time.Since(last.at) < remeasureInterval && (last.err != nil || last.used > uint64(enforcedBytes)):
+				m = last
+			default:
+				return false, &measurementNeededError{path: localPath}
+			}
+			usageSource, measureErr = "directory walk", m.err
+			used, ok = m.used, m.err == nil
+			if ok && used <= uint64(enforcedBytes) {
+				// The snapshot entry is forgotten only once the limit is in
+				// force: a failed apply must still be measured next time.
+				defer func() {
+					if mutated {
+						delete(a.priorUsageFromDisk, localPath)
+						delete(a.usageRefusals, localPath)
+					}
+				}()
+			} else {
+				a.usageRefusals[localPath] = m
+			}
+		}
+
 		if !ok || used > uint64(enforcedBytes) {
 			priorUsage := a.priorUsageFromDisk[localPath]
 			var shrinkErr error
 			switch {
+			case measureErr != nil:
+				shrinkErr = fmt.Errorf("%w: PV %s has no project quota associated with it yet, and measuring %s failed: %v -- refusing because the startup snapshot recorded %s already used there, which the requested %s (enforced as %s) may not cover",
+					errUnsafeShrink, pv.Name, localPath, measureErr, util.FormatBytes(int64(priorUsage)), util.FormatBytes(sizeBytes), util.FormatBytes(enforcedBytes))
+			case usageSource == "directory walk":
+				shrinkErr = fmt.Errorf("%w: PV %s has no project quota associated with it yet, and its directory %s holds %s (measured), more than the requested %s (enforced as %s)",
+					errUnsafeShrink, pv.Name, localPath, util.FormatBytes(int64(used)), util.FormatBytes(sizeBytes), util.FormatBytes(enforcedBytes))
 			case !ok && suspectBrownfield:
 				// The headline #90(a) case: there's no project ID associated
 				// with this path yet, so a live report read can never find
@@ -2000,6 +2087,7 @@ func (a *QuotaAgent) ensureQuotaMutatedWith(ctx context.Context, pv *v1.Persiste
 					"currentEnforced", util.FormatBytes(int64(currentEnforced)), "requestedQuota", util.FormatBytes(sizeBytes),
 					"usageKnown", ok, "currentUsage", util.FormatBytes(int64(used)),
 					"suspectBrownfield", suspectBrownfield, "priorUsageFromDiskSnapshot", util.FormatBytes(int64(priorUsage)),
+					"usageSource", usageSource, "measureError", measureErr,
 					"correlation_id", correlationID)
 				// Emitted here, not from recordEnforcement, because this
 				// outcome exists independently of any QuotaPolicy claim -- and
@@ -2200,13 +2288,16 @@ func (a *QuotaAgent) ensureQuotaMutatedWith(ctx context.Context, pv *v1.Persiste
 // map (today it discards everything but quotaMap), and to be threaded
 // through ensureQuota's per-PV call site the way syncAllQuotas' drift check
 // already threads its own report fetch.
-func (a *QuotaAgent) currentUsageBytes(localPath string) (used uint64, ok bool) {
+//
+// err is non-nil only when the report could not be read, which tells that
+// apart from a path with no row (#306).
+func (a *QuotaAgent) currentUsageBytes(localPath string) (used uint64, ok bool, err error) {
 	usageMap, err := status.GetReportedUsage(a.nfsBasePath, a.fsType, a.projectsFile, a.projidFile)
 	if err != nil {
-		return 0, false
+		return 0, false, err
 	}
 	used, ok = usageMap[localPath]
-	return used, ok
+	return used, ok, nil
 }
 
 // usageForGuard answers the shrink guard's "what is localPath's current
@@ -2229,7 +2320,7 @@ func (a *QuotaAgent) currentUsageBytes(localPath string) (used uint64, ok bool) 
 // error is treated the same as "everything is absent" (0, false) for
 // every subsequent caller this pass, logged once here instead of once per
 // PV.
-func (a *QuotaAgent) usageForGuard(localPath string, snap *passUsageSnapshot) (used uint64, ok bool) {
+func (a *QuotaAgent) usageForGuard(localPath string, snap *passUsageSnapshot) (used uint64, ok bool, reportErr error) {
 	if snap == nil {
 		return a.currentUsageBytes(localPath)
 	}
@@ -2248,12 +2339,49 @@ func (a *QuotaAgent) usageForGuard(localPath string, snap *passUsageSnapshot) (u
 		}
 	}
 	if snap.err != nil {
-		return 0, false
+		return 0, false, snap.err
 	}
 	if _, present := snap.known[localPath]; !present {
-		return 0, false
+		return 0, false, nil
 	}
 	return a.currentUsageBytes(localPath)
+}
+
+// remeasureInterval is how long a refusal based on a directory measurement
+// (or on a failed one) is reused before the directory is walked again (D2).
+const remeasureInterval = 5 * time.Minute
+
+// usageMeasurement is what walking one directory found.
+type usageMeasurement struct {
+	path string
+	used uint64
+	err  error
+	at   time.Time
+}
+
+// measurementNeededError asks ensureQuotaMutatedWith to measure path without
+// mu held and run the attempt again (D3).
+type measurementNeededError struct{ path string }
+
+func (e *measurementNeededError) Error() string { return "directory not measured yet: " + e.path }
+
+// measureUsage walks path with usedOnDisk, which fails on anything it cannot
+// read. path itself must be a real directory: the walk would not follow a
+// symbolic link and would report the data behind it as nothing. Call without
+// mu held: the walk grows with the number of files and takes no deadline.
+func measureUsage(path string) usageMeasurement {
+	m := usageMeasurement{path: path}
+	info, err := os.Lstat(path)
+	switch {
+	case err != nil:
+		m.err = err
+	case !info.IsDir():
+		m.err = fmt.Errorf("%s is not a directory", path)
+	default:
+		m.used, m.err = usedOnDisk(path)
+	}
+	m.at = time.Now()
+	return m
 }
 
 // primeAppliedQuotasFromDiskOnceLogEvery rate-limits

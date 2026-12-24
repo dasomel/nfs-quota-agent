@@ -51,7 +51,7 @@ Rules for a consumer:
 | Reason | Cause | Is a limit in force? | Who can fix it |
 |---|---|---|---|
 | `LimitsNotEnforced` | The filesystem has no quota or accepts limits without enforcing them | No | Node administrator: see the [README](../README.md#enabling-project-quota) |
-| `UnsafeShrinkRejected` | The new limit is below current usage, or usage could not be read | The previous one, if there was one | Tenant: free space or request more. Administrator: if usage cannot be read |
+| `UnsafeShrinkRejected` | The new limit is below current usage, or usage could not be read. A directory with no project is measured, at most every 5 minutes while refused | The previous one, if there was one | Tenant: free space or request more. Administrator: if usage cannot be read |
 | `EnforcementFailed` | Setting the limit or reading it back failed | Unknown | Administrator: agent log |
 | `FilesystemUnavailable` | The volume's directory is gone | No | Administrator |
 | `PolicyUnavailable` | The agent could not read the `QuotaPolicy` objects or PVC labels that decide this volume, and the size it would request differs from the limit in force, or that limit could not be read | Yes, the one already on the path, unchanged. Unknown if it could not be read | Usually clears by itself. Administrator: API access and RBAC of the agent |

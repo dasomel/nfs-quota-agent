@@ -726,11 +726,26 @@ off writes." The guard now rejects (`ok=false || used > enforcedBytes`,
 confirmed, holding the previous quota rather than risking an unverified
 decrease.
 
+**A directory with no project is measured (#306).** The startup snapshot
+is never refreshed, so on its own it kept refusing a directory that had been
+removed and created again. When the claim is suspected brownfield and the
+report was read but has no row for the path, the agent walks the directory
+now, without holding `a.mu`, runs the attempt again and decides on what it
+measured: at or below the enforced limit it applies and forgets the snapshot
+entry; above it, or when any part cannot be read, or when the path is not a
+real directory, it refuses. A refusal is reused for 5 minutes before the
+directory is walked again; a larger limit that covers the last measurement is
+measured at once. A report that cannot be read still refuses without a walk.
+The walk has no deadline and grows with the number of files.
+
 **Known, accepted gap**: usage is sampled once, synchronously, inside the
 same `a.mu`-held critical section that then calls `applyQuota` — an NFS
 client can still write between the sample and the apply, so this narrows
 the unsafe-shrink window without closing it completely (closing it fully
 would need transactional filesystem semantics this agent doesn't have).
+A measured directory (#306) is sampled before the lock is retaken, so its
+window is longer; once the limit is applied, the kernel refuses further
+growth past it.
 The sparse/preallocated-file undercount risk described in earlier
 revisions of this section no longer applies to this guard specifically:
 `GetReportedUsage` reads the quota subsystem's own report
