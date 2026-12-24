@@ -95,7 +95,45 @@ type PVInfo struct {
 	Capacity    string
 	IsBound     bool
 	QuotaStatus string
+
+	QuotaStatusReason  string
+	EnforcedLimitBytes uint64
+	// Fallback marks a path mapped by basename only (pvpath.LocalPath.Fallback).
+	Fallback bool
+	// Outside marks a PV whose mapped path is not under the base path (or that
+	// has no NFS path). Such a path is never shown or joined to a directory.
+	Outside bool
 }
+
+// pvListing is the outcome of one PV listing, grouped by local path. Readers
+// must not modify it.
+type pvListing struct {
+	byPath map[string][]*PVInfo
+	failed bool
+	at     time.Time
+}
+
+// pvFlight is one List in progress; result is set before done is closed.
+type pvFlight struct {
+	done   chan struct{}
+	result pvListing
+}
+
+// D22: /api/status and /api/quotas are fetched together on every refresh, so
+// they share one PV listing. PV data on the page is at most this much older
+// than the cluster's (the UI never writes PVs, so nothing invalidates it).
+//
+// D26: concurrent callers share one List and its result, error included, and
+// no lock is held while it runs. The List keeps the first caller's context
+// values but not its cancellation, so a closed tab does not fail the others;
+// pvListTimeout bounds it instead (below the server's 30s write timeout). A
+// failure is cached for pvListingErrorTTL so a failing API server is not asked
+// by every request. Cost: recovery shows up to that much later.
+const (
+	pvListingTTL      = 3 * time.Second
+	pvListingErrorTTL = 2 * time.Second
+	pvListTimeout     = 5 * time.Second
+)
 
 // FileInfo represents a file or directory entry
 type FileInfo struct {
@@ -144,6 +182,11 @@ type Server struct {
 	rejectMu         sync.Mutex
 	lastRejectLog    time.Time
 	rejectSuppressed int
+
+	pvMu      sync.Mutex // guards pvCache and pvPending; never held across a List
+	pvCache   pvListing
+	pvPending *pvFlight
+	pvTimeout time.Duration // test override of pvListTimeout
 }
 
 // D11: unauthenticated callers control how often a rejection happens and how
@@ -201,6 +244,7 @@ func (ui *Server) routes() http.Handler {
 	mux.HandleFunc("/api/violations", ui.authMiddleware(ui.handleAPIViolations))
 	mux.HandleFunc("/api/quota-policies", ui.authMiddleware(ui.handleAPIQuotaPolicies))
 	mux.HandleFunc("/api/files", ui.authMiddleware(ui.handleAPIFiles))
+	mux.HandleFunc("/api/quota-reasons", ui.authMiddleware(ui.handleAPIQuotaReasons))
 
 	// D7: refuse cross-origin browser writes (CSRF). Without a token, any page
 	// the operator visits could otherwise POST a cleanup or delete. GET, HEAD,
@@ -252,12 +296,13 @@ func (ui *Server) handleAPIStatus(w http.ResponseWriter, r *http.Request) {
 	dirUsages, _ := status.GetDirUsages(ui.basePath, fsType, projectsFile, projidFile)
 
 	var totalUsed, totalQuota uint64
-	var warningCount, exceededCount, okCount int
+	var warningCount, exceededCount, okCount, quotaDirs int
 
 	for _, du := range dirUsages {
 		totalUsed += du.Used
 		totalQuota += du.Quota
 		if du.Quota > 0 {
+			quotaDirs++
 			if du.QuotaPct >= 100 {
 				exceededCount++
 			} else if du.QuotaPct >= 90 {
@@ -277,12 +322,30 @@ func (ui *Server) handleAPIStatus(w http.ResponseWriter, r *http.Request) {
 	// on the nil check below.
 	haActive := ui.agent == nil || ui.agent.HAActive()
 
+	// Counted over the same rows /api/quotas returns, so failed volumes whose
+	// directory is gone are included.
+	pvMap, pvStatusAvailable := ui.listPVInfo(r.Context())
+	quotaStatusCounts := map[string]int{"applied": 0, "pending": 0, quotaStatusFailed: 0, "unknown": 0}
+	for _, row := range quotaRows(dirUsages, pvMap) {
+		if row["pvName"] == "" {
+			continue
+		}
+		st, _ := row["quotaStatus"].(string)
+		if _, ok := quotaStatusCounts[st]; !ok {
+			st = "unknown"
+		}
+		quotaStatusCounts[st]++
+	}
+
 	response := map[string]interface{}{
 		"timestamp":  time.Now().Format(time.RFC3339),
 		"path":       ui.basePath,
 		"filesystem": fsType,
 		"fsType":     fsType,
 		"haActive":   haActive,
+		// false means apply failures cannot be seen (no Kubernetes client, or
+		// listing PVs failed), not that there are none.
+		"pvStatusAvailable": pvStatusAvailable,
 		"disk": map[string]interface{}{
 			"total":        diskUsage.Total,
 			"used":         diskUsage.Used,
@@ -301,43 +364,111 @@ func (ui *Server) handleAPIStatus(w http.ResponseWriter, r *http.Request) {
 			"okCount":          okCount,
 			"warningCount":     warningCount,
 			"exceededCount":    exceededCount,
+
+			"quotaDirectories":  quotaDirs,
+			"quotaStatusCounts": quotaStatusCounts,
+			"failedCount":       quotaStatusCounts[quotaStatusFailed],
 		},
 	}
 
 	_ = json.NewEncoder(w).Encode(response)
 }
 
-// getPVInfoMap returns a map of directory path to PV info
-func (ui *Server) getPVInfoMap(ctx context.Context) map[string]*PVInfo {
-	pvMap := make(map[string]*PVInfo)
-
+// listPVInfo returns the PVs by local path, and whether they could be listed at
+// all. Each path's PVs are in display order: direct mappings before basename
+// fallbacks, then by name.
+func (ui *Server) listPVInfo(ctx context.Context) (map[string][]*PVInfo, bool) {
 	if ui.client == nil {
-		return pvMap
+		return nil, false
 	}
 
-	pvList, err := ui.client.CoreV1().PersistentVolumes().List(ctx, metav1.ListOptions{})
+	ui.pvMu.Lock()
+	if c := ui.pvCache; !c.at.IsZero() {
+		ttl := pvListingTTL
+		if c.failed {
+			ttl = pvListingErrorTTL
+		}
+		if ui.clock().Sub(c.at) < ttl {
+			ui.pvMu.Unlock()
+			return c.byPath, !c.failed
+		}
+	}
+	flight := ui.pvPending
+	if flight == nil {
+		flight = &pvFlight{done: make(chan struct{})}
+		ui.pvPending = flight
+		go ui.runPVList(context.WithoutCancel(ctx), flight)
+	}
+	ui.pvMu.Unlock()
+
+	select {
+	case <-flight.done:
+		return flight.result.byPath, !flight.result.failed
+	case <-ctx.Done():
+		return nil, false
+	}
+}
+
+func (ui *Server) clock() time.Time {
+	if ui.now != nil {
+		return ui.now()
+	}
+	return time.Now()
+}
+
+func (ui *Server) runPVList(ctx context.Context, flight *pvFlight) {
+	timeout := pvListTimeout
+	if ui.pvTimeout > 0 {
+		timeout = ui.pvTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	byPath, err := ui.fetchPVInfo(ctx)
 	if err != nil {
 		slog.Warn("Failed to list PVs for UI", "error", err)
-		return pvMap
+	}
+	flight.result = pvListing{byPath: byPath, failed: err != nil, at: ui.clock()}
+
+	ui.pvMu.Lock()
+	ui.pvCache, ui.pvPending = flight.result, nil
+	ui.pvMu.Unlock()
+	close(flight.done)
+}
+
+func (ui *Server) fetchPVInfo(ctx context.Context) (map[string][]*PVInfo, error) {
+	pvList, err := ui.client.CoreV1().PersistentVolumes().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, err
 	}
 
+	byPath := make(map[string][]*PVInfo)
 	for _, pv := range pvList.Items {
 		nfsPath := pvpath.NFSPath(&pv)
-		if nfsPath == "" {
+		if nfsPath == "" && pv.Annotations[annotationQuotaStatus] != quotaStatusFailed {
 			continue
 		}
 
-		localPath := ui.nfsPathToLocal(nfsPath)
+		// D23: the same mapping the agent applies quotas with (pvpath.ToLocal).
+		// A result outside the base path (".." in the PV's path) is kept only so
+		// that a failure is still reported, without a path.
+		local := pvpath.ToLocal(nfsPath, ui.nfsServerPath, ui.basePath)
 
 		info := &PVInfo{
 			PVName:  pv.Name,
 			NfsPath: nfsPath,
 			Phase:   string(pv.Status.Phase),
 			IsBound: pv.Status.Phase == v1.VolumeBound,
+
+			Fallback: local.Fallback,
+			Outside:  nfsPath == "" || !pvpath.Contains(ui.basePath, local.Path),
 		}
 
 		if pv.Annotations != nil {
-			info.QuotaStatus = pv.Annotations["nfs.io/quota-status"]
+			info.QuotaStatus = pv.Annotations[annotationQuotaStatus]
+			info.QuotaStatusReason = pv.Annotations[annotationQuotaStatusReason]
+			// Anything but a plain non-negative integer counts as absent.
+			info.EnforcedLimitBytes, _ = strconv.ParseUint(pv.Annotations[annotationEnforcedLimitBytes], 10, 63)
 		}
 
 		if capacity, ok := pv.Spec.Capacity[v1.ResourceStorage]; ok {
@@ -349,16 +480,19 @@ func (ui *Server) getPVInfoMap(ctx context.Context) map[string]*PVInfo {
 			info.Namespace = pv.Spec.ClaimRef.Namespace
 		}
 
-		pvMap[localPath] = info
+		byPath[local.Path] = append(byPath[local.Path], info)
 	}
 
-	return pvMap
-}
+	for _, infos := range byPath {
+		sort.Slice(infos, func(i, j int) bool {
+			if infos[i].Fallback != infos[j].Fallback {
+				return !infos[i].Fallback
+			}
+			return infos[i].PVName < infos[j].PVName
+		})
+	}
 
-// nfsPathToLocal converts NFS server path to local mount path. Delegates to
-// pvpath.ToLocal, the same mapping agent and cleanup use.
-func (ui *Server) nfsPathToLocal(nfsPath string) string {
-	return pvpath.ToLocal(nfsPath, ui.nfsServerPath, ui.basePath).Path
+	return byPath, nil
 }
 
 func (ui *Server) handleAPIQuotas(w http.ResponseWriter, r *http.Request) {
@@ -373,8 +507,7 @@ func (ui *Server) handleAPIQuotas(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx := r.Context()
-	pvMap := ui.getPVInfoMap(ctx)
+	pvMap, _ := ui.listPVInfo(r.Context())
 
 	sort.Slice(dirUsages, func(i, j int) bool {
 		if dirUsages[i].Quota > 0 && dirUsages[j].Quota > 0 {
@@ -383,7 +516,14 @@ func (ui *Server) handleAPIQuotas(w http.ResponseWriter, r *http.Request) {
 		return dirUsages[i].Used > dirUsages[j].Used
 	})
 
+	_ = json.NewEncoder(w).Encode(quotaRows(dirUsages, pvMap))
+}
+
+// quotaRows builds one row per directory, joined with its first PV, plus one row
+// per failed PV that no directory row stands for.
+func quotaRows(dirUsages []status.DirUsage, pvMap map[string][]*PVInfo) []map[string]interface{} {
 	quotas := []map[string]interface{}{}
+	listed := make(map[*PVInfo]bool, len(dirUsages))
 	for _, du := range dirUsages {
 		st := "no_quota"
 		if du.Quota > 0 {
@@ -397,38 +537,90 @@ func (ui *Server) handleAPIQuotas(w http.ResponseWriter, r *http.Request) {
 		}
 
 		entry := map[string]interface{}{
-			"directory": filepath.Base(du.Path),
-			"path":      du.Path,
-			"used":      du.Used,
-			"usedStr":   util.FormatBytes(int64(du.Used)),
-			"quota":     du.Quota,
-			"quotaStr":  util.FormatBytes(int64(du.Quota)),
-			"usedPct":   du.QuotaPct,
-			"status":    st,
+			"directory":  filepath.Base(du.Path),
+			"path":       du.Path,
+			"used":       du.Used,
+			"usedStr":    util.FormatBytes(int64(du.Used)),
+			"quota":      du.Quota,
+			"quotaStr":   util.FormatBytes(int64(du.Quota)),
+			"usedPct":    du.QuotaPct,
+			"status":     st,
+			"usageKnown": true,
 		}
-
-		if pvInfo, ok := pvMap[du.Path]; ok {
-			entry["pvName"] = pvInfo.PVName
-			entry["pvPhase"] = pvInfo.Phase
-			entry["pvcName"] = pvInfo.PVCName
-			entry["namespace"] = pvInfo.Namespace
-			entry["isBound"] = pvInfo.IsBound
-			entry["pvStatus"] = "bound"
-			entry["quotaStatus"] = pvInfo.QuotaStatus
-		} else {
-			entry["pvName"] = ""
-			entry["pvPhase"] = ""
-			entry["pvcName"] = ""
-			entry["namespace"] = ""
-			entry["isBound"] = false
-			entry["pvStatus"] = "orphaned"
-			entry["quotaStatus"] = ""
+		var first *PVInfo
+		for _, info := range pvMap[du.Path] {
+			if !info.Outside {
+				first = info
+				listed[info] = true
+				break
+			}
 		}
-
+		addPVFields(entry, first)
+		entry["sharedPath"] = false
 		quotas = append(quotas, entry)
 	}
 
-	_ = json.NewEncoder(w).Encode(quotas)
+	// D19: every failed PV gets exactly one row, or the dashboard never shows
+	// it: its directory may be gone (FilesystemUnavailable means exactly that),
+	// or another PV on the same path may own the directory row.
+	type failedPV struct {
+		path   string
+		info   *PVInfo
+		shared bool
+	}
+	var missing []failedPV
+	for path, infos := range pvMap {
+		for _, info := range infos {
+			if info.QuotaStatus == quotaStatusFailed && !listed[info] {
+				missing = append(missing, failedPV{path, info, len(infos) > 1 && !info.Outside})
+			}
+		}
+	}
+	sort.Slice(missing, func(i, j int) bool { return missing[i].info.PVName < missing[j].info.PVName })
+	for _, m := range missing {
+		directory, path := filepath.Base(m.path), m.path
+		if m.info.Outside {
+			directory, path = "", ""
+		}
+		// usageKnown false: the page shows dashes and keeps the row out of the
+		// charts, so a shared directory is not counted twice.
+		entry := map[string]interface{}{
+			"directory":  directory,
+			"path":       path,
+			"used":       uint64(0),
+			"usedStr":    "-",
+			"quota":      uint64(0),
+			"quotaStr":   "-",
+			"usedPct":    float64(0),
+			"status":     "no_quota",
+			"usageKnown": false,
+			"sharedPath": m.shared,
+		}
+		addPVFields(entry, m.info)
+		quotas = append(quotas, entry)
+	}
+	return quotas
+}
+
+func addPVFields(entry map[string]interface{}, pvInfo *PVInfo) {
+	known := pvInfo != nil
+	entry["pvStatus"] = "bound"
+	if !known {
+		pvInfo = &PVInfo{}
+		entry["pvStatus"] = "orphaned"
+	}
+	entry["pvName"] = pvInfo.PVName
+	entry["pvPhase"] = pvInfo.Phase
+	entry["pvcName"] = pvInfo.PVCName
+	entry["namespace"] = pvInfo.Namespace
+	entry["isBound"] = pvInfo.IsBound
+	entry["quotaStatus"] = pvInfo.QuotaStatus
+	entry["quotaStatusReason"] = pvInfo.QuotaStatusReason
+	entry["enforcedLimitBytes"] = pvInfo.EnforcedLimitBytes
+	entry["enforcedLimitStr"] = ""
+	if pvInfo.EnforcedLimitBytes > 0 {
+		entry["enforcedLimitStr"] = util.FormatBytes(int64(pvInfo.EnforcedLimitBytes))
+	}
 }
 
 func (ui *Server) handleAPIAudit(w http.ResponseWriter, r *http.Request) {
@@ -520,6 +712,11 @@ func (ui *Server) handleAPIConfig(w http.ResponseWriter, r *http.Request) {
 		"quotaPolicyEnabled": ui.dynamicClient != nil,
 	}
 	_ = json.NewEncoder(w).Encode(config)
+}
+
+func (ui *Server) handleAPIQuotaReasons(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(reasonCatalogue)
 }
 
 func (ui *Server) handleAPIOrphans(w http.ResponseWriter, r *http.Request) {
