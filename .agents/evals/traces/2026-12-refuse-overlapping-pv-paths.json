@@ -62,7 +62,12 @@
     {
       "id": "e4b",
       "type": "bug_fix",
-      "summary": "After review: terminating PVs count, the watch path lists only to apply and during shutdown drain, the list is indexed, takeover no longer treats a basename-only volume as a user against a direct claimant, newly refused volumes re-apply the cached volumes under them, share-only, templated and differently spelled CSI attributes count, and an unreadable directory at the re-check is retried. Reproduction tests for the reviewed faults failed before the change; tests for the list timeout, the takeover refusal routing and those added after the mutation checks did not run against the earlier code."
+      "summary": "After review: terminating PVs count, the watch path lists only to apply and during shutdown drain, the list is indexed, newly refused volumes re-apply the cached volumes under them, share-only, templated and differently spelled CSI attributes count, and an unreadable directory at the re-check is retried. Reproduction tests for the reviewed faults failed before the change; tests for the list timeout, the takeover refusal routing and those added after the mutation checks did not run against the earlier code."
+    },
+    {
+      "id": "e4c",
+      "type": "bug_fix",
+      "summary": "Second review: the takeover counts every bound PV as a user again, basename-mapped or not, so a direct PV stays failed next to a basename holder until an administrator removes or re-points that one (XFS and ext4; on btrfs, which has no mappings, the direct PV's limit still replaces the holder's). The enforcement check now comes before the overlap check, so the watch path and the full sync give one reason. An unreachable ancestor walk and an unused function are removed. The tests for the takeover and the status alternation failed before the change."
     },
     {
       "id": "e5",

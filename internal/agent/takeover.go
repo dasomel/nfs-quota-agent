@@ -99,11 +99,13 @@ func (a *QuotaAgent) retireStaleMapping(ctx context.Context, pv *v1.PersistentVo
 			listed = true
 			continue
 		}
-		// The rule of checkPathOverlap: a volume that names the directory
-		// goes before one that only reaches it by basename, which is refused.
-		if !a.mapPV(pv).Fallback && a.reachesByBasenameOnly(other, paths[0]) {
-			continue
-		}
+		// D18: a volume reaching the path only by basename is a user too, even
+		// against a claimant that names it and though checkPathOverlap refuses
+		// that volume: which of the two is legitimate is a guess, and a wrong
+		// nfsServerPath makes every volume a basename one. Cost: a standoff,
+		// the claimant stays failed (XFS and ext4) and the basename volume is
+		// PathOverlap with the limit it has. Escape hatch: an administrator
+		// deletes or re-points the basename PV.
 		if slices.Contains(claim.Names, a.getProjectName(other)) || slices.Contains(paths, otherPath) {
 			return fmt.Errorf("PV %s still uses the mapping", other.Name)
 		}

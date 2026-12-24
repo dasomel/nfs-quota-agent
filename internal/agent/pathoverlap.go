@@ -78,14 +78,6 @@ func (a *QuotaAgent) occupiedDirs(pv *v1.PersistentVolume) []pvpath.LocalPath {
 	return dirs
 }
 
-// reachesByBasenameOnly reports whether pv's quota goes to dir by a basename
-// guess while nothing in pv names dir.
-func (a *QuotaAgent) reachesByBasenameOnly(pv *v1.PersistentVolume, dir string) bool {
-	mapped := a.mapPV(pv)
-	return mapped.Fallback && mapped.Path == dir &&
-		!slices.Contains(a.occupiedDirs(pv), pvpath.LocalPath{Path: dir})
-}
-
 // volumeDirs indexes the PVs that can own a directory: every bound one, whether
 // or not this agent manages it. One being deleted stays bound while pods can
 // still use it.
@@ -143,18 +135,12 @@ func overlaps(mapped, other pvpath.LocalPath) bool {
 }
 
 // candidates is the named directories that can overlap mapped: those below it
-// and, for a basename guess, itself and those above.
+// and, for a basename guess, itself. A guess is one level below the base path,
+// and the base path itself never counts (checkPVPath refuses the export).
 func (v *volumeDirs) candidates(mapped pvpath.LocalPath) []string {
 	dirs := slices.Clip(v.below[mapped.Path])
-	if mapped.Fallback {
-		for dir := mapped.Path; ; dir = filepath.Dir(dir) {
-			if _, ok := v.named[dir]; ok {
-				dirs = append(dirs, dir)
-			}
-			if dir == filepath.Dir(dir) {
-				break
-			}
-		}
+	if _, ok := v.named[mapped.Path]; ok && mapped.Fallback {
+		dirs = append(dirs, mapped.Path)
 	}
 	return dirs
 }
@@ -163,7 +149,8 @@ func (v *volumeDirs) candidates(mapped pvpath.LocalPath) []string {
 //
 // D17: a volume above others is refused, not the ones inside it, because an XFS
 // or ext4 project assignment walks the whole tree; a basename mapping is only a
-// guess, so it gives way to a direct one. Another volume counts only if its
+// guess, so it is refused where a direct one names the directory (which does not
+// hand the direct one its mapping, D18). Another volume counts only if its
 // directory passes checkPVPath and so exists on this node, which keeps PVs of
 // other NFS servers with the same layout from causing refusals. Cost: a PV for
 // a team's root gets no quota while volumes exist below it, including one

@@ -1865,8 +1865,26 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		return false, a.refusePath(ctx, pv, nfsPath, localPath, correlationID, err)
 	}
 	delete(a.unsafePathWarned, pv.Name)
+	if cause := a.enforcementError(); cause != nil {
+		a.requireReapply(localPath)
+		if _, warned := a.notEnforcedWarned[pv.Name]; !warned {
+			a.notEnforcedWarned[pv.Name] = struct{}{}
+			slog.Warn("Not applying quota: limits are not enforced",
+				"pv", pv.Name, "path", localPath, "error", cause, "correlation_id", correlationID)
+			a.eventRecorder.Event(pv, events.TypeWarning, events.QuotaApplyFailed,
+				"Quota for PV %s is not enforced: %v", pv.Name, cause)
+		}
+		a.markFailed(ctx, pv, localPath, correlationID, cause)
+		return false, fmt.Errorf("PV %s: %w", pv.Name, cause)
+	}
+
 	// Before the cache lookup, so a full sync judges an applied PV again. The
 	// watch path has no list until it is about to apply (D15).
+	//
+	// D19: after the enforcement check. The watch path has no list there, so
+	// asked the other way round it and the full sync gave an overlapping PV two
+	// reasons in turn. Cost: PathOverlap shows only once limits are enforced
+	// (nothing is applied until then). Escape hatch: fix enforcement.
 	if others != nil {
 		if err := a.checkPathOverlap(pv, others); err != nil {
 			// D16: without a verdict nothing is applied and no status is
@@ -1879,19 +1897,6 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 			return false, a.refusePath(ctx, pv, nfsPath, localPath, correlationID, err)
 		}
 		delete(a.overlapWarned, pv.Name)
-	}
-
-	if cause := a.enforcementError(); cause != nil {
-		a.requireReapply(localPath)
-		if _, warned := a.notEnforcedWarned[pv.Name]; !warned {
-			a.notEnforcedWarned[pv.Name] = struct{}{}
-			slog.Warn("Not applying quota: limits are not enforced",
-				"pv", pv.Name, "path", localPath, "error", cause, "correlation_id", correlationID)
-			a.eventRecorder.Event(pv, events.TypeWarning, events.QuotaApplyFailed,
-				"Quota for PV %s is not enforced: %v", pv.Name, cause)
-		}
-		a.markFailed(ctx, pv, localPath, correlationID, cause)
-		return false, fmt.Errorf("PV %s: %w", pv.Name, cause)
 	}
 
 	// Without the policy, the only proof of this volume's limit is what this

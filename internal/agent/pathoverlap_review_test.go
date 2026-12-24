@@ -19,12 +19,13 @@ package agent
 import (
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/dasomel/nfs-quota-agent/internal/apis/quota/v1alpha1"
 	"github.com/dasomel/nfs-quota-agent/internal/quota"
@@ -135,19 +136,16 @@ func TestPathOverlap_DoubleLeadingSlash(t *testing.T) {
 	}
 }
 
-// Takeover: a volume reaching the path by basename alone yields to one that
-// names it; every other pair keeps the refusal.
+// Takeover: every bound volume that reaches the path is a user of it, by
+// basename too, so no claimant gets the mapping of a live one.
 func TestTakeover_BasenameHolder(t *testing.T) {
 	const direct, guess = "/data/pvc-fb", "/elsewhere/pvc-fb"
-	for name, tc := range map[string]struct {
-		holder, claimant string
-		takesOver        bool
-	}{
-		"direct claimant, basename holder": {guess, direct, true},
-		"basename claimant, direct holder": {direct, guess, false},
-		"both direct":                      {direct, direct, false},
-		"both basename":                    {guess, "/other/pvc-fb", false},
-		"holder spelled with two slashes":  {"/" + direct, direct, false},
+	for name, tc := range map[string]struct{ holder, claimant string }{
+		"direct claimant, basename holder": {guess, direct},
+		"basename claimant, direct holder": {direct, guess},
+		"both direct":                      {direct, direct},
+		"both basename":                    {guess, "/other/pvc-fb"},
+		"holder spelled with two slashes":  {"/" + direct, direct},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, _ := newGuardFixture(t, quota.FSTypeXFS, "/data")
@@ -161,12 +159,6 @@ func TestTakeover_BasenameHolder(t *testing.T) {
 			f.a.mu.Lock()
 			defer f.a.mu.Unlock()
 			err := f.a.retireStaleMapping(context.Background(), claimant, path, project, f.a.hashProjectName(project), oneGi, false)
-			if tc.takesOver {
-				if err != nil || strings.Contains(f.mappings(t), "holder") {
-					t.Errorf("err = %v, mappings:\n%s", err, f.mappings(t))
-				}
-				return
-			}
 			if err == nil || !strings.Contains(err.Error(), "still uses the mapping") || f.mappings(t) != before {
 				t.Errorf("err = %v, mappings:\n%s", err, f.mappings(t))
 			}
@@ -174,42 +166,71 @@ func TestTakeover_BasenameHolder(t *testing.T) {
 	}
 }
 
-// The agent applies this holder to a directory its attributes, as the driver
-// reads them, do not name. It reaches it directly, so it is still a user.
-func TestTakeover_DirectHolderIsAUser(t *testing.T) {
-	f, _ := newGuardFixture(t, quota.FSTypeXFS, "/data")
-	f.a.provisionerName = "nfs.csi.k8s.io" // the holder's driver
-	path := filepath.Join(f.a.nfsBasePath, "pvc-holder")
-	if err := os.Mkdir(path, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	f.create(t, csiPV("pvc-holder", map[string]string{"share": "/data", "SubDir": "real"}))
-	f.sync(t)
-	claimant := f.create(t, newBoundPV("pvc-claimant", "/data/pvc-holder", 1))
-	project, before := f.a.getProjectName(claimant), f.mappings(t)
-
-	f.a.mu.Lock()
-	defer f.a.mu.Unlock()
-	err := f.a.retireStaleMapping(context.Background(), claimant, path, project, f.a.hashProjectName(project), oneGi, false)
-	if err == nil || !strings.Contains(err.Error(), "still uses the mapping") || f.mappings(t) != before {
-		t.Errorf("err = %v, mappings:\n%s", err, f.mappings(t))
-	}
-}
-
-// The basename volume was applied first; the one naming the directory gets it.
+// A volume naming the directory another reaches by basename does not get it:
+// the holder keeps its mapping and limit, and both stay failed until an
+// administrator removes or re-points one (D18).
 func TestTakeover_DirectVolumeAfterBasenameVolume(t *testing.T) {
 	for _, fsType := range []string{quota.FSTypeXFS, quota.FSTypeExt4} {
 		t.Run(fsType, func(t *testing.T) {
-			f, _ := newGuardFixture(t, fsType, "/data")
-			f.create(t, newBoundPV("pvc-fb1", "/elsewhere/pvc-fb", 1))
+			f, commands := newGuardFixture(t, fsType, "/data")
+			f.create(t, newBoundPV("pvc-fb1", "/srv/pvc-fb", 5))
 			f.sync(t)
 			f.statusOf(t, "pvc-fb1", QuotaStatusApplied, "")
+			dir := filepath.Join(f.a.nfsBasePath, "pvc-fb")
+			applied, assigned, mappings := commands(), f.commandsFor(dir), f.mappings(t)
+
 			f.create(t, newBoundPV("pvc-real", "/data/pvc-fb", 1))
+			round := func() {
+				f.sync(t)
+				processOne(t, f, f.pv(t, "pvc-real"))
+				processOne(t, f, f.pv(t, "pvc-fb1"))
+			}
+			round()
+			updates := f.pvUpdates()
+			for range 3 {
+				round()
+				f.statusOf(t, "pvc-fb1", QuotaStatusFailed, v1alpha1.ReasonPathOverlap)
+				f.statusOf(t, "pvc-real", QuotaStatusFailed, v1alpha1.ReasonEnforcementFailed)
+			}
+			if n := f.pvUpdates(); n != updates {
+				t.Errorf("PV updates in the standoff: %d -> %d", updates, n)
+			}
+			if got := f.mappings(t); got != mappings {
+				t.Errorf("mappings changed:\n%s", got)
+			}
+			if commands() != applied || f.commandsFor(dir) != assigned {
+				t.Errorf("apply commands ran: %d -> %d", applied, commands())
+			}
+
+			// The way out: remove the basename volume.
+			f.deletePV(t, "pvc-fb1")
 			f.sync(t)
-			f.sync(t)
-			f.sync(t)
-			f.statusOf(t, "pvc-fb1", QuotaStatusFailed, v1alpha1.ReasonPathOverlap)
 			f.statusOf(t, "pvc-real", QuotaStatusApplied, "")
 		})
 	}
+}
+
+// With limits not enforced, the full sync and the watch path give an
+// overlapping volume the same reason, so its status is written once.
+func TestPathOverlap_NotEnforcedStatusIsStable(t *testing.T) {
+	f, _ := newGuardFixture(t, quota.FSTypeXFS, "/data")
+	f.set(enforceOff)
+	f.create(t, newBoundPV("child", "/data/ns/pvc", 1))
+	f.create(t, newBoundPV("parent", "/data/ns", 2))
+	f.client.ClearActions()
+	for range 3 {
+		f.sync(t)
+		processOne(t, f, f.pv(t, "parent"))
+	}
+	writes := 0
+	for _, action := range f.client.Actions() {
+		update, ok := action.(k8stesting.UpdateAction)
+		if ok && update.GetObject().(*v1.PersistentVolume).Name == "parent" {
+			writes++
+		}
+	}
+	if writes != 1 {
+		t.Errorf("status writes for the overlapping PV = %d, want 1", writes)
+	}
+	f.statusOf(t, "parent", QuotaStatusFailed, v1alpha1.ReasonLimitsNotEnforced)
 }

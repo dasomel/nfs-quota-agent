@@ -118,7 +118,7 @@ securityContext:
   * mapped path, or a component above it, is not a directory.
 
   A refused PV is `failed` with reason `UnsafePath`. A PV whose directory does not exist on the node, a dangling link included, is skipped as before.
-* **Overlapping volumes**: the agent also refuses a PV (reason `PathOverlap`, [pathoverlap.go](../internal/agent/pathoverlap.go)) whose mapped directory strictly contains another PV's, or whose path is outside the configured server path and whose basename mapping is at or above a directory another PV maps to directly. The other PV counts while it is Bound (a PV being deleted stays Bound while pods can still use it) and its directory passes the checks above on this node, whether or not the agent manages it. Its directories are read from its NFS path, its `local` or `hostPath` path, or its CSI attributes in any letter case; a CSI volume with a share and no `subDir`, or a templated `subDir`, occupies the share. A volume inside another is applied; two PVs naming exactly the same directory are both applied, as before. A volume that names a directory also takes over the mapping of a volume that had reached it only by basename.
+* **Overlapping volumes**: the agent also refuses a PV (reason `PathOverlap`, [pathoverlap.go](../internal/agent/pathoverlap.go)) whose mapped directory strictly contains another PV's, or whose path is outside the configured server path and whose basename mapping is at or above a directory another PV maps to directly. The other PV counts while it is Bound (a PV being deleted stays Bound while pods can still use it) and its directory passes the checks above on this node, whether or not the agent manages it. Its directories are read from its NFS path, its `local` or `hostPath` path, or its CSI attributes in any letter case; a CSI volume with a share and no `subDir`, or a templated `subDir`, occupies the share. A volume inside another is applied; two PVs naming exactly the same directory are both applied, as before. A PV that names a directory another PV reaches only by basename does not take that volume's mapping: on XFS and ext4, if the other was applied first, the basename PV is `PathOverlap` with the limit it has and the direct PV stays `failed` (`EnforcementFailed`) until an administrator deletes or re-points the basename PV. Btrfs has no mappings, so there the direct PV is applied and its limit replaces the other's on the subvolume.
 * **Remaining**:
   * A link swapped in while the commands of one apply run is not seen.
   * A PV created inside another volume's directory makes the outer volume `PathOverlap`: it keeps the limit it already had but cannot be resized, and a volume that never had a limit gets none. Doing this takes the right to create PVs, a Bound claim for the new one and a directory that exists on the node.
@@ -126,7 +126,8 @@ securityContext:
   * Limits, project IDs and mapping lines that earlier applies set on a PV that is now refused are not removed; list and remove them as described under [Uninstall](../README.md#remove-all-the-agents-limits-xfs-and-ext4).
   * Two PVs outside the configured server path whose basename mappings are the same directory are not detected (the agent logs a warning for that mapping).
   * Paths that differ only in letter case are different paths.
-  * PVs of another NFS server count if this node has the very same directories.
+  * PVs of another NFS server count if this node has the very same directories. The same holds for a `hostPath` or `local` PV whose path lies under the server path and exists on this node, even if it is meant for a different node.
+  * After an agent restart, a volume inside another may be applied twice if it was applied before the outer one was refused (harmless: same values).
 
 ---
 
