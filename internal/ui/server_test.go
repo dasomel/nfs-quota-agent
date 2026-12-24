@@ -571,7 +571,7 @@ func TestHandleAPIOrphansDelete(t *testing.T) {
 			t.Fatalf("RemoveOrphan not called with expected path: %#v", agent.removedPaths)
 		}
 
-		entries, err := audit.QueryLog(logPath, audit.Filter{})
+		entries, _, err := audit.QueryLog(logPath, audit.Filter{})
 		if err != nil {
 			t.Fatalf("QueryLog: %v", err)
 		}
@@ -1898,5 +1898,27 @@ func TestStartServerWarnsWhenUnauthenticated(t *testing.T) {
 				t.Errorf("token value was logged: %s", out)
 			}
 		})
+	}
+}
+
+// A bad line in the log costs that line only, and the response says so.
+func TestHandleAPIAudit_SkippedLines(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "audit.log")
+	content := `{"action":"CREATE","path":"/a","success":true}` + "\n{cut\n" +
+		`{"action":"DELETE","path":"/b","success":true}` + "\n"
+	if err := os.WriteFile(logPath, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	(&Server{auditLogPath: logPath}).handleAPIAudit(w, httptest.NewRequest(http.MethodGet, "/api/audit", nil))
+
+	var resp struct {
+		Total   int           `json:"total"`
+		Skipped int           `json:"skipped"`
+		Entries []audit.Entry `json:"entries"`
+	}
+	decodeJSON(t, w.Body, &resp)
+	if w.Code != http.StatusOK || resp.Total != 2 || resp.Skipped != 1 || len(resp.Entries) != 2 {
+		t.Errorf("code %d, %+v", w.Code, resp)
 	}
 }

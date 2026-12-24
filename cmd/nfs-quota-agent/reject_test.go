@@ -2,11 +2,13 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestHelperMain runs main in a subprocess: flag errors exit the process.
@@ -22,8 +24,11 @@ func TestHelperMain(t *testing.T) {
 
 func runCLI(t *testing.T, args ...string) (stdout, stderr string, code int) {
 	t.Helper()
+	// A command that starts working instead of refusing would never return.
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
 	// #nosec G204 G702 -- re-runs this test binary
-	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperMain$")
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestHelperMain$")
 	cmd.Env = append(os.Environ(), "NFSQA_TEST_ARGS="+strings.Join(args, "\x1f"), "KUBERNETES_SERVICE_HOST=")
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut

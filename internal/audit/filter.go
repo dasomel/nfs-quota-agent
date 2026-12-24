@@ -17,6 +17,8 @@ limitations under the License.
 package audit
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -66,11 +68,13 @@ func (f Filter) Matches(entry Entry) bool {
 	return true
 }
 
-// QueryLog queries the audit log file
-func QueryLog(filePath string, filter Filter) ([]Entry, error) {
+// QueryLog returns the entries of the audit log that match filter, one entry
+// per line as Logger writes them. skipped counts the lines that are not an
+// entry, including a last line that is still being written.
+func QueryLog(filePath string, filter Filter) (entries []Entry, skipped int, err error) {
 	file, err := os.Open(filePath)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer func() {
 		if cerr := file.Close(); cerr != nil {
@@ -78,24 +82,28 @@ func QueryLog(filePath string, filter Filter) ([]Entry, error) {
 		}
 	}()
 
-	var entries []Entry
-	decoder := json.NewDecoder(file)
-
+	// D5: ReadBytes, not a Scanner: an error message can make a valid entry
+	// longer than any fixed buffer. Cost: a huge junk line is held in memory.
+	reader := bufio.NewReader(file)
 	for {
-		var entry Entry
-		if err := decoder.Decode(&entry); err != nil {
-			if err == io.EOF {
-				break
-			}
-			continue // Skip malformed entries
+		line, readErr := reader.ReadBytes('\n')
+		if readErr != nil && readErr != io.EOF {
+			return nil, 0, readErr
 		}
 
-		if filter.Matches(entry) {
-			entries = append(entries, entry)
+		if line = bytes.TrimSpace(line); len(line) > 0 {
+			var entry Entry
+			if err := json.Unmarshal(line, &entry); err != nil {
+				skipped++
+			} else if filter.Matches(entry) {
+				entries = append(entries, entry)
+			}
+		}
+
+		if readErr == io.EOF {
+			return entries, skipped, nil
 		}
 	}
-
-	return entries, nil
 }
 
 // removalNote says why a DELETE or CLEANUP entry removed something: "OK" alone

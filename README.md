@@ -345,7 +345,7 @@ kubectl -n nfs-quota-agent rollout status daemonset/nfs-quota-agent
 - Releases after v0.7.0 collect usage in the background, once per `config.syncInterval`, instead of on each scrape. Collection now runs every interval whether or not anything scrapes, where before it ran only when scraped: two commands per collection (`df` and the quota report, 240 an hour at 30s) plus the directory reads. The disk and directory usage series are absent until the first sample completes after a start, and a scrape no longer triggers a collection ([details](#prometheus-metrics)). With `events.enabled=true`, volumes near or at their limit now get `QuotaNearLimit` and `QuotaExceeded` Events, up to 50 per sync interval after a start.
 - Releases after v0.7.0 turn the metrics endpoint off when `config.metricsAddr` is empty (or `false`, `0`, `null`). Until then such an installation still served `/metrics`, `/health` and `/ready` on `:9090`, without probes; it stops serving them, and with them usage sampling and usage Events. Set `config.metricsAddr=:9090` to keep the endpoint (this also adds the probes). `metrics.serviceMonitor.enabled` or `metrics.prometheusRule.enabled` with an empty address now fails the render.
 - Releases after v0.7.0 [validate values](#values-are-validated), so `helm upgrade` now stops on a value that was silently broken before: a duration, path, address, port, number or enumeration as listed there that the agent or Kubernetes would not accept; `--set image.tag=306` (a number; use `--set-string`); an on/off key given a string such as `"false"`, which turned the feature **on**; and `--set key={}` for a map, which renders a list (use `key=null`). The few values that rendered before and are refused now are listed under [Values are validated](#values-are-validated).
-- Releases after v0.7.0 reject unknown or out-of-range command-line values, and change `audit --format=json` to a single document: check scripts and unit files ([details](#scripting-json-output-and-exit-codes)).
+- Releases after v0.7.0 reject unknown or out-of-range command-line values, and drop the `Found N audit entries:` line from `audit --format=json`: check scripts and unit files ([details](#scripting-json-output-and-exit-codes)).
 - Upgrading from a release older than v0.4.0 (which ran a `Deployment`): Helm deletes the `Deployment` and creates a `DaemonSet`, one pod per node matching `nodeSelector`. It is not a rolling update.
 
 ### Uninstall
@@ -937,13 +937,13 @@ nfs-quota-agent ui --path=/data --addr=:8080
 
 ### Scripting: JSON output and exit codes
 
-`status`, `top` and `audit` take `--format=json` (default `table`). Stdout then holds only JSON; warnings and errors go to stderr. Names are lowerCamelCase, sizes are integer bytes, times are RFC 3339, and every field is always present: `null` means there is no such value. A file name that is not valid UTF-8 has its invalid bytes replaced by U+FFFD.
+`status`, `top` and `audit` take `--format=json` (default `table`). Stdout then holds only JSON; warnings and errors go to stderr. Sizes are integer bytes and times are RFC 3339. In the `status` and `top` documents names are lowerCamelCase and every field is always present: `null` means there is no such value. `audit` prints the audit log's own entries, so it uses the log's `snake_case` names and omits fields an entry does not record. A file name that is not valid UTF-8 has its invalid bytes replaced by U+FFFD.
 
 | Command | Document |
 |---|---|
 | `status` | `timestamp`, `path`, `filesystem`, `disk{total,used,available,usedPct}`, `pvStatusAvailable`, `summary{totalDirectories,totalUsed,totalQuota,warningCount,exceededCount,failedCount}`, `quotas[]`, `warnings[]`. A row has `directory`, `path`, `used`, `quota`, `usedPct` (share of the quota), `status` (`ok`, `warning`, `exceeded`, `no_quota`), `pvName`, `quotaStatus` (`failed` or `null`), `quotaStatusReason`, `enforcedLimitBytes`. All rows are listed; `--all` affects the table only |
 | `top` | One line per snapshot (JSON Lines): `timestamp`, `path`, `filesystem`, `disk`, `quotas[]` (the first six row fields, up to `-n`), `warnings[]`. With `--watch`, one line every 5s |
-| `audit` | `total`, `entries[]` (oldest first): `timestamp`, `action`, `correlationId`, `pvName`, `namespace`, `pvcName`, `path`, `reason`, `replacedByPv`, `projectId`, `projectName`, `oldQuotaBytes`, `newQuotaBytes`, `enforcedQuotaBytes`, `fsType`, `success`, `error`, `nodeName`, `agentId`, `policy{name,uid,generation,outcome,decisionId}`. The log file itself and `/api/audit` keep their `snake_case` names |
+| `audit` | One line per entry (JSON Lines), oldest first, as stored in the log file: `timestamp`, `action`, `path`, `success`, and when recorded `correlation_id`, `pv_name`, `namespace`, `pvc_name`, `reason`, `replaced_by_pv`, `project_id`, `project_name`, `old_quota_bytes`, `new_quota_bytes`, `enforced_quota_bytes`, `fs_type`, `error`, `node_name`, `agent_id`, `policy{name,uid,generation,outcome,decision_id}`. No match prints nothing. A log line that is not an entry is skipped, with a count on stderr (`skipped` in `/api/audit`) |
 
 ```bash
 # directories at 90% or more of their quota
@@ -956,16 +956,16 @@ nfs-quota-agent status --path=/data --format=json | jq -e '.warnings == []' >/de
 nfs-quota-agent top --path=/data --watch --format=json | jq --unbuffered -r '.quotas[0].path'
 
 # failed operations
-nfs-quota-agent audit --format=json --fails-only | jq -r '.entries[] | [.timestamp, .pvName, .error] | @tsv'
+nfs-quota-agent audit --format=json --fails-only | jq -r '[.timestamp, .pv_name, .error] | @tsv'
 ```
 
 | Exit code | Meaning |
 |---|---|
 | `0` | Done, also when a filter matches nothing. `status` and `top` also exit 0 when the PVs cannot be listed or the quota report fails; see `warnings` (the table of `top`, and of `status` for a failed report, says nothing) |
 | `1` | The command failed (filesystem not detected, audit log unreadable, invalid `--start`, `--end` or interval, unknown command). No JSON document is written |
-| `2` | A flag is unknown or its value is not accepted. The message names the flag and the accepted values |
+| `2` | A flag is unknown or its value is not accepted (the message names the flag and the accepted values), or an argument is not expected (only `completion` takes one, the shell). Nothing is done |
 
-**Upgrading scripts.** Releases after v0.7.0 reject values that used to exit 0 or were silently replaced: an unknown `audit --action` (also a wrong case, such as `create`) listed nothing, an unknown `audit --format` printed the `text` form, an unknown `report --format` printed the table, and a negative `top -n` printed an empty table. A negative `audit --limit`, and `run` with a zero or negative `--sync-interval` (or `--cleanup-interval` / `--history-interval` with that feature on), crashed; they now stop at startup with a message. `audit --format=json` used to print a `Found N audit entries:` line followed by one `snake_case` object per line; it now writes the single document above, so `jq .pv_name` becomes `jq '.entries[].pvName'`.
+**Upgrading scripts.** Releases after v0.7.0 reject values that used to exit 0 or were silently replaced: an unknown `audit --action` (also a wrong case, such as `create`) listed nothing, an unknown `audit --format` printed the `text` form, an unknown `report --format` printed the table, and a negative `top -n` printed an empty table. An argument that is not a flag was ignored together with every flag after it (`cleanup --dry-run false --force` ran a dry run); it is now refused. Write boolean flags as `--dry-run=false`. A negative `audit --limit`, and `run` with a zero or negative `--sync-interval` (or `--cleanup-interval` / `--history-interval` with that feature on), crashed; they now stop at startup with a message. `audit --format=json` no longer prints the `Found N audit entries:` line before the entries, or `No audit entries found matching the filter.` when there are none; the entry lines are unchanged.
 
 Shell completion (`nfs-quota-agent completion bash|zsh|fish`) is generated from the flags the binary accepts; regenerate installed scripts after upgrading.
 

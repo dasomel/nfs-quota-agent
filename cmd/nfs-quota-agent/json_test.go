@@ -1,11 +1,11 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -164,18 +164,76 @@ func TestTopJSONShowsReportFailure(t *testing.T) {
 	}
 }
 
-func TestAuditJSON(t *testing.T) {
-	file := auditFile(t)
-	out := capture(t, &os.Stdout, func() { runAudit([]string{"--file", file, "--format=json", "--limit=2"}) })
-	doc := decodeStrict[audit.Document](t, out)
-	if doc.Total != 2 || len(doc.Entries) != 2 || str(doc.Entries[0].PVName) != "pv-b" ||
-		str(doc.Entries[0].Reason) != "pv_deleted" || str(doc.Entries[1].Error) != "boom" ||
-		doc.Entries[1].Policy == nil || doc.Entries[1].Policy.Outcome != "ClampedToMax" ||
-		doc.Entries[1].NewQuota != nil {
-		t.Errorf("doc = %+v", doc)
+// `audit --format=json` prints the log's own lines, so scripts can rely on the
+// log's field names.
+func TestAuditJSONPrintsTheStoredLines(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "audit.log")
+	logger, err := audit.NewLogger(audit.Config{Enabled: true, FilePath: file, NodeName: "n", AgentID: "a"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	empty := capture(t, &os.Stdout, func() { runAudit([]string{"--file", file, "--format=json", "--pv=absent"}) })
-	if !bytes.Contains([]byte(empty), []byte(`"entries": []`)) || decodeStrict[audit.Document](t, empty).Total != 0 {
-		t.Errorf("empty = %q", empty)
+	attempt := audit.AttemptContext{CorrelationID: "c", EnforcedQuota: 1024, Policy: &audit.PolicyProvenance{
+		Name: "p", UID: "u", Generation: 2, Outcome: "ClampedToMax", DecisionID: "d"}}
+	logger.LogQuotaCreate("pv-a", "team", "data", "/export/<a&b> \u2028\x1b é", "pv_a", 7, 1025, "xfs", nil, attempt)
+	logger.LogQuotaUpdate("pv-a", "/export/a", "pv_a", 7, 1025, 2048, "xfs", errors.New("boom\n\"x\""), attempt)
+	logger.LogQuotaDelete("pv-b", "/export/b", "pv_b", 8, nil,
+		audit.Removal{Reason: audit.ReasonPathTakenOver, ReplacedByPV: "pv-c", OldQuota: 5, FSType: "ext4"})
+	logger.LogCleanup("/export/c", "pv_c", 9, nil)
+	if err := logger.Close(); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := os.ReadFile(file) // #nosec G304 -- test temp dir
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	out := capture(t, &os.Stdout, func() { runAudit([]string{"--file", file, "--format=json"}) })
+	if out != string(stored) {
+		t.Errorf("got\n%s\nwant\n%s", out, stored)
+	}
+	lines := strings.SplitAfter(out, "\n")
+	for _, line := range lines[:len(lines)-1] {
+		var e audit.Entry
+		dec := json.NewDecoder(strings.NewReader(line))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&e); err != nil {
+			t.Fatalf("%v: %q", err, line)
+		}
+		again, err := json.Marshal(e)
+		if err != nil || string(again)+"\n" != line {
+			t.Errorf("re-marshal %v:\n%s\n%s", err, again, line)
+		}
+	}
+
+	limited := capture(t, &os.Stdout, func() { runAudit([]string{"--file", file, "--format=json", "--limit=1"}) })
+	if limited != lines[3] {
+		t.Errorf("--limit=1: %q", limited)
+	}
+	if empty := capture(t, &os.Stdout, func() {
+		runAudit([]string{"--file", file, "--format=json", "--pv=absent"})
+	}); empty != "" {
+		t.Errorf("no match: %q", empty)
+	}
+}
+
+func TestAuditCleanLogWarnsNothing(t *testing.T) {
+	if _, stderr, code := runCLI(t, "audit", "--file", auditFile(t), "--format=json"); code != 0 || stderr != "" {
+		t.Errorf("exit %d, stderr %q", code, stderr)
+	}
+}
+
+// One bad line costs that line: the rest is printed, exit 0, one warning.
+func TestAuditWarnsAboutSkippedLines(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "audit.log")
+	content := strings.Replace(auditFixture, "\n", "\n{cut\n", 1)
+	if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, format := range []string{"json", "table", "text"} {
+		stdout, stderr, code := runCLI(t, "audit", "--file", file, "--format", format)
+		want := "Warning: skipped 1 unreadable line(s) in " + file + "\n"
+		if code != 0 || stderr != want || !strings.Contains(stdout, "pv-b") || strings.Contains(stdout, "cut") {
+			t.Errorf("%s: exit %d, stdout %q, stderr %q", format, code, stdout, stderr)
+		}
 	}
 }

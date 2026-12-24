@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/dasomel/nfs-quota-agent/internal/completion"
 )
@@ -50,6 +51,20 @@ func completionCommands() []completion.Command {
 	return out
 }
 
+// rejectExtraArguments refuses the arguments a command without flags would
+// ignore: all of them, or all after the one it takes (completion's shell).
+func rejectExtraArguments(c command, args []string) {
+	taken := 0
+	if c.args != nil {
+		taken = 1
+	}
+	for i, a := range args {
+		if i >= taken && !strings.HasPrefix(a, "-") {
+			rejectArgument(c.name, a, "")
+		}
+	}
+}
+
 func dispatch(name string, args []string) {
 	switch name {
 	case "--version", "-v":
@@ -64,6 +79,7 @@ func dispatch(name string, args []string) {
 		if c.flags != nil {
 			c.flags(parseArgs(args))
 		} else {
+			rejectExtraArguments(c, args)
 			c.plain(args)
 		}
 		return

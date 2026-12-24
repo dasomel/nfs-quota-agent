@@ -178,10 +178,13 @@ func auditCmd(parse parseFunc) {
 	}
 
 	// Query audit log
-	entries, err := audit.QueryLog(filePath, filter)
+	entries, skipped, err := audit.QueryLog(filePath, filter)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error reading audit log: %v\n", err)
 		os.Exit(1)
+	}
+	if skipped > 0 {
+		fmt.Fprintf(os.Stderr, "Warning: skipped %d unreadable line(s) in %s\n", skipped, filePath)
 	}
 
 	// Apply limit

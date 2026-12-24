@@ -31,8 +31,37 @@ func parseArgs(args []string) parseFunc {
 			usage()
 			os.Exit(2)
 		}
+		if fs.NArg() > 0 {
+			rejectArgument(fs.Name(), fs.Arg(0), booleanBefore(fs, args[:len(args)-fs.NArg()]))
+		}
 		return true
 	}
+}
+
+// rejectArgument ends the process: flag stops at the first argument that is not
+// a flag, so running on would drop it and every flag after it.
+func rejectArgument(command, arg, boolFlag string) {
+	fmt.Fprintf(os.Stderr, "Error: %s: unexpected argument %q\n", command, arg)
+	if boolFlag != "" {
+		fmt.Fprintf(os.Stderr, "--%[1]s is a boolean flag: write --%[1]s=true or --%[1]s=false\n", boolFlag)
+	}
+	fmt.Fprintf(os.Stderr, "Run 'nfs-quota-agent %s --help' for usage.\n", command)
+	os.Exit(2)
+}
+
+// booleanBefore returns the name of the boolean flag that ends parsed, written
+// without a value, or "".
+func booleanBefore(fs *flag.FlagSet, parsed []string) string {
+	if len(parsed) == 0 || !strings.HasPrefix(parsed[len(parsed)-1], "-") {
+		return ""
+	}
+	name := strings.TrimLeft(parsed[len(parsed)-1], "-")
+	if f := fs.Lookup(name); f != nil {
+		if b, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && b.IsBoolFlag() {
+			return name
+		}
+	}
+	return ""
 }
 
 // enumValue is a string flag with a fixed set of values. Completion reads them

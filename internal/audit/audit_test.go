@@ -311,7 +311,7 @@ func TestQueryAuditLog(t *testing.T) {
 	logger.Close()
 
 	// Query all entries
-	entries, err := QueryLog(logPath, Filter{})
+	entries, _, err := QueryLog(logPath, Filter{})
 	if err != nil {
 		t.Fatalf("Failed to query audit log: %v", err)
 	}
@@ -321,7 +321,7 @@ func TestQueryAuditLog(t *testing.T) {
 	}
 
 	// Query with action filter
-	entries, err = QueryLog(logPath, Filter{Action: ActionCreate})
+	entries, _, err = QueryLog(logPath, Filter{Action: ActionCreate})
 	if err != nil {
 		t.Fatalf("Failed to query audit log: %v", err)
 	}
@@ -331,7 +331,7 @@ func TestQueryAuditLog(t *testing.T) {
 	}
 
 	// Query with namespace filter
-	entries, err = QueryLog(logPath, Filter{Namespace: "ns-1"})
+	entries, _, err = QueryLog(logPath, Filter{Namespace: "ns-1"})
 	if err != nil {
 		t.Fatalf("Failed to query audit log: %v", err)
 	}
@@ -368,7 +368,7 @@ func TestLogDecisionUpdated(t *testing.T) {
 	logger.LogDecisionUpdated("pv-1", "ns-1", "pvc-1", "/data/pvc-1", 1073741824, "xfs", attempt)
 	logger.Close()
 
-	entries, err := QueryLog(logPath, Filter{})
+	entries, _, err := QueryLog(logPath, Filter{})
 	if err != nil {
 		t.Fatalf("QueryLog: %v", err)
 	}
