@@ -272,11 +272,12 @@ The **Audit Logs** tab shows the audit log of quota operations (`--enable-audit`
 | DELETE `pv_deleted` | A PV the agent had applied a limit for is deleted | PV name, path, project. It records that the PV went away, not that a limit was removed: the limit and project mapping stay on the host |
 | DELETE `path_taken_over` | A deleted volume's mapping is removed because another PV uses its path or project | `replaced_by_pv` names that PV; the old PV's name is not known here |
 | DELETE `orphan_removed` | The project mapping of an orphan directory is removed | No PV name |
+| DELETE `cleanup_command` | The `cleanup` command, run with `--audit-log`, lifts a project's limit and removes its mapping | No PV name; a failure is recorded as failed with its error |
 | CLEANUP | An orphan directory, or what an interrupted clean-up left behind, is deleted | A failed or refused orphan removal is recorded as failed with its error. For leftovers only real deletion attempts are recorded, the same failure of the same directory once until it changes (or the agent restarts). Only directories named `.nqa-delete-<32 hex digits>`, as the agent names them, are leftovers |
 
 The reason is in the `reason` field of the log file and the API, and the `audit` command prints it after the entry; the table in the tab does not show it. Other entries are `ALLOCATE`, `VERIFY_FAILED`, `binding_rejected` and `decision_updated`, all about applying a limit.
 
-Not recorded: a PV deleted while the agent was not running, or before the agent had applied its limit; a standby instance's refusals; and deletions made by the `cleanup` command line tool. A failing audit write is logged and does not stop the operation.
+Not recorded: a PV deleted while the agent was not running, or before the agent had applied its limit; a standby instance's refusals; and removals by the `cleanup` command run without `--audit-log`. A failing audit write is logged and does not stop the operation.
 
 ---
 

@@ -907,17 +907,69 @@ nfs-quota-agent report --path=/data --format=json
 nfs-quota-agent report --path=/data --format=yaml --output=report.yaml
 nfs-quota-agent report --path=/data --format=csv --output=quotas.csv
 
-# Cleanup orphaned quotas (dry-run by default)
-nfs-quota-agent cleanup --path=/data --kubeconfig=~/.kube/config
-
-# Actually remove orphaned quotas
-nfs-quota-agent cleanup --path=/data --kubeconfig=~/.kube/config --dry-run=false
-
-# Force remove without confirmation
-nfs-quota-agent cleanup --path=/data --kubeconfig=~/.kube/config --dry-run=false --force
-
 # Start web UI dashboard
 nfs-quota-agent ui --path=/data --addr=:8080
+```
+
+### `cleanup` command
+
+`cleanup` lifts the limit of a project whose directory no PV uses (a deleted PV leaves its limit in force) and removes its `/etc/projects` and `/etc/projid` lines. It deletes no directory. XFS and ext4 only: on Btrfs it says so and does nothing.
+
+It is a dry run unless you pass `--dry-run=false`, and then asks before removing (`--force` skips the question). The dry run lists ID, name, current limit and path of what would be removed, and every other unused mapping with the reason it is skipped.
+
+On a chart install, run it inside the agent pod of the NFS server node. The files record paths as the agent sees them (`/export/...`), so `--path` must be the agent's `--nfs-base-path`; `--nfs-server-path` and `--provisioner-name` must match the agent's too.
+
+```bash
+# dry run
+kubectl exec -n nfs-quota-agent ds/nfs-quota-agent -- /nfs-quota-agent cleanup \
+  --path=/export --nfs-server-path=/data --provisioner-name=nfs.csi.k8s.io
+
+# remove, after a confirmation prompt
+kubectl exec -it -n nfs-quota-agent ds/nfs-quota-agent -- /nfs-quota-agent cleanup \
+  --path=/export --nfs-server-path=/data --provisioner-name=nfs.csi.k8s.io --dry-run=false
+```
+
+| Flag | Default | |
+|---|---|---|
+| `--projects-file`, `--projid-file` | `/etc/projects`, `/etc/projid` | The files the agent writes. `<path>/projects` and `<path>/projid`, read by earlier releases, are no longer read; a warning names them if they exist and differ |
+| `--audit-log` | empty (not recorded) | Each removal, or failure, as a `DELETE` entry with reason `cleanup_command`. With `audit.enabled`, use `/var/log/nfs-quota-agent/audit.log` |
+| `--state-dir` | `/var/lib/nfs-quota-agent` | Backup of a mapping file before it is rewritten |
+
+A project is removed only if all of this holds, otherwise it is skipped:
+
+- its name starts with `pv_` and its ID is one the agent derives from that name; a custom `nfs.io/project-name` is never removed
+- it has exactly one name and one path, inside `--path`
+- no PV may have its data at, under or above that path, or maps to that name (checked again right before each removal)
+
+The limit is lifted first. If that fails, the lines stay, the failure is reported and the exit code is non-zero. A directory that is kept is unlimited afterwards.
+
+The command and the agent share no lock: run it when no PV is being created, resized or deleted, and not on an HA standby.
+
+Example dry run:
+
+```
+NFS Quota Cleanup
+=================
+
+Path: /export
+NFS server path: /data
+Mode: DRY-RUN (no changes)
+
+Mapping files: /etc/projects, /etc/projid
+Found 2 confidently active NFS PersistentVolume path(s), 0 ambiguous
+
+Skipped 1 project(s) instead of guessing:
+
+  [SKIP] 7 (webroot) /export/webroot — project name "webroot" was not derived by the agent (no "pv_" prefix)
+
+Found 1 orphaned quotas:
+
+PROJECT_ID   PROJECT_NAME                        LIMIT        PATH
+------------------------------------------------------------------------------------------
+<id>         pv_deleted_app_data                 10.0 GiB     /export/deleted-app-data  [dir exists (2.5 GiB)]
+
+Dry-run mode: No changes made.
+Run with --dry-run=false to remove orphaned quotas. Directories are not deleted.
 ```
 
 ### Web UI Dashboard
@@ -963,28 +1015,6 @@ default-pvc-abc123         8.5 GiB   10 GiB    85.0%   OK
 prod-data-xyz789           9.8 GiB   10 GiB    98.0%   WARNING
 dev-logs-def456            5.2 GiB   5 GiB     104.0%  EXCEEDED
 ...
-```
-
-**cleanup command:**
-```
-NFS Quota Cleanup
-=================
-
-Path: /data
-Mode: DRY-RUN (no changes)
-
-Found 25 NFS PersistentVolumes in cluster
-
-Found 3 orphaned quotas:
-
-PROJECT_ID   PROJECT_NAME              PATH                                     STATUS
-------------------------------------------------------------------------------------------
-1234567890   pv_old_namespace_pvc_xxx  /data/old-namespace-pvc-xxx              dir missing
-2345678901   pv_deleted_app_data       /data/deleted-app-data                   dir exists (2.5 GiB)
-3456789012   pv_test_volume            /data/test-volume                        dir missing
-
-Dry-run mode: No changes made.
-Run with --dry-run=false to remove orphaned quotas.
 ```
 
 **top command:**

@@ -892,17 +892,69 @@ nfs-quota-agent report --path=/data --format=json
 nfs-quota-agent report --path=/data --format=yaml --output=report.yaml
 nfs-quota-agent report --path=/data --format=csv --output=quotas.csv
 
-# 고아 쿼타 정리 (기본: dry-run)
-nfs-quota-agent cleanup --path=/data --kubeconfig=~/.kube/config
-
-# 실제 삭제 실행
-nfs-quota-agent cleanup --path=/data --kubeconfig=~/.kube/config --dry-run=false
-
-# 확인 없이 강제 삭제
-nfs-quota-agent cleanup --path=/data --kubeconfig=~/.kube/config --dry-run=false --force
-
 # 웹 UI 대시보드 실행
 nfs-quota-agent ui --path=/data --addr=:8080
+```
+
+### `cleanup` 명령어
+
+`cleanup`은 어떤 PV도 디렉토리를 쓰지 않는 프로젝트의 리밋을 해제하고(PV를 삭제해도 리밋은 남습니다) `/etc/projects`, `/etc/projid`의 해당 줄을 지웁니다. 디렉토리는 삭제하지 않습니다. XFS와 ext4 전용이며, Btrfs에서는 지원하지 않는다고 알리고 아무것도 하지 않습니다.
+
+`--dry-run=false`를 주지 않으면 드라이런이고, 주면 삭제 전에 확인을 묻습니다(`--force`는 확인 생략). 드라이런은 삭제 대상의 ID, 이름, 현재 리밋, 경로와, 그 밖의 미사용 매핑을 건너뛰는 이유와 함께 보여 줍니다.
+
+차트로 설치했다면 NFS 서버 노드의 에이전트 파드 안에서 실행하십시오. 파일에는 에이전트가 보는 경로(`/export/...`)가 기록되므로 `--path`는 에이전트의 `--nfs-base-path`여야 하고, `--nfs-server-path`와 `--provisioner-name`도 에이전트와 같아야 합니다.
+
+```bash
+# 드라이런
+kubectl exec -n nfs-quota-agent ds/nfs-quota-agent -- /nfs-quota-agent cleanup \
+  --path=/export --nfs-server-path=/data --provisioner-name=nfs.csi.k8s.io
+
+# 확인 후 삭제
+kubectl exec -it -n nfs-quota-agent ds/nfs-quota-agent -- /nfs-quota-agent cleanup \
+  --path=/export --nfs-server-path=/data --provisioner-name=nfs.csi.k8s.io --dry-run=false
+```
+
+| 플래그 | 기본값 | |
+|---|---|---|
+| `--projects-file`, `--projid-file` | `/etc/projects`, `/etc/projid` | 에이전트가 쓰는 파일. 이전 릴리스가 읽던 `<path>/projects`, `<path>/projid`는 더 이상 읽지 않으며, 존재하고 내용이 다르면 경고합니다 |
+| `--audit-log` | 비어 있음(기록 안 함) | 삭제와 실패를 reason `cleanup_command`인 `DELETE` 항목으로 기록합니다. `audit.enabled`라면 `/var/log/nfs-quota-agent/audit.log` |
+| `--state-dir` | `/var/lib/nfs-quota-agent` | 매핑 파일을 다시 쓰기 전의 백업 |
+
+다음을 모두 만족하는 프로젝트만 삭제하고, 아니면 건너뜁니다.
+
+- 이름이 `pv_`로 시작하고 ID가 에이전트가 그 이름에서 만드는 값이어야 합니다. 커스텀 `nfs.io/project-name`은 삭제하지 않습니다
+- 이름과 경로가 정확히 하나씩이고 경로가 `--path` 안에 있어야 합니다
+- 어떤 PV의 데이터도 그 경로나 그 하위·상위에 있을 수 없고, 그 이름을 쓰는 PV가 없어야 합니다(각 삭제 직전에 다시 확인)
+
+리밋을 먼저 해제합니다. 실패하면 줄을 남기고 실패를 보고하며 종료 코드가 0이 아닙니다. 남겨진 디렉토리는 이후 무제한입니다.
+
+명령어와 에이전트 사이에는 잠금이 없습니다. PV가 생성·변경·삭제되지 않을 때 실행하고, HA standby에서는 실행하지 마십시오.
+
+드라이런 예:
+
+```
+NFS Quota Cleanup
+=================
+
+Path: /export
+NFS server path: /data
+Mode: DRY-RUN (no changes)
+
+Mapping files: /etc/projects, /etc/projid
+Found 2 confidently active NFS PersistentVolume path(s), 0 ambiguous
+
+Skipped 1 project(s) instead of guessing:
+
+  [SKIP] 7 (webroot) /export/webroot — project name "webroot" was not derived by the agent (no "pv_" prefix)
+
+Found 1 orphaned quotas:
+
+PROJECT_ID   PROJECT_NAME                        LIMIT        PATH
+------------------------------------------------------------------------------------------
+<id>         pv_deleted_app_data                 10.0 GiB     /export/deleted-app-data  [dir exists (2.5 GiB)]
+
+Dry-run mode: No changes made.
+Run with --dry-run=false to remove orphaned quotas. Directories are not deleted.
 ```
 
 ### 웹 UI 대시보드
@@ -948,28 +1000,6 @@ default-pvc-abc123         8.5 GiB   10 GiB    85.0%   OK
 prod-data-xyz789           9.8 GiB   10 GiB    98.0%   WARNING
 dev-logs-def456            5.2 GiB   5 GiB     104.0%  EXCEEDED
 ...
-```
-
-**cleanup 명령어:**
-```
-NFS Quota Cleanup
-=================
-
-Path: /data
-Mode: DRY-RUN (no changes)
-
-Found 25 NFS PersistentVolumes in cluster
-
-Found 3 orphaned quotas:
-
-PROJECT_ID   PROJECT_NAME              PATH                                     STATUS
-------------------------------------------------------------------------------------------
-1234567890   pv_old_namespace_pvc_xxx  /data/old-namespace-pvc-xxx              dir missing
-2345678901   pv_deleted_app_data       /data/deleted-app-data                   dir exists (2.5 GiB)
-3456789012   pv_test_volume            /data/test-volume                        dir missing
-
-Dry-run mode: No changes made.
-Run with --dry-run=false to remove orphaned quotas.
 ```
 
 **top 명령어:**

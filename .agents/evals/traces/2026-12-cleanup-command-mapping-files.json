@@ -1,0 +1,65 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-cleanup-command-mapping-files",
+  "task": "Make the cleanup command read the mapping files the agent writes and retire only the agent's unused projects (#310).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-cleanup-command-mapping-files.json",
+      "README-ko.md",
+      "README.md",
+      "cmd/nfs-quota-agent/main.go",
+      "docs/feature-guide.md",
+      "docs/feature-guide_ko.md",
+      "internal/audit/entry.go",
+      "internal/cleanup/agentfiles_test.go",
+      "internal/cleanup/agentrules.go",
+      "internal/cleanup/agentrules_test.go",
+      "internal/cleanup/cleanup.go",
+      "internal/cleanup/cleanup_test.go",
+      "internal/completion/completion.go"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Which mapping files the cleanup command reads, which entries it may retire, audit entries for its removals, its flags, completion and documents, and one audit reason constant. Not touched: internal/agent, internal/quota, argv construction, how the mapping files are written, RBAC, chart values."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "On main (dbb2dec), a unit test with a mapping for an unused directory in mapping files outside the base path, as the agent writes them, found 0 orphans instead of 1."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "The command reads /etc/projects and /etc/projid by default (flags override) and warns about differing files under the base path. It retires a project only with a pv_ name, a derived ID, one name, ID and path inside the base path, and no PV that may use the path or name; it lifts the limit before removing the lines, records audit entries and exits non-zero on failure."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "New tests pass, including ones that run the agent and compare its naming, takeover and orphan decisions with the command's copies.",
+      "scope": "Unit tests with fake Kubernetes API servers and a stubbed command runner on macOS arm64. No real quota filesystem or cluster was used.",
+      "evidence": [
+        "test:go-test-race-all-ok",
+        "test:make-fmt-check-vet",
+        "test:make-ci-selftest-90-ok",
+        "test:golangci-lint-linux-0-issues",
+        "policy:no-change-to-quota-argv-or-mapping-writes"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "In the unit tests the command lists and removes the agent's unused mappings and leaves the others."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Fix, tests and documentation in place; real-host verification is left to the lead."
+    }
+  ]
+}
