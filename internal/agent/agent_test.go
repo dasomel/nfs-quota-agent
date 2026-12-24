@@ -2261,12 +2261,11 @@ func TestPrime_DoesNotRefetchOnceSuccessful(t *testing.T) {
 	}
 }
 
-// TestPrime_UnprimedIsFailOpenAndObservable documents the honest window
-// this design accepts: while unprimed, a brownfield apply is silently
-// accepted (fail-open, not fail-closed -- see primeAppliedQuotasFromDiskOnce's
-// doc comment for why), and that state is observable via ShrinkGuardPrimed
-// rather than indistinguishable from "everything is fine."
-func TestPrime_UnprimedIsFailOpenAndObservable(t *testing.T) {
+// TestPrime_UnprimedStillMeasuresAndIsObservable: without the start-up
+// snapshot a directory holding more than the limit is still refused, because it
+// is measured before its first limit (#311), and the unprimed state shows in
+// ShrinkGuardPrimed.
+func TestPrime_UnprimedStillMeasuresAndIsObservable(t *testing.T) {
 	runner, _ := xfsHappyRunnerWithState()
 	withFakeRunner(t, runner)
 
@@ -2292,10 +2291,9 @@ func TestPrime_UnprimedIsFailOpenAndObservable(t *testing.T) {
 		t.Fatalf("expected unprimed before any prime attempt")
 	}
 
-	// No primeAppliedQuotasFromDiskOnce call at all -- the unprimed window
-	// this test documents.
-	if err := a.ensureQuota(ctx, pv, 1_000_000); err != nil {
-		t.Fatalf("expected the brownfield apply to be accepted while unprimed (fail-open), got %v", err)
+	// No primeAppliedQuotasFromDiskOnce call at all.
+	if err := a.ensureQuota(ctx, pv, 1_000_000); !errors.Is(err, errUnsafeShrink) {
+		t.Fatalf("err = %v, want errUnsafeShrink while unprimed", err)
 	}
 	if a.ShrinkGuardPrimed() {
 		t.Fatalf("ensureQuota must not itself prime the guard")

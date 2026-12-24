@@ -91,8 +91,8 @@ type AgentInfo interface {
 	// ShrinkGuardPrimed reports whether the shrink guard's brownfield
 	// snapshot (agent.QuotaAgent.priorUsageFromDisk/priorEnforcedFromDisk)
 	// has been successfully populated from an on-disk report at least once
-	// since process start. False means the guard is fail-open for its
-	// brownfield-suspicion check specifically (#93) -- see
+	// since process start. False means no limit or usage is known from disk
+	// yet (#93) -- see
 	// agent.QuotaAgent.ShrinkGuardPrimed's doc comment.
 	ShrinkGuardPrimed() bool
 	// ShrinkGuardPrimeFailures returns the cumulative count of failed
@@ -336,11 +336,11 @@ func (c *Collector) updateMetrics() {
 	fmt.Fprintf(&sb, "nfs_quota_agent_ha_active %d\n\n", haActive)
 
 	// Shrink guard prime state (#93). primed=0 means the brownfield
-	// suspicion check (suspectBrownfield in ensureQuotaMutated) is
-	// currently fail-open -- an operator watching this metric can tell a
+	// suspicion check (suspectBrownfield in ensureQuotaMutated) cannot fire,
+	// though a first apply still measures (D20) -- an operator watching can tell a
 	// transient startup report failure apart from silent, permanent
 	// exposure the way the old sync.Once-guarded prime would have left it.
-	sb.WriteString("# HELP nfs_quota_agent_shrink_guard_primed Whether the shrink guard's brownfield-suspicion snapshot has been successfully populated from an on-disk report at least once (1) or not yet (0, fail-open for that check)\n")
+	sb.WriteString("# HELP nfs_quota_agent_shrink_guard_primed Whether the shrink guard's brownfield-suspicion snapshot has been successfully populated from an on-disk report at least once (1) or not yet (0, only directory measurement guards a first apply)\n")
 	sb.WriteString("# TYPE nfs_quota_agent_shrink_guard_primed gauge\n")
 	shrinkGuardPrimed := 0
 	if c.agent.ShrinkGuardPrimed() {

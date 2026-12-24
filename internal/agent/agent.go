@@ -217,9 +217,8 @@ type QuotaAgent struct {
 	// problem and pay for one authoritative live read (currentUsageBytes)
 	// before deciding -- the same one it already pays for on a real shrink
 	// -- rather than trusting this best-effort, possibly-stale snapshot
-	// directly. A path never seen in the startup snapshot (created after
-	// startup) is simply absent here, which compares as "not exceeding"
-	// and applies as today: it has no on-disk history to be suspicious of.
+	// directly. An entry that does not exceed, or none, approves nothing: the
+	// directory may have filled since (D20).
 	// Once a directory measurement lets a limit through, its entry holds the
 	// measured usage instead (D6, ensureQuotaAttempt).
 	priorUsageFromDisk map[string]uint64
@@ -2100,9 +2099,17 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	// ever been recorded for this claim at all, in this process or on disk.
 	isShrink := currentEnforced > 0 && uint64(enforcedBytes) < currentEnforced
 	suspectBrownfield := currentEnforced == 0 && a.priorUsageFromDisk[localPath] > uint64(enforcedBytes)
+	// A snapshot that fits proves nothing about now (D20, D22, D23).
+	var firstApply, mapped bool
+	if currentEnforced == 0 && !suspectBrownfield && !reassert && !emptyDirectory(localPath) {
+		var other bool
+		mapped, other = a.projectLines(localPath, projectName)
+		firstApply = !other
+	}
+	needsUsage := suspectBrownfield || firstApply
 
 	// Re-applying the limit already in force cannot make anything worse.
-	if !reassert && (isShrink || suspectBrownfield) {
+	if !reassert && (isShrink || needsUsage) {
 		// #90(b): a report failure (or, for suspectBrownfield, a path the
 		// report has no entry for at all -- e.g. no project ID has ever been
 		// associated with it) must REJECT, not pass through. currentUsageBytes
@@ -2115,11 +2122,11 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		// comment for why that's safe here.
 		// A measurement exists only because the first pass read the report and
 		// found no row, so it is not read again (#92: one read per attempt).
-		measuredNow := fresh != nil && fresh.path == localPath && suspectBrownfield
+		measuredNow := fresh != nil && fresh.path == localPath && needsUsage
 		var used uint64
 		var ok bool
 		var reportErr error
-		if !measuredNow {
+		if !measuredNow && (!firstApply || mapped) {
 			used, ok, reportErr = a.usageForGuard(localPath, snap)
 		}
 
@@ -2133,7 +2140,7 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		usageSource := "quota report"
 		var measureErr error
 		var measured string // when the walk was made; empty without one
-		if !ok && reportErr == nil && suspectBrownfield {
+		if !ok && reportErr == nil && needsUsage {
 			// D2 (#306): a refusal is reused only for the PV object and the
 			// directory it was measured on, and only for a while (see
 			// usageMeasurement.reusable). Only a refusal is ever reused, so a
@@ -2201,18 +2208,23 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 				priorSource = "measured at " + at.UTC().Format(time.RFC3339)
 			}
 			recorded := fmt.Sprintf("last recorded usage (%s) is %s", priorSource, util.FormatBytes(int64(priorUsage)))
+			// Only a recorded figure above the limit is a reason of its own.
+			why := "what it holds is unknown"
+			if priorUsage > uint64(enforcedBytes) {
+				why = "the " + recorded + " there"
+			}
 			var shrinkErr error
 			switch {
 			case errors.Is(measureErr, errNotMeasuredYet):
-				shrinkErr = fmt.Errorf("%w: PV %s has no project quota associated with it yet, and %s is %w -- not applied until then because the %s there, which the requested %s (enforced as %s) may not cover",
-					errUnsafeShrink, pv.Name, localPath, measureErr, recorded, util.FormatBytes(sizeBytes), util.FormatBytes(enforcedBytes))
+				shrinkErr = fmt.Errorf("%w: PV %s has no project quota associated with it yet, and %s is %w -- not applied until then because %s, which the requested %s (enforced as %s) may not cover",
+					errUnsafeShrink, pv.Name, localPath, measureErr, why, util.FormatBytes(sizeBytes), util.FormatBytes(enforcedBytes))
 			case measureErr != nil:
-				shrinkErr = fmt.Errorf("%w: PV %s has no project quota associated with it yet, and measuring %s failed (%s): %w -- refusing because the %s there, which the requested %s (enforced as %s) may not cover",
-					errUnsafeShrink, pv.Name, localPath, measured, measureErr, recorded, util.FormatBytes(sizeBytes), util.FormatBytes(enforcedBytes))
+				shrinkErr = fmt.Errorf("%w: PV %s has no project quota associated with it yet, and measuring %s failed (%s): %w -- refusing because %s, which the requested %s (enforced as %s) may not cover",
+					errUnsafeShrink, pv.Name, localPath, measured, measureErr, why, util.FormatBytes(sizeBytes), util.FormatBytes(enforcedBytes))
 			case usageSource == "directory walk":
 				shrinkErr = fmt.Errorf("%w: PV %s has no project quota associated with it yet, and its directory %s holds %s (%s), more than the requested %s (enforced as %s)",
 					errUnsafeShrink, pv.Name, localPath, util.FormatBytes(int64(used)), measured, util.FormatBytes(sizeBytes), util.FormatBytes(enforcedBytes))
-			case !ok && suspectBrownfield:
+			case !ok && priorUsage > uint64(enforcedBytes):
 				// The headline #90(a) case: there's no project ID associated
 				// with this path yet, so a live report read can never find
 				// it -- !ok here does NOT mean "we know nothing," it means
@@ -2810,15 +2822,10 @@ const primeAppliedQuotasFromDiskOnceLogEvery = 10
 // cycle instead of being a permanent, process-lifetime miss the way the
 // old sync.Once version was.
 //
-// Unprimed stays fail-open by design, not fail-closed: while a.primed is
-// false, priorUsageFromDisk is empty, so suspectBrownfield (in
-// ensureQuotaMutated) can never fire and a data-holding directory that's
-// never had a quota applied gets one silently accepted at whatever size is
-// requested -- see ShrinkGuardPrimed's doc comment for why fail-closed
-// would be worse here: it would turn a transient report fault into an
-// enforcement outage for every first-touch apply on an otherwise healthy,
-// greenfield node. isShrink's currentEnforced > 0 branch is unaffected
-// either way; only the brownfield heuristic is disarmed while unprimed.
+// While a.primed is false, priorUsageFromDisk is empty, so suspectBrownfield
+// (in ensureQuotaMutated) can never fire. A directory with data and no
+// project is still measured before its first limit (D20), and an empty one is
+// applied, so a report fault is no enforcement outage for new volumes.
 // nfs_quota_agent_shrink_guard_primed and
 // nfs_quota_agent_shrink_guard_prime_failures_total (internal/metrics) make
 // this window observable instead of silent.
@@ -2866,8 +2873,8 @@ func (a *QuotaAgent) primeAppliedQuotasFromDiskOnce() {
 // ShrinkGuardPrimed reports whether the shrink guard's brownfield-suspicion
 // snapshot (priorUsageFromDisk/priorEnforcedFromDisk) has been successfully
 // populated from an on-disk report at least once since process start.
-// False means suspectBrownfield can never fire yet -- the guard is
-// fail-open, not fail-closed, for that specific check -- see
+// False means suspectBrownfield can never fire yet, and no limit is known
+// from disk -- see
 // primeAppliedQuotasFromDiskOnce's doc comment for why. Read by the
 // nfs_quota_agent_shrink_guard_primed metric, the alertable signal for this
 // (internal/metrics.AgentInfo).
