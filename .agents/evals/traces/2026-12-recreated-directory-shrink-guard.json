@@ -1,0 +1,108 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-recreated-directory-shrink-guard",
+  "task": "Stop refusing a recreated directory as an unsafe shrink until the agent restarts (#306).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-recreated-directory-shrink-guard.json",
+      "docs/integration-contract.md",
+      "docs/quotapolicy-design.md",
+      "internal/agent/agent.go",
+      "internal/agent/agent_test.go",
+      "internal/agent/hardlink_other.go",
+      "internal/agent/hardlink_unix.go",
+      "internal/agent/recreated_directory_test.go"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "The shrink guard in ensureQuota: for a path with no row in a report that was read, a directory walk now decides instead of the startup snapshot. Not touched: quota argv, /etc/projects and /etc/projid handling, project IDs, the priming read, takeover, orphans, audit calls, RBAC, flags and chart values."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "A unit test on main (2873f3a): the snapshot holds 2 MiB for a path, the directory is removed and created empty, a 1 MiB PV arrives and is refused with errUnsafeShrink naming the startup snapshot."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "When the snapshot alone would refuse and the report has no row for the path, the directory is walked without mu held and the attempt is run again. It applies at or below the limit and updates the snapshot entry once applied; it refuses above the limit, on any walk error, and when the path is not a real directory. A refusal is reused only for the same PV UID, and directory inode, for max(30s, 10 x walk time) up to 5 minutes, and names its measurement time. A walk is cancelled after 1 minute and refused."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "The reproduction failed before the change and passes after it, with new tests for the refusing cases and concurrent callers.",
+      "scope": "Unit tests with fake Kubernetes clients and a stubbed command runner on macOS arm64. No real quota filesystem and no Air-Gap E2E.",
+      "evidence": [
+        "test:make-fmt-check-vet-rc-0",
+        "test:go-test-race-all-ok",
+        "test:go-test-count-20-internal-agent-ok",
+        "test:make-ci-selftest-90-ok",
+        "test:golangci-lint-v2.15.0-linux-0-issues"
+      ]
+    },
+    {
+      "id": "e4b",
+      "type": "reproduction",
+      "summary": "On a node (image from d6e81a6, k3s 1.35, XFS with prjquota) a recreated empty directory stayed refused on the cached 200 MiB measurement until the 5 minute interval ran out. Unit tests for a new PV UID and for the missing measurement time failed on d6e81a6 and pass after the change."
+    },
+    {
+      "id": "e4c",
+      "type": "bug_fix",
+      "summary": "Review findings on PR 312: the measured usage replaces the snapshot entry instead of deleting it; a refusal is reused regardless of the directory's modification time; the walks of one sync pass share one budget and deferred paths go first; approval requires the same real directory before and after the walk and under the lock; hard links count once; a cancelled walk is not a refusal; the walk limit is min(1m, 2 x sync interval)."
+    },
+    {
+      "id": "e4d",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "New tests for the snapshot, refusal cache, budget, swap, hard link, cancellation and deadline findings failed before the change and pass after it. Guard removals (lock held over the walk, cancellation ignored, one hour deadline, raw byte comparison, cached approvals, no yield, no budget) each made a test fail after the cancellation test was tightened.",
+      "scope": "Unit tests with fake Kubernetes clients, a stubbed command runner, an injected clock and walker on macOS arm64. No real quota filesystem and no Air-Gap E2E.",
+      "evidence": [
+        "test:make-fmt-check-vet-rc-0",
+        "test:go-test-race-all-ok",
+        "test:go-test-count-20-internal-agent-ok",
+        "test:make-ci-selftest-ok",
+        "test:golangci-lint-linux-0-issues"
+      ]
+    },
+    {
+      "id": "e4e",
+      "type": "reproduction",
+      "summary": "Review of fc245cf: new unit tests failed on it for sync-pass starvation (a small directory not measured within volumes+1 passes), a raised limit covering the last measurement being deferred, a deferral writing status and using up the one-time warning, and refusals calling a measured value the startup snapshot."
+    },
+    {
+      "id": "e4f",
+      "type": "bug_fix",
+      "summary": "Deferred directories form an arrival-order queue; while it is not empty only its earliest joiners are walked. A limit covering the last measurement does not queue. A deferral writes no status, Event or warning unless the PV says applied. Refusals name the source and time of the last recorded usage."
+    },
+    {
+      "id": "e4g",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "The new tests pass after the change. Removing the turn check, queueing as an unordered set, or removing the covering-limit exemption each made a test fail.",
+      "scope": "Unit tests with fake Kubernetes clients, a stubbed command runner, an injected clock and walker on macOS arm64. No real quota filesystem and no Air-Gap E2E.",
+      "evidence": [
+        "test:make-fmt-check-vet-rc-0",
+        "test:go-test-race-all-ok",
+        "test:go-test-count-20-internal-agent-ok",
+        "test:make-ci-selftest-ok",
+        "test:golangci-lint-linux-0-issues"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "In the unit tests a recreated directory gets its limit without a restart and a directory holding more than the limit is still refused."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Fix, tests and documentation in place; reproduction on a node and independent review are still to be done."
+    }
+  ]
+}
