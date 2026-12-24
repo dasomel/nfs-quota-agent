@@ -45,3 +45,11 @@ type PVStatusCounts struct {
 	Applied int
 	Failed  map[string]int
 }
+
+// VolumeLabels names the PV a directory belongs to and that PV's claim. A
+// field is empty where there is none.
+type VolumeLabels struct {
+	PV        string
+	PVC       string
+	Namespace string
+}

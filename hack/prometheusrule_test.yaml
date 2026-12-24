@@ -149,3 +149,61 @@ tests:
         exp_samples:
           - labels: 'ALERTS{alertname="NFSQuotaVerificationFailing",alertstate="firing",instance="a",severity="warning"}'
             value: 1
+
+  # Two claims of one name in two namespaces, and a directory with no PV.
+  - name: namespace totals keep namespaces apart and leave unlabelled directories out
+    interval: 1m
+    input_series:
+      - series: 'nfs_quota_used_bytes{instance="a",directory="data",pv="pv-1",pvc="data",namespace="ns1"}'
+        values: '10x10'
+      - series: 'nfs_quota_used_bytes{instance="b",directory="logs",pv="pv-3",pvc="logs",namespace="ns1"}'
+        values: '5x10'
+      - series: 'nfs_quota_used_bytes{instance="a",directory="data",pv="pv-2",pvc="data",namespace="ns2"}'
+        values: '20x10'
+      # As Prometheus stores it: empty labels gone, the target's namespace kept.
+      - series: 'nfs_quota_used_bytes{instance="a",directory="stray",namespace="agent-ns"}'
+        values: '99x10'
+      - series: 'nfs_quota_limit_bytes{instance="a",directory="data",pv="pv-1",pvc="data",namespace="ns1"}'
+        values: '100x10'
+      - series: 'nfs_quota_limit_bytes{instance="a",directory="data",pv="pv-2",pvc="data",namespace="ns2"}'
+        values: '200x10'
+      - series: 'nfs_quota_limit_bytes{instance="b",directory="logs",pv="pv-3",pvc="logs",namespace="ns1"}'
+        values: '50x10'
+      - series: 'nfs_quota_limit_bytes{instance="a",directory="stray",namespace="agent-ns"}'
+        values: '999x10'
+    promql_expr_test:
+      - expr: namespace:nfs_quota_used_bytes:sum
+        eval_time: 5m
+        exp_samples:
+          - labels: 'namespace:nfs_quota_used_bytes:sum{namespace="ns1"}'
+            value: 15
+          - labels: 'namespace:nfs_quota_used_bytes:sum{namespace="ns2"}'
+            value: 20
+      - expr: namespace:nfs_quota_limit_bytes:sum
+        eval_time: 5m
+        exp_samples:
+          - labels: 'namespace:nfs_quota_limit_bytes:sum{namespace="ns1"}'
+            value: 150
+          - labels: 'namespace:nfs_quota_limit_bytes:sum{namespace="ns2"}'
+            value: 200
+
+  - name: the usage alerts fire on labelled series
+    interval: 1m
+    input_series:
+      - series: 'nfs_quota_used_percent{directory="data",pv="pv-1",pvc="data",namespace="ns1"}'
+        values: '95x10'
+      - series: 'nfs_quota_used_percent{directory="data",pv="pv-2",pvc="data",namespace="ns2"}'
+        values: '100x10'
+    promql_expr_test:
+      - expr: ALERTS{alertname="NFSQuotaUsageHigh",alertstate="firing"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'ALERTS{alertname="NFSQuotaUsageHigh",alertstate="firing",directory="data",pv="pv-1",pvc="data",namespace="ns1",severity="warning"}'
+            value: 1
+          - labels: 'ALERTS{alertname="NFSQuotaUsageHigh",alertstate="firing",directory="data",pv="pv-2",pvc="data",namespace="ns2",severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="NFSQuotaUsageExceeded",alertstate="firing"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'ALERTS{alertname="NFSQuotaUsageExceeded",alertstate="firing",directory="data",pv="pv-2",pvc="data",namespace="ns2",severity="critical"}'
+            value: 1

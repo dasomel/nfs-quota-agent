@@ -22,6 +22,8 @@ spec:
       scrapeTimeout: {{ .Values.metrics.serviceMonitor.scrapeTimeout }}
       {{- end }}
       path: /metrics
+      # Absent (an upgrade with --reuse-values) means true.
+      honorLabels: {{ ne .Values.metrics.serviceMonitor.honorLabels false }}
       relabelings:
         # nfs_quota_agent_info carries no node label (see internal/metrics/metrics.go);
         # promote the pod's node name so the "Agent Status per Node" dashboard panel

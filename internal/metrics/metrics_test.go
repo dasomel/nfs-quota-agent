@@ -55,6 +55,7 @@ type fakeAgent struct {
 	haActive *bool
 
 	pvStatus                     status.PVStatusCounts
+	volumeLabels                 map[string]status.VolumeLabels
 	enforced, enforcementChecked bool
 
 	shrinkGuardPrimed             bool
@@ -98,8 +99,9 @@ func (f *fakeAgent) UsageAboveLimit() int64      { return f.usageAboveLimit }
 
 func (f *fakeAgent) LastSuccessfulFullSync() time.Time { return f.lastSuccessfulFullSync }
 
-func (f *fakeAgent) PVStatusCounts() status.PVStatusCounts { return f.pvStatus }
-func (f *fakeAgent) LimitsEnforcement() (bool, bool)       { return f.enforced, f.enforcementChecked }
+func (f *fakeAgent) PVStatusCounts() status.PVStatusCounts        { return f.pvStatus }
+func (f *fakeAgent) LimitsEnforcement() (bool, bool)              { return f.enforced, f.enforcementChecked }
+func (f *fakeAgent) VolumeLabels() map[string]status.VolumeLabels { return f.volumeLabels }
 
 func (f *fakeAgent) ShrinkGuardPrimed() bool         { return f.shrinkGuardPrimed }
 func (f *fakeAgent) ShrinkGuardPrimeFailures() int64 { return f.shrinkGuardPrimeFailures }
@@ -151,7 +153,7 @@ func TestHandleMetrics_Basic(t *testing.T) {
 		"nfs_disk_used_bytes",
 		"nfs_disk_available_bytes",
 		"nfs_disk_used_percent",
-		`nfs_quota_used_bytes{directory="pvc-1"}`,
+		`nfs_quota_used_bytes{directory="pvc-1",pv="",pvc=""}`,
 		"nfs_quota_directories_total 1",
 		"nfs_quota_applied_total 5",
 		"nfs_quota_agent_reconcile_queue_depth",
