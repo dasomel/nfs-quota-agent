@@ -422,6 +422,9 @@ type QuotaAgent struct {
 	// enforcementKnown is true once the kernel has answered whether limits are
 	// enforced; a nil enforcementErr before that says nothing.
 	enforcementKnown bool
+	// enforcementUndecided is true while the latest check could not decide.
+	// Only the gauges read it; applies and readiness keep the last answer.
+	enforcementUndecided bool
 
 	// pvStatusCounts is the last completed full sync's per-status PV count.
 	pvStatusCounts atomic.Pointer[status.PVStatusCounts]
@@ -1073,6 +1076,9 @@ func (a *QuotaAgent) refreshEnforcement() {
 	if err != nil && !errors.Is(err, quota.ErrNotEnforced) {
 		slog.Warn("Could not determine whether quota limits are enforced; keeping the previous state",
 			"path", a.quotaPath, "error", err)
+		a.healthMu.Lock()
+		a.enforcementUndecided = true
+		a.healthMu.Unlock()
 		a.enforcementChecked.Store(true)
 		return
 	}
@@ -1085,6 +1091,7 @@ func (a *QuotaAgent) refreshEnforcement() {
 	previous := a.enforcementErr
 	a.enforcementErr = err
 	a.enforcementKnown = true
+	a.enforcementUndecided = false
 	a.healthMu.Unlock()
 	a.enforcementChecked.Store(true)
 

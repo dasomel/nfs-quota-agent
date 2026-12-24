@@ -56,6 +56,23 @@
       ]
     },
     {
+      "id": "e3b",
+      "type": "bug_fix",
+      "summary": "Review follow-up: the enforcement gauges describe the latest check (applies and readiness unchanged), new alert NFSQuotaEnforcementUnknown, alert hold time derived from the sync interval, non-positive or non-numeric syncStaleSeconds rejected, restart and no-NFS-path limits documented."
+    },
+    {
+      "id": "e3c",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "The new agent test, rule test and helm check failed before the fix; 19 of 19 hand-made mutants of the new conditions then failed a test. Go tests with race, vet, Linux vet and lint, CI self-tests, helm checks, promtool rule tests, dashboard and citation checks passed.",
+      "scope": "macOS arm64 with stubbed quota commands, local helm and promtool; no cluster, Prometheus server or quota filesystem.",
+      "evidence": [
+        "test:go-test-race-all-ok",
+        "test:make-helm-checks-ok",
+        "test:promtool-test-rules-success"
+      ]
+    },
+    {
       "id": "e5",
       "type": "completion_claim",
       "summary": "Failed PVs, unenforced limits, stale sync and verification failures now have series and alerts."

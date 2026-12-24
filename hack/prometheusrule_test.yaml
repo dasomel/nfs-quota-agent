@@ -21,8 +21,9 @@ tests:
       - expr: ALERTS{alertname="NFSQuotaPVFailed",alertstate="firing"}
         eval_time: 4m
         exp_samples: []
+      # for: 300s at the default interval, not longer.
       - expr: ALERTS{alertname="NFSQuotaPVFailed",alertstate="firing"}
-        eval_time: 10m
+        eval_time: 5m
         exp_samples:
           - labels: 'ALERTS{alertname="NFSQuotaPVFailed",alertstate="firing",reason="UnsafePath",severity="warning"}'
             value: 1
@@ -34,11 +35,47 @@ tests:
         values: '0x20'
       - series: 'nfs_quota_agent_limits_enforced{instance="on"}'
         values: '1x20'
+      # True for 4 minutes only: shorter than for: 5m.
+      - series: 'nfs_quota_agent_limits_enforced{instance="brief"}'
+        values: '0x3 1x16'
     promql_expr_test:
       - expr: ALERTS{alertname="NFSQuotaLimitsNotEnforced",alertstate="firing"}
-        eval_time: 10m
+        eval_time: 4m
+        exp_samples: []
+      - expr: ALERTS{alertname="NFSQuotaLimitsNotEnforced",alertstate="firing"}
+        eval_time: 5m
         exp_samples:
           - labels: 'ALERTS{alertname="NFSQuotaLimitsNotEnforced",alertstate="firing",instance="off",severity="critical"}'
+            value: 1
+
+  - name: an undecided enforcement check fires, a decided one and a standby do not
+    interval: 1m
+    input_series:
+      - series: 'nfs_quota_agent_limits_enforcement_checked{instance="unknown"}'
+        values: '0x20'
+      - series: 'nfs_quota_agent_ha_active{instance="unknown"}'
+        values: '1x20'
+      - series: 'nfs_quota_agent_limits_enforcement_checked{instance="checked"}'
+        values: '1x20'
+      - series: 'nfs_quota_agent_ha_active{instance="checked"}'
+        values: '1x20'
+      - series: 'nfs_quota_agent_limits_enforcement_checked{instance="standby"}'
+        values: '0x20'
+      - series: 'nfs_quota_agent_ha_active{instance="standby"}'
+        values: '0x20'
+      # Undecided for 4 minutes only: start-up or one failed check.
+      - series: 'nfs_quota_agent_limits_enforcement_checked{instance="brief"}'
+        values: '0x3 1x16'
+      - series: 'nfs_quota_agent_ha_active{instance="brief"}'
+        values: '1x20'
+    promql_expr_test:
+      - expr: ALERTS{alertname="NFSQuotaEnforcementUnknown",alertstate="firing"}
+        eval_time: 4m
+        exp_samples: []
+      - expr: ALERTS{alertname="NFSQuotaEnforcementUnknown",alertstate="firing"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'ALERTS{alertname="NFSQuotaEnforcementUnknown",alertstate="firing",instance="unknown",severity="warning"}'
             value: 1
 
   - name: stale and never-synced fire, a fresh sync and a standby do not

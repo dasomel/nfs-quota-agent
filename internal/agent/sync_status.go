@@ -79,14 +79,15 @@ func (a *QuotaAgent) PVStatusCounts() status.PVStatusCounts {
 	return status.PVStatusCounts{}
 }
 
-// LimitsEnforcement returns the last enforcement check's answer. checked is
-// false for a standby and until the kernel has given an answer: an unreadable
-// state is not reported as enforced.
+// LimitsEnforcement returns the latest enforcement check's answer. checked is
+// false for a standby, before the first check, and while the latest one could
+// not decide: an earlier "enforced" is not repeated for it.
 func (a *QuotaAgent) LimitsEnforcement() (enforced, checked bool) {
 	if !a.HAActive() {
 		return false, false
 	}
 	a.healthMu.RLock()
 	defer a.healthMu.RUnlock()
-	return a.enforcementKnown && a.enforcementErr == nil, a.enforcementKnown
+	checked = a.enforcementKnown && !a.enforcementUndecided
+	return checked && a.enforcementErr == nil, checked
 }

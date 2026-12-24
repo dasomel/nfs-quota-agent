@@ -386,12 +386,28 @@ helm-auth-check:
 		grep -qF 'valueFrom:secretKeyRef:name:"ui-token"key:"k1"'
 	@echo "helm-auth-check OK"
 
-# Package Helm chart
 # The sync alerts' thresholds, derived from config.syncInterval (helm only).
 RULE_RENDER=helm template ./charts/$(BINARY_NAME) --set metrics.prometheusRule.enabled=true --show-only templates/prometheusrule.yaml
+ALERT_FOR=grep -A4 'alert: $(1)$$' | grep -q 'for: $(2)$$'
+STALE_KEY=metrics.prometheusRule.syncStaleSeconds
 helm-alerts-check:
 	@out="$$($(RULE_RENDER) --set config.syncInterval=1h1m30s)" && \
-		echo "$$out" | grep -q '> 36900$$' && echo "$$out" | grep -q 'for: 7380s'
+		echo "$$out" | grep -q '> 36900$$' && \
+		echo "$$out" | $(call ALERT_FOR,NFSQuotaPVFailed,7380s) && \
+		echo "$$out" | $(call ALERT_FOR,NFSQuotaEnforcementUnknown,7380s)
+	@out="$$($(RULE_RENDER) --set config.syncInterval=1h --set $(STALE_KEY)=600)" && \
+		echo "$$out" | grep -q '> 600$$' && \
+		echo "$$out" | $(call ALERT_FOR,NFSQuotaPVFailed,7200s) && \
+		echo "$$out" | $(call ALERT_FOR,NFSQuotaEnforcementUnknown,7200s)
+	@out="$$($(RULE_RENDER) --set config.syncInterval=500ms --set $(STALE_KEY)=3000)" && \
+		echo "$$out" | $(call ALERT_FOR,NFSQuotaPVFailed,600s)
+	@# --set-json: a number as a values file delivers it (float), not a string.
+	@$(RULE_RENDER) --set-json $(STALE_KEY)=1000000 | grep -q '> 1000000$$'
+	@if $(RULE_RENDER) --set-json $(STALE_KEY)=1.5 >/dev/null 2>&1; then echo "syncStaleSeconds 1.5 (number) rendered"; exit 1; fi
+	@for v in 0 -1 abc 1.5 true; do \
+		if out="$$($(RULE_RENDER) --set $(STALE_KEY)=$$v 2>&1)"; then echo "syncStaleSeconds=$$v rendered"; exit 1; fi; \
+		echo "$$out" | grep -q '$(STALE_KEY) must be' || { echo "syncStaleSeconds=$$v: $$out"; exit 1; }; \
+	done
 	@$(RULE_RENDER) --set config.syncInterval=500ms >/dev/null 2>&1 && { echo "500ms rendered without syncStaleSeconds"; exit 1; } || true
 	@$(RULE_RENDER) --set config.syncInterval=500ms --set metrics.prometheusRule.syncStaleSeconds=600 | grep -q '> 600$$'
 	@echo "helm-alerts-check OK"
@@ -410,6 +426,7 @@ helm-rules-test:
 		promtool test rules "$$tmp/prometheusrule_test.yaml"; \
 	fi
 
+# Package Helm chart
 helm-package:
 	@mkdir -p .helm-releases
 	helm package ./charts/$(BINARY_NAME) -d .helm-releases

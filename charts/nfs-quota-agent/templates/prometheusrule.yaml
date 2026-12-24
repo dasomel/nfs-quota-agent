@@ -1,16 +1,25 @@
 {{- if .Values.metrics.prometheusRule.enabled }}
 {{- /* D2 (#302): the sync alerts' timing follows config.syncInterval, read as
 whole h/m/s (30s, 1m30s): stale after 10 intervals. Cost: another duration form
-(1.5m, 500ms) fails the render. Escape hatch: syncStaleSeconds. */}}
+(1.5m, 500ms) fails the render. Escape hatch: syncStaleSeconds.
+$hold is two intervals, at least 300s; where the interval cannot be read it is
+taken as a tenth of syncStaleSeconds. */}}
 {{- $interval := toString .Values.config.syncInterval }}
 {{- $seconds := 0 }}
 {{- if regexMatch "^([0-9]+h)?([0-9]+m)?([0-9]+s)?$" $interval }}
 {{- $seconds = add (mul (regexFind "[0-9]+h" $interval | trimSuffix "h" | atoi) 3600) (mul (regexFind "[0-9]+m" $interval | trimSuffix "m" | atoi) 60) (regexFind "[0-9]+s" $interval | trimSuffix "s" | atoi) }}
 {{- end }}
-{{- $stale := int (.Values.metrics.prometheusRule.syncStaleSeconds | default (mul $seconds 10)) }}
-{{- if le $stale 0 }}
+{{- $stale := int64 (mul $seconds 10) }}
+{{- $set := .Values.metrics.prometheusRule.syncStaleSeconds }}
+{{- if not (kindIs "invalid" $set) }}
+{{- if or (kindIs "bool" $set) (le (int64 $set) 0) (ne (float64 $set) (float64 (int64 $set))) }}
+{{- fail (printf "metrics.prometheusRule.syncStaleSeconds must be a positive whole number of seconds, got %q" (toString $set)) }}
+{{- end }}
+{{- $stale = int64 $set }}
+{{- else if le $stale 0 }}
 {{- fail (printf "set metrics.prometheusRule.syncStaleSeconds: no threshold can be derived from config.syncInterval %q" $interval) }}
 {{- end }}
+{{- $hold := max 300 (ternary (mul $seconds 2) (div $stale 5) (gt (int64 $seconds) 0)) }}
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
@@ -51,13 +60,13 @@ spec:
             description: "The NFS Quota Agent has been down for more than 1 minute."
         - alert: NFSQuotaPVFailed
           expr: sum by (reason) (nfs_quota_agent_pv_status{status="failed"}) > 0
-          # Two sync intervals at the default threshold, so one retry can clear it.
-          for: {{ max 300 (div $stale 5) }}s
+          # At least two sync intervals, so one retry can clear it.
+          for: {{ $hold }}s
           labels:
             severity: warning
           annotations:
             summary: "NFS Quota failed for PVs: {{ `{{ $labels.reason }}` }}"
-            description: "{{ `{{ $value }}` }} PV(s) have no confirmed quota, reason {{ `{{ $labels.reason }}` }}. Find them by their nfs.io/quota-status annotation and check their Events and the agent log."
+            description: "{{ `{{ $value }}` }} PV(s) have no confirmed quota, reason {{ `{{ $labels.reason }}` }}. Find them by their nfs.io/quota-status annotation, their Events and the agent log; a PV without an NFS path has no annotation and shows only in the log. This counts what the running agent reached itself: after a restart, a volume whose directory is gone is no longer counted although its annotation still says failed."
         - alert: NFSQuotaLimitsNotEnforced
           # A standby and an agent that has no answer yet have no such series.
           expr: nfs_quota_agent_limits_enforced == 0
@@ -67,6 +76,15 @@ spec:
           annotations:
             summary: "NFS Quota limits are not enforced on {{ `{{ $labels.instance }}` }}"
             description: "The export has project quota enforcement off, so no limit holds. Check its mount options (prjquota; btrfs quota enable) and the agent log."
+        - alert: NFSQuotaEnforcementUnknown
+          # Held well past start-up, when the first check has not run yet.
+          expr: nfs_quota_agent_limits_enforcement_checked == 0 and nfs_quota_agent_ha_active == 1
+          for: {{ $hold }}s
+          labels:
+            severity: warning
+          annotations:
+            summary: "NFS Quota cannot tell whether limits are enforced on {{ `{{ $labels.instance }}` }}"
+            description: "The agent has had no decided enforcement check. Read its log for the reason, and on the NFS server check the export (XFS / ext4: xfs_quota -x -f -c 'state -p' <export>; btrfs: btrfs qgroup show <export>)."
         - alert: NFSQuotaSyncStale
           # The second branch is an agent that has never completed a sync.
           expr: |

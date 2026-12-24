@@ -326,6 +326,7 @@ kubectl -n nfs-quota-agent rollout status daemonset/nfs-quota-agent
 - Since v0.7.0, an agent on a filesystem that does not enforce limits is not Ready, and the affected PVs are `failed` with reason `LimitsNotEnforced`. Check enforcement before upgrading ([how](#check-that-limits-are-enforced)). `probes.readiness.enabled=false` removes the readiness probe; the PVs stay `failed`.
 - Releases after v0.7.0 check where a PV path leads. A PV for the whole export no longer gets a quota, and neither does one whose path has `..` or a symbolic link below the export (including a volume directory that is a link): it is `failed` with reason `UnsafePath`. A path that only shares a string prefix with `config.nfsServerPath` (`/data-other/...` for `/data`) is now mapped by its last element, like any other path outside it. Limits and mappings set earlier stay ([how to list them](#remove-all-the-agents-limits-xfs-and-ext4)); `cleanup` can report a mapping made by the old prefix match as orphaned, so read its dry-run first.
 - Releases after v0.7.0 refuse a quota for a PV whose directory is above other PVs' directories (a PV for `<export>/team` while volumes live in `<export>/team/...`), and for a PV outside `config.nfsServerPath` whose basename mapping lands on, or above, a directory another PV names exactly: it is `failed` with reason `PathOverlap`. A limit an earlier version set on such a PV stays, and on XFS / ext4 so do its directory's project IDs and mapping lines; remove them yourself ([XFS / ext4](#remove-all-the-agents-limits-xfs-and-ext4), [Btrfs](#remove-limits-on-btrfs)).
+- Releases after v0.7.0 derive alert timing from `config.syncInterval`. With `metrics.prometheusRule.enabled=true`, a value not written in whole h/m/s (`1.5m`, `500ms`) now fails the render: write it as `90s`, or set `metrics.prometheusRule.syncStaleSeconds`.
 - Upgrading from a release older than v0.4.0 (which ran a `Deployment`): Helm deletes the `Deployment` and creates a `DaemonSet`, one pod per node matching `nodeSelector`. It is not a rolling update.
 
 ### Uninstall
@@ -1076,9 +1077,19 @@ ended in an error, with the reason of `nfs.io/quota-status-reason`, or a volume
 this agent had limited lost its directory. `pending`: no verdict in that pass
 (overlapping paths could not be checked, or a directory is not measured yet).
 PVs that are not managed, have no directory on this node, or are seen by an HA
-standby are not counted. The three statuses are always present; a reason only
-while it has PVs. `nfs_quota_agent_limits_enforced` has no sample until
-`nfs_quota_agent_limits_enforcement_checked` is 1.
+standby are not counted. A PV without an NFS path (a CSI PV with no share) is
+the exception: every node counts it as `failed` (`EnforcementFailed`), so it is
+counted once per node, and it has no status annotation; see the agent log. The
+three statuses are always present; a reason only while it has PVs.
+
+A restart can clear a real failure. A volume whose directory disappeared is
+counted only while the agent process that had limited it is running. After a
+restart no node counts it and `NFSQuotaPVFailed` resolves, although the PV
+annotation still says `failed`.
+
+`nfs_quota_agent_limits_enforcement_checked` and
+`nfs_quota_agent_limits_enforced` describe the latest check (one per full sync).
+When it could not decide, the first is 0 and the second has no sample.
 
 With `metrics.prometheusRule.enabled=true` the chart defines these alerts:
 
@@ -1087,10 +1098,15 @@ With `metrics.prometheusRule.enabled=true` the chart defines these alerts:
 | `NFSQuotaUsageHigh` | a directory is above 90% of its limit | 5m | warning |
 | `NFSQuotaUsageExceeded` | a directory is at or above 100% | 5m | critical |
 | `NFSQuotaAgentDown` | no agent reports | 1m | critical |
-| `NFSQuotaPVFailed` | PVs are `failed`, per reason | the larger of 300s and 2 sync intervals | warning |
+| `NFSQuotaPVFailed` | PVs are `failed`, per reason | the hold time below | warning |
 | `NFSQuotaLimitsNotEnforced` | the export does not enforce limits | 5m | critical |
-| `NFSQuotaSyncStale` | no full sync succeeded for 10 sync intervals, or none yet (not on an HA standby) | 5m | warning |
+| `NFSQuotaEnforcementUnknown` | the latest check could not decide whether limits are enforced (not on an HA standby) | the hold time below | warning |
+| `NFSQuotaSyncStale` | no full sync succeeded for `syncStaleSeconds` (default 10 sync intervals), or none yet (not on an HA standby) | 5m | warning |
 | `NFSQuotaVerificationFailing` | a read-back did not match in the last 15m | 1m | warning |
+
+The hold time is the larger of 300s and 2 sync intervals, whether or not
+`syncStaleSeconds` is set. If `config.syncInterval` is not written in whole
+h/m/s, it is the larger of 300s and a fifth of `syncStaleSeconds`.
 
 `nfs_quota_agent_reconcile_phase_duration_seconds{phase}` is a histogram with
 1ms–5s buckets (plus +Inf), `_sum` and `_count`. Fixed phases are `lock_wait`

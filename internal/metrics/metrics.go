@@ -412,10 +412,10 @@ func (c *Collector) writePVStatus(sb *strings.Builder) {
 // known at all, and has no limits_enforced sample until it is.
 func (c *Collector) writeEnforcement(sb *strings.Builder) {
 	enforced, checked := c.agent.LimitsEnforcement()
-	sb.WriteString("# HELP nfs_quota_agent_limits_enforcement_checked Whether the kernel has answered if limits are enforced on the export (1) or not yet (0, also on an HA standby)\n")
+	sb.WriteString("# HELP nfs_quota_agent_limits_enforcement_checked Whether the latest check could decide if limits are enforced on the export (1) or not (0: not asked yet, undecided, or HA standby)\n")
 	sb.WriteString("# TYPE nfs_quota_agent_limits_enforcement_checked gauge\n")
 	fmt.Fprintf(sb, "nfs_quota_agent_limits_enforcement_checked %d\n\n", boolGauge(checked))
-	sb.WriteString("# HELP nfs_quota_agent_limits_enforced Whether the last enforcement check says limits are enforced on the export (1) or not (0); no sample while not checked\n")
+	sb.WriteString("# HELP nfs_quota_agent_limits_enforced Whether the latest enforcement check says limits are enforced on the export (1) or not (0); no sample while it could not decide\n")
 	sb.WriteString("# TYPE nfs_quota_agent_limits_enforced gauge\n")
 	if checked {
 		fmt.Fprintf(sb, "nfs_quota_agent_limits_enforced %d\n", boolGauge(enforced))
