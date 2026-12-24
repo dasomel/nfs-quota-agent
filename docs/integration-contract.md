@@ -125,6 +125,8 @@ It refuses, and the new PV is `failed`, when:
 - the project in `/etc/projects` does not look like one the agent made: it covers several paths or one outside the export, has no name or several, its name does not start with `pv_`, or its ID is not one the agent derives from the name. That includes volumes whose old PV set `nfs.io/project-name`. An administrator then has to remove the old lines from `/etc/projects` and `/etc/projid`, or set the same `nfs.io/project-name` on the new PV (`EnforcementFailed`);
 - the PVs cannot be listed, or the space in use cannot be determined, at that moment.
 
+It does not refuse a PV of the same name (on any filesystem), or any PV on btrfs, over retained data written after the agent started: the limit is applied and the volume reported as `UsageAboveLimit`.
+
 Releases up to v0.6.0 always refuse, so such a volume has no working quota there.
 
 ## Compatibility

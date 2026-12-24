@@ -202,6 +202,9 @@ type QuotaAgent struct {
 	// once, or a restart with many pre-existing ones) costs one report
 	// fetch, not N. See primeAppliedQuotasFromDiskOnce.
 	priorEnforcedFromDisk map[string]startupLimit
+	// boundPaths is the local path of each PV the last sync listed as Bound,
+	// less those deleted since; see sharedPathLocked. Guarded by mu.
+	boundPaths map[string]string
 
 	// priorUsageFromDisk is priorEnforcedFromDisk's sibling snapshot, taken
 	// in the same primeAppliedQuotasFromDiskOnce pass at zero extra
@@ -694,17 +697,33 @@ func (a *QuotaAgent) forgetAppliedQuotaForPV(pv *v1.PersistentVolume) {
 		a.mu.Unlock()
 		record()
 	}()
+	var localPath string
+	if nfsPath := a.getNFSPath(pv); nfsPath != "" {
+		localPath = a.nfsPathToLocal(nfsPath)
+	}
+	delete(a.boundPaths, pv.Name)
+	shared := localPath != "" && a.sharedPathLocked(localPath, pv.Name)
 	if owner, ok := a.quotaOwners[pv.Name]; ok && owner.uid == pv.UID {
-		record = a.takeDeletedOwnerLocked(pv.Name)
+		record = a.takeDeletedOwnerLocked(pv.Name, shared)
 	}
 
-	nfsPath := a.getNFSPath(pv)
-	if nfsPath == "" {
+	if localPath == "" {
 		return
 	}
-	localPath := a.nfsPathToLocal(nfsPath)
-	delete(a.appliedQuotas, localPath)
-	delete(a.priorEnforcedFromDisk, localPath)
+	if !shared {
+		delete(a.appliedQuotas, localPath)
+		delete(a.priorEnforcedFromDisk, localPath)
+		return
+	}
+	// D3 (#318): another PV is on the path, so the limit stays known. The
+	// deleted PV's entry is kept as evidence only: it serves no PV until
+	// applied again, not even a new one of the same name. Cost: the other PV
+	// is judged against the deleted one's limit. Escape hatch: restart the
+	// agent.
+	if entry := a.appliedQuotas[localPath]; entry.pvName == pv.Name {
+		entry.pvName, entry.reapply = "", true
+		a.appliedQuotas[localPath] = entry
+	}
 }
 
 // recordHeartbeat marks the periodic sync loop as having made progress.
@@ -1104,6 +1123,7 @@ func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 		return fmt.Errorf("failed to list PVs: %w", err)
 	}
 	a.recordMissedDeletions(owners, pvList.Items)
+	a.noteBoundPaths(pvList.Items)
 
 	// Retry the shrink guard's brownfield-snapshot prime every cycle while
 	// still unprimed (#93) -- a no-op single a.mu check once it has
@@ -2842,6 +2862,7 @@ func (a *QuotaAgent) primeAppliedQuotasFromDiskOnce() {
 		return
 	}
 
+	before := a.dirIdentities()
 	usages, err := status.GetDirUsagesStrict(a.nfsBasePath, a.fsType, a.projectsFile, a.projidFile)
 	if err != nil {
 		n := a.primeFailures.Add(1)
@@ -2857,10 +2878,16 @@ func (a *QuotaAgent) primeAppliedQuotasFromDiskOnce() {
 		if u.Quota == 0 {
 			continue
 		}
-		// An error means the directory has gone since the report.
-		if info, err := os.Lstat(u.Path); err == nil {
-			limits[u.Path] = startupLimit{bytes: u.Quota, dir: info}
+		// An error means the directory has gone since the report; another
+		// directory than before it means the limit may be the old one's.
+		info, err := os.Lstat(u.Path)
+		if err != nil {
+			continue
 		}
+		if old, ok := before[u.Path]; ok && !os.SameFile(old, info) {
+			continue
+		}
+		limits[u.Path] = startupLimit{bytes: u.Quota, dir: info}
 	}
 
 	a.mu.Lock()

@@ -6,10 +6,13 @@
   "changeContext": {
     "paths": [
       ".agents/evals/traces/2026-12-drop-stale-startup-limit.json",
+      "docs/cncf-readiness-draft.md",
+      "docs/integration-contract.md",
       "internal/agent/agent.go",
       "internal/agent/audit_removal.go",
       "internal/agent/orphan.go",
       "internal/agent/stale_startup_limit_test.go",
+      "internal/agent/stale_startup_shared_test.go",
       "internal/agent/startup_snapshot.go",
       "internal/agent/usage_above_limit_cases_test.go"
     ]
@@ -18,7 +21,7 @@
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "The start-up limit now carries the directory it was on and is dropped on PV deletion, orphan removal, a path no PV names and a replaced directory. Not touched: quota argv, validateQuotaArg, mapping-file writers, project-ID hash, chart, RBAC or workflows."
+      "summary": "The start-up limit now carries the directory it was on and is dropped on deletion of the last PV known to be on the path, orphan removal, a path no PV names and a replaced directory. Not touched: quota argv, validateQuotaArg, mapping-file writers, project-ID hash, chart, RBAC or workflows."
     },
     {
       "id": "e2",
@@ -29,6 +32,11 @@
       "id": "e3",
       "type": "bug_fix",
       "summary": "A new volume on a freed path is applied; an existing volume resized below its data and data retained from a deleted volume are still refused."
+    },
+    {
+      "id": "e3b",
+      "type": "bug_fix",
+      "summary": "Review round: a delete event keeps the limit and applied entry while another Bound or applied PV is on the path, and the start-up snapshot skips a directory replaced while the report was read. Both were reproduced by failing tests first."
     },
     {
       "id": "e4",

@@ -19,14 +19,19 @@ package agent
 import (
 	"log/slog"
 	"os"
+	"path/filepath"
+
+	v1 "k8s.io/api/core/v1"
+
+	"github.com/dasomel/nfs-quota-agent/internal/quota"
 )
 
 // startupLimit is a limit the start-up snapshot found, and the directory it
 // was on.
 //
 // D1 (#318): the limit is dropped once the path stops being that volume's: a
-// PV on it is deleted, orphan removal frees it, no PV names it, or another
-// directory is there (os.SameFile, as usageMeasurement.sameSubject). A
+// PV on it is deleted and no other is known to be on it (sharedPathLocked),
+// orphan removal frees it, no PV names it, or another directory is there (os.SameFile, as usageMeasurement.sameSubject). A
 // Released PV still names its path. The recorded usage
 // (priorUsageFromDisk) stays except on orphan removal: it never decides, it
 // only makes the guard read or measure what is there now, so data a deleted
@@ -65,4 +70,68 @@ func (a *QuotaAgent) pruneStartupLimits(named map[string]struct{}) {
 			delete(a.priorEnforcedFromDisk, path)
 		}
 	}
+}
+
+// noteBoundPaths records which path each Bound PV in a full list is on,
+// whether or not this agent manages it.
+func (a *QuotaAgent) noteBoundPaths(pvs []v1.PersistentVolume) {
+	paths := make(map[string]string, len(pvs))
+	for i := range pvs {
+		if pvs[i].Status.Phase == v1.VolumeBound {
+			paths[pvs[i].Name] = a.mapPV(&pvs[i]).Path
+		}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.boundPaths = paths
+}
+
+// sharedPathLocked reports whether a PV other than name is known to be on
+// path: listed as Bound, or applied by this process and not deleted. It asks
+// the API nothing, so a PV bound since the last list and not yet applied is
+// not seen. Caller holds mu.
+func (a *QuotaAgent) sharedPathLocked(path, name string) bool {
+	for other, p := range a.boundPaths {
+		if other != name && p == path {
+			return true
+		}
+	}
+	for other, owner := range a.quotaOwners {
+		if other != name && owner.path == path {
+			return true
+		}
+	}
+	return false
+}
+
+// dirIdentities is what is at each directory a quota report can name: the two
+// levels it walks, and the mapped ones. Taken before the report is read, so
+// that a directory replaced meanwhile is told apart. A path missing here (a
+// btrfs subvolume deeper than the walk) is not checked.
+func (a *QuotaAgent) dirIdentities() map[string]os.FileInfo {
+	dirs := make(map[string]os.FileInfo)
+	note := func(path string) {
+		if info, err := os.Lstat(path); err == nil && info.IsDir() {
+			dirs[path] = info
+		}
+	}
+	// An unreadable directory or file fails the report read too, or leaves
+	// its paths unchecked.
+	top, _ := os.ReadDir(a.nfsBasePath)
+	for _, entry := range top {
+		path := filepath.Join(a.nfsBasePath, entry.Name())
+		note(path)
+		if !entry.IsDir() {
+			continue
+		}
+		sub, _ := os.ReadDir(path)
+		for _, child := range sub {
+			note(filepath.Join(path, child.Name()))
+		}
+	}
+	mapped, _ := quota.ReadProjectsFile(a.projectsFile)
+	for _, path := range mapped {
+		note(path)
+	}
+	return dirs
 }
