@@ -159,6 +159,9 @@ type QuotaAgent struct {
 	// notEnforcedWarned holds the PV names already warned about the current
 	// enforcement outage. Guarded by mu.
 	notEnforcedWarned map[string]struct{}
+	// unsafePathWarned holds the PV names already warned that their path is
+	// refused. Guarded by mu.
+	unsafePathWarned map[string]struct{}
 	// enforcementChecked is false from the moment this instance is seen as
 	// HA standby until it has asked the kernel again.
 	enforcementChecked atomic.Bool
@@ -445,6 +448,7 @@ func NewQuotaAgent(client kubernetes.Interface, nfsBasePath, nfsServerPath, prov
 		priorUsageMeasuredAt:            make(map[string]time.Time),
 		shrinkGuardRejectWarned:         make(map[string]struct{}),
 		notEnforcedWarned:               make(map[string]struct{}),
+		unsafePathWarned:                make(map[string]struct{}),
 		policyUnavailableWarned:         make(map[string]struct{}),
 		storageClassBindingRejectWarned: make(map[string]struct{}),
 		storageClassBindingRejections:   make(map[string]int64),
@@ -1310,7 +1314,7 @@ func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 			// would otherwise repeat once per PV every syncInterval for
 			// as long as this node stays standby.
 			haSkippedCount++
-		case errors.Is(err, quota.ErrNotEnforced), errors.Is(err, errPolicyUnavailable):
+		case errors.Is(err, quota.ErrNotEnforced), errors.Is(err, errPolicyUnavailable), errors.Is(err, errUnsafePath):
 			// Warned once per transition inside ensureQuota.
 		case err != nil:
 			slog.Error("Failed to ensure quota for PV", "pv", pv.Name, "error", err)
@@ -1393,6 +1397,11 @@ func (a *QuotaAgent) pruneAppliedQuotas(live map[string]struct{}, liveNames map[
 	for name := range a.policyUnavailableWarned {
 		if _, ok := liveNames[name]; !ok {
 			delete(a.policyUnavailableWarned, name)
+		}
+	}
+	for name := range a.unsafePathWarned {
+		if _, ok := liveNames[name]; !ok {
+			delete(a.unsafePathWarned, name)
 		}
 	}
 	for name := range a.notEnforcedWarned {
@@ -1817,6 +1826,27 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		}
 		return false, nil
 	}
+
+	// D4: asked only once the directory exists here, so other nodes' PVs stay
+	// silently skipped, and before anything is run or written. Nothing an
+	// earlier version set is undone. Cost: those limits and mapping lines stay.
+	// Escape hatch: the README's uninstall section lists and removes them.
+	if err := a.checkPVPath(pv, localPath); err != nil {
+		// Only this PV's own entry: another PV may rightly own the same path.
+		if a.appliedQuotas[localPath].pvName == pv.Name {
+			a.requireReapply(localPath)
+		}
+		if _, warned := a.unsafePathWarned[pv.Name]; !warned {
+			a.unsafePathWarned[pv.Name] = struct{}{}
+			slog.Warn("Not applying quota: PV path refused",
+				"pv", pv.Name, "nfsPath", nfsPath, "path", localPath, "error", err, "correlation_id", correlationID)
+			a.eventRecorder.Event(pv, events.TypeWarning, events.QuotaApplyFailed,
+				"Quota for PV %s is not applied: %v", pv.Name, err)
+		}
+		a.markFailed(ctx, pv, localPath, correlationID, err)
+		return false, fmt.Errorf("PV %s: %w", pv.Name, err)
+	}
+	delete(a.unsafePathWarned, pv.Name)
 
 	if cause := a.enforcementError(); cause != nil {
 		a.requireReapply(localPath)

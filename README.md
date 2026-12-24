@@ -324,6 +324,7 @@ kubectl -n nfs-quota-agent rollout status daemonset/nfs-quota-agent
 ```
 
 - Since v0.7.0, an agent on a filesystem that does not enforce limits is not Ready, and the affected PVs are `failed` with reason `LimitsNotEnforced`. Check enforcement before upgrading ([how](#check-that-limits-are-enforced)). `probes.readiness.enabled=false` removes the readiness probe; the PVs stay `failed`.
+- Releases after v0.7.0 check where a PV path leads. A PV for the whole export no longer gets a quota, and neither does one whose path has `..` or a symbolic link below the export (including a volume directory that is a link): it is `failed` with reason `UnsafePath`. A path that only shares a string prefix with `config.nfsServerPath` (`/data-other/...` for `/data`) is now mapped by its last element, like any other path outside it. Limits and mappings set earlier stay ([how to list them](#remove-all-the-agents-limits-xfs-and-ext4)); `cleanup` can report a mapping made by the old prefix match as orphaned, so read its dry-run first.
 - Upgrading from a release older than v0.4.0 (which ran a `Deployment`): Helm deletes the `Deployment` and creates a `DaemonSet`, one pod per node matching `nodeSelector`. It is not a rolling update.
 
 ### Uninstall
@@ -1387,6 +1388,10 @@ make lint
    ```bash
    kubectl get pv -o jsonpath='{range .items[*]}{.metadata.name}: {.metadata.annotations.nfs\.io/quota-status}{"\n"}{end}'
    ```
+
+### PV is `failed` with reason `UnsafePath`
+
+Point the PV at a real directory inside the export: not the export itself, no `..`, and no symbolic link below the export. The agent log names the path and what is wrong with it.
 
 ### Permission denied errors
 

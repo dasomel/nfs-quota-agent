@@ -110,10 +110,14 @@ securityContext:
 
 #### Vector 3: Malicious PersistentVolume Path Traversal
 * **Attacker Input Source**: Malicious `spec.nfs.path` or CSI `subDir` attribute containing relative path components (e.g., `/data/../../etc`).
-* **Path Conversion Logic**: [pvpath.go](../internal/pvpath/pvpath.go) converts NFS paths via `filepath.Join`.
-* **Identified Vulnerability Gap**:
-  While `cleanup.go:L162` explicitly enforces root containment using `pvpath.Contains(basePath, cleanPath)`, [agent.go](../internal/agent/agent.go) calls `a.nfsPathToLocal(nfsPath)` without checking `pvpath.Contains`. If a crafted PV path evaluates to `/etc`, `ensureQuota` will attempt to stat and apply project quota logic to host directories outside the intended `/export` root.
-  *Remediation*: Add `if !pvpath.Contains(a.nfsBasePath, localPath)` guard in `agent.go:ensureQuota`.
+* **Path Conversion Logic**: [pvpath.go](../internal/pvpath/pvpath.go) converts NFS paths via `filepath.Join`. The configured server path now matches whole path components only: `/data-other/x` is not under `/data` and takes the basename mapping.
+* **Status: remediated** in the apply path ([pathguard.go](../internal/agent/pathguard.go)). Once the mapped directory exists on the node, and before any quota command or mapping-file write, the agent refuses a PV whose
+  * NFS path, or CSI `share` / `subDir`, has a `..` component;
+  * mapped path is the export root itself or lies outside it;
+  * mapped path has a symbolic link anywhere below the export root, the last component included, wherever the link leads.
+
+  A refused PV is `failed` with reason `UnsafePath`. A PV whose directory does not exist on the node, a dangling link included, is skipped as before.
+* **Remaining**: a link swapped in between the check and the quota command is not seen. Mappings and limits that earlier versions set for such paths are not removed; list and remove them as described under [Uninstall](../README.md#remove-all-the-agents-limits-xfs-and-ext4).
 
 ---
 

@@ -324,6 +324,7 @@ kubectl -n nfs-quota-agent rollout status daemonset/nfs-quota-agent
 ```
 
 - v0.7.0부터, 리밋을 강제하지 않는 파일시스템의 에이전트는 Ready가 아니며 해당 PV는 원인 `LimitsNotEnforced`로 `failed`가 됩니다. 업그레이드 전에 강제 여부를 확인하십시오([방법](#리밋이-강제되는지-확인)). `probes.readiness.enabled=false`는 readiness probe만 제거합니다. PV는 계속 `failed`입니다.
+- v0.7.0 이후 릴리스는 PV 경로가 어디를 가리키는지 확인합니다. export 전체를 가리키는 PV에는 더 이상 쿼터를 적용하지 않으며, 경로에 `..`가 있거나 export 아래에 심볼릭 링크가 있는 PV(볼륨 디렉토리 자체가 링크인 경우 포함)도 마찬가지입니다. 해당 PV는 원인 `UnsafePath`로 `failed`가 됩니다. `config.nfsServerPath`와 문자열 앞부분만 같은 경로(`/data`에 대한 `/data-other/...`)는 이제 그 밖의 다른 경로처럼 마지막 요소로 매핑됩니다. 이전에 설정한 리밋과 매핑은 남습니다([목록 확인 방법](#에이전트의-모든-리밋-제거-xfs와-ext4)). `cleanup`이 예전 접두사 매칭으로 만든 매핑을 고아로 보고할 수 있으므로 dry-run 결과를 먼저 확인하십시오.
 - v0.4.0 이전 릴리스(`Deployment`로 실행)에서 업그레이드하면, Helm이 `Deployment`를 삭제하고 `DaemonSet`(`nodeSelector`에 맞는 노드당 파드 1개)을 만듭니다. 롤링 업데이트가 아닙니다.
 
 ### 삭제
@@ -1358,6 +1359,10 @@ make lint
    ```bash
    kubectl get pv -o jsonpath='{range .items[*]}{.metadata.name}: {.metadata.annotations.nfs\.io/quota-status}{"\n"}{end}'
    ```
+
+### PV가 원인 `UnsafePath`로 `failed`인 경우
+
+PV가 export 안의 실제 디렉토리를 가리키게 하십시오. export 자체가 아니어야 하고, `..`가 없어야 하며, export 아래에 심볼릭 링크가 없어야 합니다. 에이전트 로그에 경로와 원인이 남습니다.
 
 ### 권한 거부 오류
 

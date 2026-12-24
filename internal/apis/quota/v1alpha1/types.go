@@ -131,6 +131,9 @@ const (
 	// ReasonPolicyUnavailable: the governing policy could not be read, so the
 	// limit in force was left unchanged.
 	ReasonPolicyUnavailable = "PolicyUnavailable"
+	// ReasonUnsafePath: the PV's path leaves the export, is the export itself
+	// or goes through a symbolic link.
+	ReasonUnsafePath = "UnsafePath"
 
 	ReasonQuotaDriftDetected = "QuotaDriftDetected"
 	ReasonNoDrift            = "NoDrift"

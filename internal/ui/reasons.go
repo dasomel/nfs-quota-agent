@@ -74,6 +74,13 @@ var reasonCatalogue = map[string]reasonEntry{
 		KO: reasonText{"한도 설정 또는 다시 읽기에 실패했습니다. 한도가 적용 중인지는 알 수 없습니다.",
 			"관리자: 에이전트 로그를 확인하세요."},
 	},
+	v1alpha1.ReasonUnsafePath: {
+		LimitInForce: limitPrevious,
+		EN: reasonText{"The PV's path leaves the export, is the export itself, or goes through a symbolic link; the agent does not apply quotas there.",
+			"Administrator: point the PV at a real directory inside the export."},
+		KO: reasonText{"PV 경로가 export를 벗어나거나, export 자체이거나, 심볼릭 링크를 거칩니다. 에이전트는 그런 경로에 쿼터를 적용하지 않습니다.",
+			"관리자: PV가 export 안의 실제 디렉토리를 가리키게 하세요."},
+	},
 	v1alpha1.ReasonFilesystemUnavailable: {
 		LimitInForce: limitNone,
 		EN: reasonText{"The volume's directory is gone, so no limit is in force.",

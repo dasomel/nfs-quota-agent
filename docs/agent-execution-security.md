@@ -12,7 +12,7 @@ Reference contract: https://github.com/dasomel/openforge/blob/main/docs/agent-ex
 |---|---|
 | agent identity | Kubernetes workload identity / ServiceAccount plus node placement |
 | tool contract | filesystem backend (`xfs_quota`, `setquota`, `btrfs`) and its fixed argv construction |
-| resolved target | validated local export path + filesystem backend + project identity |
+| resolved target | local path checked to be a real directory strictly inside the export (no `..`, no symbolic link below it) + filesystem backend + project identity |
 | resolved arguments | controller-derived quota size/project tuple after existing validation and backend normalization |
 | request-side authorization | Kubernetes RBAC, PV/provisioner selection, path validation, filesystem/backend checks |
 | sandbox/enforcement | privileged NFS-server-node container + host filesystem/kernel quota enforcement |
