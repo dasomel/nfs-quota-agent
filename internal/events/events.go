@@ -93,6 +93,10 @@ const (
 	// and would otherwise slip past the message-compared dedup window on
 	// every tick. Warning.
 	QuotaShrinkRejected Reason = "QuotaShrinkRejected"
+	// UsageAboveLimit: a limit was applied and read back, and the same report
+	// shows more usage than it allows (#311). Judged only when a limit is
+	// applied. Warning.
+	UsageAboveLimit Reason = "UsageAboveLimit"
 	// QuotaDrifted: the independent read-back drift check (#13's Drifted
 	// condition) found the on-disk enforced quota no longer matches what
 	// this agent believes it applied. Warning.

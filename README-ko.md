@@ -1409,6 +1409,10 @@ PV가 export 안의 실제 디렉토리를 가리키게 하십시오. export 자
 
 PV 디렉토리가 다른 Bound PV의 디렉토리를 포함하거나, 경로가 `config.nfsServerPath` 아래에 있지 않아 마지막 요소가 다른 PV의 디렉토리에 매핑된 경우입니다. 에이전트 로그에 상대 PV와 두 경로가 남습니다. 볼륨마다 다른 볼륨의 상위가 아닌 디렉토리를 주거나 `config.nfsServerPath`를 바로잡으십시오. 어떤 PV가 basename 매핑으로 이미 적용된 디렉토리를 다른 PV가 직접 지정해도 넘겨받지 않습니다. XFS / ext4에서는 basename PV가 `PathOverlap`이 되고 기존 리밋을 유지하며, 직접 지정한 PV는 basename PV를 삭제하거나 다른 경로로 바꿀 때까지 `failed`(`EnforcementFailed`)로 남습니다(Btrfs에서는 직접 지정한 PV의 리밋이 기존 리밋을 대체합니다). 경로가 서버 경로 아래에 있고 이 노드에 존재하는 `hostPath` 또는 `local` PV는 다른 노드용이더라도 다른 볼륨으로 계산합니다. 겹침이 사라지면 다음 동기화에서 적용됩니다. 거부된 PV 안쪽의 볼륨은 계속 적용됩니다(거부 직후 에이전트가 한 번 더 적용합니다). 다른 PV는 Bound이고 디렉토리가 노드에 있을 때 계산하며, 삭제 중인 PV도 Bound인 동안은 계산합니다. 따라서 어떤 볼륨의 디렉토리 안에 PV를 만들면 그 볼륨은 `PathOverlap`이 됩니다. 기존 리밋은 남지만 크기를 바꿀 수 없고, 리밋이 없던 볼륨은 리밋을 받지 못합니다. 감지하지 못하는 경우는 [docs/security.md](docs/security.md)에 있습니다. 거부된 PV에 이전에 설정한 리밋은 직접 제거할 때까지 남습니다([XFS / ext4](#에이전트의-모든-리밋-제거-xfs와-ext4), [Btrfs](#btrfs의-리밋-제거)).
 
+### `applied` PV에 `UsageAboveLimit` 이벤트가 있는 경우
+
+리밋은 적용 중이지만, 적용 시점에 디렉토리가 이미 리밋보다 많은 데이터를 담고 있었습니다. 새 쓰기는 실패할 것으로 예상됩니다(ext4에서 root로 쓰는 경우는 예외). 볼륨의 공간을 비우거나 PVC 용량을 늘리십시오. 이벤트와 로그(`Quota limit applied below current usage`)는 리밋을 적용하거나 다시 적용할 때만 남으며, 현재 사용량은 대시보드에서 확인합니다. [data already in the directory](docs/integration-contract.md#data-already-in-the-directory)를 참고하십시오.
+
 ### 권한 거부 오류
 
 에이전트는 쿼타 명령 실행을 위해 privileged 접근이 필요합니다:

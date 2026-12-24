@@ -1,0 +1,66 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-measure-before-first-apply",
+  "task": "Report a volume whose directory holds more than the limit just applied (issue #311).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-measure-before-first-apply.json",
+      "README-ko.md",
+      "README.md",
+      "docs/cncf-readiness-draft.md",
+      "docs/integration-contract.md",
+      "internal/agent/agent.go",
+      "internal/agent/agent_test.go",
+      "internal/agent/usage_above_limit_test.go",
+      "internal/events/events.go",
+      "internal/metrics/metrics.go",
+      "internal/metrics/metrics_test.go",
+      "internal/quota/report.go",
+      "internal/quota/report_test.go"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Apply and report: the usage column of the post-apply read-back is compared with the enforced limit. Refusing was withdrawn (ac71791 reverted) because a refused volume has no limit. Not touched: the shrink guard, quota argv, validateQuotaArg, mapping-file writers, project-ID hash, chart, RBAC or workflows."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "With the report call disabled, a first apply over a directory holding more than the limit was applied with no event, counter or log line, and the new tests failed."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "A limit that is applied and read back with usage strictly above the enforced value now emits a UsageAboveLimit Warning Event, a WARN log line and nfs_quota_agent_usage_above_limit_total."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "Go tests with the race detector, CI self-tests, lint and the citation check passed; new conditions broken by hand made a test fail; the command list per filesystem also passed on d16247c.",
+      "scope": "macOS arm64 with a stubbed quota command runner and real temporary directories; no cluster, quota filesystem or real quota binary.",
+      "evidence": [
+        "test:go-test-race-all-ok",
+        "test:make-fmt-check-vet-ok",
+        "test:go-vet-linux-ok",
+        "test:make-ci-selftest-ok",
+        "test:golangci-lint-linux-0-issues",
+        "test:hand-mutation-conditions"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "In the unit tests, a volume over its new limit stays applied and is reported at that apply."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Implementation, tests and documentation in place; usage reporting on a real kernel is not verified."
+    }
+  ]
+}

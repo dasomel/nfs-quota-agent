@@ -42,6 +42,7 @@ type fakeAgent struct {
 	reconcileErrors        int64
 	reconcileDurationSecs  float64
 	verificationFailures   int64
+	usageAboveLimit        int64
 	lastSuccessfulFullSync time.Time
 
 	// haActive is a *bool (not bool) so its zero value ("unset") can mean
@@ -88,6 +89,7 @@ func (f *fakeAgent) ReconcileStats() (total, errors int64, durationSeconds float
 }
 
 func (f *fakeAgent) VerificationFailures() int64 { return f.verificationFailures }
+func (f *fakeAgent) UsageAboveLimit() int64      { return f.usageAboveLimit }
 
 func (f *fakeAgent) LastSuccessfulFullSync() time.Time { return f.lastSuccessfulFullSync }
 
@@ -212,6 +214,7 @@ func TestHandleMetrics_ReconcileQueueStats(t *testing.T) {
 		reconcileErrors:        3,
 		reconcileDurationSecs:  12.5,
 		verificationFailures:   2,
+		usageAboveLimit:        3,
 		lastSuccessfulFullSync: lastSync,
 	}}
 
@@ -226,6 +229,7 @@ func TestHandleMetrics_ReconcileQueueStats(t *testing.T) {
 		"nfs_quota_agent_reconcile_errors_total 3",
 		"nfs_quota_agent_reconcile_duration_seconds_sum 12.5",
 		"nfs_quota_agent_verification_failures_total 2",
+		"nfs_quota_agent_usage_above_limit_total 3",
 		fmt.Sprintf("nfs_quota_agent_last_full_sync_timestamp_seconds %d", lastSync.Unix()),
 	} {
 		if !strings.Contains(body, want) {
