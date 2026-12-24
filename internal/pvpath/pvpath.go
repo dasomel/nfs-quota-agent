@@ -125,6 +125,19 @@ func plainPath(path string) []string {
 	return []string{path}
 }
 
+// ClimbsUp reports whether a raw value NFSPath builds pv's path from has a ".."
+// component. It has to be asked of the raw values: NFSPath cleans the CSI ones.
+func ClimbsUp(pv *v1.PersistentVolume) bool {
+	if pv.Spec.NFS != nil {
+		return hasDotDot(pv.Spec.NFS.Path)
+	}
+	if pv.Spec.CSI == nil {
+		return false
+	}
+	attrs := pv.Spec.CSI.VolumeAttributes
+	return hasDotDot(attrs["share"]) || hasDotDot(attrs["subDir"]) || hasDotDot(attrs["subdir"])
+}
+
 // hasDotDot reports whether path has a ".." component. Where that leads depends
 // on symlinks on the server, so cleaning it away could name the wrong
 // directory; MountPaths answers "/", which protects everything.
@@ -137,7 +150,7 @@ func hasDotDot(path string) bool {
 type LocalPath struct {
 	// Path is the resolved local path.
 	Path string
-	// Fallback is true when nfsPath did not start with nfsServerPath, so the
+	// Fallback is true when nfsPath was not at or under nfsServerPath, so the
 	// mapping fell back to joining nfsPath's basename onto nfsBasePath. A
 	// fallback-derived path is ambiguous — two different nfsPaths that only
 	// share a basename resolve to the same local path — so callers that
@@ -148,14 +161,17 @@ type LocalPath struct {
 
 // ToLocal converts an NFS server-side path to its local mount path by
 // stripping the nfsServerPath prefix and joining the remainder onto
-// nfsBasePath. When nfsPath does not start with nfsServerPath, it falls
+// nfsBasePath. When nfsPath is not nfsServerPath or under it, it falls
 // back to joining just the basename onto nfsBasePath and reports
 // Fallback=true so the caller can decide how much to trust the result.
 func ToLocal(nfsPath, nfsServerPath, nfsBasePath string) LocalPath {
-	if strings.HasPrefix(nfsPath, nfsServerPath) {
-		return LocalPath{
-			Path: filepath.Join(nfsBasePath, strings.TrimPrefix(nfsPath, nfsServerPath)),
-		}
+	// D1: the prefix must end at a path component, so "/data-other/x" is not
+	// under "/data". Cost: such a path now takes the basename mapping. Escape
+	// hatch: set nfsServerPath to a directory that really contains the volumes.
+	root := strings.TrimRight(nfsServerPath, "/")
+	rest, ok := strings.CutPrefix(nfsPath, root)
+	if ok && (root == "" || rest == "" || strings.HasPrefix(rest, "/")) {
+		return LocalPath{Path: filepath.Join(nfsBasePath, rest)}
 	}
 	return LocalPath{
 		Path:     filepath.Join(nfsBasePath, filepath.Base(nfsPath)),

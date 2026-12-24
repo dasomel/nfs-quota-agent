@@ -1,0 +1,72 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-refuse-pv-paths-outside-export",
+  "task": "Refuse to apply a quota to a PV path that leaves the export, is the export, or goes through a symbolic link.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-refuse-pv-paths-outside-export.json",
+      "README-ko.md",
+      "README.md",
+      "charts/nfs-quota-agent/crds/quota.nfs.io_quotapolicies.yaml",
+      "docs/agent-execution-security.md",
+      "docs/cncf-readiness-draft.md",
+      "docs/integration-contract.md",
+      "docs/security.md",
+      "internal/agent/agent.go",
+      "internal/agent/pathguard.go",
+      "internal/agent/pathguard_test.go",
+      "internal/agent/policy.go",
+      "internal/agent/reconcile_queue.go",
+      "internal/agent/recreated_directory_test.go",
+      "internal/agent/takeover.go",
+      "internal/apis/quota/v1alpha1/types.go",
+      "internal/pvpath/pvpath.go",
+      "internal/pvpath/pvpath_test.go",
+      "internal/ui/reasons.go",
+      "internal/ui/reasons_test.go"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "A check in the apply path before any command or mapping write, component-wise server-path matching, the UnsafePath reason, tests and documents. Not touched: argv construction, validateQuotaArg, how mapping files are written, project ID derivation, existing limits and mappings, E2E scripts, RBAC, chart values."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "In a unit test on main (a700a98), a PV at /data/../etc ran limit, project -s and report on XFS, wrote both mapping files and was marked applied."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "ensureQuota refuses a '..' component in the raw PV values, a mapped path that is the base path or outside it, and a symbolic link below the base path or anything that is not a directory, and asks again right before each mapping write and apply; the PV is failed/UnsafePath. A link swapped in while the commands of one apply run is still not seen. ToLocal matches the server path by whole components."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "The new tests failed before the change and pass after it. Three symlink cases of older tests now expect the earlier UnsafePath refusal.",
+      "scope": "Unit tests with fake Kubernetes clients and a stubbed command runner on macOS arm64. No run on a real quota filesystem and no Air-Gap E2E.",
+      "evidence": [
+        "test:go-test-race-all-ok",
+        "test:go-test-count10-agent-pvpath-ok",
+        "test:golangci-lint-linux",
+        "test:make-ci-selftest",
+        "policy:no-change-to-argv-or-project-id-derivation"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "In the unit tests a refused path runs no command and writes no mapping line."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Fix, tests and documentation in place; review and real-filesystem verification are not part of this trace."
+    }
+  ]
+}

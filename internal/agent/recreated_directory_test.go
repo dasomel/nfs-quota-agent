@@ -132,6 +132,11 @@ func TestMeasurementFailureIsRefused(t *testing.T) {
 			a, pv, localPath := snapshotFixture(t, 2*mib)
 			damage(t, localPath)
 			err := a.ensureQuota(context.Background(), pv, 0)
+			// A link never reaches the measurement: the path itself is refused.
+			if isLink(t, localPath) {
+				wantUnsafePath(t, a, pv, localPath, err)
+				return
+			}
 			wantRefused(t, a, pv, localPath, err, "measuring")
 		})
 	}
@@ -484,6 +489,32 @@ func TestUnreadableReportIsRefusedWithoutWalking(t *testing.T) {
 	wantRefused(t, a, pv, localPath, err, "last recorded usage (start-up snapshot) is 2.0 MiB")
 }
 
+func isLink(t *testing.T, path string) bool {
+	t.Helper()
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatalf("lstat: %v", err)
+	}
+	return info.Mode()&os.ModeSymlink != 0
+}
+
+func wantUnsafePath(t *testing.T, a *QuotaAgent, pv *v1.PersistentVolume, localPath string, err error) {
+	t.Helper()
+	if !errors.Is(err, errUnsafePath) {
+		t.Fatalf("err = %v, want errUnsafePath", err)
+	}
+	if _, ok := a.appliedQuotas[localPath]; ok {
+		t.Fatal("a refused apply left an applied-quota entry")
+	}
+	got, getErr := a.client.CoreV1().PersistentVolumes().Get(context.Background(), pv.Name, metav1.GetOptions{})
+	if getErr != nil {
+		t.Fatalf("get pv: %v", getErr)
+	}
+	if got.Annotations[AnnotationQuotaStatusReason] != v1alpha1.ReasonUnsafePath {
+		t.Fatalf("reason = %q, want %q", got.Annotations[AnnotationQuotaStatusReason], v1alpha1.ReasonUnsafePath)
+	}
+}
+
 func wantRefused(t *testing.T, a *QuotaAgent, pv *v1.PersistentVolume, localPath string, err error, message string) {
 	t.Helper()
 	if !errors.Is(err, errUnsafeShrink) || !strings.Contains(err.Error(), message) {
@@ -615,7 +646,12 @@ func TestSwappedDirectoryIsNotApproved(t *testing.T) {
 				swap(t, path)
 				return used, err
 			}
-			wantRefused(t, a, pv, localPath, a.ensureQuota(context.Background(), pv, 0), "measuring")
+			err := a.ensureQuota(context.Background(), pv, 0)
+			if isLink(t, localPath) {
+				wantUnsafePath(t, a, pv, localPath, err)
+				return
+			}
+			wantRefused(t, a, pv, localPath, err, "measuring")
 		})
 		t.Run("after the measurement, "+swapName, func(t *testing.T) {
 			withFakeRunner(t, xfsHappyRunner())
@@ -629,7 +665,12 @@ func TestSwappedDirectoryIsNotApproved(t *testing.T) {
 				}
 				return time.Unix(0, 0)
 			}
-			wantRefused(t, a, pv, localPath, a.ensureQuota(context.Background(), pv, 0), "measuring")
+			err := a.ensureQuota(context.Background(), pv, 0)
+			if isLink(t, localPath) {
+				wantUnsafePath(t, a, pv, localPath, err)
+				return
+			}
+			wantRefused(t, a, pv, localPath, err, "measuring")
 		})
 	}
 }

@@ -19,6 +19,7 @@ package pvpath
 import (
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	v1 "k8s.io/api/core/v1"
@@ -101,6 +102,27 @@ func TestToLocal(t *testing.T) {
 	}
 	if !got.Fallback {
 		t.Error("ToLocal(non-matching prefix).Fallback = false, want true")
+	}
+}
+
+func TestToLocal_MatchesWholeComponents(t *testing.T) {
+	for _, server := range []string{"/data", "/data/", "/srv/nfs/k8s"} {
+		root := strings.TrimSuffix(server, "/")
+		for nfsPath, want := range map[string]LocalPath{
+			root:              {Path: "/export"},
+			root + "/":        {Path: "/export"},
+			root + "/ns/pvc":  {Path: "/export/ns/pvc"},
+			root + "/ns/pvc/": {Path: "/export/ns/pvc"},
+			root + "-other/x": {Path: "/export/x", Fallback: true},
+			root + "X":        {Path: "/export/" + filepath.Base(root+"X"), Fallback: true},
+		} {
+			if got := ToLocal(nfsPath, server, "/export"); got != want {
+				t.Errorf("ToLocal(%q, %q) = %+v, want %+v", nfsPath, server, got, want)
+			}
+		}
+	}
+	if got := ToLocal("/a/b", "/", "/export"); got != (LocalPath{Path: "/export/a/b"}) {
+		t.Errorf("ToLocal with server path / = %+v", got)
 	}
 }
 

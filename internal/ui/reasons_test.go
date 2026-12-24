@@ -292,7 +292,7 @@ func TestEveryReasonSaysWhetherALimitIsInForce(t *testing.T) {
 	// docs/integration-contract.md, column "Is a limit in force?".
 	want := map[string]string{"LimitsNotEnforced": "none", "FilesystemUnavailable": "none", "EnforcementFailed": "unknown",
 		"UnsafeShrinkRejected": "previous", "PolicyUnavailable": "previous", "ProjectIDExhausted": "previous",
-		"StorageClassBindingPathFallbackRejected": "previous", "HAStandby": "previous"}
+		"StorageClassBindingPathFallbackRejected": "previous", "HAStandby": "previous", "UnsafePath": "previous"}
 	for reason := range reasonCatalogue {
 		if got := resp[reason].LimitInForce; got != want[reason] || got == "" {
 			t.Errorf("%s: limitInForce = %q, want %q", reason, got, want[reason])
