@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -43,6 +44,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	clienttesting "k8s.io/client-go/testing"
 
 	"github.com/dasomel/nfs-quota-agent/internal/apis/quota/v1alpha1"
 	"github.com/dasomel/nfs-quota-agent/internal/audit"
@@ -1922,6 +1924,22 @@ func TestHandleAPIAudit_SkippedLines(t *testing.T) {
 	decodeJSON(t, w.Body, &resp)
 	if w.Code != http.StatusOK || resp.Total != 2 || resp.Skipped != 1 || len(resp.Entries) != 2 {
 		t.Errorf("code %d, %+v", w.Code, resp)
+	}
+}
+
+// A failed list must reach the page as an error, not as "no policies".
+func TestHandleAPIPolicies_ListFailureIs500(t *testing.T) {
+	client := fake.NewSimpleClientset()
+	client.PrependReactor("list", "limitranges", func(clienttesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("forbidden")
+	})
+	w := httptest.NewRecorder()
+	(&Server{client: client}).handleAPIPolicies(w, httptest.NewRequest(http.MethodGet, "/api/policies", nil))
+
+	var resp map[string]interface{}
+	decodeJSON(t, w.Body, &resp)
+	if w.Code != http.StatusInternalServerError || resp["error"] == nil {
+		t.Fatalf("status = %d, body = %v, want 500 with an error", w.Code, resp)
 	}
 }
 

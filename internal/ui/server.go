@@ -21,6 +21,7 @@ package ui
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
@@ -31,6 +32,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -525,14 +527,28 @@ func (ui *Server) handleAPIQuotas(w http.ResponseWriter, r *http.Request) {
 
 	pvMap, _ := ui.listPVInfo(r.Context())
 
-	sort.Slice(dirUsages, func(i, j int) bool {
-		if dirUsages[i].Quota > 0 && dirUsages[j].Quota > 0 {
-			return dirUsages[i].QuotaPct > dirUsages[j].QuotaPct
-		}
-		return dirUsages[i].Used > dirUsages[j].Used
-	})
+	sortDirUsages(dirUsages)
 
 	_ = json.NewEncoder(w).Encode(quotaRows(dirUsages, pvMap))
+}
+
+// sortDirUsages orders directories with a quota first, by share used, then the
+// rest by size; the path settles ties. The dashboard reloads on a timer, so the
+// order must be total: comparing a quota share with a size is not transitive.
+func sortDirUsages(usages []status.DirUsage) {
+	slices.SortFunc(usages, func(a, b status.DirUsage) int {
+		hasA, hasB := a.Quota > 0, b.Quota > 0
+		switch {
+		case hasA != hasB:
+			if hasA {
+				return -1
+			}
+			return 1
+		case hasA:
+			return cmp.Or(cmp.Compare(b.QuotaPct, a.QuotaPct), cmp.Compare(a.Path, b.Path))
+		}
+		return cmp.Or(cmp.Compare(b.Used, a.Used), cmp.Compare(a.Path, b.Path))
+	})
 }
 
 // quotaRows builds one row per directory, joined with its first PV, plus one row

@@ -26,6 +26,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -275,7 +277,8 @@ func GetAllNamespacePolicies(ctx context.Context, client kubernetes.Interface) (
 
 	// Get full policy for each namespace
 	var policies []NamespacePolicy
-	for namespace := range namespacesWithPolicy {
+	// Sorted: the dashboard reloads the list, and map order changes each time.
+	for _, namespace := range slices.Sorted(maps.Keys(namespacesWithPolicy)) {
 		pol, err := GetNamespacePolicy(ctx, client, namespace)
 		if err != nil {
 			continue
