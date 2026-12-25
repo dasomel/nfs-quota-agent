@@ -442,7 +442,7 @@ deleteSelectedOrphans();
 await confirmDelete();
 const r = result();
 assert.strictEqual(r.color, 'var(--color-status-critical)', r.text);
-assert.ok(r.text.startsWith('The server could not check which directories are orphans; nothing was deleted.') && r.text.includes('list PVs: boom')
+assert.ok(r.text.startsWith('The server could not check which directories are orphans; this request deleted nothing.') && r.text.includes('list PVs: boom')
   && !r.text.includes('earlier attempt'), r.text);
 toggleLanguage(); await settle();
 assert.ok(result().text.includes('아무것도 삭제하지 않았습니다') && !result().text.includes('앞선 시도'), result().text);
