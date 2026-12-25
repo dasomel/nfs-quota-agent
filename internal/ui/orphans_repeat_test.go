@@ -130,6 +130,10 @@ func TestListedRefusesABodyThatIsNotUTF8(t *testing.T) {
 	if code != http.StatusBadRequest || reply.Error == "" || reply.Results != nil || len(agent.removedPaths) != 0 {
 		t.Fatalf("%d %+v, removed %q", code, reply, agent.removedPaths)
 	}
+	code, _ = post(t, srv, "/api/orphans/delete", "{\"path\":\"/base/b\xff\"}")
+	if code != http.StatusBadRequest || len(agent.removedPaths) != 0 {
+		t.Fatalf("per path: %d, removed %q", code, agent.removedPaths)
+	}
 }
 
 func TestListedWaiterKeepsNoBody(t *testing.T) {
@@ -235,12 +239,40 @@ func TestListedReplayIsBehindAuthAndOriginChecks(t *testing.T) {
 	}
 }
 
+// A lone surrogate escape is valid UTF-8 on the wire and decodes to U+FFFD, as
+// does a bad byte, so a decoded U+FFFD may stand for a different name.
+func TestDeletionRefusesAPathWithTheReplacementCharacter(t *testing.T) {
+	for _, url := range []string{listedURL, "/api/orphans/delete"} {
+		for _, tt := range []struct{ name, path string }{
+			{"lone surrogate", `/base/b\udcff`},
+			{"literal", "/base/b\ufffd"},
+			{"escaped", `/base/b\ufffd`},
+		} {
+			t.Run(url+" "+tt.name, func(t *testing.T) {
+				agent := threeOrphans()
+				agent.orphans = append(agent.orphans, OrphanInfo{Path: "/base/b\ufffd", DirName: "b\ufffd", CanDelete: true})
+				body := `{"path":"` + tt.path + `"}`
+				if url == listedURL {
+					// An eligible path beside it: the whole request is refused.
+					body = listed(testRunID, `"dryRun":false,"paths":["/base/a","`+tt.path+`"]`)
+				}
+				code, reply := post(t, &Server{agent: agent}, url, body)
+				if code != http.StatusBadRequest || !strings.Contains(reply.Error, "U+FFFD") || reply.Results != nil ||
+					len(agent.removedPaths) != 0 {
+					t.Fatalf("%d %+v, removed %q", code, reply, agent.removedPaths)
+				}
+			})
+		}
+	}
+}
+
 // JSON cannot carry such a path back, so the list says the row cannot be named.
-func TestOrphanListMarksPathsThatAreNotUTF8(t *testing.T) {
+func TestOrphanListMarksPathsThatJSONCannotName(t *testing.T) {
 	agent := threeOrphans()
 	agent.orphans = []OrphanInfo{
 		{Path: "/base/bad\xff", DirName: "bad\xff", CanDelete: true},
-		{Path: "/base/ok\ufffd", DirName: "ok\ufffd", CanDelete: true},
+		{Path: "/base/b\ufffd", DirName: "b\ufffd", CanDelete: true},
+		{Path: "/base/ok", DirName: "ok", CanDelete: true},
 	}
 	w := httptest.NewRecorder()
 	(&Server{agent: agent, client: fake.NewSimpleClientset()}).routes().
@@ -249,7 +281,8 @@ func TestOrphanListMarksPathsThatAreNotUTF8(t *testing.T) {
 		Orphans []map[string]interface{} `json:"orphans"`
 	}
 	decodeJSON(t, w.Body, &reply)
-	if len(reply.Orphans) != 2 || reply.Orphans[0]["invalidName"] != true || reply.Orphans[1]["invalidName"] != nil {
+	if len(reply.Orphans) != 3 || reply.Orphans[0]["invalidName"] != true || reply.Orphans[1]["invalidName"] != true ||
+		reply.Orphans[2]["invalidName"] != nil {
 		t.Fatalf("orphans %v", reply.Orphans)
 	}
 }

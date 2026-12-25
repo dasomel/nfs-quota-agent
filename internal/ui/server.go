@@ -36,7 +36,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -89,7 +88,7 @@ type OrphanInfo struct {
 	FirstSeen time.Time `json:"firstSeen"`
 	Age       string    `json:"age"`
 	CanDelete bool      `json:"canDelete"`
-	// InvalidName marks a path that is not valid UTF-8 (D37).
+	// InvalidName marks a path the deletion routes cannot be sent (D37, D38).
 	InvalidName bool `json:"invalidName,omitempty"`
 }
 
@@ -758,10 +757,10 @@ func (ui *Server) handleAPIOrphans(w http.ResponseWriter, r *http.Request) {
 
 	// D37: JSON replaces bytes that are not UTF-8, so the page could not send such
 	// a path back and, worse, might name a different directory with the
-	// replaced one. It is marked and the page does not offer to delete it.
+	// replaced one; a name that really holds U+FFFD is that different one. It is marked and the page does not offer to delete it.
 	// Cost: removed on the host, or by the automatic cleanup.
 	for i := range orphans {
-		orphans[i].InvalidName = !utf8.ValidString(orphans[i].Path)
+		orphans[i].InvalidName = unnameablePath(orphans[i].Path)
 	}
 
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
@@ -828,6 +827,11 @@ func (ui *Server) handleAPIOrphansDelete(w http.ResponseWriter, r *http.Request)
 	if req.Path == "" {
 		w.WriteHeader(http.StatusBadRequest)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": "path is required"})
+		return
+	}
+
+	if unnameablePath(req.Path) {
+		writeError(w, http.StatusBadRequest, unnameablePathError)
 		return
 	}
 

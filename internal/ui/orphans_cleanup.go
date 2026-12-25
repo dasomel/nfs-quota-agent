@@ -27,6 +27,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -175,6 +176,16 @@ type orphanResult struct {
 	Error string `json:"error,omitempty"`
 }
 
+// D38: Go's JSON coding turns both bytes that are not UTF-8 and lone surrogate
+// escapes into U+FFFD, so a path holding it cannot be told from a sibling's.
+// ContainsRune also matches bytes that are not UTF-8, as the list needs. Cost:
+// a directory really named with U+FFFD is removed on the host, or by the
+// automatic cleanup. Escape hatch: none over this API.
+func unnameablePath(path string) bool { return strings.ContainsRune(path, utf8.RuneError) }
+
+const unnameablePathError = "a path contains the replacement character U+FFFD, which cannot identify a directory " +
+	"unambiguously; nothing was deleted, remove that directory on the host"
+
 // handleAPIOrphansDeleteListed removes only the named orphans.
 //
 // D3: this is its own route, not a field of /api/orphans/cleanup, because an
@@ -322,6 +333,10 @@ func (ui *Server) readListedRequest(w http.ResponseWriter, r *http.Request) (lis
 	for _, path := range paths {
 		if len(path) > maxListedPathLen {
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("a path is longer than %d bytes", maxListedPathLen))
+			return listedRequest{}, false
+		}
+		if unnameablePath(path) {
+			writeError(w, http.StatusBadRequest, unnameablePathError)
 			return listedRequest{}, false
 		}
 	}
