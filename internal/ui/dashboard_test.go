@@ -34,7 +34,7 @@ function element() {
   const el = { innerHTML: '', textContent: '', value: '', title: '', style: {}, dataset: {}, listeners: {},
     classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
     addEventListener(t, f) { el.listeners[t] = f; }, querySelector: () => element(),
-    attributes: {}, setAttribute(k, v) { el.attributes[k] = String(v); }, getAttribute: k => el.attributes[k] ?? null,
+    attributes: {}, setAttribute(k, v) { el.attributes[k] = String(v); }, removeAttribute(k) { delete el.attributes[k]; }, getAttribute: k => el.attributes[k] ?? null,
     querySelectorAll: () => [],
     closest: sel => (sel.includes('dialog') ? null : element()), dispatchEvent() {},
     focus(o) { document.activeElement = el; el.focusOptions = o; }, appendChild() {},

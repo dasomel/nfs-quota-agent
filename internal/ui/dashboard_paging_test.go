@@ -33,7 +33,8 @@ const controls = (id, list = id) => {
     made = [...v.matchAll(/<(button|select)[^>]*data-focus="([^"]*)"[^>]*>/g)].map(m => {
       const node = { tagName: m[1].toUpperCase(), disabled: / disabled/.test(m[0]),
         dataset: { focus: m[2], list, to: (m[0].match(/data-to="([^"]*)"/) || [])[1] },
-        focus() { if (!this.disabled) document.activeElement = this; } };
+        focus() { if (!this.disabled) document.activeElement = this; },
+        scrollIntoView(o) { this.scrolled = o; } };
       return node;
     });
   } });
@@ -73,7 +74,7 @@ localStorage.setItem = (k, v) => { saved[k] = v; };
 api['/api/quotas'] = volumes(130);
 await fetchQuotas();
 assert.ok(off('quota', 'first') && off('quota', 'prev') && !off('quota', 'next') && !off('quota', 'last'), pager('quota'));
-assert.ok(/aria-current="page"[^>]*>Page 1 of 3</.test(pager('quota')), pager('quota'));
+assert.ok(/aria-current="page"[^>]*><span class="pager-page-full">Page 1 of 3</.test(pager('quota')), pager('quota'));
 go('quota', 'last');
 assert.ok(!off('quota', 'first') && !off('quota', 'prev') && off('quota', 'next') && off('quota', 'last'), pager('quota'));
 assert.deepStrictEqual(names(), span(100, 129));
@@ -191,7 +192,7 @@ assert.ok(html('quotaTable').includes('v00060') && html('quotaTable').includes('
 
 func TestFocusStaysOnThePagerAndNeverFallsToBody(t *testing.T) {
 	runPagingPage(t, `
-const button = controls('quota');
+const button = controls('quota-top', 'quota');
 api['/api/quotas'] = volumes(130);
 await fetchQuotas();
 const press = to => { button(to).focus(); goToPage(button(to)); return document.activeElement; };
@@ -378,10 +379,13 @@ assert.strictEqual(text('auditCount'), '7 entries (all that match in the current
 // The server counts the lines of the file it could not parse; they are not shown.
 api['/api/audit?limit=100'] = { entries: entries(7), total: 7, skipped: 3 };
 await fetchAuditLogs();
-assert.ok(text('auditCount').endsWith('rotated files). 3 lines of the log could not be read.'), text('auditCount'));
+assert.ok(text('auditCount').endsWith('rotated files). 3 lines in the current log file could not be read (not limited to this filter).'), text('auditCount'));
 api['/api/audit?limit=100'] = { entries: entries(100), total: 100, skipped: 1 };
 await fetchAuditLogs();
-assert.ok(text('auditCount').startsWith('100 latest') && text('auditCount').endsWith('. 1 line of the log could not be read.'), text('auditCount'));
+assert.ok(text('auditCount').startsWith('100 latest') && text('auditCount').endsWith('. 1 line in the current log file could not be read (not limited to this filter).'), text('auditCount'));
+currentLang = 'ko';
+await fetchAuditLogs();
+assert.ok(text('auditCount').endsWith('현재 로그 파일의 1줄은 읽지 못했습니다(이 필터에 한정되지 않음).'), text('auditCount'));
 `)
 }
 
@@ -479,14 +483,14 @@ const heading = document.getElementById('quotasTitle');
 api['/api/quotas'] = volumes(130);
 await fetchQuotas();
 assert.strictEqual(heading.scrolled, undefined);
-for (const button of [above, below]) {
-  heading.scrolled = undefined;
-  button('next').focus();
-  goToPage(button('next'));
-  assert.deepStrictEqual(heading.scrolled, { block: 'start', behavior: 'instant' });
-  assert.strictEqual(document.activeElement, button('next'), 'the same control of the same pager');
-  goToPage(button('first'));
-}
+heading.scrolled = undefined;
+above('next').focus();
+goToPage(above('next'));
+assert.deepStrictEqual(heading.scrolled, { block: 'start', behavior: 'instant' });
+assert.strictEqual(document.activeElement, above('next'), 'the same control of the same pager');
+assert.deepStrictEqual(above('next').scrolled, { block: 'nearest', behavior: 'instant' });
+goToPage(above('first'));
+assert.ok(below('next'));
 above('last').focus();
 goToPage(above('last'));
 assert.strictEqual(document.activeElement, above('prev'), 'last is disabled on the last page');
@@ -512,20 +516,20 @@ Object.defineProperty(table, 'children', { get: () => names().map((name, i) => (
   scrollIntoView: o => { scrolledRow = name; assert.strictEqual(o.block, 'start'); } })) });
 api['/api/quotas'] = volumes(400);
 await fetchQuotas();
+const heading = document.getElementById('quotasTitle');
 seen = 38;
 resize('quota', 25);
+// The page holds the first row in view; it shows from its start, with its pager.
 assert.deepStrictEqual(names(), span(25, 49));
-assert.strictEqual(scrolledRow, 'v00038');
+assert.ok(heading.scrolled && scrolledRow === undefined, 'a row further down would scroll the pager out');
 seen = 0;
-const heading = document.getElementById('quotasTitle');
-heading.scrolled = scrolledRow = undefined;
 resize('quota', 100);
-// Row 25 was the first one in view.
 assert.deepStrictEqual(names(), span(0, 99));
-assert.strictEqual(scrolledRow, 'v00025');
-heading.scrolled = scrolledRow = undefined;
+// Every row is above the viewport: the last one seen counts, not the first.
+seen = 500;
 resize('quota', 25);
-assert.ok(heading.scrolled && scrolledRow === undefined, 'the first row of a page shows with its heading');
+assert.deepStrictEqual(names(), span(75, 99));
+assert.strictEqual(scrolledRow, undefined);
 `)
 }
 
@@ -635,6 +639,7 @@ const locked = () => boxes.every(b => b.disabled) && all.disabled;
 assert.ok(locked() && notice() === '');
 assert.strictEqual(boxes.find(b => b.dataset.path === '/x/o001').checked, true);
 assert.ok(html('orphanTable').includes('aria-describedby="orphanLockNotice"'));
+assert.strictEqual(all.getAttribute('aria-describedby'), 'orphanLockNotice');
 go('orphan', 'next');
 assert.ok(locked(), 'locked on every page');
 assert.strictEqual(listed().length, 1);
@@ -646,12 +651,37 @@ assert.strictEqual(text('selectedCount'), '1');
 assert.strictEqual(document.getElementById('deleteSelectedBtn').style.display, '');
 hideCleanupConfirmPanel();
 assert.ok(boxes.every(b => !b.disabled) && !all.disabled && notice() === 'none');
+assert.strictEqual(all.getAttribute('aria-describedby'), null);
 assert.strictEqual(text('selectedCount'), '0');
 tick('o060');
 await deleteSelectedOrphans();
 assert.ok(locked());
 await confirmDelete();
 assert.ok(boxes.every(b => !b.disabled) && !all.disabled && notice() === 'none');
+`)
+}
+
+func TestBothSelectionNumbersAreTheSnapshotsWhileConfirming(t *testing.T) {
+	runOrphanPage(t, manyOrphans+`
+await load(120);
+sortByPath();
+tick('o001', 'o002');
+await deleteSelectedOrphans();
+assert.strictEqual(text('orphanSelectionInfo'), '2 selected, 0 not on this page');
+orphans = orphans.filter(o => o.dirName !== 'o001');
+await fetchOrphans();
+assert.strictEqual(text('selectedCount'), '2');
+assert.strictEqual(text('orphanSelectionInfo'), '2 selected, 1 not on this page');
+go('orphan', 'next');
+assert.strictEqual(text('orphanSelectionInfo'), '2 selected, 2 not on this page');
+hideCleanupConfirmPanel();
+assert.strictEqual(text('selectedCount'), '1');
+assert.strictEqual(text('orphanSelectionInfo'), '1 selected, 1 not on this page');
+assert.ok(text('orphanSelectionNotice').includes('/x/o001'), text('orphanSelectionNotice'));
+// The Clean Up panel freezes the selection as it was, not its own list.
+await showCleanupConfirmPanel();
+assert.strictEqual(text('selectedCount'), '1');
+assert.strictEqual(text('orphanSelectionInfo'), '1 selected, 1 not on this page');
 `)
 }
 
@@ -700,4 +730,109 @@ table.querySelectorAll = sel => query(sel).map(node => Object.assign(node, {
 setPageSize({ value: '25', dataset: { list: 'files', kind: 'quota', key: JSON.stringify(['pv', '/x/one']) } });
 assert.deepStrictEqual(brought, ['f00038', 'nearest']);
 `)
+}
+
+func TestTheLowerPagerHandsTheKeyboardToTheUpperOne(t *testing.T) {
+	runPagingPage(t, `
+const above = controls('quota-top', 'quota'), below = controls('quota');
+const heading = document.getElementById('quotasTitle');
+api['/api/quotas'] = volumes(400);
+await fetchQuotas();
+const check = (control, label) => {
+  assert.strictEqual(document.activeElement, control(), label);
+  assert.ok(document.activeElement.dataset.destructive === undefined && document.activeElement.tagName !== 'BODY', label);
+  assert.deepStrictEqual(heading.scrolled, { block: 'start', behavior: 'instant' }, label);
+  assert.deepStrictEqual(document.activeElement.scrolled, { block: 'nearest', behavior: 'instant' }, label);
+};
+const press = (to, expected) => {
+  heading.scrolled = undefined;
+  below(to).focus();
+  goToPage(below(to));
+  check(() => above(expected), to + ' -> ' + expected);
+};
+for (let i = 0; i < 5; i++) press('next', 'next');
+press('prev', 'prev');
+press('last', 'prev'); // last is disabled on the last page
+press('first', 'next');
+heading.scrolled = undefined;
+const select = below(undefined);
+select.focus();
+select.value = '100';
+setPageSize(select);
+check(() => above(undefined), 'size');
+assert.strictEqual(document.activeElement.tagName, 'SELECT');
+`)
+}
+
+func TestAnIdenticalMessageIsSaidAgain(t *testing.T) {
+	runRefreshPage(t, pagingPage+tableNodes+`
+const find = nodes('quotaTable');
+const region = document.getElementById('pageAnnounce');
+let said = [], now = '';
+Object.defineProperty(region, 'textContent', { get: () => now, set: v => { now = v; said.push(v); } });
+const calm = () => volumes(130, () => ({ usedPct: 1 }));
+const away = () => volumes(130, j => ({ usedPct: 1, status: j >= 50 && j < 101 ? 'warning' : 'ok' }));
+const move = async () => {
+  api['/api/quotas'] = calm();
+  await fetchQuotas();
+  find('focus', '/x/v00001"]').focus();
+  api['/api/quotas'] = away();
+  await fetchQuotas();
+  await settle();
+};
+await move();
+assert.strictEqual(said.length, 1, said.join('|'));
+const first = said[0];
+await move();
+assert.deepStrictEqual(said, [first, '', first]);
+await fetchQuotas();
+await settle();
+assert.strictEqual(said.length, 3, 'a routine refresh says nothing');
+// A newer message is not overwritten by one still waiting.
+go('quota', 'next');
+go('quota', 'next');
+const last = now;
+go('quota', 'next');
+go('quota', 'first');
+await settle();
+assert.ok(now.includes('Page 1 of 3') && now !== last, now);
+`)
+}
+
+func TestAMovedRowLeavesTheKeyboardOnTheUpperPager(t *testing.T) {
+	runRefreshPage(t, pagingPage+tableNodes+`
+const find = nodes('quotaTable');
+const above = controls('quota-top', 'quota');
+api['/api/quotas'] = volumes(130, () => ({ usedPct: 1 }));
+await fetchQuotas();
+find('focus', '/x/v00001"]').focus();
+api['/api/quotas'] = volumes(130, j => ({ usedPct: 1, status: j >= 50 && j < 101 ? 'warning' : 'ok' }));
+await fetchQuotas();
+assert.ok(!names().includes('v00001'));
+assert.strictEqual(document.activeElement, above('next'));
+`)
+}
+
+func TestTheNarrowPagerShortensThePageText(t *testing.T) {
+	runPagingPage(t, `
+api['/api/quotas'] = volumes(130);
+await fetchQuotas();
+for (const lang of ['en', 'ko']) {
+  currentLang = lang;
+  applyQuotaView();
+  const full = fillMessage('pageOf', { page: 1, pages: 3 });
+  assert.ok(pager('quota').includes('<span aria-current="page"><span class="pager-page-full">' + full +
+    '</span><span class="pager-page-short" aria-hidden="true">1 / 3</span></span>'), pager('quota'));
+}
+`)
+	wide, narrow, ok := strings.Cut(dashboardHTML, "@media (max-width: 480px) {")
+	narrow, _, _ = strings.Cut(narrow, "</style>")
+	if !ok || !strings.Contains(wide, ".pager-page-short { display: none; }") {
+		t.Error("the short page text shows on wide screens")
+	}
+	for _, rule := range []string{`\.pager-page-short \{[^}]*display: inline`, `\.pager-page-full, \.pager-size-text \{[^}]*position: absolute`} {
+		if !regexp.MustCompile(rule).MatchString(narrow) {
+			t.Errorf("no narrow layout rule %s", rule)
+		}
+	}
 }

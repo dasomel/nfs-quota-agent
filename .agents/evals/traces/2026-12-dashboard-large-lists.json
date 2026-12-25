@@ -73,6 +73,36 @@
       ]
     },
     {
+      "id": "e10",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "An independent QA lane, not the author: head a1f7af1 in headless Chromium. It did not run the commit that holds this entry.",
+      "summary": "Pagers above and below stayed in sync; one Tab from the search box reached the upper pager; with a confirm panel open no checkbox on any page was enabled and exactly the panel's 3 paths were removed; narrow pager height 71 to 111 px; a single page showed range text only; a moved row was announced once; the audit skipped count was shown; at 20,000 rows a refresh took 54 ms (45 to 102), with 3,343 elements and a worst key delay of 13 ms; axe found 0 violations and there were no duplicate ids.",
+      "evidence": [
+        "artifact:internal/ui/dashboard.html"
+      ]
+    },
+    {
+      "id": "e11",
+      "type": "bug_fix",
+      "summary": "That run and an independent review found focus left off screen after the lower pager was used; fixed in the commit that holds this entry: the keyboard moves to the upper pager and the list shows from its start. The same commit restores a test that pins the delete request to the confirm panel's list, describes the locked header box, shows the panel-opening selection counts while a panel is open, uses the last row seen for a size change, re-announces an identical message, moves focus from a moved row to the upper pager, says the audit skipped count is not limited to the filter, and shortens the page text on narrow screens.",
+      "evidence": [
+        "artifact:internal/ui/dashboard.html",
+        "artifact:internal/ui/dashboard_paging_test.go",
+        "artifact:internal/ui/dashboard_orphans_test.go"
+      ]
+    },
+    {
+      "id": "e12",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "go test ./internal/ui/ passes after these fixes.",
+      "scope": "Stub DOM in Node only. The commit that holds this entry was NOT re-run in a browser: scroll positions, focus visibility and the 320 px page text are not observed.",
+      "evidence": [
+        "test:go-test-internal-ui"
+      ]
+    },
+    {
       "id": "e5",
       "type": "completion_claim",
       "summary": "Long lists are paginated in the page and checked by stub-DOM tests; rendering, layout and focus behaviour in a real browser are not verified."

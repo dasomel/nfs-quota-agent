@@ -115,6 +115,23 @@ assert.strictEqual(result().color, 'var(--color-status-good)');
 `)
 }
 
+// The request names what the panel lists, not what is still selected.
+func TestDeleteSelectedPostsTheListedPathsAfterOneVanished(t *testing.T) {
+	runOrphanPage(t, `
+orphans = [orphan('a'), orphan('b'), orphan('c')];
+await fetchOrphans();
+tick('a', 'b');
+await deleteSelectedOrphans();
+orphans = orphans.filter(o => o.dirName !== 'b');
+await fetchOrphans();
+assert.strictEqual(listed().length, 2);
+await confirmDelete();
+assert.deepStrictEqual([...sent()[0].body.paths].sort(), paths('a', 'b'));
+assert.deepStrictEqual(removed, paths('a'));
+assert.ok(result().text.includes('/x/b: no longer listed'), result().text);
+`)
+}
+
 func TestCleanupDeletesOnlyThePreviewedPaths(t *testing.T) {
 	runOrphanPage(t, `
 orphans = [orphan('a'), orphan('young', { canDelete: false })];
