@@ -1,0 +1,58 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-dashboard-large-lists",
+  "task": "Part 4 of issue #305: the dashboard stays usable with thousands of volumes.",
+  "changeContext": {
+    "paths": [
+      "internal/ui/**",
+      "docs/**"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Page only: client-side pagination after search, filter and sort for the quota, orphan, trend, policy, violation and quota policy tables, the expanded attention list and the file lists; audit is left unpaged and says whether its server limit was reached; summaries, counts and CSV keep reading the whole list; orphan selection spans pages and Delete Selected lists every selected path. A select-all defect already on main (only the first row was ticked) is fixed because the control had to say which rows it acts on. No server, API, deletion request, CSP, RBAC or quota code changed; no dependency added. No server-side pagination and no virtual scrolling."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "On the page at 519c05c every row is rendered on every refresh: 331,709 bytes of markup at 100 volumes, 3,138,213 at 1,000, 15,768,824 at 5,000 and 63,528,953 at 20,000, with a median page render of 0.8, 7.4, 38.6 and 160.0 ms (7 runs after 2 warmups, Apple M4 Pro, Node 26.15.1). These timings are from the Node stub DOM: string building and sorting, not a browser's parsing, layout or paint. 17 new tests failed on that page before the change.",
+      "evidence": [
+        "artifact:internal/ui/dashboard_bench_test.go",
+        "artifact:internal/ui/dashboard_paging_test.go"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "The single dashboard page renders one page of each long list. In the same stub DOM the markup is 182,019, 215,338, 219,848 and 222,010 bytes at 100, 1,000, 5,000 and 20,000 volumes, with a median render of 0.6, 1.0, 3.2 and 15.4 ms; search, filter and sort alone take 11.0 ms at 20,000.",
+      "evidence": [
+        "artifact:internal/ui/dashboard.html"
+      ]
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "go test -race ./... and go test ./internal/ui/ pass.",
+      "scope": "The page script against a stub DOM in Node, which has no layout, focus order or accessibility tree, plus text checks of the markup and CSS. The page was NOT run in a real browser or with a screen reader by the author; 320 px wrapping and target sizes of the new controls are not measured.",
+      "evidence": [
+        "test:go-test-race-all",
+        "test:go-test-internal-ui"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Long lists are paginated in the page and checked by stub-DOM tests; rendering, layout and focus behaviour in a real browser are not verified."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Implemented and verified by tests; not verified in a browser, and no screen reader used"
+    }
+  ]
+}

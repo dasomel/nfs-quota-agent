@@ -91,11 +91,17 @@ const row = o => Object.assign({ directory: 'd', path: '/x/d', used: 1, usedStr:
 // runPage evaluates the page script and then body inside one async function.
 func runPage(t *testing.T, body string) {
 	t.Helper()
+	runScript(t, dashboardHTML, body)
+}
+
+// runScript is runPage for any version of the page; it returns what body printed.
+func runScript(t *testing.T, page, body string) string {
+	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node is not installed")
 	}
-	_, rest, ok := strings.Cut(dashboardHTML, "<script>")
+	_, rest, ok := strings.Cut(page, "<script>")
 	script, _, ok2 := strings.Cut(rest, "</script>")
 	if !ok || !ok2 {
 		t.Fatal("script not found in dashboard.html")
@@ -110,9 +116,11 @@ func runPage(t *testing.T, body string) {
 		t.Fatal(err)
 	}
 	// #nosec G204 -- node from PATH running a script this test just wrote
-	if out, err := exec.Command(node, file).CombinedOutput(); err != nil {
+	out, err := exec.Command(node, file).CombinedOutput()
+	if err != nil {
 		t.Fatalf("node: %v\n%s", err, out)
 	}
+	return string(out)
 }
 
 // Anyone who can annotate a PV chooses the reason string.
