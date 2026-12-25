@@ -35,12 +35,13 @@ func CollectUsage(basePath, projectsFile, projidFile string) *UsageSample {
 	if disk, err := GetDiskUsage(basePath); err == nil {
 		sample.Disk = disk
 	}
-	fsType, _ := quota.DetectFSType(basePath)
+	fsType, detectErr := quota.DetectFSType(basePath)
 	dirs, unknown, err := ReadDirUsages(basePath, fsType, projectsFile, projidFile)
 	if err == nil {
 		sample.Dirs = dirs
 	}
 	if unknown != nil {
+		unknown.SetDetectError(detectErr)
 		sample.ReportFailed, sample.ReportError = true, unknown
 	}
 	return sample

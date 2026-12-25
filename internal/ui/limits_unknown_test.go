@@ -233,3 +233,16 @@ func TestAPIsOnADeniedReport(t *testing.T) {
 		t.Errorf("status = %v", st)
 	}
 }
+
+type brokenDF struct{}
+
+func (brokenDF) Run(string, ...string) ([]byte, error) { return nil, errors.New("df-broke") }
+
+func TestAPIStatusSaysWhyDetectionFailed(t *testing.T) {
+	defer quota.SetCommandRunnerForTesting(brokenDF{})()
+	var st map[string]any
+	apiGet(t, (&Server{basePath: t.TempDir()}).handleAPIStatus, &st)
+	if st["quotaReportCause"] != "filesystem_unknown" || st["quotaReportError"] != "df-broke" {
+		t.Errorf("status = %v", st)
+	}
+}

@@ -60,6 +60,14 @@ type LimitsError struct {
 // maxDetail bounds what Detail returns, in characters.
 const maxDetail = 200
 
+// SetDetectError puts why the filesystem was not detected, which the caller of
+// ReadDirUsages has, in place of the bare statement that it was not.
+func (e *LimitsError) SetDetectError(err error) {
+	if e != nil && err != nil && e.Cause == CauseFilesystem {
+		e.Err = err
+	}
+}
+
 // Detail is the first line of the error, cut short: a command's whole output
 // does not belong in a notice.
 func (e *LimitsError) Detail() string {
@@ -117,12 +125,7 @@ func ReadDirUsages(basePath, fsType, projectsFile, projidFile string) (usages []
 	case "btrfs":
 		quotaMap, usageMap, reportErr = quota.GetBtrfsQuotaReport(basePath)
 	case "":
-		// The callers drop why detection failed; ask again for the notice.
-		_, detectErr := quota.DetectFSType(basePath)
-		if detectErr == nil {
-			detectErr = errors.New("filesystem not detected")
-		}
-		unknown = &LimitsError{Cause: CauseFilesystem, Err: detectErr}
+		unknown = &LimitsError{Cause: CauseFilesystem, Err: errors.New("filesystem not detected")}
 	default:
 		unknown = &LimitsError{Cause: CauseFilesystem, Err: fmt.Errorf("unsupported filesystem %q", fsType)}
 	}

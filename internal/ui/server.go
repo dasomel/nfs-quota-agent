@@ -299,7 +299,7 @@ func (ui *Server) projectFiles() (projectsFile, projidFile string) {
 func (ui *Server) handleAPIStatus(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
-	fsType, _ := quota.DetectFSType(ui.basePath)
+	fsType, detectErr := quota.DetectFSType(ui.basePath)
 	diskUsage, err := status.GetDiskUsage(ui.basePath)
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
@@ -395,6 +395,7 @@ func (ui *Server) handleAPIStatus(w http.ResponseWriter, r *http.Request) {
 	// depends on them is null.
 	response["quotaReportAvailable"] = unknown == nil
 	if unknown != nil {
+		unknown.SetDetectError(detectErr)
 		response["quotaReportCause"] = unknown.Cause
 		response["quotaReportError"] = unknown.Detail()
 		summary := response["summary"].(map[string]interface{})

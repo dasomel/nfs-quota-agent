@@ -138,9 +138,10 @@ func TestUnreadableProjidKeepsPlacedLimits(t *testing.T) {
 
 func TestCauseDetailIsOneBoundedLine(t *testing.T) {
 	base := exportWith(t, toolOutput{})
-	_, unknown, err := ReadDirUsages(base, "", "/none", "/none")
-	if err != nil || unknown == nil || unknown.Detail() != "df-broke" || strings.Contains(unknown.Error(), "second line") {
-		t.Errorf("unknown = %v, err = %v", unknown, err)
+	var unknown *LimitsError
+	if !errors.As(CollectUsage(base, "/none", "/none").ReportError, &unknown) || unknown.Detail() != "df-broke" ||
+		strings.Contains(unknown.Error(), "second line") {
+		t.Errorf("unknown = %v", unknown)
 	}
 	long := &LimitsError{Cause: CauseReport, Err: errors.New("exit 1, output: ERROR: " + strings.Repeat("é", 500) + "\nmore")}
 	if d := long.Detail(); len([]rune(d)) != maxDetail+3 || strings.Contains(d, "more") {
