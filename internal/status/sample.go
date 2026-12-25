@@ -35,11 +35,10 @@ func CollectUsage(basePath, projectsFile, projidFile string) *UsageSample {
 		sample.Disk = disk
 	}
 	fsType, _ := quota.DetectFSType(basePath)
-	dirs, reportErr, err := dirUsages(basePath, fsType, projectsFile, projidFile)
+	dirs, unknown, err := ReadDirUsages(basePath, fsType, projectsFile, projidFile)
 	if err == nil {
 		sample.Dirs = dirs
 	}
-	// An undetected or unsupported filesystem has no report to read.
-	sample.ReportFailed = reportErr != nil || fsType != "xfs" && fsType != "ext4" && fsType != "btrfs"
+	sample.ReportFailed = unknown != nil
 	return sample
 }

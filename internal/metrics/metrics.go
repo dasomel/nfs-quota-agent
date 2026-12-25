@@ -230,14 +230,21 @@ func (c *Collector) usageMetrics() string {
 		sb.WriteString("# TYPE nfs_quota_directories_total gauge\n")
 		fmt.Fprintf(&sb, "nfs_quota_directories_total %d\n\n", totalDirs)
 
-		sb.WriteString("# HELP nfs_quota_warning_count Number of directories with >90%% usage\n")
-		sb.WriteString("# TYPE nfs_quota_warning_count gauge\n")
-		fmt.Fprintf(&sb, "nfs_quota_warning_count %d\n\n", warningCount)
+		// Unread limits give no count: 0 would read as "none".
+		if !sample.ReportFailed {
+			sb.WriteString("# HELP nfs_quota_warning_count Number of directories with >90%% usage\n")
+			sb.WriteString("# TYPE nfs_quota_warning_count gauge\n")
+			fmt.Fprintf(&sb, "nfs_quota_warning_count %d\n\n", warningCount)
 
-		sb.WriteString("# HELP nfs_quota_exceeded_count Number of directories with >100%% usage\n")
-		sb.WriteString("# TYPE nfs_quota_exceeded_count gauge\n")
-		fmt.Fprintf(&sb, "nfs_quota_exceeded_count %d\n\n", exceededCount)
+			sb.WriteString("# HELP nfs_quota_exceeded_count Number of directories with >100%% usage\n")
+			sb.WriteString("# TYPE nfs_quota_exceeded_count gauge\n")
+			fmt.Fprintf(&sb, "nfs_quota_exceeded_count %d\n\n", exceededCount)
+		}
 	}
+
+	sb.WriteString("# HELP nfs_quota_report_available Whether the last completed usage sample could read the limits (1) or not (0); while 0 there are no limit, percentage, warning or exceeded samples and used bytes are apparent file sizes\n")
+	sb.WriteString("# TYPE nfs_quota_report_available gauge\n")
+	fmt.Fprintf(&sb, "nfs_quota_report_available %d\n\n", boolGauge(!sample.ReportFailed))
 	return sb.String()
 }
 

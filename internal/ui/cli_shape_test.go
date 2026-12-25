@@ -38,12 +38,13 @@ func TestCLIStatusSharesTheAPINames(t *testing.T) {
 			t.Errorf("row field %s: CLI %T, API %T", k, v, av)
 		}
 	}
+	healthyReport(t)
 	w := httptest.NewRecorder()
 	(&Server{basePath: t.TempDir()}).handleAPIStatus(w, httptest.NewRequest(http.MethodGet, "/api/status", nil))
 	var st map[string]map[string]any
 	_ = json.Unmarshal(w.Body.Bytes(), &st) // only the nested objects are wanted
 	for block, cliKeys := range map[string]map[string]any{
-		"disk": keys(status.DiskJSON{}), "summary": keys(status.SummaryJSON{}),
+		"disk": keys(status.DiskJSON{}), "summary": keys(status.SummaryJSON{TotalQuota: &num, WarningCount: new(1), ExceededCount: new(1)}),
 	} {
 		for k, v := range cliKeys {
 			if av, ok := st[block][k]; !ok || reflect.TypeOf(av) != reflect.TypeOf(v) {

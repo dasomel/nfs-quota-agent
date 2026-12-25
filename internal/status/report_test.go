@@ -30,12 +30,12 @@ func sampleReport() QuotaReport {
 		Filesystem: "xfs",
 		Disk:       DiskUsage{Total: 1000, Used: 400, Available: 600, UsedPct: 40},
 		Quotas: []QuotaEntry{
-			{Directory: "pvc-a", Path: "/data/nfs/pvc-a", UsedBytes: 900, Used: "900 B", QuotaBytes: 1000, Quota: "1000 B", UsedPct: 90, Status: "warning"},
-			{Directory: "pvc-b", Path: "/data/nfs/pvc-b", UsedBytes: 0, Used: "0 B", QuotaBytes: 0, Quota: "0 B", UsedPct: 0, Status: "no_quota"},
+			{Directory: "pvc-a", Path: "/data/nfs/pvc-a", UsedBytes: 900, Used: "900 B", QuotaBytes: new(uint64(1000)), Quota: "1000 B", UsedPct: new(90.0), Status: "warning"},
+			{Directory: "pvc-b", Path: "/data/nfs/pvc-b", UsedBytes: 0, Used: "0 B", QuotaBytes: new(uint64(0)), Quota: "0 B", UsedPct: new(0.0), Status: "no_quota"},
 		},
 		Summary: QuotaSummary{
 			TotalDirectories: 2, TotalUsedBytes: 900, TotalUsed: "900 B",
-			TotalQuotaBytes: 1000, TotalQuota: "1000 B", WarningCount: 1, ExceededCount: 0,
+			TotalQuotaBytes: new(uint64(1000)), TotalQuota: "1000 B", WarningCount: new(1), ExceededCount: new(0),
 		},
 	}
 }

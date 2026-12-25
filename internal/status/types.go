@@ -35,6 +35,10 @@ type DirUsage struct {
 	UsedPct   float64
 	QuotaPct  float64 // percentage of quota used
 	ProjectID uint32
+	// LimitUnknown says the limit could not be read: Quota 0 then does not
+	// mean there is none, and Used is the apparent file size, not the quota
+	// report's figure.
+	LimitUnknown bool
 }
 
 // PVStatusCounts is how many PVs one agent's full sync left in each outcome.

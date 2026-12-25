@@ -53,6 +53,30 @@ kubectl get events -n default --field-selector involvedObject.name=$PV
 
 The agent retries by itself in two ways: a failed apply from a PV change is retried with a growing delay up to 30 seconds (not for every reason, see each section), and every `config.syncInterval` (30s by default) a full sync looks at all PVs again. A successful apply sets the status to `applied` and removes the reason. The annotations stay while the agent is down or after it is uninstalled.
 
+## Limits could not be read
+
+The dashboard shows **Limit unknown**, `status` / `top` / `report` print `unknown` with a warning, and `nfs_quota_report_available` is `0`. This is not "no quota": the limits on disk may well be in force, but the agent cannot see them. While it lasts, `nfs_quota_limit_bytes`, `nfs_quota_used_percent`, `nfs_quota_warning_count` and `nfs_quota_exceeded_count` have no samples, so `NFSQuotaUsageHigh` and `NFSQuotaUsageExceeded` cannot fire and ones that were firing resolve. Used sizes are apparent file sizes, and no history sample is stored (the trend chart draws a line across the gap).
+
+Causes and what to check:
+
+- **The report command failed**: quota accounting is off (mount options `prjquota`; `btrfs quota enable`), the tool is missing or lacks privilege, or the export is unavailable.
+- **The projects or projid file cannot be read**: wrong permissions, a directory or broken mount in place of the file. A missing file is not this: it means no project yet.
+- **The filesystem is not detected or not supported**: the path is not an XFS, ext4 or btrfs mount, or `df -T` failed.
+
+```bash
+NS=nfs-quota-agent
+POD=$(kubectl get pod -n $NS -l app.kubernetes.io/name=nfs-quota-agent -o name | head -1)
+kubectl exec -n $NS $POD -- /nfs-quota-agent status --path=/export --all   # the warning line names the cause
+kubectl logs -n $NS $POD | grep -i 'history sample\|quota report'
+# on the NFS server node
+xfs_quota -x -c 'report -p -b' <export>      # XFS
+repquota -P <export>                         # ext4
+btrfs qgroup show -re <export>               # btrfs
+ls -l /etc/projects /etc/projid
+```
+
+The notice clears by itself at the next refresh after the report can be read.
+
 ## Status reasons
 
 Each section says what `limitInForce` the dashboard uses (`none`, `previous` or `unknown`). `previous` means the limit set before stays, if there was one.

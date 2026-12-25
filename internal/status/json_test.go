@@ -41,7 +41,7 @@ func TestStatusBoundaries(t *testing.T) {
 	for pct, want := range map[float64]string{89.9: "ok", 90: "warning", 99.9: "warning", 100: "exceeded"} {
 		s := snapshot{usages: []DirUsage{{Path: "/e/d", Quota: 1000, QuotaPct: pct}}}
 		doc := newStatusDocument(s, PVData{})
-		warn, over := doc.Summary.WarningCount, doc.Summary.ExceededCount
+		warn, over := *doc.Summary.WarningCount, *doc.Summary.ExceededCount
 		if got := *doc.Quotas[0].Status; got != want || warn != map[string]int{"warning": 1}[want] ||
 			over != map[string]int{"exceeded": 1}[want] {
 			t.Errorf("%v%%: %s, %d warnings, %d exceeded", pct, got, warn, over)
@@ -99,7 +99,7 @@ func TestTotalQuotaSaturates(t *testing.T) {
 		{math.MaxUint64, math.MaxUint64, math.MaxUint64},
 	} {
 		s := snapshot{usages: []DirUsage{{Path: "/e/a", Quota: tc.a}, {Path: "/e/b", Quota: tc.b}}}
-		if got := newStatusDocument(s, PVData{}).Summary.TotalQuota; got != tc.want {
+		if got := newStatusDocument(s, PVData{}).Summary.TotalQuota; *got != tc.want {
 			t.Errorf("%d + %d = %d, want %d", tc.a, tc.b, got, tc.want)
 		}
 	}

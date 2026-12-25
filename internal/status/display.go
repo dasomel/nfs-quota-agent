@@ -18,6 +18,7 @@ package status
 
 import (
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -57,10 +58,12 @@ func ShowStatus(basePath string, showAll bool, pvs []PVStatus) error {
 	// Get directory quotas. Literal /etc/projects, /etc/projid: this is the
 	// standalone `status` CLI path, with no agent instance to read a
 	// configured --projects-file/--projid-file from.
-	dirUsages, err := GetDirUsages(basePath, fsType, "/etc/projects", "/etc/projid")
+	dirUsages, unknown, err := ReadDirUsages(basePath, fsType, "/etc/projects", "/etc/projid")
 	if err != nil {
 		return fmt.Errorf("failed to get directory usages: %w", err)
 	}
+	// The exit code stays 0: the table says what it could not read.
+	warnLimits(os.Stdout, unknown)
 
 	failed := 0
 	for _, pv := range pvs {
@@ -70,7 +73,11 @@ func ShowStatus(basePath string, showAll bool, pvs []PVStatus) error {
 	}
 
 	if len(dirUsages) == 0 && failed == 0 {
-		fmt.Println("No project quotas configured.")
+		if unknown != nil {
+			fmt.Println("No directories found.")
+		} else {
+			fmt.Println("No project quotas configured.")
+		}
 		return nil
 	}
 
@@ -102,7 +109,13 @@ func ShowStatus(basePath string, showAll bool, pvs []PVStatus) error {
 	fmt.Printf("\nSummary:\n")
 	fmt.Printf("  Total directories: %d\n", len(dirUsages))
 	fmt.Printf("  Total used:        %s\n", util.FormatBytes(int64(totalUsed)))
-	fmt.Printf("  Total quota:       %s\n", formatTotal(totalQuota))
+	if unknown != nil {
+		fmt.Printf("  Total quota:       unknown\n")
+		fmt.Printf("  Warnings:          unknown\n")
+		fmt.Printf("  Exceeded:          unknown\n")
+	} else {
+		fmt.Printf("  Total quota:       %s\n", formatTotal(totalQuota))
+	}
 	if warningCount > 0 || exceededCount > 0 {
 		fmt.Printf("  Warnings:          %d (>90%% used)\n", warningCount)
 		fmt.Printf("  Exceeded:          %d (>100%% used)\n", exceededCount)
@@ -112,6 +125,14 @@ func ShowStatus(basePath string, showAll bool, pvs []PVStatus) error {
 	}
 
 	return nil
+}
+
+// warnLimits says that the limits below are not known.
+func warnLimits(out io.Writer, unknown *LimitsError) {
+	if unknown == nil {
+		return
+	}
+	fmt.Fprintf(out, "Warning: %s\nLimits are unknown, not absent; used sizes are apparent file sizes.\n\n", Sanitize(unknown.Error()))
 }
 
 // addSaturating stops at the largest value instead of wrapping around: two
@@ -133,6 +154,8 @@ func formatTotal(v uint64) string {
 // >= 100 is also >= 90, so the reverse order can never print EXCEEDED.
 func statusLabel(du DirUsage) string {
 	switch {
+	case du.LimitUnknown:
+		return "unknown"
 	case du.Quota == 0:
 		return "no quota"
 	case du.QuotaPct >= 100:
@@ -157,7 +180,7 @@ func ShowTop(basePath string, count int, watch bool) error {
 			return err
 		}
 
-		dirUsages, err := GetDirUsages(basePath, fsType, "/etc/projects", "/etc/projid")
+		dirUsages, unknown, err := ReadDirUsages(basePath, fsType, "/etc/projects", "/etc/projid")
 		if err != nil {
 			return err
 		}
@@ -182,6 +205,8 @@ func ShowTop(basePath string, count int, watch bool) error {
 			util.FormatBytes(int64(diskUsage.Available)),
 		)
 
+		warnLimits(os.Stdout, unknown)
+
 		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 		fmt.Fprintln(w, "#\tDIRECTORY\tUSED\tQUOTA\tUSED%\tBAR")
 
@@ -199,7 +224,9 @@ func ShowTop(basePath string, count int, watch bool) error {
 			pctStr := "-"
 			bar := ""
 
-			if du.Quota > 0 {
+			if du.LimitUnknown {
+				quotaStr, pctStr = "unknown", "unknown"
+			} else if du.Quota > 0 {
 				quotaStr = util.FormatBytes(int64(du.Quota))
 				pctStr = fmt.Sprintf("%.1f%%", du.QuotaPct)
 				bar = MakeProgressBar(du.QuotaPct, 20)

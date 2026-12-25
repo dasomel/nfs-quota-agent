@@ -308,7 +308,7 @@ func (ui *Server) handleAPIStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	projectsFile, projidFile := ui.projectFiles()
-	dirUsages, err := status.GetDirUsages(ui.basePath, fsType, projectsFile, projidFile)
+	dirUsages, unknown, err := status.ReadDirUsages(ui.basePath, fsType, projectsFile, projidFile)
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
@@ -389,6 +389,19 @@ func (ui *Server) handleAPIStatus(w http.ResponseWriter, r *http.Request) {
 			"quotaStatusCounts": quotaStatusCounts,
 			"failedCount":       quotaStatusCounts[quotaStatusFailed],
 		},
+	}
+
+	// false means the limits are not known, not that there are none: what
+	// depends on them is null.
+	response["quotaReportAvailable"] = unknown == nil
+	if unknown != nil {
+		response["quotaReportCause"] = unknown.Cause
+		response["quotaReportError"] = unknown.Err.Error()
+		summary := response["summary"].(map[string]interface{})
+		for _, k := range []string{"totalQuota", "okCount", "warningCount", "exceededCount", "quotaDirectories"} {
+			summary[k] = nil
+		}
+		summary["totalQuotaStr"] = "-"
 	}
 
 	_ = json.NewEncoder(w).Encode(response)
@@ -586,6 +599,11 @@ func quotaRows(dirUsages []status.DirUsage, pvMap map[string][]*PVInfo) []map[st
 				listed[info] = true
 				break
 			}
+		}
+		// limitKnown is written only as false; used is then the apparent size.
+		if du.LimitUnknown {
+			entry["status"], entry["limitKnown"] = "unknown", false
+			entry["quota"], entry["quotaStr"], entry["usedPct"] = nil, "-", nil
 		}
 		addPVFields(entry, first)
 		entry["sharedPath"] = false

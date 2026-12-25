@@ -963,9 +963,11 @@ nfs-quota-agent ui --path=/data --addr=:8080
 
 | Command | Document |
 |---|---|
-| `status` | `timestamp`, `path`, `filesystem`, `disk{total,used,available,usedPct}`, `pvStatusAvailable`, `summary{totalDirectories,totalUsed,totalQuota,warningCount,exceededCount,failedCount}`, `quotas[]`, `warnings[]`. A row has `directory`, `path`, `used`, `quota`, `usedPct` (share of the quota), `status` (`ok`, `warning`, `exceeded`, `no_quota`), `pvName`, `quotaStatus` (`failed` or `null`), `quotaStatusReason`, `enforcedLimitBytes`. All rows are listed; `--all` affects the table only |
+| `status` | `timestamp`, `path`, `filesystem`, `disk{total,used,available,usedPct}`, `pvStatusAvailable`, `summary{totalDirectories,totalUsed,totalQuota,warningCount,exceededCount,failedCount}`, `quotas[]`, `warnings[]`. A row has `directory`, `path`, `used`, `quota`, `usedPct` (share of the quota), `status` (`ok`, `warning`, `exceeded`, `no_quota`, `unknown`), `pvName`, `quotaStatus` (`failed` or `null`), `quotaStatusReason`, `enforcedLimitBytes`. All rows are listed; `--all` affects the table only |
 | `top` | One line per snapshot (JSON Lines): `timestamp`, `path`, `filesystem`, `disk`, `quotas[]` (the first six row fields, up to `-n`), `warnings[]`. With `--watch`, one line every 5s |
 | `audit` | One line per entry (JSON Lines), oldest first, as stored in the log file: `timestamp`, `action`, `path`, `success`, and when recorded `correlation_id`, `pv_name`, `namespace`, `pvc_name`, `reason`, `replaced_by_pv`, `project_id`, `project_name`, `old_quota_bytes`, `new_quota_bytes`, `enforced_quota_bytes`, `fs_type`, `error`, `node_name`, `agent_id`, `policy{name,uid,generation,outcome,decision_id}`. No match prints nothing. A log line that is not an entry is skipped, with a count on stderr (`skipped` in `/api/audit`) |
+
+**When the limits cannot be read** (the report command failed, the projects or projid file is unreadable, or the filesystem is not detected), the `status` and `top` documents carry `"quotaReportAvailable": false`, and each row `"status": "unknown"`, `"limitKnown": false` and `null` for `quota` and `usedPct`; `used` is then the apparent file size. `summary.totalQuota`, `warningCount` and `exceededCount` are `null`, not `0`, and `warnings[]` says why. These two fields are the exception to "always present": they are written only as `false`. `report` does the same with `quota_report_available`, `limit_known`, `quota_bytes`, `used_pct`, `total_quota_bytes`, `warning_count` and `exceeded_count` (empty cells in CSV), and adds `warnings[]`. The exit code stays `0`.
 
 ```bash
 # directories at 90% or more of their quota
@@ -1137,6 +1139,8 @@ nfs_quota_used_percent{directory="prod-data-xyz789",pv="pvc-0b6f2c1e",pvc="data"
 nfs_quota_directories_total 45
 nfs_quota_warning_count 3
 nfs_quota_exceeded_count 1
+# 0: limits could not be read; no limit, percent, warning or exceeded samples then
+nfs_quota_report_available 1
 
 # Age of the usage values above
 nfs_quota_usage_sample_timestamp_seconds 1798128010

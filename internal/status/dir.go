@@ -17,6 +17,7 @@ limitations under the License.
 package status
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -35,27 +36,78 @@ import (
 // empty/wrong usage under a non-default --projects-file/--projid-file --
 // exactly the gap this parameterization exists to close.
 func GetDirUsages(basePath, fsType, projectsFile, projidFile string) ([]DirUsage, error) {
-	usages, _, err := dirUsages(basePath, fsType, projectsFile, projidFile)
+	usages, _, err := ReadDirUsages(basePath, fsType, projectsFile, projidFile)
 	return usages, err
 }
 
-// dirUsages is GetDirUsages that also returns the quota report's error, which
-// leaves every directory without a limit.
-func dirUsages(basePath, fsType, projectsFile, projidFile string) (usages []DirUsage, reportErr, err error) {
+// Why the limits could not be read, as LimitsError.Cause.
+const (
+	CauseReport     = "report_failed"
+	CauseMapping    = "mapping_unreadable"
+	CauseFilesystem = "filesystem_unknown"
+)
+
+// LimitsError says why no limit could be read.
+type LimitsError struct {
+	Cause string
+	Err   error
+}
+
+func (e *LimitsError) Error() string {
+	what := "quota report failed"
+	switch e.Cause {
+	case CauseMapping:
+		what = "quota mapping file unreadable"
+	case CauseFilesystem:
+		what = "filesystem not detected or unsupported"
+	}
+	return what + ", limits are missing: " + e.Err.Error()
+}
+
+// mappingError reports a projects or projid file that is there and cannot be
+// read. The report functions drop that error and resolve no project, which
+// looks like "no limits". It asks the readers that take a missing file (no
+// project yet) as empty; the strict report functions do not.
+func mappingError(projectsFile, projidFile string) error {
+	if _, err := quota.ReadProjectsFile(projectsFile); err != nil {
+		return fmt.Errorf("read projects file %q: %w", projectsFile, err)
+	}
+	if _, err := quota.ReadProjidFile(projidFile); err != nil {
+		return fmt.Errorf("read projid file %q: %w", projidFile, err)
+	}
+	return nil
+}
+
+// ReadDirUsages is GetDirUsages that also says why the limits could not be
+// read, nil when they were. Every directory is then marked LimitUnknown.
+func ReadDirUsages(basePath, fsType, projectsFile, projidFile string) (usages []DirUsage, unknown *LimitsError, err error) {
 
 	// Get quota report based on filesystem type
+	var reportErr, mapErr error
 	quotaMap := make(map[string]uint64)
 	usageMap := make(map[string]uint64)
 
 	switch fsType {
 	case "xfs":
 		quotaMap, usageMap, reportErr = quota.GetXFSQuotaReport(basePath, projectsFile, projidFile)
+		mapErr = mappingError(projectsFile, projidFile)
 	case "ext4":
 		quotaMap, usageMap, reportErr = quota.GetExt4QuotaReport(basePath, projectsFile, projidFile)
+		mapErr = mappingError(projectsFile, projidFile)
 	case "btrfs":
 		quotaMap, usageMap, reportErr = quota.GetBtrfsQuotaReport(basePath)
+	case "":
+		unknown = &LimitsError{CauseFilesystem, errors.New("filesystem not detected")}
+	default:
+		unknown = &LimitsError{CauseFilesystem, fmt.Errorf("unsupported filesystem %q", fsType)}
 	}
-	if reportErr != nil {
+	switch {
+	case reportErr != nil:
+		unknown = &LimitsError{CauseReport, reportErr}
+	case mapErr != nil:
+		unknown = &LimitsError{CauseMapping, mapErr}
+	}
+	if unknown != nil {
 		// Continue without quota info
 		quotaMap = make(map[string]uint64)
 		usageMap = make(map[string]uint64)
@@ -71,7 +123,7 @@ func dirUsages(basePath, fsType, projectsFile, projidFile string) (usages []DirU
 	// This handles both flat (pvc-xxx) and nested (namespace/pvc-name) patterns
 	entries, err := os.ReadDir(basePath)
 	if err != nil {
-		return nil, reportErr, err
+		return nil, unknown, err
 	}
 
 	for _, entry := range entries {
@@ -123,8 +175,9 @@ func dirUsages(basePath, fsType, projectsFile, projidFile string) (usages []DirU
 		}
 
 		du := DirUsage{
-			Path: dirPath,
-			Used: used,
+			Path:         dirPath,
+			Used:         used,
+			LimitUnknown: unknown != nil,
 		}
 
 		// Get quota if available
@@ -138,7 +191,7 @@ func dirUsages(basePath, fsType, projectsFile, projidFile string) (usages []DirU
 		usages = append(usages, du)
 	}
 
-	return usages, reportErr, nil
+	return usages, unknown, nil
 }
 
 // GetReportedUsage returns the fsType-specific quota report's usage map

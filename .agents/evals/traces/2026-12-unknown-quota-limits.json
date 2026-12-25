@@ -1,0 +1,70 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-unknown-quota-limits",
+  "task": "Issue #334 item (b): a limit that could not be read must not read as no quota or as zero exceeded and warning volumes.",
+  "changeContext": {
+    "paths": [
+      "internal/status/**",
+      "internal/ui/**",
+      "internal/metrics/**",
+      "internal/agent/**",
+      "cmd/**",
+      "docs/**"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Reporting side only: the tolerant directory read says why limits are missing (report failed, projects or projid file unreadable as opposed to missing, filesystem not detected or unsupported), and the API, dashboard, CLI, metrics and history carry an unknown state. internal/quota, the strict readers, the apply, verify, shrink-guard and priming paths, argv, mapping writes, project IDs, charts and CI are unchanged. Not done: issue #334 items (a) and (c), unparseable or partial report output, timeouts, chart rules, and issue #324 items 2 to 4."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Tests written first against dda7e29 behaviour failed: an unreadable mapping file read as limits known; the CLI printed no quota with no warning; JSON, report and /api/status gave 0 counts; metrics exported 0 warning and exceeded; history stored a sample during a failed report and an unreadable mapping; a usage event repeated after an unreadable projects file; the page chips counted 0. All failures were provoked with the stubbed command runner and fake files (a directory in place of the mapping file), not on a real prjquota host.",
+      "evidence": [
+        "artifact:internal/status/limits_unknown_test.go",
+        "artifact:internal/ui/limits_unknown_test.go",
+        "artifact:internal/metrics/limits_unknown_test.go",
+        "artifact:internal/agent/limits_unknown_test.go"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Unknown is its own state everywhere a limit is reported; a missing mapping file stays no limits; with limits unknown the whole report is discarded, so used sizes are apparent sizes and are documented or labelled as such.",
+      "evidence": [
+        "artifact:internal/status/dir.go",
+        "artifact:internal/ui/dashboard.html"
+      ]
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "go test -race over ./internal/... and ./cmd/... passes.",
+      "scope": "Stubbed command runner and fake files; the page runs against a stub DOM in Node, which has no layout or accessibility tree. No real prjquota host, no live cluster, and the page was NOT run in a browser by the author.",
+      "evidence": [
+        "test:go-test-race-internal-cmd"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Item (b) of #334 is implemented and tested against stubs; enforcement behaviour on a real host and the page in a browser are unverified.",
+      "evidence": [
+        "test:go-test-race-internal-cmd"
+      ]
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Change committed locally on fix/unknown-quota-limits; not pushed.",
+      "evidence": [
+        "artifact:internal/status/dir.go"
+      ]
+    }
+  ]
+}

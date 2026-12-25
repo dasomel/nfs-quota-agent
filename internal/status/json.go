@@ -17,7 +17,9 @@ import (
 // The JSON documents of `status --format=json` and `top --format=json`. Names
 // follow the dashboard's /api/status and /api/quotas where the meaning is the
 // same; internal/ui tests that they do not drift. Sizes are bytes. Every field
-// is always present; null means there is no such value.
+// is always present; null means there is no such value. The exceptions are
+// quotaReportAvailable and limitKnown, written only as false, when the limits
+// could not be read; the limits, totals and counts are then null too.
 
 // PVData is what the status command learned from the cluster.
 type PVData struct {
@@ -41,7 +43,10 @@ type DirJSON struct {
 	Used      *uint64  `json:"used"`
 	Quota     *uint64  `json:"quota"`
 	UsedPct   *float64 `json:"usedPct"`
-	Status    *string  `json:"status"` // ok, warning, exceeded, no_quota
+	Status    *string  `json:"status"` // ok, warning, exceeded, no_quota, unknown
+	// LimitKnown is false when the limit could not be read; Used is then the
+	// apparent file size.
+	LimitKnown *bool `json:"limitKnown,omitempty"`
 }
 
 // StatusDirJSON is a DirJSON joined with its PersistentVolume. QuotaStatus is
@@ -56,12 +61,12 @@ type StatusDirJSON struct {
 
 // SummaryJSON counts the directories on disk, and the failed volumes.
 type SummaryJSON struct {
-	TotalDirectories int    `json:"totalDirectories"`
-	TotalUsed        uint64 `json:"totalUsed"`
-	TotalQuota       uint64 `json:"totalQuota"`
-	WarningCount     int    `json:"warningCount"`
-	ExceededCount    int    `json:"exceededCount"`
-	FailedCount      int    `json:"failedCount"`
+	TotalDirectories int     `json:"totalDirectories"`
+	TotalUsed        uint64  `json:"totalUsed"`
+	TotalQuota       *uint64 `json:"totalQuota"`
+	WarningCount     *int    `json:"warningCount"`
+	ExceededCount    *int    `json:"exceededCount"`
+	FailedCount      int     `json:"failedCount"`
 }
 
 // HeaderJSON starts both documents.
@@ -76,6 +81,7 @@ type HeaderJSON struct {
 type StatusDocument struct {
 	HeaderJSON
 	PVStatusAvailable bool            `json:"pvStatusAvailable"`
+	ReportAvailable   *bool           `json:"quotaReportAvailable,omitempty"`
 	Summary           SummaryJSON     `json:"summary"`
 	Quotas            []StatusDirJSON `json:"quotas"`
 	Warnings          []string        `json:"warnings"`
@@ -84,8 +90,9 @@ type StatusDocument struct {
 // TopDocument is one line of `top --format=json`.
 type TopDocument struct {
 	HeaderJSON
-	Quotas   []DirJSON `json:"quotas"`
-	Warnings []string  `json:"warnings"`
+	ReportAvailable *bool     `json:"quotaReportAvailable,omitempty"`
+	Quotas          []DirJSON `json:"quotas"`
+	Warnings        []string  `json:"warnings"`
 }
 
 // snapshot is what both commands read from the filesystem.
@@ -93,6 +100,15 @@ type snapshot struct {
 	header   HeaderJSON
 	usages   []DirUsage // sorted by used space, largest first
 	warnings []string
+	unknown  *LimitsError // why there are no limits, nil when there are
+}
+
+// reportAvailable is nil, so left out, unless the limits could not be read.
+func (s snapshot) reportAvailable() *bool {
+	if s.unknown == nil {
+		return nil
+	}
+	return new(bool)
 }
 
 func takeSnapshot(basePath string) (snapshot, error) {
@@ -105,7 +121,7 @@ func takeSnapshot(basePath string) (snapshot, error) {
 		return snapshot{}, fmt.Errorf("failed to get disk usage: %w", err)
 	}
 	// The same literal mapping files as the table commands.
-	usages, reportErr, err := dirUsages(basePath, fsType, "/etc/projects", "/etc/projid")
+	usages, unknown, err := ReadDirUsages(basePath, fsType, "/etc/projects", "/etc/projid")
 	if err != nil {
 		return snapshot{}, fmt.Errorf("failed to get directory usages: %w", err)
 	}
@@ -114,11 +130,12 @@ func takeSnapshot(basePath string) (snapshot, error) {
 	s := snapshot{
 		header: HeaderJSON{Timestamp: time.Now(), Path: basePath, Filesystem: fsType,
 			Disk: DiskJSON{Total: disk.Total, Used: disk.Used, Available: disk.Available, UsedPct: disk.UsedPct}},
-		usages: usages,
+		usages:  usages,
+		unknown: unknown,
 	}
 	// The exit code stays 0, as in table mode, which shows no limits then.
-	if reportErr != nil {
-		msg := "quota report failed, limits are missing: " + reportErr.Error()
+	if unknown != nil {
+		msg := unknown.Error()
 		fmt.Fprintf(os.Stderr, "Warning: %s\n", Sanitize(msg))
 		s.warnings = append(s.warnings, msg)
 	}
@@ -129,7 +146,9 @@ func dirJSON(du DirUsage) DirJSON {
 	name, path, used := filepath.Base(du.Path), du.Path, du.Used
 	st := "no_quota"
 	out := DirJSON{Directory: &name, Path: &path, Used: &used, Status: &st}
-	if du.Quota > 0 {
+	if du.LimitUnknown {
+		st, out.LimitKnown = "unknown", new(bool)
+	} else if du.Quota > 0 {
 		limit, pct := du.Quota, du.QuotaPct
 		out.Quota, out.UsedPct = &limit, &pct
 		switch {
@@ -148,18 +167,24 @@ func newStatusDocument(s snapshot, pvs PVData) StatusDocument {
 	doc := StatusDocument{
 		HeaderJSON:        s.header,
 		PVStatusAvailable: pvs.Available,
+		ReportAvailable:   s.reportAvailable(),
 		Quotas:            []StatusDirJSON{},
 		Warnings:          append(append([]string{}, pvs.Warnings...), s.warnings...),
 	}
 	doc.Summary.TotalDirectories = len(s.usages)
+	var totalQuota uint64
+	var warnings, exceeded int
 	for _, du := range s.usages {
 		doc.Summary.TotalUsed += du.Used
-		doc.Summary.TotalQuota = addSaturating(doc.Summary.TotalQuota, du.Quota)
+		totalQuota = addSaturating(totalQuota, du.Quota)
 		if du.Quota > 0 && du.QuotaPct >= 100 {
-			doc.Summary.ExceededCount++
+			exceeded++
 		} else if du.Quota > 0 && du.QuotaPct >= 90 {
-			doc.Summary.WarningCount++
+			warnings++
 		}
+	}
+	if s.unknown == nil {
+		doc.Summary.TotalQuota, doc.Summary.WarningCount, doc.Summary.ExceededCount = &totalQuota, &warnings, &exceeded
 	}
 	for _, pv := range pvs.PVs {
 		if pv.Failed {
@@ -195,7 +220,7 @@ func newStatusDocument(s snapshot, pvs PVData) StatusDocument {
 }
 
 func newTopDocument(s snapshot, count int) TopDocument {
-	doc := TopDocument{HeaderJSON: s.header, Quotas: []DirJSON{}, Warnings: append([]string{}, s.warnings...)}
+	doc := TopDocument{HeaderJSON: s.header, ReportAvailable: s.reportAvailable(), Quotas: []DirJSON{}, Warnings: append([]string{}, s.warnings...)}
 	for _, du := range s.usages[:min(count, len(s.usages))] {
 		doc.Quotas = append(doc.Quotas, dirJSON(du))
 	}
