@@ -11,6 +11,7 @@ User documents. Links marked 한국어 have a Korean version.
 
 ## Operating
 
+- [Troubleshooting](troubleshooting.md) ([한국어](troubleshooting_ko.md)): cause, confirming command and fix for every status reason, alert and Event.
 - [Integration contract](integration-contract.md): the PV annotations, failure reasons and compatibility that other tools can rely on.
 - [HA and DR](ha-dr.md): active/standby gate and recovery boundaries.
 - [QuotaPolicy design](quotapolicy-design.md): the `QuotaPolicy` resource, its selectors and precedence.

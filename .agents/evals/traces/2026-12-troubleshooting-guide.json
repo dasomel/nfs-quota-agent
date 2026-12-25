@@ -1,0 +1,65 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-troubleshooting-guide",
+  "task": "Troubleshooting guide from a PV's status reason to cause, command and fix, with a test that fails when an entry is missing (issue #304, part 3).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-troubleshooting-guide.json",
+      "README-ko.md",
+      "README.md",
+      "docs/README.md",
+      "docs/cncf-readiness-draft.md",
+      "docs/troubleshooting.md",
+      "docs/troubleshooting_ko.md",
+      "internal/ui/troubleshooting_doc_test.go"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Documentation in English and Korean plus one Go test. No production code, chart or workflow change; the doctor subcommand is out of scope."
+    },
+    {
+      "id": "e5",
+      "type": "reproduction",
+      "summary": "Before this change a failed PV showed only a reason name: no document led from it to a cause, a confirming command and a fix. The first draft of the guide was then run against a real k3s/XFS node with volumes in the failed states: the RBAC can-i checks answered 'no' on a default install (the chart grants those verbs only with quotaPolicy.enabled) and 'modinfo quota_tree' exited 1 on a healthy XFS-only host. An independent review of the draft reported that its remedy for a mapping conflict, removing the mapping lines, was unsafe in the two cases where the agent refuses on purpose, and reported a cause the code cannot produce and a missing cause. A real mapping conflict was produced on the node only later, with the revised guide: a Bound PV with a custom project name, then a second PV on the same directory, logged 'was not derived by this agent'.",
+      "evidence": [
+        "node:k3s-xfs-guide-commands-run",
+        "review:f14242e-request-changes"
+      ]
+    },
+    {
+      "id": "e6",
+      "type": "bug_fix",
+      "summary": "docs/troubleshooting.md and troubleshooting_ko.md with one section per status reason (meaning and limit in force, causes taken from the code's conditions, read-only confirming commands, fix, retry behaviour) plus sections for PVs without a status, alerts, events and chart values; the conflict remedy is given per log message and never removes a mapping that a Bound PV uses or that the agent did not make; the RBAC and kernel-module checks state when they apply; a test fails on a missing or incomplete section and when the English and Korean command blocks differ; a comment in internal/ui/reasons.go about HAStandby corrected."
+    },
+    {
+      "id": "e2",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "The completeness test passed on the full guides and failed with a reason section removed, a sub-heading removed, an unknown section added, a confirming command block removed and one Korean command changed. Go tests, CI self-tests, lint, the citation check and a link and anchor check passed. On a real k3s/XFS node the revised guide's kubectl, agent CLI and host commands ran, and the measured mapping conflict matched the table row that tells the operator to check for a Bound PV first. An independent reviewer approved the revised guide.",
+      "scope": "macOS arm64 for the local checks; a throwaway k3s node with an XFS prjquota export for the commands. Not run on a node: the situations behind the remaining log strings, ext4 and btrfs commands, HA.",
+      "evidence": [
+        "test:go-test-race-all-ok",
+        "test:make-fmt-check-vet-ok",
+        "test:make-ci-selftest-ok",
+        "test:golangci-lint-linux-0-issues",
+        "node:k3s-xfs-guide-commands-run",
+        "review:fab6304-approve"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "completion_claim",
+      "summary": "Every status reason, alert and Event reason has an entry in both guides, checked by a test."
+    },
+    {
+      "id": "e4",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Guides, links and test in place; the guide's commands were run on an XFS node; ext4, btrfs and HA commands are not verified on a node."
+    }
+  ]
+}

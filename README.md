@@ -1594,6 +1594,8 @@ make lint
 
 ## Troubleshooting
 
+For a PV status reason, an alert or an Event, see the [troubleshooting guide](docs/troubleshooting.md).
+
 ### Quota not being applied
 
 1. Check filesystem type and quota state:
