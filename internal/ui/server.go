@@ -548,16 +548,20 @@ func (ui *Server) handleAPIQuotas(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// D46: a failed list still answers 200 with what the disk says; each row is
-	// marked pvKnown:false. The server does not serve the previous listing: the
-	// page keeps its own last good rows, marked not current. Cost: other
-	// clients get no PV data, and failed volumes without a directory are
-	// missing. Escape hatch: kubectl get pv.
+	// D47: a failed list still answers 200 with what the disk says; each row is
+	// marked pvKnown:false, and the header says it for an answer with no row.
+	// The server does not serve the previous listing: the page remembers the PV
+	// fields itself (D48). Cost: other clients get no PV data, and failed volumes
+	// without a directory are missing. Escape hatch: kubectl get pv.
 	pvMap, available := ui.listPVInfo(r.Context())
+	pvUnread := ui.client != nil && !available
+	if pvUnread {
+		w.Header().Set("X-NFS-Quota-PV-Known", "false")
+	}
 
 	sortDirUsages(dirUsages)
 
-	_ = json.NewEncoder(w).Encode(quotaRows(dirUsages, pvMap, unknown != nil, ui.client != nil && !available))
+	_ = json.NewEncoder(w).Encode(quotaRows(dirUsages, pvMap, unknown != nil, pvUnread))
 }
 
 // sortDirUsages orders directories with a quota first, by share used, then the

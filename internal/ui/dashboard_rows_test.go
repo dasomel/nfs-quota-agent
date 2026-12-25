@@ -60,32 +60,35 @@ assert.ok(find.list('/x/bbb').includes('bbb-file'), find.list('/x/bbb'));
 `)
 }
 
-// Names and paths are cluster data: two PVs on one path, with characters that
-// would break a selector or an attribute.
+// Names and paths are cluster data, with characters that would break a selector
+// or an attribute. Two PVs on one path are a directory row and a row without one.
 func TestRowsSharingAPathKeepTheirOwnState(t *testing.T) {
 	runRefreshPage(t, tableNodes+`
 const find = nodes('quotaTable');
 const one = 'pv-"one"]\\', two = "pv-'two'[<&";
-const path = '/x/sh"ar]\\ed';
-const rows = usedStr => [one, two].map(pvName => row({ directory: 'shared', path, pvName, usedStr }));
+const path = '/x/sh"ar]\\ed', other = "/x/sh'ar[<&";
+const rows = usedStr => [row({ directory: 'shared', path, pvName: one, usedStr }), row({ directory: 'other', path: other, pvName: two, usedStr }),
+  row({ directory: 'shared', path, pvName: two, usageKnown: false, sharedPath: true })];
 api['/api/quotas'] = rows('1 B');
 api[filesURL(path)] = files('old-file');
+api[filesURL(other)] = files('other-file');
 await fetchQuotas();
-await toggleFileList(openRow(path, two, 1));
-const lists = () => [one, two].map(pv => find.list(JSON.stringify([pv, path])));
-const expanded = () => [...html('quotaTable').matchAll(/aria-expanded="(\w+)"/g)].map(m => m[1]);
-const focused = find('focus', 'row:' + JSON.stringify([two, path]));
-assert.ok(focused, 'no row identity for the second PV');
+assert.strictEqual(new Set(rows('1 B').map(rowKey)).size, 3);
+await toggleFileList(openRow(other, two, 1));
+const lists = () => [path, other].map(p => find.list(JSON.stringify([p])));
+const expanded = () => [...html('quotaTable').matchAll(/aria-expanded="(\w+)"/g)].map(m => m[1]).sort();
+const focused = find('focus', 'row:' + rowKey(rows('1 B')[1]));
+assert.ok(focused, 'no row identity for the second directory');
 focused.focus();
 api['/api/quotas'] = rows('2 B');
 await fetchQuotas();
 await settle();
 assert.deepStrictEqual(expanded(), ['false', 'true']);
-assert.strictEqual(document.activeElement.dataset.focus, 'row:' + JSON.stringify([two, path]));
+assert.strictEqual(document.activeElement.dataset.focus, 'row:' + rowKey(rows('2 B')[1]));
 await toggleFileList(openRow(path, one, 0));
 api[filesURL(path)] = files('new-file');
 await fetchQuotas();
 await settle();
-assert.ok(lists().every(l => l.includes('new-file')), lists().join('|'));
+assert.ok(lists()[0].includes('new-file') && lists()[1].includes('other-file'), lists().join('|'));
 `)
 }

@@ -176,7 +176,7 @@ const nodes = (tableId) => {
 const openRow = (path, pv = 'pv', index = 0) => {
   document.getElementById('quota-row-' + index).style.display = 'none';
   const button = { setAttribute(k, v) { if (k === 'aria-expanded') this.expanded = v; } };
-  return { dataset: { rowId: 'quota-row-' + index, path, kind: 'quota', key: JSON.stringify([pv, path]) }, button, querySelector: () => button };
+  return { dataset: { rowId: 'quota-row-' + index, path, kind: 'quota', key: rowKey({ pvName: pv, path }) }, button, querySelector: () => button };
 };
 const filesURL = path => '/api/files?path=' + encodeURIComponent(path);
 const files = (...names) => ({ files: names.map(name => ({ name, sizeStr: '1 B' })) });

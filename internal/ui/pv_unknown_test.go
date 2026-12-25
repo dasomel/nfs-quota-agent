@@ -8,8 +8,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -137,6 +139,8 @@ const unread = listed.map(r => Object.assign({}, r, noPV));
 const status = pv => Object.assign({ disk: { usedPct: 1 }, summary: {}, pvStatusAvailable: pv }, pv ? {} : { pvKnown: false });
 const down = () => { api['/api/quotas'] = unread; api['/api/status'] = status(false); };
 const up = () => { api['/api/quotas'] = listed; api['/api/status'] = status(true); };
+// An empty answer has no row to say it: the response header does.
+const emptyUnread = () => [200, [], 'application/json', { 'X-NFS-Quota-PV-Known': 'false' }];
 const load = async () => { await Promise.all([fetchStatus(), fetchQuotas()]); };
 const visible = id => document.getElementById(id).style.display !== 'none';
 `
@@ -181,42 +185,266 @@ assert.ok(html('namespace-summary-bars').includes('team-a'));
 // An empty list is not "no volumes".
 document.getElementById('quotaTable').innerHTML = '';
 sourceState('quotas').okAt = null; allQuotas = [];
-api['/api/quotas'] = []; api['/api/status'] = status(false);
+api['/api/quotas'] = emptyUnread; api['/api/status'] = status(false);
 await load();
 assert.ok(!html('quotaTable').includes('No quotas found') && html('quotaTable').includes('PV information could not be read'), html('quotaTable'));
 assert.ok(visible('pvNoticeBox'));
 `)
 }
 
-func TestPageKeepsGoodRowsWhenPVsCannotBeListed(t *testing.T) {
-	runRefreshPage(t, tableNodes+pvRows+`
+// pvOutage is a healthy load, then an outage in which usage moved, "three" was
+// removed and "four" was created.
+const pvOutage = pvRows + `
+listed[1] = Object.assign(listed[1], { usedPct: 88.2, usedStr: '88 B', used: 88 });
+listed.push(row({ directory: 'three', path: '/x/three', pvName: 'pv-three', namespace: 'team-a' }));
+const during = [Object.assign({}, unread[0]), Object.assign({}, unread[1], { usedPct: 143, usedStr: '143 B', used: 143, status: 'exceeded' }),
+  Object.assign(row({ directory: 'four', path: '/x/four', used: 4 }), noPV)];
+const outage = () => { api['/api/quotas'] = during; api['/api/status'] = status(false); };
+const rowOf = (name, table = 'quotaTable') => html(table).split('<tr ').find(r => r.includes('>' + name + '</span>')) || '';
+let csv = '';
+downloadCSV = c => { csv = c; };
+`
+
+func TestPageShowsFreshUsageWhilePVsCannotBeListed(t *testing.T) {
+	runRefreshPage(t, tableNodes+pvOutage+`
 const find = nodes('quotaTable');
 up(); await load();
-api[filesURL('/x/one')] = files('kept-file');
-await toggleFileList(openRow('/x/one'));
-find('focus', 'row:' + rowKey(listed[0])).focus();
-const table = html('quotaTable'), focused = document.activeElement;
+assert.ok(!/as of/.test(html('quotaTable') + text('failedCount') + html('attentionBody') + html('namespace-summary-bars')));
+exportQuotasCSV();
+assert.ok(!csv.includes('PV Data'), csv);
+api[filesURL('/x/two')] = files('kept-file');
+await toggleFileList(openRow('/x/two', 'pv-two', 1));
+const key = rowKey(listed[1]);
+find('focus', 'row:' + key).focus();
 
-for (const answer of [unread, []]) {
-  down(); api['/api/quotas'] = answer;
-  await fetchStatus(); await fetchQuotas();
-  assert.strictEqual(html('quotaTable'), table);
-  assert.strictEqual(document.activeElement, focused);
-  assert.strictEqual(openRows.quota.size, 1);
-  assert.ok(shown('quotasError') && text('quotasError').includes('PV information could not be read')
-    && text('quotasError').includes('without a directory') && /as of .*\d/.test(text('quotasError')), text('quotasError'));
-  assert.ok(!visible('pvNoticeBox') && text('pvNotice') === '', 'said once: ' + text('pvNotice'));
-  assert.ok(html('namespace-summary-bars').includes('team-a'));
-  assert.strictEqual(text('failedCount'), '-');
-}
-let writes = 0;
-let value = text('quotasError');
-Object.defineProperty(document.getElementById('quotasError'), 'textContent', { get: () => value, set: v => { writes++; value = v; } });
+outage(); await load(); await settle();
+assert.strictEqual(text('exceededCount'), '1');
+assert.strictEqual(text('okCount'), '1');
+const two = rowOf('two');
+assert.ok(two.includes('143 B') && two.includes('pv-two') && two.includes('claim-two') && /as of .*\d/.test(two), two);
+assert.ok(rowOf('four').includes('PV unknown') && !rowOf('four').includes('as of') && !html('quotaTable').includes('No PV'), rowOf('four'));
+assert.ok(!html('quotaTable').includes('pv-three') && !rowOf('three'), 'a removed directory stays');
+assert.ok(rowOf('one').replace('<wbr>', '').includes('EnforcementFailed') && /as of .*\d/.test(rowOf('one')), rowOf('one'));
+assert.ok(/^1 \(as of .*\d.*\)$/.test(text('failedCount')), text('failedCount'));
+assert.ok(/1 \(as of .*\) failed/i.test(text('attentionCounts')) || /failed[^,]*1 \(as of/i.test(text('attentionCounts')), text('attentionCounts'));
+const attention = html('attentionBody');
+assert.ok(attention.includes('claim-two') && attention.includes('claim-one') && attention.includes('as of'), attention);
+assert.ok(html('namespace-summary-bars').includes('team-a') && html('namespace-summary-bars').includes('as of'), html('namespace-summary-bars'));
+assert.ok(!shown('quotasError'), text('quotasError'));
+assert.ok(visible('pvNoticeBox') && /usage .*current/i.test(text('pvNotice')) && /as of .*\d/.test(text('pvNotice'))
+  && text('pvNotice').includes('without a directory'), text('pvNotice'));
+assert.strictEqual(openRows.quota.size, 1);
+assert.strictEqual(document.activeElement.dataset.focus, 'row:' + key);
+toggleStateFilter('exceeded');
+assert.ok(rowOf('two') && !rowOf('one'), html('quotaTable'));
+clearFilters();
+document.getElementById('searchInput').value = 'claim-two';
+applyQuotaView();
+assert.ok(rowOf('two') && !rowOf('one'), html('quotaTable'));
+clearFilters();
+exportQuotasCSV();
+const lines = csv.split('\n');
+assert.ok(lines[0].endsWith('Quota Status,PV Data'), lines[0]);
+const line = name => lines.find(l => l.startsWith(name + ','));
+assert.ok(line('two').includes('pv-two,claim-two,team-a,143 B') && /,as of [^,]*\d[^,]*$/.test(line('two')), line('two'));
+assert.ok(line('four').includes('unknown,unknown,unknown') && line('four').endsWith(',unknown'), line('four'));
+
+// Said once: a refresh that changes nothing writes nothing to the notice.
+let writes = 0, value = text('pvNotice');
+Object.defineProperty(document.getElementById('pvNotice'), 'textContent', { get: () => value, set: v => { writes++; value = v; } });
 await load();
 assert.strictEqual(writes, 0);
 
-up(); await load();
-assert.ok(!shown('quotasError'), text('quotasError'));
+// Retry asks both sources again.
+const before = [count('/api/quotas'), count('/api/status')];
+await retryLimits(); await settle();
+assert.deepStrictEqual([count('/api/quotas'), count('/api/status')], before.map(n => n + 1));
+
+up(); await load(); await settle();
+assert.ok(!visible('pvNoticeBox') && !/as of/.test(html('quotaTable') + text('failedCount') + html('attentionBody')), text('pvNotice'));
 assert.strictEqual(text('failedCount'), '1');
+assert.strictEqual(openRows.quota.size, 1);
+assert.strictEqual(document.activeElement.dataset.focus, 'row:' + key);
+`)
+	if !regexp.MustCompile(`id="pvNotice"></span>\s*<button[^>]*onclick="retryLimits\(\)"`).MatchString(dashboardHTML) {
+		t.Error("the PV notice has no Retry that reloads both sources")
+	}
+}
+
+// With the report failing too, no limit on screen is a previous one.
+func TestPageShowsUnknownLimitsWhilePVsCannotBeListed(t *testing.T) {
+	runRefreshPage(t, pvOutage+`
+listed[1] = Object.assign(listed[1], { usedPct: 143, status: 'exceeded' });
+up(); await load();
+assert.strictEqual(text('exceededCount'), '1');
+const noLimit = { status: 'unknown', limitKnown: false, quota: null, quotaStr: '-', usedPct: null };
+api['/api/quotas'] = unread.slice(0, 2).map(r => Object.assign({}, r, noLimit));
+api['/api/status'] = Object.assign(status(false), { quotaReportAvailable: false });
+await load();
+const table = html('quotaTable');
+assert.ok(rowOf('two').includes('claim-two') && rowOf('two').includes('as of') && !table.includes('>Exceeded<') && !table.includes('143.0%'), table);
+assert.ok(table.includes(translations.en.limitUnreadable) && !table.includes('>2 B<'), table);
+assert.ok(!html('attentionBody').includes('claim-two'), html('attentionBody'));
+assert.strictEqual(text('exceededCount'), '-');
+assert.ok(visible('limitsNoticeBox') && visible('pvNoticeBox'));
+`)
+}
+
+func TestPageFollowsRemovalOfEveryDirectoryWhilePVsCannotBeListed(t *testing.T) {
+	runRefreshPage(t, pvRows+`
+up(); await load();
+api['/api/quotas'] = emptyUnread; api['/api/status'] = status(false);
+await load();
+assert.ok(!html('quotaTable').includes('pv-one') && html('quotaTable').includes('PV information could not be read'), html('quotaTable'));
+assert.strictEqual(text('okCount'), '0');
+assert.strictEqual(text('failedCount'), '-');
+assert.ok(visible('pvNoticeBox') && !/as of/.test(text('pvNotice')), text('pvNotice'));
+`)
+}
+
+// What the page says about PVs comes from the quotas answer it shows, not from
+// a status answer that is older or not there yet.
+func TestPagePVStateComesFromTheQuotasAnswer(t *testing.T) {
+	runRefreshPage(t, pvRows+`
+up(); await load();
+api['/api/quotas'] = emptyUnread;
+await fetchQuotas();
+assert.ok(!html('quotaTable').includes('No quotas found') && visible('pvNoticeBox'), html('quotaTable'));
+
+// Recovered with nothing left, while the status on screen is from the outage.
+api['/api/status'] = status(false);
+await fetchStatus();
+api['/api/quotas'] = [];
+await fetchQuotas();
+assert.ok(html('quotaTable').includes('No quotas found') && !visible('pvNoticeBox'), html('quotaTable') + text('pvNotice'));
+assert.strictEqual(text('failedCount'), '0');
+api['/api/status'] = status(true);
+await fetchStatus();
+assert.ok(!visible('pvNoticeBox') && text('failedCount') === '0', text('failedCount'));
+`)
+}
+
+func TestPageFirstLoadKeepsExpansionAndFocusOnRecovery(t *testing.T) {
+	runRefreshPage(t, tableNodes+pvRows+`
+const find = nodes('quotaTable');
+down(); await load();
+api[filesURL('/x/one')] = files('kept-file');
+await toggleFileList(openRow('/x/one', ''));
+const key = rowKey(unread[0]);
+find('focus', 'row:' + key).focus();
+up(); await load(); await settle();
+assert.strictEqual(openRows.quota.size, 1);
+assert.ok(find.list('/x/one').includes('kept-file'), html('quotaTable'));
+assert.strictEqual(document.activeElement.dataset.focus, 'row:' + rowKey(listed[0]));
+`)
+}
+
+// The server keeps no listing to answer with once a later one fails, and says
+// so for an empty answer too, where no row can.
+func TestQuotasAnswerNeverServesAPreviousListing(t *testing.T) {
+	healthyReport(t)
+	base := t.TempDir()
+	dir := filepath.Join(base, "pvc-a")
+	if err := os.Mkdir(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	var fail bool
+	client := fake.NewSimpleClientset(failedPV("a", "/export/pvc-a", "EnforcementFailed", ""))
+	client.PrependReactor("list", "persistentvolumes", func(ktesting.Action) (bool, runtime.Object, error) {
+		if fail {
+			return true, nil, errors.New("boom")
+		}
+		return false, nil, nil
+	})
+	now := time.Now()
+	srv := &Server{basePath: base, nfsServerPath: "/export", client: client, now: func() time.Time { return now }}
+	get := func() (string, []map[string]any) {
+		now = now.Add(time.Hour)
+		w := httptest.NewRecorder()
+		srv.handleAPIQuotas(w, httptest.NewRequest(http.MethodGet, "/api/quotas", nil))
+		var rows []map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &rows); err != nil {
+			t.Fatal(err, w.Body)
+		}
+		return w.Header().Get("X-NFS-Quota-PV-Known"), rows
+	}
+
+	if header, rows := get(); header != "" || rows[0]["pvName"] != "a" {
+		t.Fatalf("healthy: %q %v", header, rows)
+	}
+	fail = true
+	header, rows := get()
+	if header != "false" || len(rows) != 1 || rows[0]["pvKnown"] != false || rows[0]["pvName"] != nil || rows[0]["quotaStatus"] != nil || rows[0]["pvcName"] != nil {
+		t.Errorf("failed list: %q %v", header, rows)
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if header, rows := get(); header != "false" || len(rows) != 0 {
+		t.Errorf("failed list, no directory: %q %v", header, rows)
+	}
+	fail = false
+	if err := client.CoreV1().PersistentVolumes().Delete(context.Background(), "a", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if header, rows := get(); header != "" || len(rows) != 0 {
+		t.Errorf("recovered to nothing: %q %v", header, rows)
+	}
+}
+
+// An orphan list that could not be refreshed offers nothing to delete.
+func TestOrphanDeletionIsOffWhileTheListCannotBeRefreshed(t *testing.T) {
+	runOrphanPage(t, `
+orphans = [orphan('a'), orphan('b')];
+await fetchOrphans();
+tick('a');
+const note = () => document.getElementById('orphanStaleNote').style.display;
+const off = () => ['cleanUpBtn', 'deleteSelectedBtn'].map(id => Boolean(button(id).disabled));
+assert.notStrictEqual(note(), '');
+const good = api['/api/orphans'];
+api['/api/orphans'] = () => [500, { error: 'list PVs: boom' }];
+await fetchOrphans();
+assert.strictEqual(note(), '');
+assert.deepStrictEqual(off(), [true, true]);
+assert.ok(boxes.length === 2 && boxes.every(b => b.disabled) && document.getElementById('selectAllOrphans').disabled, html('orphanTable'));
+assert.ok(html('orphanTable').includes('aria-describedby="orphanStaleNote"'), html('orphanTable'));
+deleteSelectedOrphans();
+await showCleanupConfirmPanel();
+assert.notStrictEqual(panel(), 'flex');
+assert.strictEqual(posts.length, 0);
+api['/api/orphans'] = good;
+await retrySource('orphans');
+assert.strictEqual(note(), 'none');
+assert.deepStrictEqual(off(), [false, false]);
+assert.deepStrictEqual(checked(), paths('a'));
+assert.ok(boxes.every(b => !b.disabled) && !document.getElementById('selectAllOrphans').disabled);
+
+// A confirmation that was already open cannot be confirmed meanwhile.
+deleteSelectedOrphans();
+api['/api/orphans'] = () => [500, { error: 'boom' }];
+await fetchOrphans();
+assert.strictEqual(button('cleanupConfirmBtn').disabled, true);
+assert.strictEqual(button('cleanupCancelBtn').disabled, false);
+`)
+	if !regexp.MustCompile(`id="orphanStaleNote"[^>]*data-i18n="orphansStale"[^>]*>[^<]*could not be refreshed`).MatchString(dashboardHTML) {
+		t.Error("no visible reason for the disabled controls")
+	}
+}
+
+// A scan that failed removed nothing; that is not one of the unknown outcomes.
+func TestScanFailedRefusalSaysNothingWasDeleted(t *testing.T) {
+	runOrphanPage(t, `
+orphans = [orphan('a')];
+await fetchOrphans();
+tick('a');
+api['/api/orphans/delete-listed'] = () => [500, { error: 'list PVs: boom', code: 'scan_failed' }];
+deleteSelectedOrphans();
+await confirmDelete();
+const r = result();
+assert.strictEqual(r.color, 'var(--color-status-critical)', r.text);
+assert.ok(r.text.startsWith('The server could not check which directories are orphans; nothing was deleted.') && r.text.includes('list PVs: boom')
+  && !r.text.includes('earlier attempt'), r.text);
+toggleLanguage(); await settle();
+assert.ok(result().text.includes('아무것도 삭제하지 않았습니다') && !result().text.includes('앞선 시도'), result().text);
 `)
 }

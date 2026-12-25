@@ -1054,6 +1054,7 @@
                 <div role="status">
                     <div id="orphanSelectionNotice" style="display: none; padding: 12px 16px; overflow-wrap: anywhere; color: var(--color-status-warning);"></div>
                 </div>
+                <div id="orphanStaleNote" class="attention-note" style="display: none;" data-i18n="orphansStale">Selecting and deleting are off: the orphan list could not be refreshed.</div>
                 <div id="orphanLockNotice" class="attention-note" style="display: none;" data-i18n="selectionLocked">Selection is locked while the confirmation is open. Press Cancel to change it.</div>
                 <nav class="pager inset" id="pager-orphan-top" style="display:none"></nav>
                 <div class="orphan-scroll files-scroll">
@@ -1336,7 +1337,6 @@
         let currentSort = { field: 'status', order: 'asc' };
         let stateFilter = '';
         let pvStatusAvailable = true;
-        let pvListKnown = true;
         // What /api/status last said about the quota report.
         let quotaReport = { available: true, cause: '', error: '' };
         let limitsWereUnknown = false;
@@ -1586,7 +1586,11 @@
                 noPV: "No PV",
                 pvUnknown: "PV unknown",
                 pvUnreadable: "PV information could not be read from Kubernetes, so PV, claim, namespace and apply status are unknown, and volumes without a directory cannot be listed right now.",
-                pvUnreadKept: "PV information could not be read, and volumes without a directory cannot be listed right now",
+                pvStale: "PV information could not be read from Kubernetes. Directories and usage are current; PV, claim, namespace and apply status are as of {time}, and volumes without a directory cannot be listed right now.",
+                pvAsOf: "as of {time}",
+                namespaceAsOf: "Namespaces as of {time}; directories with unknown PV are not counted.",
+                orphansStale: "Selecting and deleting are off: the orphan list could not be refreshed.",
+                scanFailedRefusal: "The server could not check which directories are orphans; nothing was deleted. Reason: {error}",
                 pvRecovered: "PV information can be read again.",
                 filterPVUnknown: "PV information could not be read, so this filter or search cannot be answered.",
                 noQuotasPVUnknown: "PV information could not be read, so volumes without a directory cannot be listed. No directories were found.",
@@ -1911,7 +1915,11 @@
                 noPV: "PV 없음",
                 pvUnknown: "PV 알 수 없음",
                 pvUnreadable: "Kubernetes에서 PV 정보를 읽지 못했습니다. PV, 클레임, 네임스페이스, 적용 상태를 알 수 없으며, 디렉터리가 없는 볼륨은 지금 표시할 수 없습니다.",
-                pvUnreadKept: "PV 정보를 읽지 못했으며, 디렉터리가 없는 볼륨은 지금 표시할 수 없습니다",
+                pvStale: "Kubernetes에서 PV 정보를 읽지 못했습니다. 디렉터리와 사용량은 현재 값이고, PV, 클레임, 네임스페이스, 적용 상태는 {time} 기준이며, 디렉터리가 없는 볼륨은 지금 표시할 수 없습니다.",
+                pvAsOf: "{time} 기준",
+                namespaceAsOf: "네임스페이스는 {time} 기준입니다. PV를 알 수 없는 디렉터리는 포함되지 않습니다.",
+                orphansStale: "고아 디렉토리 목록을 새로 고치지 못해 선택과 삭제를 사용할 수 없습니다.",
+                scanFailedRefusal: "서버가 어떤 디렉토리가 고아인지 확인하지 못했습니다. 아무것도 삭제하지 않았습니다. 사유: {error}",
                 pvRecovered: "PV 정보를 다시 읽을 수 있습니다.",
                 filterPVUnknown: "PV 정보를 읽지 못해 이 필터나 검색에는 답할 수 없습니다.",
                 noQuotasPVUnknown: "PV 정보를 읽지 못해 디렉터리가 없는 볼륨은 표시할 수 없습니다. 디렉터리는 없습니다.",
@@ -2343,7 +2351,7 @@
         }
 
         // Rejects with the HTTP status, or without one when nothing answered.
-        async function getJSON(url, signal) {
+        async function getJSON(url, signal, seen) {
             let response, data;
             try {
                 response = await apiFetch(url, { timeoutMs: loadTimeoutMs, signal });
@@ -2356,6 +2364,7 @@
             if (!response.ok || (data && data.error)) {
                 throw Object.assign(new Error((data && data.error) || ''), { status: response.status });
             }
+            if (seen) seen(response);
             return data;
         }
 
@@ -2400,6 +2409,7 @@
             source.error = failure;
             source.failedKey = key;
             if (!failure) clearActionError(name);
+            if (name === 'orphans' && failed !== Boolean(failure)) renderOrphanFreshness();
             // Without the status, "nothing failed" is not known.
             if (name === 'status' && failure && sourceState('quotas').okAt) {
                 renderChips();
@@ -3128,7 +3138,10 @@
         function exportQuotasCSV() {
             if (!allQuotas || allQuotas.length === 0) return;
             const headers = ['Directory', 'Path', 'PV Name', 'PVC Name', 'Namespace', 'Used', 'Quota', 'Usage %', 'Status', 'Quota Status'];
-            const pvText = (q, v) => q.pvKnown === false ? translations[currentLang].unknownValue : v || '';
+            const pvText = (q, v) => noPVData(q) ? translations[currentLang].unknownValue : v || '';
+            // Only during an outage: says how old the PV columns are.
+            if (pvUnread) headers.push('PV Data');
+            const kept = asOf(lastPV.at || new Date()); // formatted once, not per row
             const rows = allQuotas.map(q => [
                 q.directory,
                 q.path,
@@ -3139,7 +3152,8 @@
                 q.limitKnown === false ? translations[currentLang].unknownValue : q.quota > 0 ? q.quotaStr : '-',
                 q.limitKnown === false ? translations[currentLang].unknownValue : q.quota > 0 ? q.usedPct.toFixed(1) + '%' : '-',
                 formatStatus(q.limitKnown === false ? rowState(q) : q.status),
-                pvText(q, q.quotaStatus)
+                pvText(q, q.quotaStatus),
+                ...(pvUnread ? [q.pvAsOf ? kept : translations[currentLang].unknownValue] : [])
             ]);
             
             const csvContent = [headers.join(','), ...rows.map(r => r.map(escapeCSV).join(','))].join('\n');
@@ -3223,9 +3237,9 @@
                     ? translations[currentLang].cardWithQuotas.replace('{n}', data.summary.quotaDirectories)
                     : translations[currentLang].cardLimitsUnknown) + ')';
                 renderLimitsNotice();
-                pvStatusAvailable = data.pvStatusAvailable !== false;
-                pvListKnown = data.pvKnown !== false;
-                renderPVNotice();
+                // A failed listing is judged by the quotas answer on screen
+                // (D48); this flag is for an agent that cannot list at all.
+                pvStatusAvailable = data.pvStatusAvailable !== false || data.pvKnown === false;
                 document.getElementById('attentionNote').style.display = pvStatusAvailable ? 'none' : '';
                 if (quotasLoaded) {
                     renderChips();
@@ -3265,28 +3279,58 @@
             }, restart);
         }
 
-        // A row's identity: PVs can share a path, and a volume can have no PV.
+        // A row's identity. There is one row per directory, so its path is enough
+        // and stays the same when the PV name becomes unknown or known again. A
+        // failed volume without a directory row is told apart by its PV.
         function rowKey(q) {
-            return JSON.stringify([q.pvName || '', q.path]);
+            return JSON.stringify(q.usageKnown === false ? [q.pvName || '', q.path] : [q.path]);
         }
+
+        // D48: while PVs cannot be listed the page applies the fresh rows and
+        // fills in only what a PV says, from the last answer that had it, by
+        // directory path, marked as of then. Rejected: keeping the previous rows,
+        // which hid fresh usage and limits; showing the answer as it is, which
+        // drops the names an operator needs during an outage. Cost: a PV changed
+        // during the outage shows its old data, so marked.
+        const PV_FIELDS = ['pvStatus', 'pvName', 'pvPhase', 'pvcName', 'namespace', 'isBound', 'quotaStatus',
+            'quotaStatusReason', 'enforcedLimitBytes', 'enforcedLimitStr'];
+        let pvUnread = false;
+        let lastPV = { at: null, byPath: new Map() };
+        function withLastPV(rows) {
+            if (!pvUnread) {
+                lastPV = { at: new Date(), byPath: new Map(rows.filter(q => q.usageKnown !== false).map(q => [q.path, q])) };
+                return rows;
+            }
+            // The rows are this answer's own, so they are filled in place.
+            for (const q of rows) {
+                const last = lastPV.byPath.get(q.path);
+                if (!last) continue;
+                q.pvAsOf = lastPV.at;
+                for (const field of PV_FIELDS) q[field] = last[field];
+            }
+            return rows;
+        }
+
+        // Neither said by the answer nor remembered.
+        const noPVData = q => q.pvKnown === false && !q.pvAsOf;
+        const asOf = time => fillMessage('pvAsOf', { time: time.toLocaleTimeString() });
+        // The time of the PV data carried over, if any of it is on screen.
+        const carriedPV = () => (allQuotas.some(q => q.pvAsOf) ? lastPV.at : null);
+        // The mark beside a figure that counts carried-over data.
+        const carriedMark = () => (carriedPV() ? ' (' + asOf(carriedPV()) + ')' : '');
 
         function fetchQuotas(restart) {
             return loadSource('quotas', async signal => {
-                const data = await getJSON('/api/quotas', signal);
+                // The header speaks for an empty answer, which has no row to.
+                let header;
+                const data = await getJSON('/api/quotas', signal, response => { header = response.headers.get('X-NFS-Quota-PV-Known'); });
                 // Not awaited: a catalogue that does not answer must not hold the list.
                 if (!reasonCatalogue) fetchReasons();
-                // Rows that name their PVs are not replaced by rows that cannot:
-                // they stay, with their expansion and focus, marked not current
-                // like after any failed load. An empty answer has no row to say
-                // so; the status does.
-                const unread = Array.isArray(data) &&
-                    (data.some(q => q.pvKnown === false) || (!data.length && !pvListKnown));
-                if (unread && allQuotas.length && !allQuotas.some(q => q.pvKnown === false)) {
-                    throw Object.assign(new Error(''), { status: 0, key: 'pvUnreadKept' });
-                }
-                return data;
+                const rows = Array.isArray(data) ? data : [];
+                return { rows, unread: header === 'false' || rows.some(q => q.pvKnown === false) };
             }, data => {
-                allQuotas = Array.isArray(data) ? data : [];
+                pvUnread = data.unread;
+                allQuotas = withLastPV(data.rows);
                 quotasLoaded = true;
                 const keys = new Set(allQuotas.filter(q => q.usageKnown !== false).map(rowKey));
                 openRows.quota.forEach((open, key) => {
@@ -3335,24 +3379,18 @@
             }
         }
 
-        // Rows kept from before say so in the list's own notice instead.
-        function pvUnknown() {
-            return allQuotas.some(q => q.pvKnown === false) || (!pvListKnown && quotasLoaded && !allQuotas.length);
-        }
-
         let pvWasUnknown = false;
         function renderPVNotice() {
             const dict = translations[currentLang];
-            const error = sourceState('quotas').error;
-            const unknown = pvUnknown() && !(error && error.key === 'pvUnreadKept');
-            setText(document.getElementById('pvNotice'), unknown ? dict.pvUnreadable : '');
+            const at = carriedPV();
+            setText(document.getElementById('pvNotice'), !pvUnread ? ''
+                : at ? fillMessage('pvStale', { time: at.toLocaleTimeString() }) : dict.pvUnreadable);
             const box = document.getElementById('pvNoticeBox');
-            if (!unknown) rescueFocus(box, document.getElementById('quotasTitle'));
-            box.style.display = unknown ? '' : 'none';
-            if (pvUnknown() !== pvWasUnknown) {
-                pvWasUnknown = pvUnknown();
-                if (!pvWasUnknown) setText(document.getElementById('recoveryAnnounce'), dict.pvRecovered);
-                else setText(document.getElementById('recoveryAnnounce'), '');
+            if (!pvUnread) rescueFocus(box, document.getElementById('quotasTitle'));
+            box.style.display = pvUnread ? '' : 'none';
+            if (pvUnread !== pvWasUnknown) {
+                pvWasUnknown = pvUnread;
+                setText(document.getElementById('recoveryAnnounce'), pvUnread ? '' : dict.pvRecovered);
             }
         }
 
@@ -3434,8 +3472,9 @@
             });
             document.getElementById('unknownChip').style.display = counts.unknown || stateFilter === 'unknown' ? '' : 'none';
             // Without apply status a 0 would read as "nothing failed".
-            const why = pvStatusAvailable ? '' : translations[currentLang].pvStatusUnavailable;
-            if (!pvStatusAvailable || pvUnknown() || (!counts.failed && neverLoaded('status'))) document.getElementById('failedCount').textContent = '-';
+            const why = pvStatusAvailable ? carriedMark().trim() : translations[currentLang].pvStatusUnavailable;
+            const uncounted = !pvStatusAvailable || (pvUnread && !carriedPV()) || (!counts.failed && neverLoaded('status'));
+            document.getElementById('failedCount').textContent = uncounted ? '-' : counts.failed + carriedMark();
             document.getElementById('failedCount').title = why;
             document.getElementById('failedChip').title = why;
         }
@@ -3522,7 +3561,7 @@
             const count = state => items.filter(q => rowState(q) === state).length;
             document.getElementById('attentionCounts').textContent = items.length === 0 ? '' : dict.attentionCounts
                 .replace('{total}', items.length)
-                .replace('{failed}', pvStatusAvailable && !pvUnknown() ? count('failed') : '-')
+                .replace('{failed}', pvStatusAvailable && !(pvUnread && !carriedPV()) ? count('failed') + carriedMark() : '-')
                 .replace('{exceeded}', limitsUnknown() ? '-' : count('exceeded'))
                 .replace('{warning}', limitsUnknown() ? '-' : count('warning'));
             // A refresh replaces the buttons; put the keyboard back on the same one.
@@ -3531,7 +3570,7 @@
             if (items.length === 0) {
                 if (held) moveFocus(attentionTitle());
                 // Without apply status or limits an empty list is not "all clear".
-                body.innerHTML = pvStatusAvailable && !pvUnknown() && !neverLoaded('status') && !limitsUnknown() ? '<div class="attention-empty">' + esc(dict.attentionEmpty) + '</div>' : '';
+                body.innerHTML = pvStatusAvailable && !pvUnread && !neverLoaded('status') && !limitsUnknown() ? '<div class="attention-empty">' + esc(dict.attentionEmpty) + '</div>' : '';
                 attentionBeyond = 0;
                 pageRows('attention', items, '', 0);
                 fitAttention();
@@ -3558,13 +3597,14 @@
                     (q.enforcedLimitBytes > 0 ? ' (' + dict.lastLimit + ': ' + q.enforcedLimitStr + ')' : '');
                 const who = q.pvcName ? q.namespace + '/' + q.pvcName : q.directory || q.pvName;
                 const pv = q.pvName ? nameLine(q.pvName)
-                    : '<span class="secondary">' + esc(q.pvKnown === false ? dict.pvUnknown : dict.noPV) + '</span>';
+                    : '<span class="secondary">' + esc(noPVData(q) ? dict.pvUnknown : dict.noPV) + '</span>';
                 // No catalogue, no next step: the notice above says why.
                 const action = next ? '<div class="secondary"><strong>' + esc(dict.nextStep) + ':</strong> ' + esc(next) + '</div>' : '';
                 return '<li class="attention-item ' + esc(state) + '">' +
                     '<div class="att-line">' + stateBadge(state) + '<strong class="truncate" title="' + esc(who) + '">' + esc(who) + '</strong></div>' +
                     '<div>' + esc(why) + ' <span class="secondary">' + reasonCode(code) + (q.sharedPath ? ' · ' + esc(dict.sharedPath) : '') + '</span></div>' +
                     '<div class="att-line att-pv"><span>' + esc(usedText(q)) + ' / ' + esc(limit) + '</span>' + pv + '</div>' +
+                    (q.pvAsOf ? '<div class="secondary">' + esc(asOf(q.pvAsOf)) + '</div>' : '') +
                     action + '</li>';
             }).join('') + '</ul>';
             fitAttention();
@@ -3580,7 +3620,7 @@
                 return;
             }
 
-            if (quotas.some(q => q.pvKnown === false)) {
+            if (quotas.some(noPVData) && !quotas.some(q => q.pvAsOf)) {
                 container.style.display = 'block';
                 listDiv.innerHTML = '<div class="secondary">' + esc(translations[currentLang].namespacePVUnknown) + '</div>';
                 return;
@@ -3606,7 +3646,9 @@
 
             container.style.display = 'block';
 
-            listDiv.innerHTML = nsList.map(ns => {
+            const at = carriedPV();
+            const note = at ? '<div class="secondary">' + esc(fillMessage('namespaceAsOf', { time: at.toLocaleTimeString() })) + '</div>' : '';
+            listDiv.innerHTML = note + nsList.map(ns => {
                 const dict = translations[currentLang];
                 const known = !ns.unknown;
                 const usedStr = formatSize(ns.used) + (known ? '' : ' (' + esc(dict.apparentSize) + ')');
@@ -3641,11 +3683,11 @@
             if (!quotas || quotas.length === 0) {
                 const filtered = allQuotas.length > 0 && (stateFilter || document.getElementById('searchInput').value);
                 // A PV, claim or namespace search, and the failed filter, need PV data.
-                const noPVAnswer = pvUnknown() && (stateFilter === 'failed' || Boolean(query));
+                const noPVAnswer = pvUnread && !carriedPV() && (stateFilter === 'failed' || Boolean(query));
                 const unanswerable = limitsUnknown() && ['exceeded', 'warning', 'ok', 'no_quota'].includes(stateFilter);
                 const message = filtered
                     ? esc(noPVAnswer ? dict.filterPVUnknown : unanswerable ? dict.filterUnknown : dict.noMatch) + ' <button type="button" class="btn-ghost" onclick="clearFilters()">' + esc(dict.clearFilter) + '</button>'
-                    : esc(pvUnknown() ? dict.noQuotasPVUnknown : limitsUnknown() ? dict.noQuotasUnknown : dict.noQuotas);
+                    : esc(pvUnread ? dict.noQuotasPVUnknown : limitsUnknown() ? dict.noQuotasUnknown : dict.noQuotas);
                 setHTML(tbody, `<tr><td colspan="8" class="loading">${message}</td></tr>`);
                 return;
             }
@@ -3666,7 +3708,7 @@
                     const text = reasonText(q.quotaStatusReason);
                     note = q.quotaStatusReason || '';
                     tip = text.nextStep ? text.explanation + ' ' + dict.nextStep + ': ' + text.nextStep : '';
-                } else if (q.pvKnown === false) {
+                } else if (noPVData(q)) {
                     note = dict.syncUnknown;
                 } else if (q.quotaStatus === 'pending') {
                     note = dict.syncPending;
@@ -3681,11 +3723,11 @@
                     due.push(key);
                 }
                 const pvDisplay = q.pvName ? nameLine(q.pvName, key)
-                    : q.pvKnown === false ? `<span class="badge unknown">${esc(dict.pvUnknown)}</span>`
+                    : noPVData(q) ? `<span class="badge unknown">${esc(dict.pvUnknown)}</span>`
                     : `<span class="badge orphaned">${esc(dict.noPV)}</span>`;
                 const pvcDisplay = q.pvcName
                     ? nameLine(q.pvcName, key) + '<div class="pvc-ns truncate" title="' + esc(q.namespace || '') + '">' + esc(q.namespace || '') + '</div>'
-                    : q.pvKnown === false ? esc(dict.unknownValue) : '-';
+                    : noPVData(q) ? esc(dict.unknownValue) : '-';
 
                 let remainingStr = unread ? esc(dict.unknownValue) : '-';
                 if (q.quota > 0) {
@@ -3693,6 +3735,7 @@
                     remainingStr = remainingBytes <= 0 ? '<span class="badge exceeded">0</span>' : formatSize(remainingBytes);
                 }
                 let noteHtml = state === 'failed' ? reasonCode(note) : esc(note);
+                if (note && q.pvAsOf) noteHtml += ' · ' + esc(asOf(q.pvAsOf));
                 if (q.sharedPath) noteHtml += (noteHtml ? ' · ' : '') + esc(dict.sharedPath);
                 const limitTip = q.enforcedLimitBytes > 0 ? dict.lastLimit + ': ' + q.enforcedLimitStr : '';
                 const expand = hasFiles
@@ -3704,7 +3747,7 @@
                         <td>${hasFiles ? rowToggle(rowId, open, fillMessage('filesLabel', { name: q.directory || q.path }), key) : ''}<span title="${esc(tip)}">${stateBadge(state)}</span><div class="secondary" title="${esc(tip)}">${noteHtml}</div></td>
                         <td><div class="name-line"><span class="dir-name truncate" title="${esc(q.path)}">${esc(q.directory || '-')}</span>${q.directory ? copyButton(q.directory, key) : ''}</div></td>
                         <td>${pvcDisplay}</td>
-                        <td>${pvDisplay}</td>
+                        <td>${pvDisplay}${q.pvAsOf ? '<div class="secondary">' + esc(asOf(q.pvAsOf)) + '</div>' : ''}</td>
                         <td>${esc(q.usedStr)}${unread && hasFiles ? '<div class="secondary">' + esc(dict.apparentSize) + '</div>' : ''}</td>
                         <td title="${esc(limitTip)}">${esc(unread ? dict.limitUnreadable : quotaText(q.quota, q.quotaStr))}</td>
                         <td>${remainingStr}</td>
@@ -4105,6 +4148,19 @@
             document.getElementById('orphanInfo').textContent = fillMessage('infoOrphansFound', { total });
         }
 
+        // A list that could not be refreshed offers nothing to delete.
+        const orphansStale = () => Boolean(sourceState('orphans').error);
+
+        function renderOrphanFreshness() {
+            document.getElementById('orphanStaleNote').style.display = orphansStale() ? '' : 'none';
+            for (const id of ['cleanUpBtn', 'deleteSelectedBtn']) {
+                if (orphansStale()) rescueFocus(document.getElementById(id), document.getElementById('orphansTitle'));
+            }
+            if (orphansStale()) rescueFocus(document.getElementById('cleanupConfirmBtn'), document.getElementById('cleanupCancelBtn'));
+            updateTriggers();
+            if (sourceState('orphans').okAt) showOrphans();
+        }
+
         function showOrphans() {
             renderOrphans([...allOrphans].sort((a, b) => sortCompare(a, b, orphanSort.field, orphanSort.order)));
         }
@@ -4117,8 +4173,9 @@
             const locked = confirmState !== null;
             document.getElementById('orphanLockNotice').style.display = locked && orphanDeleteEnabled ? '' : 'none';
             const all = document.getElementById('selectAllOrphans');
-            all.disabled = locked;
-            if (locked) all.setAttribute('aria-describedby', 'orphanLockNotice');
+            const offBy = orphansStale() ? 'orphanStaleNote' : locked ? 'orphanLockNotice' : '';
+            all.disabled = Boolean(offBy);
+            if (offBy) all.setAttribute('aria-describedby', offBy);
             else all.removeAttribute('aria-describedby');
 
             // The header checkbox and count outlive the rows: update them with the rows.
@@ -4157,7 +4214,7 @@
                     ? '<td onclick="event.stopPropagation()"><input type="checkbox" class="orphan-checkbox"' + named + (why
                         ? ' disabled title="' + esc(why) + '" aria-describedby="' + whyId + '">'
                         : ' data-path="' + esc(o.path) + '" data-focus="' + esc('check:' + o.path) + '"' +
-                            (locked ? ' disabled aria-describedby="orphanLockNotice"' : ' onchange="selectOrphan(this)"') +
+                            (offBy ? ' disabled aria-describedby="' + offBy + '"' : ' onchange="selectOrphan(this)"') +
                             (selectedOrphans.has(o.path) ? ' checked' : '') + '>') + '</td>'
                     : '';
                 const reason = o.invalidName ? '<div id="' + whyId + '">' + esc(dict.invalidName) + '</div>'
@@ -4271,10 +4328,10 @@
         function updateTriggers() {
             for (const id of ['cleanUpBtn', 'deleteSelectedBtn']) {
                 const button = document.getElementById(id);
-                button.disabled = flowActive();
+                button.disabled = flowActive() || orphansStale();
                 button.setAttribute('aria-busy', String(busy || previewLoading));
             }
-            document.getElementById('cleanupConfirmBtn').disabled = busy;
+            document.getElementById('cleanupConfirmBtn').disabled = busy || orphansStale();
             document.getElementById('cleanupCancelBtn').disabled = busy;
             document.getElementById('cleanupConfirmPanel').setAttribute('aria-busy', String(busy));
             // The progress of a sent request stays on screen.
@@ -4369,11 +4426,11 @@
             const dialog = document.activeElement.closest && document.activeElement.closest('[role="dialog"], [role="alertdialog"]');
             if (authPending || (dialog && dialog.id !== 'cleanupConfirmPanel')) return;
             // Delete Selected is hidden once nothing is selected.
-            moveFocus(document.getElementById(confirmTriggerId), document.getElementById('cleanUpBtn'));
+            moveFocus(document.getElementById(confirmTriggerId), document.getElementById('cleanUpBtn'), document.getElementById('orphansTitle'));
         }
 
         function deleteSelectedOrphans(event) {
-            if (repeatClick(event) || flowActive()) return;
+            if (repeatClick(event) || flowActive() || orphansStale()) return;
             const selected = sorted(selectedRows(), orphanSort);
             if (selected.length === 0) return;
             showDeleteConfirm('selected', selected);
@@ -4381,7 +4438,7 @@
 
         // Statuses with which the server answers only before deleting anything.
         const REFUSAL_STATUSES = [400, 403, 409, 413];
-        const REFUSAL_CODES = ['scan_failed', 'too_many_runs', 'request_id_reused'];
+        const REFUSAL_CODES = ['too_many_runs', 'request_id_reused'];
 
         // getRandomValues, unlike randomUUID, also works over plain HTTP.
         function newRequestId() {
@@ -4419,6 +4476,8 @@
                 // The codes are the agent's own, so a proxy's 429 stays unknown. So
                 // do run_in_progress and too_many_requests (sent before the request
                 // ID is read): a run of this request may be deleting.
+                // The scan comes before any removal.
+                if (data.code === 'scan_failed') return { scanFailed: data.error };
                 const refused = REFUSAL_STATUSES.includes(response.status) || REFUSAL_CODES.includes(data.code);
                 if (refused && data.error) return { refused: data.error };
                 return { unknown: 'HTTP ' + response.status };
@@ -4544,6 +4603,9 @@
                     if (outcome.unsupported) {
                         showCleanupResult(() => translations[currentLang].deleteUnsupported, 'error');
                         refresh();
+                    } else if (outcome.scanFailed !== undefined) {
+                        showCleanupResult(() => fillMessage('scanFailedRefusal', { error: outcome.scanFailed }), 'error');
+                        refresh();
                     } else if (outcome.refused) {
                         // A re-send may have reached this agent after an earlier
                         // attempt deleted: say only what this answer tells.
@@ -4603,7 +4665,7 @@
         }
 
         async function showCleanupConfirmPanel(event) {
-            if (repeatClick(event) || flowActive()) return;
+            if (repeatClick(event) || flowActive() || orphansStale()) return;
             const seq = ++previewSeq;
             previewLoading = true;
             confirmTriggerId = resultTrigger = 'cleanUpBtn';
