@@ -17,7 +17,8 @@ import (
 // only what reads. os/exec, io/ioutil and golang.org/x/sys are not importable.
 // The guarantee covers this package and cmd/nfs-quota-agent/doctor.go only: a
 // write inside a function doctor calls in another package is not seen here; the
-// command allow-list and the unchanged-fixture test cover those.
+// command allow-list and the unchanged-fixture test cover those only for
+// commands run through the quota runner and writes inside the fixture.
 var guarded = map[string]string{
 	"os":      "Args Exit FileInfo Hostname IsNotExist ReadFile Stat Stderr Stdout",
 	"io":      "Writer WriteString",
