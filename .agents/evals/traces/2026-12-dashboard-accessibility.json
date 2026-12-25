@@ -1,0 +1,58 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-dashboard-accessibility",
+  "task": "Part 3 of issue #305: the dashboard is usable with a keyboard, a screen reader and a phone.",
+  "changeContext": {
+    "paths": [
+      "internal/ui/**",
+      "docs/**"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Page only: tab semantics with arrow keys and number keys 1-6 (5 now opens Quota Policies, 6 Audit Logs), translated accessible names, document language and title, decorative pictographs hidden, text alternatives for charts, theme colors meeting WCAG 2.1 AA ratios, sort and expand state, status as text, live regions written only on change, focus trap and return for the sign-in dialog, skip link, landmarks and headings, reduced motion, 24px targets, narrow-screen rules. The superseded-rows marker changed from 45% opacity to a dashed outline because the faded text failed contrast. No server, API, deletion logic, CSP, chart, RBAC or quota code changed; no dependency added. Wide tables keep horizontal scroll; no pinned column. Single-key shortcuts still cannot be turned off (WCAG 2.1.4)."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "The 18 new tests all failed on the page at 3b04563 before the change. The final test files run against that page fail 23 tests: the 18 new ones and 5 existing ones updated here for the button markup, the success text color and the superseded marker.",
+      "evidence": [
+        "artifact:internal/ui/dashboard_a11y_test.go",
+        "artifact:internal/ui/dashboard_contrast_test.go",
+        "artifact:internal/ui/dashboard_keyboard_test.go"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Markup, CSS and script of the single dashboard page were changed to fix the findings.",
+      "evidence": [
+        "artifact:internal/ui/dashboard.html"
+      ]
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "go test ./internal/ui/ passes.",
+      "scope": "Text checks of the embedded markup and CSS, contrast ratios computed from the CSS theme variables (not measured on screen), and the page script against a stub DOM in Node, which has no layout, focus order or accessibility tree. The page was NOT run in a real browser or with a screen reader by the author.",
+      "evidence": [
+        "test:go-test-internal-ui"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The listed findings are addressed in the page and checked by static and stub-DOM tests; rendering, zoom, narrow-screen layout and screen reader behaviour are not verified."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Implemented and verified by tests; not verified in a browser or with a screen reader"
+    }
+  ]
+}

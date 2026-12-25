@@ -64,7 +64,7 @@ The disk donut, **Usage by Namespace** (PVCs only) and the top-directory chart a
 - **Language Toggle**: Switch between English (`🇺🇸 EN`) and Korean (`🇰🇷 KO`) using the button in the header. The setting is saved in `localStorage`.
 - **Auto-Refresh**: Configure automatic dashboard updates using the play/pause button and the interval select box (5s, 10s, 30s, or 60s). Each round loads the status, the volume list and the open tab (every tab, Quota Policies included). It pauses while the page is hidden and, unless auto-refresh is off, loads at once when the page is shown again. **Last updated** in the header is the time of the open tab's oldest data.
 - **What a refresh keeps**: expanded rows, scroll positions inside file lists, keyboard focus, typed text, selections, search, filter and sort. A table whose content did not change is not rebuilt. An open file list is loaded again with each refresh; a row hidden by the search or filter stays expanded and is loaded again when it is shown. Rows with equal usage keep the same order.
-- **Load errors**: each source (disk status, volume list, each tab's data, configuration, failure explanations, file list) reports its own failure where it is shown: what failed, the HTTP status or `no answer`, and the time of the data still on screen, with **Retry**. Only that source's next success clears it. Data that was never loaded reads as a dash or **Not loaded**, never as `0` or as an empty list. An answer older than one already shown is ignored. Each source and each open file list has at most one load out at a time (the orphan delete preview asks for the orphan list separately): a refresh or a tab switch does not start another, while **Retry** or a changed audit filter or custom range abandons it and asks again. After 5 seconds a load says it is still loading, in a line of fixed height under **Last updated** so that the page does not move; after 35 seconds (the server cannot answer later than 30) it is abandoned and reported as `no answer in 35 s`. While a changed audit filter or custom range is loading, the rows or chart on screen are dimmed and named as the previous ones; if it fails, the notice says so. A list the server cannot produce within its 30-second write timeout cannot be shown here, and **Retry** will not help. The volume list and disk usage of such an export can be read on a host or pod that mounts it with `nfs-quota-agent status --all` or `top`, which have no such timeout; neither lists orphans or the files inside a directory.
+- **Load errors**: each source (disk status, volume list, each tab's data, configuration, failure explanations, file list) reports its own failure where it is shown: what failed, the HTTP status or `no answer`, and the time of the data still on screen, with **Retry**. Only that source's next success clears it. Data that was never loaded reads as a dash or **Not loaded**, never as `0` or as an empty list. An answer older than one already shown is ignored. Each source and each open file list has at most one load out at a time (the orphan delete preview asks for the orphan list separately): a refresh or a tab switch does not start another, while **Retry** or a changed audit filter or custom range abandons it and asks again. After 5 seconds a load says it is still loading, in a line of fixed height under **Last updated** so that the page does not move; after 35 seconds (the server cannot answer later than 30) it is abandoned and reported as `no answer in 35 s`. While a changed audit filter or custom range is loading, the rows or chart on screen are outlined with a dashed line and named as the previous ones; if it fails, the notice says so. A list the server cannot produce within its 30-second write timeout cannot be shown here, and **Retry** will not help. The volume list and disk usage of such an export can be read on a host or pod that mounts it with `nfs-quota-agent status --all` or `top`, which have no such timeout; neither lists orphans or the files inside a directory.
 - **Links**: the open tab is kept in the URL fragment (`#orphans`, `#trends`, `#policies`, `#quotapolicies`, `#audit`), so a reload or a shared link opens it. An unknown or disabled tab opens Quotas. Sort and filter are not kept across a reload.
 
 ### The `status` command
@@ -292,11 +292,34 @@ The server scans once and removes a listed path only if that scan reports it as 
 | Key | Action |
 |-----|--------|
 | `R` | Refresh data |
-| `1-5` | Switch tabs |
+| `1-6` | Switch tabs, in tab bar order (Quotas, Orphans, Trends, Policies, Quota Policies, Audit); a tab that is not served is skipped |
+| `←` `→`, `Home`, `End` | On the tab bar: previous, next, first, last tab |
+| `Tab`, `Enter`, `Space` | Move between controls; sort a column or expand a row |
 | `/` | Focus search |
 | `?` | Show or hide the shortcut list (`Esc` closes) |
 
 *Note: Key presses with Cmd, Ctrl or Alt are left to the browser. Keyboard shortcuts are automatically disabled when typing in inputs, textareas, or select elements.*
+
+Number key `5` used to open Audit Logs; it now opens Quota Policies and `6` opens Audit Logs.
+
+---
+
+## Accessibility
+
+Supported in the page:
+
+- **Keyboard**: a **Skip to main content** link, tabs with arrow-key movement, sortable headers, expandable rows and their file lists (focusable, so they scroll with the arrow keys). In the sign-in dialog `Tab` stays inside; it cannot be closed without signing in, and afterwards focus returns to where it was.
+- **Screen readers**: controls are named in the UI language and the page language follows the switch; tab, sort, expand and filter states are exposed; the page title names the open tab. The disk chart has a text description, the trend chart a table of first and latest values per series, and the top-directory bars are buttons. Load errors, stale-data notices and deletion results are announced; a refresh that succeeds is not.
+- **Color**: status is also written as text. Text colors meet 4.5:1 and control boundaries, focus rings and chart lines 3:1 in both themes, computed from the CSS by `TestContrast`.
+- **Motion and size**: transitions are off with `prefers-reduced-motion`; controls are at least 24×24 CSS px.
+
+Known limits:
+
+- Not tried with a screen reader, and not checked in a browser at 200% zoom or 320 px width.
+- On narrow screens wide tables scroll sideways inside their box; the name column is not pinned.
+- The single-key shortcuts (`R`, `/`, `?`, `1-6`) cannot be turned off or remapped (WCAG 2.1.4).
+- Some details are only in tooltips: chart values under the pointer and the reason behind a Quota Policy condition badge.
+- The filled part of a usage bar is below 3:1 against its track in places; the percentage next to it carries the value.
 
 ---
 

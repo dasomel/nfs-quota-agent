@@ -33,7 +33,8 @@ const assert = require('assert');
 function element() {
   const el = { innerHTML: '', textContent: '', value: '', title: '', style: {}, dataset: {}, listeners: {},
     classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
-    addEventListener(t, f) { el.listeners[t] = f; }, setAttribute() {}, querySelector: () => element(),
+    addEventListener(t, f) { el.listeners[t] = f; }, querySelector: () => element(),
+    attributes: {}, setAttribute(k, v) { el.attributes[k] = String(v); }, getAttribute: k => el.attributes[k] ?? null,
     querySelectorAll: () => [],
     closest: sel => (sel.includes('dialog') ? null : element()), dispatchEvent() {},
     focus(o) { document.activeElement = el; el.focusOptions = o; }, appendChild() {},
@@ -51,7 +52,7 @@ globalThis.document = {
   getElementById(id) { if (!elements.has(id)) elements.set(id, element()); return elements.get(id); },
   querySelector: () => element(), querySelectorAll: () => [],
   addEventListener(t, f) { if (t === 'keydown') keydown.push(f); else docEvents[t] = f; },
-  activeElement: { tagName: 'BODY' }, body: element(), createElement: element,
+  activeElement: { tagName: 'BODY' }, body: element(), createElement: element, documentElement: element(), title: '',
 };
 globalThis.window = { addEventListener(t, f) { winEvents[t] = f; }, innerHeight: 900, scrollY: 0 };
 const store = () => ({ getItem: () => null, setItem() {}, removeItem() {} });

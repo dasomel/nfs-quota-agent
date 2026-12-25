@@ -139,14 +139,14 @@ func TestFileListNoticeStaysInTheVisibleWidth(t *testing.T) {
 
 func TestRowsOfThePreviousFilterAreMarkedAtOnce(t *testing.T) {
 	runRefreshPage(t, `
-const dim = () => document.getElementById('auditTable').style.opacity || '';
+const dim = () => document.getElementById('auditTable').dataset.superseded || '';
 await fetchAuditLogs();
 const action = document.getElementById('auditActionFilter'), d = later();
 action.value = 'DELETE';
 api['/api/audit?limit=100&action=DELETE'] = () => d.wait.then(() => [200, { entries: [], total: 0 }]);
 const answered = fetchAuditLogs();
 assert.ok(text('loadingLine').includes('previous filter'), text('loadingLine'));
-assert.strictEqual(dim(), '0.45');
+assert.strictEqual(dim(), 'true');
 d.release();
 await answered;
 assert.strictEqual(dim(), '');
@@ -154,7 +154,7 @@ assert.strictEqual(text('loadingLine'), '');
 action.value = 'CREATE';
 fail('/api/audit?limit=100&action=CREATE');
 const failed = fetchAuditLogs();
-assert.strictEqual(dim(), '0.45');
+assert.strictEqual(dim(), 'true');
 await failed;
 assert.strictEqual(dim(), '');
 assert.ok(text('auditError').includes('previous filter'), text('auditError'));
@@ -169,13 +169,13 @@ await refresh;
 
 func TestChartOfThePreviousRangeIsMarkedAtOnce(t *testing.T) {
 	runRefreshPage(t, rangePage+`
-const dim = () => document.getElementById('trends-chart-wrapper').style.opacity || '';
+const dim = () => document.getElementById('trends-chart-wrapper').dataset.superseded || '';
 await fetchTrends();
 const d = later();
 history('2026-01-01', () => d.wait.then(() => [200, { history: [] }]));
 const answered = apply('2026-01-01');
 assert.ok(text('loadingLine').includes('previous range'), text('loadingLine'));
-assert.strictEqual(dim(), '0.45');
+assert.strictEqual(dim(), 'true');
 d.release();
 await answered;
 assert.strictEqual(dim(), '');
