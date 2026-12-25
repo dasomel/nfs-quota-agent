@@ -3427,9 +3427,14 @@ func (a *QuotaAgent) recordHistory() {
 	}
 
 	fsType, _ := quota.DetectFSType(a.nfsBasePath)
-	usages, err := status.GetDirUsages(a.nfsBasePath, fsType, a.projectsFile, a.projidFile)
+	usages, unknown, err := status.ReadDirUsages(a.nfsBasePath, fsType, a.projectsFile, a.projidFile)
 	if err != nil {
 		slog.Error("Failed to get usages for history", "error", err)
+		return
+	}
+	// A gap, not a sample: quota 0 and apparent sizes would read as real.
+	if unknown != nil {
+		slog.Warn("Skipping the history sample", "error", unknown)
 		return
 	}
 

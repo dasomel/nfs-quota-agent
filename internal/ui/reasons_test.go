@@ -158,6 +158,7 @@ func failedPV(name, path, reason, limit string) *v1.PersistentVolume {
 }
 
 func TestAPIQuotasAndStatusReportFailures(t *testing.T) {
+	healthyReport(t)
 	base := t.TempDir()
 	mustMkdir(t, filepath.Join(base, "pvc-a"))
 	mustMkdir(t, filepath.Join(base, "pvc-b"))

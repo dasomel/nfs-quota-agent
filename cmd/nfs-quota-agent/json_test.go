@@ -62,8 +62,8 @@ func TestStatusJSON(t *testing.T) {
 		t.Errorf("header: %+v", doc)
 	}
 	want := status.SummaryJSON{TotalDirectories: 3, TotalUsed: 966656 + 4096 + 100,
-		TotalQuota: 1048576 + 1073741824, WarningCount: 1, FailedCount: 1}
-	if doc.Summary != want {
+		TotalQuota: new(uint64(1048576 + 1073741824)), WarningCount: new(1), ExceededCount: new(0), FailedCount: 1}
+	if !reflect.DeepEqual(doc.Summary, want) {
 		t.Errorf("summary = %+v, want %+v", doc.Summary, want)
 	}
 	var names []string

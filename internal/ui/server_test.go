@@ -203,6 +203,7 @@ func TestHandleAPIStatus_DiskUsageError(t *testing.T) {
 }
 
 func TestHandleAPIQuotas_NoClient(t *testing.T) {
+	healthyReport(t)
 	base := t.TempDir()
 	mustMkdir(t, filepath.Join(base, "pvc-a"))
 	mustWriteFile(t, filepath.Join(base, "pvc-a", "f1"), 50)

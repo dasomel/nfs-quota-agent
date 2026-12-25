@@ -135,7 +135,9 @@ func writeDirTable(out io.Writer, dirUsages []DirUsage, pvs []PVStatus, showAll 
 			usedStr = util.FormatBytes(int64(du.Used)) // #nosec G115 -- byte counts below 8 EiB
 			st = statusLabel(du)
 		}
-		if du.Quota > 0 {
+		if du.LimitUnknown {
+			quotaStr, pctStr = "unknown", "unknown"
+		} else if du.Quota > 0 {
 			quotaStr = util.FormatBytes(int64(du.Quota)) // #nosec G115 -- byte counts below 8 EiB
 			pctStr = fmt.Sprintf("%.1f%%", du.QuotaPct)
 		}

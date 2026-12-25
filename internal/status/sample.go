@@ -25,6 +25,7 @@ type UsageSample struct {
 	// ReportFailed says the quota report was not read, so that a zero Quota in
 	// Dirs does not mean there is no limit.
 	ReportFailed bool
+	ReportError  error // why, when ReportFailed
 }
 
 // CollectUsage runs the filesystem detection, the quota report and the
@@ -34,12 +35,14 @@ func CollectUsage(basePath, projectsFile, projidFile string) *UsageSample {
 	if disk, err := GetDiskUsage(basePath); err == nil {
 		sample.Disk = disk
 	}
-	fsType, _ := quota.DetectFSType(basePath)
-	dirs, reportErr, err := dirUsages(basePath, fsType, projectsFile, projidFile)
+	fsType, detectErr := quota.DetectFSType(basePath)
+	dirs, unknown, err := ReadDirUsages(basePath, fsType, projectsFile, projidFile)
 	if err == nil {
 		sample.Dirs = dirs
 	}
-	// An undetected or unsupported filesystem has no report to read.
-	sample.ReportFailed = reportErr != nil || fsType != "xfs" && fsType != "ext4" && fsType != "btrfs"
+	if unknown != nil {
+		unknown.SetDetectError(detectErr)
+		sample.ReportFailed, sample.ReportError = true, unknown
+	}
 	return sample
 }

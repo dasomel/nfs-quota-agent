@@ -273,6 +273,7 @@
         .chip.warning .chip-count { color: var(--color-status-warning); }
         .chip.ok .chip-count { color: var(--color-status-good); }
         .chip.no_quota .chip-count { color: var(--color-ink-muted); }
+        .chip.unknown .chip-count { color: var(--color-status-serious); }
         .chip[aria-pressed="true"] {
             border: 2px solid var(--color-accent);
             padding: 5px 15px;
@@ -470,6 +471,7 @@
         .badge.exceeded { background: color-mix(in srgb, var(--color-status-critical) 12%, var(--color-surface-card)); color: var(--color-status-critical); }
         .badge.no_quota { background: color-mix(in srgb, var(--color-ink-muted) 12%, var(--color-surface-card)); color: var(--color-ink-muted); }
         .badge.bound { background: color-mix(in srgb, var(--color-accent) 12%, var(--color-surface-card)); color: var(--color-accent); }
+        .badge.unknown { background: color-mix(in srgb, var(--color-status-serious) 12%, var(--color-surface-card)); color: var(--color-status-serious); }
         .badge.orphaned { background: color-mix(in srgb, var(--color-status-serious) 12%, var(--color-surface-card)); color: var(--color-status-serious); }
         .badge.info { background: color-mix(in srgb, var(--color-status-info) 12%, var(--color-surface-card)); color: var(--color-status-info); }
         
@@ -904,6 +906,12 @@
                 <button type="button" class="btn-ghost" onclick="retrySource('quotas')" data-i18n="retry">Retry</button>
             </div>
         </div>
+        <div role="status">
+            <div id="limitsNoticeBox" class="source-error" style="display:none">
+                <span id="limitsNotice"></span>
+                <button type="button" class="btn-ghost" onclick="retryLimits()" data-i18n="retry">Retry</button>
+            </div>
+        </div>
         <div class="disk-line">
             <span><span data-i18n="cardDiskTotal">Disk Total</span> <strong id="diskTotal">-</strong></span>
             <span><span data-i18n="cardDiskUsed">Disk Used</span> <strong id="diskUsed">-</strong> (<span id="diskUsedPct">-</span>)</span>
@@ -918,6 +926,7 @@
             <button type="button" class="chip warning" data-state="warning" aria-pressed="false" onclick="toggleStateFilter('warning')"><span class="chip-count" id="warningCount">-</span><span data-i18n="statusWarning">Warning (≥90%)</span></button>
             <button type="button" class="chip ok" data-state="ok" aria-pressed="false" onclick="toggleStateFilter('ok')"><span class="chip-count" id="okCount">-</span><span data-i18n="statusOk">OK (&lt;90%)</span></button>
             <button type="button" class="chip no_quota" data-state="no_quota" aria-pressed="false" onclick="toggleStateFilter('no_quota')"><span class="chip-count" id="noQuotaCount">-</span><span data-i18n="stateNoQuota">No quota</span></button>
+            <button type="button" class="chip unknown" id="unknownChip" data-state="unknown" aria-pressed="false" onclick="toggleStateFilter('unknown')" style="display:none"><span class="chip-count" id="unknownCount">-</span><span data-i18n="stateUnknown">Limit unknown</span></button>
         </div>
 
         <section class="attention" aria-labelledby="attentionTitle">
@@ -926,6 +935,7 @@
                 <button type="button" class="btn-ghost" id="attentionMore" style="display:none;" onclick="toggleAttention()"></button>
             </div>
             <div class="attention-note" id="attentionNote" style="display:none;" data-i18n="pvStatusUnavailable">Volume apply status is unavailable, so failed volumes cannot be listed here.</div>
+            <div class="attention-note" id="attentionLimitsNote" style="display:none;" data-i18n="attentionUnchecked">Limits could not be checked, so volumes near or over a limit are not listed here.</div>
             <nav class="pager inset" id="pager-attention-top" style="display:none"></nav>
             <div id="attentionBody"><div class="loading" data-i18n="loading">Loading...</div></div>
             <nav class="pager" id="pager-attention" style="display:none"></nav>
@@ -1320,6 +1330,9 @@
         let currentSort = { field: 'status', order: 'asc' };
         let stateFilter = '';
         let pvStatusAvailable = true;
+        // What /api/status last said about the quota report.
+        let quotaReport = { available: true, cause: '', error: '' };
+        let limitsWereUnknown = false;
         let quotasLoaded = false;
         let allOrphans = [];
         let orphanSort = { field: 'age', order: 'desc' };
@@ -1534,6 +1547,19 @@
                 cardWithQuotas: "{n} with a quota",
                 stateFailed: "Failed",
                 stateNoQuota: "No quota",
+                stateUnknown: "Limit unknown",
+                limitUnreadable: "limit could not be read",
+                unknownValue: "unknown",
+                apparentSize: "apparent size",
+                cardLimitsUnknown: "limits unknown",
+                limitsUnreadable: "Limits could not be read, so exceeded, warning and no-quota counts are unknown. This does not mean there are no limits.",
+                causeReport: "The quota report command failed.",
+                causeDenied: "The quota tool reported an error.",
+                causeMapping: "The projects or projid file could not be read.",
+                causeFilesystem: "The export's filesystem was not detected or is not supported.",
+                limitsRecovered: "Limits can be read again.",
+                attentionUnchecked: "Limits could not be checked, so volumes near or over a limit are not listed here.",
+                filterUnknown: "Limits could not be read, so this filter cannot be answered.",
                 attentionTitle: "Needs attention",
                 attentionEmpty: "Nothing needs attention",
                 pvStatusUnavailable: "Volume apply status is unavailable, so failed volumes cannot be listed here.",
@@ -1575,6 +1601,7 @@
                 thQuotaStatus: "Quota Status",
                 loading: "Loading...",
                 noQuotas: "No quotas found",
+                noQuotasUnknown: "Quota limits could not be read, and there are no volumes to list.",
                 
                 // New translations
                 Remaining: "Remaining",
@@ -1838,6 +1865,19 @@
                 cardWithQuotas: "쿼터 설정 {n}개",
                 stateFailed: "실패",
                 stateNoQuota: "쿼터 없음",
+                stateUnknown: "한도 확인 불가",
+                limitUnreadable: "한도를 읽을 수 없음",
+                unknownValue: "알 수 없음",
+                apparentSize: "파일 크기 합계",
+                cardLimitsUnknown: "한도 확인 불가",
+                limitsUnreadable: "한도를 읽지 못했습니다. 초과, 경고, 쿼터 없음 개수를 알 수 없으며, 한도가 없다는 뜻이 아닙니다.",
+                causeReport: "쿼터 보고 명령이 실패했습니다.",
+                causeDenied: "쿼터 도구가 오류를 보고했습니다.",
+                causeMapping: "projects 또는 projid 파일을 읽지 못했습니다.",
+                causeFilesystem: "내보내기 파일 시스템을 확인하지 못했거나 지원하지 않습니다.",
+                limitsRecovered: "한도를 다시 읽을 수 있습니다.",
+                attentionUnchecked: "한도를 확인하지 못해, 한도에 가깝거나 넘은 볼륨을 여기에 표시할 수 없습니다.",
+                filterUnknown: "한도를 읽지 못해 이 필터에는 답할 수 없습니다.",
                 attentionTitle: "조치 필요",
                 attentionEmpty: "조치가 필요한 볼륨이 없습니다",
                 pvStatusUnavailable: "볼륨 적용 상태를 알 수 없어 실패한 볼륨은 여기에 표시되지 않습니다.",
@@ -1879,6 +1919,7 @@
                 thQuotaStatus: "쿼터 동기화 상태",
                 loading: "불러오는 중...",
                 noQuotas: "설정된 쿼터가 없습니다",
+                noQuotasUnknown: "쿼터 한도를 읽지 못했으며 표시할 볼륨이 없습니다.",
                 
                 // New translations
                 Remaining: "남은 용량",
@@ -2153,6 +2194,7 @@
             renderResult();
             renderSelectionNotice();
             renderSources();
+            renderLimitsNotice();
         }
 
         // Names that depend on what a button would do next.
@@ -2729,7 +2771,7 @@
             return q.quotaStatus === 'failed' ? 'failed' : q.status;
         }
 
-        const STATE_RANK = { failed: 0, exceeded: 1, warning: 2, ok: 3, no_quota: 4 };
+        const STATE_RANK = { failed: 0, exceeded: 1, warning: 2, unknown: 3, ok: 4, no_quota: 5 };
 
         // Served by /api/quota-reasons; null until the first load.
         let reasonCatalogue = null;
@@ -2762,6 +2804,7 @@
                 const t = totals[q.namespace] || (totals[q.namespace] = { used: 0, quota: 0 });
                 t.used += q.used || 0;
                 t.quota += q.quota || 0;
+                if (q.limitKnown === false) t.unknown = true;
             });
             return totals;
         }
@@ -2794,6 +2837,11 @@
             if (field === 'remaining') {
                 valA = a.quota > 0 ? (a.quota - a.used) : -1;
                 valB = b.quota > 0 ? (b.quota - b.used) : -1;
+            }
+            // Unknown limits sort together, apart from "none" (0 or -1).
+            if (field === 'remaining' || field === 'quota' || field === 'usedPct') {
+                if (a.limitKnown === false) valA = -2;
+                if (b.limitKnown === false) valB = -2;
             }
 
             if (valA == null) valA = '';
@@ -3064,10 +3112,10 @@
                 q.pvName || '',
                 q.pvcName || '',
                 q.namespace || '',
-                q.usedStr,
-                q.quota > 0 ? q.quotaStr : '-',
-                q.quota > 0 ? q.usedPct.toFixed(1) + '%' : '-',
-                formatStatus(q.status),
+                usedText(q),
+                q.limitKnown === false ? translations[currentLang].unknownValue : q.quota > 0 ? q.quotaStr : '-',
+                q.limitKnown === false ? translations[currentLang].unknownValue : q.quota > 0 ? q.usedPct.toFixed(1) + '%' : '-',
+                formatStatus(q.limitKnown === false ? rowState(q) : q.status),
                 q.quotaStatus || ''
             ]);
             
@@ -3146,12 +3194,19 @@
                 document.getElementById('diskUsedPct').textContent = usedPct.toFixed(1) + '%';
                 document.getElementById('diskPath').textContent = data.path;
                 document.getElementById('totalDirs').textContent = data.summary.totalDirectories;
-                document.getElementById('quotaDirs').textContent = '(' + translations[currentLang].cardWithQuotas.replace('{n}', data.summary.quotaDirectories) + ')';
+                quotaReport = { available: data.quotaReportAvailable !== false,
+                    cause: data.quotaReportCause || '', error: data.quotaReportError || '' };
+                document.getElementById('quotaDirs').textContent = '(' + (quotaReport.available
+                    ? translations[currentLang].cardWithQuotas.replace('{n}', data.summary.quotaDirectories)
+                    : translations[currentLang].cardLimitsUnknown) + ')';
+                renderLimitsNotice();
                 pvStatusAvailable = data.pvStatusAvailable !== false;
                 document.getElementById('attentionNote').style.display = pvStatusAvailable ? 'none' : '';
                 if (quotasLoaded) {
                     renderChips();
                     renderAttention();
+                    // The empty list's message depends on this reply.
+                    if (!allQuotas.length) applyQuotaView();
                 }
                 // Determine disk status based on thresholds (<80 good, 80-90 warning, 90-95 serious, >=95 critical)
                 let diskStatus = 'good';
@@ -3212,7 +3267,47 @@
             }, restart);
         }
 
+        // Either source saying so is enough: they load on their own.
+        function limitsUnknown() {
+            return !quotaReport.available || allQuotas.some(q => q.limitKnown === false);
+        }
+
+        function usedText(q) {
+            if (q.usageKnown === false) return '-';
+            return q.limitKnown === false ? q.usedStr + ' (' + translations[currentLang].apparentSize + ')' : q.usedStr;
+        }
+
+        const LIMIT_CAUSES = { report_failed: 'causeReport', report_denied: 'causeDenied', mapping_unreadable: 'causeMapping', filesystem_unknown: 'causeFilesystem' };
+
+        // The notice stays until limits are read again. setText writes only a
+        // change, so the live region says it once.
+        function renderLimitsNotice() {
+            const dict = translations[currentLang];
+            const unknown = limitsUnknown();
+            const parts = [];
+            if (unknown) {
+                parts.push(dict.limitsUnreadable);
+                if (Object.hasOwn(LIMIT_CAUSES, quotaReport.cause)) parts.push(dict[LIMIT_CAUSES[quotaReport.cause]]);
+                if (quotaReport.error) parts.push('(' + quotaReport.error + ')');
+            }
+            setText(document.getElementById('limitsNotice'), parts.join(' '));
+            const box = document.getElementById('limitsNoticeBox');
+            if (!unknown) rescueFocus(box, document.getElementById('quotasTitle'));
+            box.style.display = unknown ? '' : 'none';
+            document.getElementById('attentionLimitsNote').style.display = unknown ? '' : 'none';
+            if (unknown !== limitsWereUnknown) {
+                limitsWereUnknown = unknown;
+                setText(document.getElementById('recoveryAnnounce'), unknown ? '' : dict.limitsRecovered);
+            }
+        }
+
+        function retryLimits() {
+            retrySource('status');
+            return retrySource('quotas');
+        }
+
         function renderQuotaViews() {
+            renderLimitsNotice();
             renderChips();
             renderAttention();
             applyQuotaView();
@@ -3268,12 +3363,20 @@
 
 
         function renderChips() {
-            const counts = { failed: 0, exceeded: 0, warning: 0, ok: 0, no_quota: 0 };
+            const counts = { failed: 0, exceeded: 0, warning: 0, ok: 0, no_quota: 0, unknown: 0 };
             document.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-pressed', String(c.dataset.state === stateFilter)));
             if (!quotasLoaded) return;
             allQuotas.forEach(q => { counts[rowState(q)]++; });
-            const ids = { failed: 'failedCount', exceeded: 'exceededCount', warning: 'warningCount', ok: 'okCount', no_quota: 'noQuotaCount' };
+            const ids = { failed: 'failedCount', exceeded: 'exceededCount', warning: 'warningCount', ok: 'okCount', no_quota: 'noQuotaCount', unknown: 'unknownCount' };
             Object.keys(ids).forEach(k => { document.getElementById(ids[k]).textContent = counts[k]; });
+            // With limits unread, a count of what depends on them is not known.
+            const unknown = limitsUnknown();
+            ['exceeded', 'warning', 'ok', 'no_quota'].forEach(k => {
+                const count = document.getElementById(ids[k]);
+                if (unknown) count.textContent = '-';
+                count.title = unknown ? translations[currentLang].limitsUnreadable : '';
+            });
+            document.getElementById('unknownChip').style.display = counts.unknown || stateFilter === 'unknown' ? '' : 'none';
             // Without apply status a 0 would read as "nothing failed".
             const why = pvStatusAvailable ? '' : translations[currentLang].pvStatusUnavailable;
             if (!pvStatusAvailable || (!counts.failed && neverLoaded('status'))) document.getElementById('failedCount').textContent = '-';
@@ -3364,15 +3467,15 @@
             document.getElementById('attentionCounts').textContent = items.length === 0 ? '' : dict.attentionCounts
                 .replace('{total}', items.length)
                 .replace('{failed}', pvStatusAvailable ? count('failed') : '-')
-                .replace('{exceeded}', count('exceeded'))
-                .replace('{warning}', count('warning'));
+                .replace('{exceeded}', limitsUnknown() ? '-' : count('exceeded'))
+                .replace('{warning}', limitsUnknown() ? '-' : count('warning'));
             // A refresh replaces the buttons; put the keyboard back on the same one.
             const held = holdsFocus(body);
             const focused = held && document.activeElement.dataset ? document.activeElement.dataset.copy : undefined;
             if (items.length === 0) {
                 if (held) moveFocus(attentionTitle());
-                // Without apply status an empty list is not "all clear".
-                body.innerHTML = pvStatusAvailable && !neverLoaded('status') ? '<div class="attention-empty">' + esc(dict.attentionEmpty) + '</div>' : '';
+                // Without apply status or limits an empty list is not "all clear".
+                body.innerHTML = pvStatusAvailable && !neverLoaded('status') && !limitsUnknown() ? '<div class="attention-empty">' + esc(dict.attentionEmpty) + '</div>' : '';
                 attentionBeyond = 0;
                 pageRows('attention', items, '', 0);
                 fitAttention();
@@ -3395,6 +3498,8 @@
                 }
                 let limit = quotaText(q.quota, q.quotaStr);
                 if (!q.quota && q.enforcedLimitBytes > 0) limit = q.enforcedLimitStr;
+                if (q.limitKnown === false) limit = dict.limitUnreadable +
+                    (q.enforcedLimitBytes > 0 ? ' (' + dict.lastLimit + ': ' + q.enforcedLimitStr + ')' : '');
                 const who = q.pvcName ? q.namespace + '/' + q.pvcName : q.directory || q.pvName;
                 const pv = q.pvName ? nameLine(q.pvName) : '<span class="secondary">' + esc(dict.noPV) + '</span>';
                 // No catalogue, no next step: the notice above says why.
@@ -3402,7 +3507,7 @@
                 return '<li class="attention-item ' + esc(state) + '">' +
                     '<div class="att-line">' + stateBadge(state) + '<strong class="truncate" title="' + esc(who) + '">' + esc(who) + '</strong></div>' +
                     '<div>' + esc(why) + ' <span class="secondary">' + reasonCode(code) + (q.sharedPath ? ' · ' + esc(dict.sharedPath) : '') + '</span></div>' +
-                    '<div class="att-line att-pv"><span>' + esc(q.usageKnown === false ? '-' : q.usedStr) + ' / ' + esc(limit) + '</span>' + pv + '</div>' +
+                    '<div class="att-line att-pv"><span>' + esc(usedText(q)) + ' / ' + esc(limit) + '</span>' + pv + '</div>' +
                     action + '</li>';
             }).join('') + '</ul>';
             fitAttention();
@@ -3426,6 +3531,7 @@
                     namespace: ns,
                     used: item.used,
                     quota: item.quota,
+                    unknown: item.unknown,
                     usedPct: item.quota > 0 ? (item.used / item.quota) * 100 : 0
                 };
             }).sort((a, b) => b.used - a.used);
@@ -3438,13 +3544,15 @@
             container.style.display = 'block';
 
             listDiv.innerHTML = nsList.map(ns => {
-                const usedStr = formatSize(ns.used);
-                const quotaStr = ns.quota > 0 ? formatSize(ns.quota) : '-';
-                const pctStr = ns.quota > 0 ? ns.usedPct.toFixed(1) + '%' : '-';
-                const barWidth = ns.quota > 0 ? Math.min(ns.usedPct, 100) : 0;
+                const dict = translations[currentLang];
+                const known = !ns.unknown;
+                const usedStr = formatSize(ns.used) + (known ? '' : ' (' + esc(dict.apparentSize) + ')');
+                const quotaStr = !known ? esc(dict.unknownValue) : ns.quota > 0 ? formatSize(ns.quota) : '-';
+                const pctStr = !known ? esc(dict.unknownValue) : ns.quota > 0 ? ns.usedPct.toFixed(1) + '%' : '-';
+                const barWidth = known && ns.quota > 0 ? Math.min(ns.usedPct, 100) : 0;
                 let status = 'ok';
-                if (ns.usedPct >= 100) status = 'exceeded';
-                else if (ns.usedPct >= 90) status = 'warning';
+                if (known && ns.usedPct >= 100) status = 'exceeded';
+                else if (known && ns.usedPct >= 90) status = 'warning';
                 const barColor = getStatusColor(status);
 
                 return `
@@ -3469,16 +3577,18 @@
 
             if (!quotas || quotas.length === 0) {
                 const filtered = allQuotas.length > 0 && (stateFilter || document.getElementById('searchInput').value);
+                const unanswerable = limitsUnknown() && ['exceeded', 'warning', 'ok', 'no_quota'].includes(stateFilter);
                 const message = filtered
-                    ? esc(dict.noMatch) + ' <button type="button" class="btn-ghost" onclick="clearFilters()">' + esc(dict.clearFilter) + '</button>'
-                    : esc(dict.noQuotas);
+                    ? esc(unanswerable ? dict.filterUnknown : dict.noMatch) + ' <button type="button" class="btn-ghost" onclick="clearFilters()">' + esc(dict.clearFilter) + '</button>'
+                    : esc(limitsUnknown() ? dict.noQuotasUnknown : dict.noQuotas);
                 setHTML(tbody, `<tr><td colspan="8" class="loading">${message}</td></tr>`);
                 return;
             }
 
             const due = [];
             setHTML(tbody, shown.map((q, idx) => {
-                const pctStr = q.quota > 0 ? q.usedPct.toFixed(1) + '%' : '-';
+                const unread = q.limitKnown === false;
+                const pctStr = unread ? dict.unknownValue : q.quota > 0 ? q.usedPct.toFixed(1) + '%' : '-';
                 const barWidth = q.quota > 0 ? Math.min(q.usedPct, 100) : 0;
                 const barColor = getStatusColor(q.status);
                 const rowId = 'quota-row-' + idx;
@@ -3509,7 +3619,7 @@
                     ? nameLine(q.pvcName, key) + '<div class="pvc-ns truncate" title="' + esc(q.namespace || '') + '">' + esc(q.namespace || '') + '</div>'
                     : '-';
 
-                let remainingStr = '-';
+                let remainingStr = unread ? esc(dict.unknownValue) : '-';
                 if (q.quota > 0) {
                     const remainingBytes = q.quota - q.used;
                     remainingStr = remainingBytes <= 0 ? '<span class="badge exceeded">0</span>' : formatSize(remainingBytes);
@@ -3527,8 +3637,8 @@
                         <td><div class="name-line"><span class="dir-name truncate" title="${esc(q.path)}">${esc(q.directory || '-')}</span>${q.directory ? copyButton(q.directory, key) : ''}</div></td>
                         <td>${pvcDisplay}</td>
                         <td>${pvDisplay}</td>
-                        <td>${esc(q.usedStr)}</td>
-                        <td title="${esc(limitTip)}">${esc(quotaText(q.quota, q.quotaStr))}</td>
+                        <td>${esc(q.usedStr)}${unread && hasFiles ? '<div class="secondary">' + esc(dict.apparentSize) + '</div>' : ''}</td>
+                        <td title="${esc(limitTip)}">${esc(unread ? dict.limitUnreadable : quotaText(q.quota, q.quotaStr))}</td>
                         <td>${remainingStr}</td>
                         <td>
                             <div style="display: flex; align-items: center; gap: 6px; white-space: nowrap;">
@@ -3692,6 +3802,7 @@
                 case 'warning': return dict.statusWarning.split(' ')[0];
                 case 'ok': return dict.statusOk.split(' ')[0];
                 case 'no_quota': return dict.stateNoQuota;
+                case 'unknown': return dict.stateUnknown;
                 default: return status;
             }
         }
@@ -5439,15 +5550,15 @@
             
             let chartData = [];
             if (sorted.length <= 8) {
-                chartData = sorted.map(q => ({ key: rowKey(q), name: q.directory, used: q.used, usedStr: q.usedStr }));
+                chartData = sorted.map(q => ({ key: rowKey(q), name: q.directory, used: q.used, usedStr: usedText(q) }));
             } else {
-                chartData = sorted.slice(0, 8).map(q => ({ key: rowKey(q), name: q.directory, used: q.used, usedStr: q.usedStr }));
+                chartData = sorted.slice(0, 8).map(q => ({ key: rowKey(q), name: q.directory, used: q.used, usedStr: usedText(q) }));
                 const otherUsed = sorted.slice(8).reduce((acc, q) => acc + q.used, 0);
                 chartData.push({
                     key: 'other', action: 'clearBar',
                     name: currentLang === 'en' ? 'Other' : '기타',
                     used: otherUsed,
-                    usedStr: formatSize(otherUsed)
+                    usedStr: formatSize(otherUsed) + (limitsUnknown() ? ' (' + translations[currentLang].apparentSize + ')' : '')
                 });
             }
             

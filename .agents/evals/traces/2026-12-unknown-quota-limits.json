@@ -1,0 +1,96 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-unknown-quota-limits",
+  "task": "Issue #334 item (b): a limit that could not be read must not read as no quota or as zero exceeded and warning volumes.",
+  "changeContext": {
+    "paths": [
+      "internal/status/**",
+      "internal/ui/**",
+      "internal/metrics/**",
+      "internal/agent/**",
+      "cmd/**",
+      "docs/**",
+      "internal/quota/**"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Reporting side only: the tolerant directory read says why limits are missing (report failed, projects or projid file unreadable as opposed to missing, filesystem not detected or unsupported), and the API, dashboard, CLI, metrics and history carry an unknown state. In the first two commits internal/quota, the strict readers, the apply, verify, shrink-guard and priming paths, argv, mapping writes, project IDs, charts and CI are unchanged. Not done: issue #334 items (a) and (c), unparseable or partial report output, timeouts, chart rules, and issue #324 items 2 to 4."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Tests written first against dda7e29 behaviour failed: an unreadable mapping file read as limits known; the CLI printed no quota with no warning; JSON, report and /api/status gave 0 counts; metrics exported 0 warning and exceeded; history stored a sample during a failed report and an unreadable mapping; a usage event repeated after an unreadable projects file; the page chips counted 0. All failures were provoked with the stubbed command runner and fake files (a directory in place of the mapping file), not on a real prjquota host.",
+      "evidence": [
+        "artifact:internal/status/limits_unknown_test.go",
+        "artifact:internal/ui/limits_unknown_test.go",
+        "artifact:internal/metrics/limits_unknown_test.go",
+        "artifact:internal/agent/limits_unknown_test.go"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Unknown is its own state everywhere a limit is reported; a missing mapping file stays no limits; with limits unknown the report is discarded, so used sizes are apparent sizes and are documented or labelled as such (the fix round below keeps placed limits when only projid is unreadable).",
+      "evidence": [
+        "artifact:internal/status/dir.go",
+        "artifact:internal/ui/dashboard.html"
+      ]
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "go test -race over ./internal/... and ./cmd/... passes.",
+      "scope": "Stubbed command runner and fake files; the page runs against a stub DOM in Node, which has no layout or accessibility tree. No real prjquota host, no live cluster, and the page was NOT run in a browser by the author. Two earlier ./cmd/... runs each had one subprocess test end with exit -1 (the 3-second limit of issue #332, a different test each time); the third run passed.",
+      "evidence": [
+        "test:go-test-race-internal-cmd"
+      ]
+    },
+    {
+      "id": "e7",
+      "type": "reproduction",
+      "summary": "An independent verification lane (not the author) ran cdff26c on a real XFS prjquota host (colima VM, kernel 6.8.0-117, k3s v1.35.0; 3 PVs at 95/100Mi, 200/200Mi, 100Mi/1Gi). With xfs_quota moved aside in the pod: API rows limitKnown:false and unknown, /api/status quotaReportAvailable:false report_failed, CLI warning and unknown with null counts, nfs_quota_report_available 0 with no count, limit or percent series, history frozen at 5 points, no new events; all back to baseline after restore with no repeated events in about 5 minutes. Kernel hard limits (102400 / 204800 / 1048576 KB) and mapping-file inodes were identical throughout, and a write beyond the hard limit was still refused during the failure. chmod 000 on /etc/projects does not stop the root agent from reading it (not provokable there), while the CLI as uid 1000 showed unknown, mapping file unreadable. It found that xfs_quota report without the privilege to query quotas prints 'XFS_GETQUOTA: Operation not permitted', exits 0 and was read as no limits with zero counts."
+    },
+    {
+      "id": "e8",
+      "type": "bug_fix",
+      "summary": "Fix round: internal/quota gains report-side readers GetXFSQuotaReportChecked and GetExt4QuotaReportChecked, used only by internal/status; the existing report functions pass no check and behave as before. Unknown (report_denied) on xfs_quota's 'XFS_GETQUOTA: ' line, on repquota's 'repquota: Cannot get quota for ' line, and on a repquota project report that stops right after its header (from the quota-tools source; not run). btrfs qgroup show exits non-zero on failure (btrfs-progs source), so nothing is matched for it. Also: limits placed by project ID stay known when only projid is unreadable; the change of state is logged once; a failed volume without a directory no longer reads no quota; the empty list says limits could not be read; the cause is one bounded line.",
+      "evidence": [
+        "artifact:internal/quota/report_checked.go",
+        "artifact:internal/quota/report_checked_test.go",
+        "artifact:internal/status/report_denied_test.go"
+      ]
+    },
+    {
+      "id": "e9",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "go test -race over ./internal/... and ./cmd/... passes after the fix round.",
+      "scope": "Stubbed command runner and fake files only. The commits of the fix round were not run on a real host by the author, and ext4 and btrfs were not run on a real host at all. Open: an XFS export mounted without prjquota may exit 0 with no output and still read as no limits (inferred, not measured). After both mapping files were emptied in place and restored on the real host, QuotaExceeded and QuotaNearLimit were announced again inside the 24h repeat window: emptied mappings read as no limits, which clears the event state (the remaining part of issue #324). The chart still has no alert for unknown limits; the usage alerts resolve meanwhile.",
+      "evidence": [
+        "test:go-test-race-internal-cmd"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Item (b) of #334 is implemented and tested against stubs; enforcement behaviour on a real host and the page in a browser are unverified.",
+      "evidence": [
+        "test:go-test-race-internal-cmd"
+      ]
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Changes committed locally on fix/unknown-quota-limits; not pushed.",
+      "evidence": [
+        "artifact:internal/status/dir.go"
+      ]
+    }
+  ]
+}

@@ -72,6 +72,8 @@ The disk donut, **Usage by Namespace** (PVCs only) and the top-directory chart a
 
 ### The `status` command
 
+When the limits cannot be read, `status`, `top` and `report` print a warning with the reason, show `unknown` for the limit and percentage and for the summary counts, and exit `0`; used sizes are then apparent file sizes.
+
 `nfs-quota-agent status --path=/export` shows apply status when it can list PersistentVolumes: with in-cluster credentials, or with `--kubeconfig`. Failed volumes read `FAILED <reason>` in the `STATUS` column and are listed first; an `ENFORCED` column appears only when an enforced limit differs from the quota shown. To stay within 100 columns, long directory names are cut shorter than usual. Set `--nfs-server-path` (default `/data`) as for the agent; if a PV path is not under it, the volume is matched by the last path element only and one warning is printed on stderr. If there is a cluster but the PVs cannot be listed (no permission, unreachable, or no answer within 5 seconds), a warning on stderr says that apply status is not shown and the exit code is unchanged. Without a cluster the output is the same as before, with no warning. With `--format=json` the same facts are one JSON document, and the warnings are also in its `warnings` array ([fields](../README.md#scripting-json-output-and-exit-codes)).
 
 ---
@@ -83,6 +85,7 @@ The disk donut, **Usage by Namespace** (PVCs only) and the top-directory chart a
 Main quota monitoring view showing all directories with quotas.
 
 **Features:**
+- **Limits that could not be read**: if the quota report fails, the projects or projid file cannot be read, or the filesystem is not detected, volumes read **Limit unknown** (not **No quota**), the quota column says the limit could not be read, and used sizes are labelled as apparent size. The **Exceeded**, **Warning**, **OK** and **No quota** chips show a dash, a **Limit unknown** chip filters those rows, **Needs attention** says volumes near or over a limit could not be checked, and a notice with the reason stays until limits are read again. The CSV says `unknown`. A failed volume stays **Failed**, in the CSV too. If only the projid file is unreadable, limits the report lists by project ID are still shown. `/api/status` carries `quotaReportAvailable` (and, when false, `quotaReportCause`: `report_failed`, `report_denied`, `mapping_unreadable` or `filesystem_unknown`, and `quotaReportError`), with `null` for `totalQuota`, `okCount`, `warningCount`, `exceededCount` and `quotaDirectories`; `/api/quotas` rows carry `status: "unknown"`, `limitKnown: false` and `null` for `quota` and `usedPct`. See [troubleshooting](troubleshooting.md#limits-could-not-be-read).
 - **Sortable columns**: Click any header to sort. The default is by severity (failed, exceeded, warning, OK, no quota), then failed volumes with no limit in force, then usage. Sort, search and the state filter are kept during refresh.
 - **Search**: Filter by directory name, path, PV name, PVC, namespace or failure reason.
 - **Expandable rows**: Click a row to view directory contents via the integrated File Browser.

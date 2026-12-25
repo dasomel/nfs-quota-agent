@@ -24,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"text/tabwriter"
 	"time"
 
@@ -39,29 +40,35 @@ type QuotaReport struct {
 	Disk       DiskUsage    `json:"disk" yaml:"disk"`
 	Quotas     []QuotaEntry `json:"quotas" yaml:"quotas"`
 	Summary    QuotaSummary `json:"summary" yaml:"summary"`
+	// ReportAvailable is written only as false, when the limits could not be
+	// read; Warnings then says why.
+	ReportAvailable *bool    `json:"quota_report_available,omitempty" yaml:"quota_report_available,omitempty"`
+	Warnings        []string `json:"warnings,omitempty" yaml:"warnings,omitempty"`
+	partial         bool     // some limits are known all the same
 }
 
 // QuotaEntry represents a single quota entry
 type QuotaEntry struct {
-	Directory  string  `json:"directory" yaml:"directory"`
-	Path       string  `json:"path" yaml:"path"`
-	UsedBytes  uint64  `json:"used_bytes" yaml:"used_bytes"`
-	Used       string  `json:"used" yaml:"used"`
-	QuotaBytes uint64  `json:"quota_bytes" yaml:"quota_bytes"`
-	Quota      string  `json:"quota" yaml:"quota"`
-	UsedPct    float64 `json:"used_pct" yaml:"used_pct"`
-	Status     string  `json:"status" yaml:"status"`
+	Directory  string   `json:"directory" yaml:"directory"`
+	Path       string   `json:"path" yaml:"path"`
+	UsedBytes  uint64   `json:"used_bytes" yaml:"used_bytes"`
+	Used       string   `json:"used" yaml:"used"`
+	QuotaBytes *uint64  `json:"quota_bytes" yaml:"quota_bytes"` // nil: unknown
+	Quota      string   `json:"quota" yaml:"quota"`
+	UsedPct    *float64 `json:"used_pct" yaml:"used_pct"` // nil: unknown
+	Status     string   `json:"status" yaml:"status"`
+	LimitKnown *bool    `json:"limit_known,omitempty" yaml:"limit_known,omitempty"`
 }
 
 // QuotaSummary contains summary statistics
 type QuotaSummary struct {
-	TotalDirectories int    `json:"total_directories" yaml:"total_directories"`
-	TotalUsedBytes   uint64 `json:"total_used_bytes" yaml:"total_used_bytes"`
-	TotalUsed        string `json:"total_used" yaml:"total_used"`
-	TotalQuotaBytes  uint64 `json:"total_quota_bytes" yaml:"total_quota_bytes"`
-	TotalQuota       string `json:"total_quota" yaml:"total_quota"`
-	WarningCount     int    `json:"warning_count" yaml:"warning_count"`
-	ExceededCount    int    `json:"exceeded_count" yaml:"exceeded_count"`
+	TotalDirectories int     `json:"total_directories" yaml:"total_directories"`
+	TotalUsedBytes   uint64  `json:"total_used_bytes" yaml:"total_used_bytes"`
+	TotalUsed        string  `json:"total_used" yaml:"total_used"`
+	TotalQuotaBytes  *uint64 `json:"total_quota_bytes" yaml:"total_quota_bytes"`
+	TotalQuota       string  `json:"total_quota" yaml:"total_quota"`
+	WarningCount     *int    `json:"warning_count" yaml:"warning_count"`
+	ExceededCount    *int    `json:"exceeded_count" yaml:"exceeded_count"`
 }
 
 // GenerateReport generates a quota report in various formats
@@ -76,7 +83,7 @@ func GenerateReport(basePath, format, outputFile string) (err error) {
 		return err
 	}
 
-	dirUsages, err := GetDirUsages(basePath, fsType, "/etc/projects", "/etc/projid")
+	dirUsages, unknown, err := ReadDirUsages(basePath, fsType, "/etc/projects", "/etc/projid")
 	if err != nil {
 		return err
 	}
@@ -116,15 +123,20 @@ func GenerateReport(basePath, format, outputFile string) (err error) {
 			st = "no_quota"
 		}
 
+		quotaBytes, usedPct := du.Quota, du.QuotaPct
 		entry := QuotaEntry{
 			Directory:  filepath.Base(du.Path),
 			Path:       du.Path,
 			UsedBytes:  du.Used,
 			Used:       util.FormatBytes(int64(du.Used)),
-			QuotaBytes: du.Quota,
+			QuotaBytes: &quotaBytes,
 			Quota:      util.FormatBytes(int64(du.Quota)),
-			UsedPct:    du.QuotaPct,
+			UsedPct:    &usedPct,
 			Status:     st,
+		}
+		if du.LimitUnknown {
+			entry.QuotaBytes, entry.UsedPct, entry.Quota, entry.Status = nil, nil, "unknown", "unknown"
+			entry.LimitKnown = new(bool)
 		}
 		report.Quotas = append(report.Quotas, entry)
 
@@ -136,10 +148,19 @@ func GenerateReport(basePath, format, outputFile string) (err error) {
 		TotalDirectories: len(dirUsages),
 		TotalUsedBytes:   totalUsed,
 		TotalUsed:        util.FormatBytes(int64(totalUsed)),
-		TotalQuotaBytes:  totalQuota,
+		TotalQuotaBytes:  &totalQuota,
 		TotalQuota:       formatTotal(totalQuota),
-		WarningCount:     warningCount,
-		ExceededCount:    exceededCount,
+		WarningCount:     &warningCount,
+		ExceededCount:    &exceededCount,
+	}
+	if unknown != nil {
+		report.Summary.TotalQuotaBytes, report.Summary.TotalQuota = nil, "unknown"
+		report.Summary.WarningCount, report.Summary.ExceededCount = nil, nil
+		report.ReportAvailable, report.Warnings = new(bool), []string{unknown.Error()}
+		report.partial = unknown.Partial
+		if format == "json" || format == "yaml" || format == "csv" {
+			fmt.Fprintf(os.Stderr, "Warning: %s\n", Sanitize(unknown.Error()))
+		}
 	}
 
 	// Output
@@ -189,17 +210,45 @@ func writeYAML(out *os.File, report QuotaReport) error {
 	fmt.Fprintf(out, "  total_directories: %d\n", report.Summary.TotalDirectories)
 	fmt.Fprintf(out, "  total_used: %s\n", report.Summary.TotalUsed)
 	fmt.Fprintf(out, "  total_quota: %s\n", report.Summary.TotalQuota)
-	fmt.Fprintf(out, "  warning_count: %d\n", report.Summary.WarningCount)
-	fmt.Fprintf(out, "  exceeded_count: %d\n", report.Summary.ExceededCount)
+	fmt.Fprintf(out, "  warning_count: %s\n", orNull(report.Summary.WarningCount))
+	fmt.Fprintf(out, "  exceeded_count: %s\n", orNull(report.Summary.ExceededCount))
+	if report.ReportAvailable != nil {
+		fmt.Fprintf(out, "quota_report_available: %t\n", *report.ReportAvailable)
+		fmt.Fprintf(out, "warnings:\n")
+		for _, w := range report.Warnings {
+			fmt.Fprintf(out, "  - %q\n", w)
+		}
+	}
 	fmt.Fprintf(out, "quotas:\n")
 	for _, q := range report.Quotas {
 		fmt.Fprintf(out, "  - directory: %s\n", q.Directory)
 		fmt.Fprintf(out, "    used: %s\n", q.Used)
 		fmt.Fprintf(out, "    quota: %s\n", q.Quota)
-		fmt.Fprintf(out, "    used_pct: %.2f\n", q.UsedPct)
+		fmt.Fprintf(out, "    used_pct: %s\n", pctOr(q.UsedPct, "null"))
 		fmt.Fprintf(out, "    status: %s\n", q.Status)
 	}
 	return nil
+}
+
+func orNull(v *int) string {
+	if v == nil {
+		return "null"
+	}
+	return strconv.Itoa(*v)
+}
+
+func bytesOr(v *uint64, unknown string) string {
+	if v == nil {
+		return unknown
+	}
+	return strconv.FormatUint(*v, 10)
+}
+
+func pctOr(v *float64, unknown string) string {
+	if v == nil {
+		return unknown
+	}
+	return fmt.Sprintf("%.2f", *v)
 }
 
 func writeCSV(out *os.File, report QuotaReport) error {
@@ -215,9 +264,9 @@ func writeCSV(out *os.File, report QuotaReport) error {
 			q.Path,
 			fmt.Sprintf("%d", q.UsedBytes),
 			q.Used,
-			fmt.Sprintf("%d", q.QuotaBytes),
+			bytesOr(q.QuotaBytes, ""),
 			q.Quota,
-			fmt.Sprintf("%.2f", q.UsedPct),
+			pctOr(q.UsedPct, ""),
 			q.Status,
 		})
 	}
@@ -237,6 +286,10 @@ func writeTable(out *os.File, report QuotaReport) error {
 	fmt.Fprintf(out, "  Used:      %s (%.1f%%)\n", util.FormatBytes(int64(report.Disk.Used)), report.Disk.UsedPct)
 	fmt.Fprintf(out, "  Available: %s\n\n", util.FormatBytes(int64(report.Disk.Available)))
 
+	for _, msg := range report.Warnings {
+		fmt.Fprintf(out, "Warning: %s\n%s\n\n", Sanitize(msg), unknownNote(report.partial))
+	}
+
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "DIRECTORY\tUSED\tQUOTA\tUSED%\tSTATUS")
 	fmt.Fprintln(w, "---------\t----\t-----\t-----\t------")
@@ -246,13 +299,12 @@ func writeTable(out *os.File, report QuotaReport) error {
 		if len(dirName) > 40 {
 			dirName = dirName[:37] + "..."
 		}
-		pctStr := "-"
-		if q.QuotaBytes > 0 {
-			pctStr = fmt.Sprintf("%.1f%%", q.UsedPct)
-		}
-		quotaStr := q.Quota
-		if q.QuotaBytes == 0 {
-			quotaStr = "-"
+		pctStr, quotaStr := "-", "-"
+		switch {
+		case q.QuotaBytes == nil:
+			pctStr, quotaStr = "unknown", "unknown"
+		case *q.QuotaBytes > 0:
+			pctStr, quotaStr = fmt.Sprintf("%.1f%%", *q.UsedPct), q.Quota
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", dirName, q.Used, quotaStr, pctStr, q.Status)
 	}
@@ -262,11 +314,16 @@ func writeTable(out *os.File, report QuotaReport) error {
 	fmt.Fprintf(out, "  Total directories: %d\n", report.Summary.TotalDirectories)
 	fmt.Fprintf(out, "  Total used:        %s\n", report.Summary.TotalUsed)
 	fmt.Fprintf(out, "  Total quota:       %s\n", report.Summary.TotalQuota)
-	if report.Summary.WarningCount > 0 {
-		fmt.Fprintf(out, "  Warnings (>90%%):   %d\n", report.Summary.WarningCount)
+	if report.Summary.WarningCount == nil {
+		fmt.Fprintf(out, "  Warnings:          unknown\n")
+		fmt.Fprintf(out, "  Exceeded:          unknown\n")
+		return nil
 	}
-	if report.Summary.ExceededCount > 0 {
-		fmt.Fprintf(out, "  Exceeded (>100%%):  %d\n", report.Summary.ExceededCount)
+	if *report.Summary.WarningCount > 0 {
+		fmt.Fprintf(out, "  Warnings (>90%%):   %d\n", *report.Summary.WarningCount)
+	}
+	if *report.Summary.ExceededCount > 0 {
+		fmt.Fprintf(out, "  Exceeded (>100%%):  %d\n", *report.Summary.ExceededCount)
 	}
 
 	return nil
