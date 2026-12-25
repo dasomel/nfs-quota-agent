@@ -14,26 +14,31 @@
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "Page: per-source load state with notices and Retry, request numbering so an older answer is dropped, stale and never-loaded markers, expansion/scroll/focus kept across a rebuild, unchanged tables not rebuilt, auto-refresh for every tab with a pause while hidden, active tab in the URL fragment, load timeouts. Server: GET /api/status answers 500 when the export cannot be listed; GetAllNamespacePolicies returns list failures, so GET /api/policies answers 500. No deletion logic, response shape, chart, RBAC or quota code changed. Accessibility, mobile, pagination and CSP are not part of this change."
+      "summary": "Page: per-source load state with notices and Retry, one request at a time per source and open file list with a 35 s bound and a still-loading notice, superseded answers dropped, stale, previous-filter and never-loaded markers, expansion/scroll/focus kept by row identity across a rebuild, unchanged tables not rebuilt, auto-refresh for every tab with a pause while hidden, active tab in the URL fragment. Server: GET /api/status answers 500 when the export cannot be listed; GetAllNamespacePolicies returns list failures, so GET /api/policies answers 500; /api/quotas, /api/trends and /api/policies order their rows totally. No deletion logic, response shape, chart, RBAC or quota code changed; the page now asks for a fresh orphan list after a scan or deletion instead of possibly joining an earlier request. Accessibility, pagination and CSP are not part of this change; the only mobile change is that the Retry button does not wrap."
     },
     {
       "id": "e2",
       "type": "reproduction",
-      "summary": "On the previous page 16 of the first 17 new page tests failed (the en/ko key parity test already passed); the two server tests failed: /api/status answered 200 with zero directories for an unlistable export, and GetAllNamespacePolicies returned no error when a list failed.",
+      "summary": "On the previous page 16 of the first 17 new page tests failed (the en/ko key parity test already passed); the two server tests failed: /api/status answered 200 with zero directories for an unlistable export, and GetAllNamespacePolicies returned no error when a list failed. A later fix round, from an independent code review and a browser QA pass of commit 4609845, added tests that failed on that commit for: file lists written under another row or throwing when the row was not shown, rows sharing a path, hung and repeated requests, a failed filter or range presenting old data, a custom range before trends, Korean particle placeholders, an empty next-step label, the wrapping Retry button, and unstable row order (Go). The added hash-fallback and /api/policies 500 assertions were confirmed to fail against deliberately broken code.",
       "evidence": [
         "artifact:internal/ui/dashboard_refresh_test.go",
         "artifact:internal/ui/server_test.go",
-        "artifact:internal/policy/policy_test.go"
+        "artifact:internal/policy/policy_test.go",
+        "artifact:internal/ui/dashboard_loads_test.go",
+        "artifact:internal/ui/dashboard_rows_test.go",
+        "artifact:internal/ui/server_order_test.go",
+        "artifact:internal/history/order_test.go"
       ]
     },
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "Each source loads through one function that drops superseded answers and renders its own notice; the shared banner is now only for actions and is cleared only by the success of the action that set it; table updates go through one function that restores focus and inner scroll; the two swallowed server failures are reported.",
+      "summary": "Each source loads through one function that keeps one request out, drops replaced answers and renders its own notice; file lists are located by row identity; the shared banner is only for actions; table updates go through one function that restores focus and inner scroll; row order has deterministic tie-breaks in the server and the page; the two swallowed server failures are reported.",
       "evidence": [
         "artifact:internal/ui/dashboard.html",
         "artifact:internal/ui/server.go",
-        "artifact:internal/policy/policy.go"
+        "artifact:internal/policy/policy.go",
+        "artifact:internal/history/store.go"
       ]
     },
     {
@@ -41,7 +46,7 @@
       "type": "regression_verification",
       "status": "passed",
       "summary": "go test -race ./... passes.",
-      "scope": "Go handler and policy tests against fakes, and the page script against a stub DOM in Node, which has no layout, focus model or real scrolling. The page was not run in a real browser by the author, and no screen reader or live cluster was used.",
+      "scope": "Go handler, history and policy tests against fakes, and the page script against a stub DOM in Node, which has no layout, focus model or real scrolling. An independent QA lane ran head 4609845 in headless Chromium over CDP against the real UI server with fake agent and Kubernetes clients: per-source errors, first-load unknown state, stale markers, state kept across refresh, out-of-order answers dropped, Quota Policies on the timer, hidden-document pause, hash routing, HTML in error text shown as text and unaffected part-1 deletion were observed passing; a hung request and the Retry button at 375 px were observed failing and were fixed afterwards. The commits of the fix round were not re-run in a browser by their author, and no screen reader or live cluster was used.",
       "evidence": [
         "test:go-test-race-./...",
         "test:go-test-internal-ui"

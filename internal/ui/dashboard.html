@@ -511,6 +511,12 @@
             font-size: 14px;
         }
 
+        /* On a narrow screen the notice wraps, never the button. */
+        .source-error span { min-width: 0; }
+        .source-error button { flex-shrink: 0; white-space: nowrap; }
+        .source-error.slow { border-color: var(--color-border-strong); color: var(--color-ink-secondary); }
+        #lastUpdate { white-space: nowrap; }
+
         .error {
             background: rgba(208, 59, 59, 0.1);
             border: 1px solid var(--color-status-critical);
@@ -1195,10 +1201,10 @@
         let renderResultText = null; // rebuilds the result in the current language
         let confirmTriggerId = '';
         let scanDoneShown = false; // the result panel says a scan completed
-        let listTimeoutMs = 60000;
-        // A load that never answers must end up marked as failed. Generous,
-        // because listing a large export walks its directories.
-        let loadTimeoutMs = 5 * 60000;
+        // D42: the server's 30 s write deadline (util.NewHTTPServer) means no GET
+        // can be answered later than that, so a load still out at 35 s is dead.
+        let loadTimeoutMs = 35000;
+        let slowAfterMs = 5000; // from here a load says it is still running
         let deleteTimeoutMs = 11 * 60000; // longer than the server's 10 minute write deadline
 
         // D4: the API token lives in sessionStorage only (not localStorage, a
@@ -1239,7 +1245,10 @@
             const headers = { ...options.headers };
             if (sentToken) headers['Authorization'] = 'Bearer ' + sentToken;
             // The signal also covers reading the body.
-            if (options.timeoutMs) options = { ...options, signal: AbortSignal.timeout(options.timeoutMs) };
+            if (options.timeoutMs) {
+                const limit = AbortSignal.timeout(options.timeoutMs);
+                options = { ...options, signal: options.signal ? AbortSignal.any([options.signal, limit]) : limit };
+            }
             return await fetch(url, { ...options, headers });
         }
 
@@ -1318,7 +1327,13 @@
                 srcViolations: "the policy violations", srcFiles: "the file list", srcQuotaPolicies: "the quota policies", srcAudit: "the audit log",
                 loadFailed: "Could not load {what} ({error}).",
                 loadFailedConfig: "Could not load the configuration ({error}). Some tabs may be missing.",
-                loadFailedReasons: "Could not load the failure explanations ({error}). Failed volumes show their reason code without an explanation.",
+                loadFailedReasons: "Could not load the failure explanations ({error}). Failed volumes show their reason code without an explanation or next step.",
+                stillLoading: "Still loading {what}…",
+                noAnswerIn: "no answer in {n} s",
+                shownPreviousFilter: "The rows shown are for the previous filter (as of {time}), not the current one.",
+                shownPreviousRange: "The chart still shows the previous range.",
+                rangeNeedsTrends: "the usage trends have not been loaded",
+                srcConfig: "the configuration", srcReasons: "the failure explanations",
                 loadStale: "Shown as of {time} — refresh failed; it may be out of date.",
                 loadNever: "Nothing has been loaded yet.",
                 noAnswer: "no answer",
@@ -1557,9 +1572,15 @@
                 srcStatus: "디스크 상태", srcQuotas: "볼륨 목록", srcOrphans: "고아 목록", srcTrends: "사용량 추세",
                 srcHistoryStats: "이력 통계", srcRange: "사용자 지정 범위", srcPolicies: "네임스페이스 정책",
                 srcViolations: "정책 위반", srcFiles: "파일 목록", srcQuotaPolicies: "쿼터 정책", srcAudit: "감사 로그",
-                loadFailed: "{what}을(를) 불러오지 못했습니다 ({error}).",
+                loadFailed: "{what}: 불러오지 못했습니다 ({error}).",
                 loadFailedConfig: "설정을 불러오지 못했습니다 ({error}). 일부 탭이 보이지 않을 수 있습니다.",
-                loadFailedReasons: "실패 사유 설명을 불러오지 못했습니다 ({error}). 실패한 볼륨에는 설명 없이 사유 코드만 표시됩니다.",
+                loadFailedReasons: "실패 사유 설명을 불러오지 못했습니다 ({error}). 실패한 볼륨에는 설명과 다음 조치 없이 사유 코드만 표시됩니다.",
+                stillLoading: "{what}: 아직 불러오는 중…",
+                noAnswerIn: "{n}초 안에 응답 없음",
+                shownPreviousFilter: "표시된 행은 현재 필터가 아니라 이전 필터의 결과입니다 ({time} 기준).",
+                shownPreviousRange: "차트에는 이전 기간이 그대로 표시되어 있습니다.",
+                rangeNeedsTrends: "사용량 추세를 아직 불러오지 못했습니다",
+                srcConfig: "설정", srcReasons: "실패 사유 설명",
                 loadStale: "{time} 기준 데이터입니다 — 새로 고침 실패. 최신이 아닐 수 있습니다.",
                 loadNever: "아직 불러온 데이터가 없습니다.",
                 noAnswer: "응답 없음",
@@ -1841,25 +1862,27 @@
         // below the last applied one is dropped, so an older answer never
         // replaces a newer one, while a slow source still renders its answers.
         const SOURCES = {
-            status: { what: 'srcStatus', load: () => fetchStatus() },
-            config: { head: 'loadFailedConfig', load: () => fetchConfig() },
-            reasons: { head: 'loadFailedReasons', load: () => fetchReasons() },
-            quotas: { what: 'srcQuotas', load: () => fetchQuotas(), tables: [['quotaTable', 8]] },
-            orphans: { what: 'srcOrphans', load: () => fetchOrphans(), notice: 'orphanLoadError', tables: [['orphanTable', 7]] },
-            trends: { what: 'srcTrends', load: () => fetchTrends(), tables: [['trendTable', 7]] },
-            historyStats: { what: 'srcHistoryStats', load: () => fetchTrends() },
-            range: { what: 'srcRange', load: () => applyTrendsCustomRange() },
-            policies: { what: 'srcPolicies', load: () => fetchPolicies(), tables: [['policyTable', 6]] },
-            violations: { what: 'srcViolations', load: () => fetchPolicies(), tables: [['violationTable', 6]] },
-            quotaPolicies: { what: 'srcQuotaPolicies', load: () => fetchQuotaPolicies(), tables: [['quotaPolicyTable', 11]] },
-            audit: { what: 'srcAudit', load: () => fetchAuditLogs(), tables: [['auditTable', 7]] },
+            status: { what: 'srcStatus', load: again => fetchStatus(again) },
+            config: { what: 'srcConfig', head: 'loadFailedConfig', load: again => fetchConfig(again) },
+            reasons: { what: 'srcReasons', head: 'loadFailedReasons', load: again => fetchReasons(again) },
+            quotas: { what: 'srcQuotas', load: again => fetchQuotas(again), tables: [['quotaTable', 8]] },
+            orphans: { what: 'srcOrphans', load: again => fetchOrphans(again), notice: 'orphanLoadError', tables: [['orphanTable', 7]] },
+            trends: { what: 'srcTrends', load: again => loadTrends(again), tables: [['trendTable', 7]] },
+            historyStats: { what: 'srcHistoryStats', load: again => loadHistoryStats(again) },
+            range: { what: 'srcRange', load: again => applyTrendsCustomRange(again),
+                previous: 'shownPreviousRange', onScreen: () => sourceState('trends').okAt },
+            policies: { what: 'srcPolicies', load: again => loadPolicies(again), tables: [['policyTable', 6]] },
+            violations: { what: 'srcViolations', load: again => loadViolations(again), tables: [['violationTable', 6]] },
+            quotaPolicies: { what: 'srcQuotaPolicies', load: again => fetchQuotaPolicies(again), tables: [['quotaPolicyTable', 11]] },
+            audit: { what: 'srcAudit', load: again => fetchAuditLogs(again), tables: [['auditTable', 7]],
+                previous: 'shownPreviousFilter', onScreen: () => sourceState('audit').okAt },
         };
         const TAB_SOURCES = { quotas: ['status', 'quotas'], orphans: ['orphans'], trends: ['trends', 'historyStats'],
             policies: ['policies', 'violations'], quotapolicies: ['quotaPolicies'], audit: ['audit'] };
         const sourceStates = Object.create(null);
 
         function sourceState(name) {
-            return sourceStates[name] || (sourceStates[name] = { seq: 0, applied: 0, key: '', okAt: null, error: null });
+            return sourceStates[name] || (sourceStates[name] = { seq: 0, applied: 0, okAt: null, error: null, flight: null });
         }
 
         // Failed with nothing to show for it. The status in particular says
@@ -1869,15 +1892,42 @@
             return Boolean(source.error) && !source.okAt;
         }
 
+        // Retry abandons a request that is still out and asks again.
         function retrySource(name) {
-            return SOURCES[name].load();
+            return SOURCES[name].load(true);
+        }
+
+        // D42: one request at a time per source and per open file list, so a server
+        // that stops answering holds one connection for each, not one per tick. A
+        // call while one is out joins it; restart, or another key (filter, range),
+        // aborts it. run() calls finish() when answered: false means replaced.
+        function oneAtATime(state, key, restart, onSlow, run) {
+            const current = state.flight;
+            if (current && !restart && current.key === key) return current.done;
+            cancel(state);
+            const flight = state.flight = { key, abort: new AbortController(), slow: false };
+            flight.timer = setTimeout(() => { flight.slow = true; onSlow(); }, slowAfterMs);
+            const finish = () => {
+                if (state.flight !== flight) return false;
+                clearTimeout(flight.timer);
+                state.flight = null;
+                return true;
+            };
+            return (flight.done = run(flight.abort, finish));
+        }
+
+        function cancel(state) {
+            if (!state.flight) return;
+            clearTimeout(state.flight.timer);
+            state.flight.abort.abort();
+            state.flight = null;
         }
 
         // Rejects with the HTTP status, or without one when nothing answered.
-        async function getJSON(url, timeoutMs = loadTimeoutMs) {
+        async function getJSON(url, signal) {
             let response, data;
             try {
-                response = await apiFetch(url, { timeoutMs });
+                response = await apiFetch(url, { timeoutMs: loadTimeoutMs, signal });
                 data = await response.json();
             } catch (err) {
                 // A body that is not JSON was still answered with a status.
@@ -1891,24 +1941,28 @@
         }
 
         // Resolves to whether the source is now current. key names what was asked
-        // for; an answer to an older question (another filter) is dropped.
-        async function loadSource(name, get, apply, key = '') {
+        // for. D40: an answer to a replaced request is dropped, and so is one
+        // older than what the orphan preview has already reported.
+        function loadSource(name, get, apply, restart = false, key = '') {
             const source = sourceState(name);
-            const seq = ++source.seq;
-            source.key = key;
-            let data, failure = null;
-            try {
-                data = await get();
-            } catch (err) {
-                failure = err;
-            }
-            if (seq < source.applied || key !== source.key) return !source.error;
-            source.applied = seq;
-            settleSource(name, data, failure, apply);
-            return !source.error;
+            return oneAtATime(source, key, restart, () => renderSource(name), async (abort, finish) => {
+                const seq = ++source.seq;
+                let data, failure = null;
+                try {
+                    data = await get(abort.signal);
+                } catch (err) {
+                    failure = err;
+                }
+                if (!finish()) return source.flight ? source.flight.done : !source.error;
+                if (failure) abort.abort(); // the rest of a range's requests
+                if (seq < source.applied) return !source.error;
+                source.applied = seq;
+                settleSource(name, data, failure, apply, key);
+                return !source.error;
+            });
         }
 
-        function settleSource(name, data, failure, apply) {
+        function settleSource(name, data, failure, apply, key = '') {
             const source = sourceState(name);
             const before = source.okAt;
             if (!failure) {
@@ -1916,6 +1970,7 @@
                 source.okAt = new Date();
                 try {
                     apply(data);
+                    source.shownKey = key;
                 } catch (err) {
                     console.error('Failed to show ' + name + ':', err);
                     failure = Object.assign(new Error(err.message), { status: 0 }); // answered, not shown
@@ -1923,6 +1978,7 @@
                 }
             }
             source.error = failure;
+            source.failedKey = key;
             if (!failure) clearActionError(name);
             // Without the status, "nothing failed" is not known.
             if (name === 'status' && failure && sourceState('quotas').okAt) {
@@ -1934,21 +1990,33 @@
         }
 
         function errorText(err) {
+            const dict = translations[currentLang];
             const detail = err.message;
-            if (err.status === 0) return detail;
+            if (err.status === 0) return err.key ? dict[err.key] : detail;
             if (err.status) return 'HTTP ' + err.status + (detail ? ': ' + detail : '');
-            return translations[currentLang].noAnswer + (detail ? ': ' + detail : '');
+            if (err.name === 'TimeoutError') return fillMessage('noAnswerIn', { n: loadTimeoutMs / 1000 });
+            return dict.noAnswer + (detail ? ': ' + detail : '');
         }
 
         function renderSource(name) {
-            const { what, head, tables = [], notice = name + 'Error' } = SOURCES[name];
+            const { what, head, previous, onScreen, tables = [], notice = name + 'Error' } = SOURCES[name];
             const source = sourceState(name);
             const dict = translations[currentLang];
+            const parts = [];
+            if (source.error) {
+                const time = source.okAt && source.okAt.toLocaleTimeString();
+                parts.push(fillMessage(head || 'loadFailed', { what: dict[what], error: errorText(source.error) }));
+                // What is on screen must not pass for the answer to a new question.
+                if (previous && source.failedKey !== source.shownKey && onScreen()) parts.push(fillMessage(previous, { time }));
+                else if (time) parts.push(fillMessage('loadStale', { time }));
+                else if (!head) parts.push(dict.loadNever);
+            }
+            if (source.flight && source.flight.slow) parts.push(fillMessage('stillLoading', { what: dict[what] }));
             // textContent: the detail is text from the server or the browser.
-            document.getElementById(notice).textContent = !source.error ? '' :
-                fillMessage(head || 'loadFailed', { what: what && dict[what], error: errorText(source.error) }) + ' ' +
-                (source.okAt ? fillMessage('loadStale', { time: source.okAt.toLocaleTimeString() }) : head ? '' : dict.loadNever);
-            document.getElementById(notice + 'Box').style.display = source.error ? '' : 'none';
+            document.getElementById(notice).textContent = parts.join(' ');
+            const box = document.getElementById(notice + 'Box');
+            box.style.display = parts.length ? '' : 'none';
+            box.className = source.error ? 'source-error' : 'source-error slow';
             if (!source.error || source.okAt) return;
             // An empty table or a spinner would read as "none" or "still coming".
             tables.forEach(([id, columns]) => setHTML(document.getElementById(id),
@@ -1957,7 +2025,7 @@
         }
 
         function renderSources() {
-            Object.keys(sourceStates).filter(name => sourceStates[name].error).forEach(renderSource);
+            Object.keys(sourceStates).filter(name => sourceStates[name].error || sourceStates[name].flight?.slow).forEach(renderSource);
         }
 
         // The time the current tab's oldest data was loaded.
@@ -2051,7 +2119,20 @@
         }
         // helpers:end
 
+        // Rows that compare equal keep one order however they arrive.
+        function tieBreak(a, b) {
+            for (const field of ['path', 'namespace', 'name', 'pvName', 'pvcName', 'dirName']) {
+                const x = String(a[field] ?? ''), y = String(b[field] ?? '');
+                if (x !== y) return x < y ? -1 : 1;
+            }
+            return 0;
+        }
+
         function sortCompare(a, b, field, order) {
+            return fieldCompare(a, b, field, order) || tieBreak(a, b);
+        }
+
+        function fieldCompare(a, b, field, order) {
             if (field === 'status') {
                 return order === 'asc' ? compareSeverity(a, b) : compareSeverity(b, a);
             }
@@ -2330,8 +2411,8 @@
             applyHash();
         });
 
-        function fetchStatus() {
-            return loadSource('status', () => getJSON('/api/status'), data => {
+        function fetchStatus(restart) {
+            return loadSource('status', signal => getJSON('/api/status', signal), data => {
                 // haActive is true both when this instance owns quota enforcement
                 // and when HA gating is disabled entirely (see AgentInterface.HAActive's
                 // doc comment) -- so the badge only ever renders for the standby case;
@@ -2388,26 +2469,34 @@
 
                 // Render donut chart
                 drawDonutChart(data.disk, diskStatusColor);
-            });
+            }, restart);
         }
 
-        function fetchQuotas() {
-            return loadSource('quotas', async () => {
-                const data = await getJSON('/api/quotas');
-                if (!reasonCatalogue) await fetchReasons();
+        // A row's identity: PVs can share a path, and a volume can have no PV.
+        function rowKey(q) {
+            return JSON.stringify([q.pvName || '', q.path]);
+        }
+
+        function fetchQuotas(restart) {
+            return loadSource('quotas', async signal => {
+                const data = await getJSON('/api/quotas', signal);
+                // Not awaited: a catalogue that does not answer must not hold the list.
+                if (!reasonCatalogue) fetchReasons();
                 return data;
             }, data => {
                 allQuotas = Array.isArray(data) ? data : [];
                 quotasLoaded = true;
-                const paths = new Set(allQuotas.filter(q => q.usageKnown !== false).map(q => q.path));
-                openRows.quota.forEach((_, path) => { if (!paths.has(path)) openRows.quota.delete(path); });
+                const keys = new Set(allQuotas.filter(q => q.usageKnown !== false).map(rowKey));
+                openRows.quota.forEach((open, key) => {
+                    open.due = true; // loaded again when its row is shown
+                    if (!keys.has(key)) closeFiles('quota', key);
+                });
 
                 renderQuotaViews();
                 const measured = allQuotas.filter(q => q.usageKnown !== false);
                 renderNamespaceSummary(measured);
                 drawDirBarChart(measured);
-                if (currentTab === 'quotas') openRows.quota.forEach((_, path) => loadFiles('quota', path));
-            });
+            }, restart);
         }
 
         function renderQuotaViews() {
@@ -2416,11 +2505,11 @@
             applyQuotaView();
         }
 
-        function fetchReasons() {
-            return loadSource('reasons', () => getJSON('/api/quota-reasons'), data => {
+        function fetchReasons(restart) {
+            return loadSource('reasons', signal => getJSON('/api/quota-reasons', signal), data => {
                 reasonCatalogue = data;
                 if (quotasLoaded) renderQuotaViews();
-            });
+            }, restart);
         }
 
         function reasonText(reason) {
@@ -2547,7 +2636,7 @@
         function renderAttention() {
             const dict = translations[currentLang];
             const body = document.getElementById('attentionBody');
-            const items = allQuotas.filter(q => STATE_RANK[rowState(q)] <= STATE_RANK.warning).sort(compareSeverity);
+            const items = allQuotas.filter(q => STATE_RANK[rowState(q)] <= STATE_RANK.warning).sort((a, b) => compareSeverity(a, b) || tieBreak(a, b));
             const count = state => items.filter(q => rowState(q) === state).length;
             document.getElementById('attentionCounts').textContent = items.length === 0 ? '' : dict.attentionCounts
                 .replace('{total}', items.length)
@@ -2578,11 +2667,13 @@
                 if (!q.quota && q.enforcedLimitBytes > 0) limit = q.enforcedLimitStr;
                 const who = q.pvcName ? q.namespace + '/' + q.pvcName : q.directory || q.pvName;
                 const pv = q.pvName ? nameLine(q.pvName) : '<span class="secondary">' + esc(dict.noPV) + '</span>';
+                // No catalogue, no next step: the notice above says why.
+                const action = next ? '<div class="secondary"><strong>' + esc(dict.nextStep) + ':</strong> ' + esc(next) + '</div>' : '';
                 return '<li class="attention-item ' + esc(state) + '">' +
                     '<div class="att-line">' + stateBadge(state) + '<strong class="truncate" title="' + esc(who) + '">' + esc(who) + '</strong></div>' +
                     '<div>' + esc(why) + ' <span class="secondary">' + reasonCode(code) + (q.sharedPath ? ' · ' + esc(dict.sharedPath) : '') + '</span></div>' +
                     '<div class="att-line att-pv"><span>' + esc(q.usageKnown === false ? '-' : q.usedStr) + ' / ' + esc(limit) + '</span>' + pv + '</div>' +
-                    '<div class="secondary"><strong>' + esc(dict.nextStep) + ':</strong> ' + esc(next) + '</div></li>';
+                    action + '</li>';
             }).join('') + '</ul>';
             fitAttention();
             if (focused !== undefined) {
@@ -2655,6 +2746,7 @@
                 return;
             }
 
+            const due = [];
             setHTML(tbody, quotas.map((q, idx) => {
                 const pctStr = q.quota > 0 ? q.usedPct.toFixed(1) + '%' : '-';
                 const barWidth = q.quota > 0 ? Math.min(q.usedPct, 100) : 0;
@@ -2668,16 +2760,19 @@
                 if (state === 'failed') {
                     const text = reasonText(q.quotaStatusReason);
                     note = q.quotaStatusReason || '';
-                    tip = text.explanation + ' ' + dict.nextStep + ': ' + text.nextStep;
+                    tip = text.nextStep ? text.explanation + ' ' + dict.nextStep + ': ' + text.nextStep : '';
                 } else if (q.quotaStatus === 'pending') {
                     note = dict.syncPending;
                 } else if (q.pvName && !q.quotaStatus) {
                     note = dict.syncUnknown;
                 }
 
-                const key = q.pvName || q.path;
-                const open = hasFiles && openRows.quota.get(q.path);
-                if (open) open.rowId = rowId;
+                const key = rowKey(q);
+                const open = hasFiles && openRows.quota.get(key);
+                if (open && open.due && currentTab === 'quotas') {
+                    open.due = false;
+                    due.push(key);
+                }
                 const pvDisplay = q.pvName ? nameLine(q.pvName, key)
                     : `<span class="badge orphaned">${esc(dict.noPV)}</span>`;
                 const pvcDisplay = q.pvcName
@@ -2693,7 +2788,7 @@
                 if (q.sharedPath) noteHtml += (noteHtml ? ' · ' : '') + esc(dict.sharedPath);
                 const limitTip = q.enforcedLimitBytes > 0 ? dict.lastLimit + ': ' + q.enforcedLimitStr : '';
                 const expand = hasFiles
-                    ? `class="expandable-row" tabindex="0" aria-expanded="${Boolean(open)}" onclick="toggleFileList(this)" data-kind="quota" data-row-id="${rowId}" data-path="${esc(q.path)}" data-focus="${esc('row:' + q.path)}"`
+                    ? `class="expandable-row" tabindex="0" aria-expanded="${Boolean(open)}" onclick="toggleFileList(this)" data-kind="quota" data-row-id="${rowId}" data-path="${esc(q.path)}" data-key="${esc(key)}" data-focus="${esc('row:' + key)}"`
                     : '';
 
                 return `
@@ -2714,36 +2809,42 @@
                             </div>
                         </td>
                     </tr>
-                    ${fileListRow(rowId, 8, hasFiles ? q.path : '', open)}
+                    ${fileListRow(rowId, 8, hasFiles ? key : '', open)}
                 `;
             }).join(''));
+            due.forEach(key => loadFiles('quota', key));
         }
 
-        // Expanded rows are kept by path: a rebuild renumbers the rows.
+        // Expanded rows are kept by identity: a rebuild renumbers the rows. A row
+        // that the search or filter hides stays expanded and is not loaded.
         const openRows = { quota: new Map(), orphan: new Map() };
 
-        function fileListRow(rowId, columns, path, open) {
+        function fileListRow(rowId, columns, key, open) {
             return `<tr class="file-list-row" id="${rowId}"${open ? '' : ' style="display:none;"'}>
                         <td colspan="${columns}">
-                            <div class="file-list" id="files-${rowId}" data-scroll="${esc(path)}">${fileListHTML(open)}</div>
+                            <div class="file-list" data-scroll="${esc(key)}">${fileListHTML(open)}</div>
                         </td>
                     </tr>`;
         }
 
         function fileListHTML(open) {
             const dict = translations[currentLang];
-            if (!open || (!open.data && !open.error)) return `<div class="loading" data-i18n="loading">${dict.loading}</div>`;
+            const slow = open && open.flight && open.flight.slow ? esc(fillMessage('stillLoading', { what: dict.srcFiles })) : '';
+            if (!open || (!open.data && !open.error)) {
+                return slow ? `<div class="loading">${slow}</div>` : `<div class="loading" data-i18n="loading">${dict.loading}</div>`;
+            }
             const failed = !open.error ? '' : '<div class="source-error"><span>' +
                 esc(fillMessage('loadFailed', { what: dict.srcFiles, error: errorText(open.error) }) + ' ' +
                     (open.okAt ? fillMessage('loadStale', { time: open.okAt.toLocaleTimeString() }) : dict.loadNever)) +
-                '</span><button type="button" class="btn-ghost" data-kind="' + open.kind + '" data-path="' + esc(open.path) +
-                '" onclick="loadFiles(this.dataset.kind, this.dataset.path)">' + esc(dict.retry) + '</button></div>';
-            if (!open.data) return failed;
+                '</span><button type="button" class="btn-ghost" data-kind="' + open.kind + '" data-key="' + esc(open.key) +
+                '" onclick="loadFiles(this.dataset.kind, this.dataset.key, true)">' + esc(dict.retry) + '</button></div>';
+            const head = (slow ? `<div class="secondary">${slow}</div>` : '') + failed;
+            if (!open.data) return head;
             const files = open.data.files || [];
             if (files.length === 0) {
-                return failed + `<div class="empty-state">${currentLang === 'en' ? 'Empty directory' : '빈 디렉토리'}</div>`;
+                return head + `<div class="empty-state">${currentLang === 'en' ? 'Empty directory' : '빈 디렉토리'}</div>`;
             }
-            return failed + files.map(f => `
+            return head + files.map(f => `
                 <div class="file-item">
                     <span class="file-item-name">
                         <span class="file-icon">${f.isDir ? '📁' : '📄'}</span>
@@ -2753,31 +2854,45 @@
                 </div>`).join('');
         }
 
-        // A failed reload keeps the files already listed, under the error.
-        async function loadFiles(kind, path) {
-            const open = openRows[kind].get(path);
-            if (!open) return;
-            const seq = ++open.seq;
-            let data, error = null;
-            try {
-                data = await getJSON('/api/files?path=' + encodeURIComponent(path));
-            } catch (err) {
-                error = err;
-            }
-            if (openRows[kind].get(path) !== open || seq < open.applied) return;
-            open.applied = seq;
-            open.error = error;
-            if (!error) { open.data = data; open.okAt = new Date(); }
-            const list = document.getElementById('files-' + open.rowId);
+        // Writes into the list of the row with this identity, if one is shown.
+        function paintFiles(open) {
+            const table = document.getElementById(open.kind === 'quota' ? 'quotaTable' : 'orphanTable');
+            const list = Array.from(table.querySelectorAll('[data-scroll]')).find(n => n.dataset.scroll === open.key);
+            if (!list) return;
             const content = fileListHTML(open);
-            if (open.shown === content) return;
+            if (list.shown === content) return;
             const top = list.scrollTop;
-            list.innerHTML = open.shown = content;
+            list.innerHTML = list.shown = content;
             list.scrollTop = top;
         }
 
+        // A failed reload keeps the files already listed, under the error.
+        function loadFiles(kind, key, restart) {
+            const open = openRows[kind].get(key);
+            if (!open) return;
+            return oneAtATime(open, '', restart, () => paintFiles(open), async (abort, finish) => {
+                let data, error = null;
+                try {
+                    data = await getJSON('/api/files?path=' + encodeURIComponent(open.path), abort.signal);
+                } catch (err) {
+                    error = err;
+                }
+                if (!finish()) return;
+                open.error = error;
+                if (!error) { open.data = data; open.okAt = new Date(); }
+                paintFiles(open);
+            });
+        }
+
+        function closeFiles(kind, key) {
+            const open = openRows[kind].get(key);
+            if (!open) return;
+            cancel(open);
+            openRows[kind].delete(key);
+        }
+
         async function toggleFileList(rowEl) {
-            const { rowId, path, kind } = rowEl.dataset;
+            const { rowId, path, kind, key } = rowEl.dataset;
             const row = document.getElementById(rowId);
             const icon = document.getElementById('icon-' + rowId);
             const expand = row.style.display === 'none';
@@ -2785,11 +2900,11 @@
             icon.classList[expand ? 'add' : 'remove']('expanded');
             rowEl.setAttribute('aria-expanded', String(expand));
             if (!expand) {
-                openRows[kind].delete(path);
+                closeFiles(kind, key);
                 return;
             }
-            openRows[kind].set(path, { kind, path, rowId, seq: 0, applied: 0, data: null, error: null, okAt: null });
-            await loadFiles(kind, path);
+            openRows[kind].set(key, { kind, key, path, flight: null, data: null, error: null, okAt: null });
+            await loadFiles(kind, key);
         }
 
         function truncate(str, len) {
@@ -2889,7 +3004,7 @@
 
         window.addEventListener('hashchange', applyHash);
 
-        function fetchAuditLogs() {
+        function fetchAuditLogs(restart) {
             const action = document.getElementById('auditActionFilter').value;
             const limit = document.getElementById('auditLimitFilter').value;
             const failsOnly = document.getElementById('auditFailsOnly').checked;
@@ -2898,11 +3013,11 @@
             if (action) url += '&action=' + action;
             if (failsOnly) url += '&fails_only=true';
 
-            return loadSource('audit', () => getJSON(url), data => {
+            return loadSource('audit', signal => getJSON(url, signal), data => {
                 allAuditEntries = data.entries || [];
                 document.getElementById('auditCount').textContent = data.total + (currentLang === 'en' ? ' entries' : '개 항목');
                 renderAuditLogs(allAuditEntries);
-            }, url);
+            }, restart, url);
         }
 
         function renderAuditLogs(entries) {
@@ -2976,21 +3091,21 @@
             return !flag || !tabConfig || Boolean(tabConfig[flag]);
         }
 
-        async function fetchConfig() {
-            await loadSource('config', () => getJSON('/api/config'), config => {
+        async function fetchConfig(restart) {
+            await loadSource('config', signal => getJSON('/api/config', signal), config => {
                 tabConfig = config;
                 for (const tab of Object.keys(TAB_SOURCES).filter(tab => tab !== 'quotas')) {
                     const button = document.getElementById('tab-btn-' + tab);
                     button.style.display = tabEnabled(tab) ? '' : 'none';
                 }
                 if (!tabEnabled(currentTab)) switchTab('quotas');
-            });
+            }, restart);
             // Without the config, a linked tab still shows where one is.
             if (sourceState('config').error) document.getElementById('tab-btn-' + currentTab).style.display = '';
         }
 
         // Resolves to whether the table now shows the server's list.
-        function fetchOrphans() {
+        function fetchOrphans(restart) {
             return loadSource('orphans', loadOrphans, data => {
                 document.getElementById('cleanupEnabled').textContent = data.config.enabled
                     ? (currentLang === 'en' ? 'Enabled' : '활성화됨')
@@ -3009,18 +3124,18 @@
                 allOrphans = data.orphans || [];
                 dropStaleSelection();
                 const paths = new Set(allOrphans.map(o => o.path));
-                openRows.orphan.forEach((_, path) => { if (!paths.has(path)) openRows.orphan.delete(path); });
+                openRows.orphan.forEach((_, path) => { if (!paths.has(path)) closeFiles('orphan', path); });
                 renderOrphans([...allOrphans].sort((a, b) => sortCompare(a, b, orphanSort.field, orphanSort.order)));
                 if (currentTab === 'orphans') openRows.orphan.forEach((_, path) => loadFiles('orphan', path));
-            }).then(current => {
+            }, restart).then(current => {
                 // A "Scan completed" whose count the list could not follow.
                 if (!current && scanDoneShown) hideCleanupResultPanel();
                 return current;
             });
         }
 
-        function loadOrphans() {
-            return getJSON('/api/orphans', listTimeoutMs);
+        function loadOrphans(signal) {
+            return getJSON('/api/orphans', signal);
         }
 
         function renderOrphans(orphans) {
@@ -3053,7 +3168,6 @@
                 const firstSeen = new Date(o.firstSeen).toLocaleString();
                 const rowId = 'orphan-row-' + idx;
                 const open = openRows.orphan.get(o.path);
-                if (open) open.rowId = rowId;
                 // The server refuses to delete an orphan still in its grace
                 // period, so don't offer a checkbox that can only fail.
                 const checkbox = orphanDeleteEnabled
@@ -3065,7 +3179,7 @@
                     : '';
 
                 return `
-                    <tr class="expandable-row" tabindex="0" aria-expanded="${Boolean(open)}" onclick="toggleFileList(this)" data-kind="orphan" data-row-id="${rowId}" data-path="${esc(o.path)}" data-focus="${esc('row:' + o.path)}">
+                    <tr class="expandable-row" tabindex="0" aria-expanded="${Boolean(open)}" onclick="toggleFileList(this)" data-kind="orphan" data-row-id="${rowId}" data-path="${esc(o.path)}" data-key="${esc(o.path)}" data-focus="${esc('row:' + o.path)}">
                         ${checkbox}
                         <td><span class="expand-icon${open ? ' expanded' : ''}" id="icon-${rowId}" aria-hidden="true">▶</span><span class="dir-name">${esc(o.dirName)}</span></td>
                         <td title="${esc(o.path)}">${esc(truncate(o.path, 40))}</td>
@@ -3366,7 +3480,7 @@
             // during the run may already have unselected them.
             const refresh = async () => {
                 inFlight.clear();
-                const refreshed = await fetchOrphans();
+                const refreshed = await fetchOrphans(true);
                 const deletable = deletablePaths();
                 const gone = refreshed ? picked.filter(path => !deletable.has(path)) : [];
                 if (gone.length) showSelectionNotice([...new Set([...droppedPaths, ...gone])]);
@@ -3412,7 +3526,7 @@
                         } else {
                             showDeleteResults(state.kind, paths, outcome);
                         }
-                        await fetchOrphans();
+                        await fetchOrphans(true);
                     }
                 }
             } catch (err) {
@@ -3435,7 +3549,7 @@
                     return;
                 }
                 clearActionError('scan');
-                fetchOrphans();
+                fetchOrphans(true);
                 if (busy) return; // the run's progress and result stay
                 showSelectionNotice([]);
                 showCleanupResult(() => fillMessage('scanDone', { total: data.count || 0 }));
@@ -3532,7 +3646,11 @@
         }
 
         function fetchTrends() {
-            const trends = loadSource('trends', () => getJSON('/api/trends'), data => {
+            return Promise.all([loadTrends(), loadHistoryStats()]);
+        }
+
+        function loadTrends(restart) {
+            return loadSource('trends', signal => getJSON('/api/trends', signal), data => {
                 if (!data.enabled) {
                     setHTML(document.getElementById('trendTable'), '<tr><td colspan="7"><div class="empty-state"><div class="empty-state-icon">📈</div><div>' + translations[currentLang].historyNotEnabled + '</div></div></td></tr>');
                     document.getElementById('trends-chart-container').style.display = 'none';
@@ -3553,14 +3671,16 @@
                 const sorted = [...allTrends].sort((a, b) => sortCompare(a, b, trendSort.field, trendSort.order));
                 renderTrends(sorted);
                 renderTrendsChartForRange();
-            });
-            const stats = loadSource('historyStats', () => getJSON('/api/history/stats'), data => {
+            }, restart);
+        }
+
+        function loadHistoryStats(restart) {
+            return loadSource('historyStats', signal => getJSON('/api/history/stats', signal), data => {
                 if (!data.stats) return;
                 document.getElementById('historyEntries').textContent = data.stats.entries || 0;
                 document.getElementById('historyPaths').textContent = data.stats.paths || 0;
                 document.getElementById('historyRetention').textContent = data.stats.retention || '-';
-            });
-            return Promise.all([trends, stats]);
+            }, restart);
         }
 
         // getPresetWindowMs returns the lookback window, in ms, for a preset range value.
@@ -3594,7 +3714,8 @@
                 new Intl.DateTimeFormat(currentLang, { year: 'numeric', month: 'short', day: 'numeric',
                     hour: '2-digit', minute: '2-digit', timeZoneName: 'short' }).format(new Date(from))) : '';
             if (trendsRangeMode === 'custom') {
-                drawTrendsChart(trendsCustomChartData || []);
+                // Nothing fetched for the range yet is not an empty range.
+                if (trendsCustomChartData) drawTrendsChart(trendsCustomChartData);
                 return;
             }
             const windowMs = getPresetWindowMs(trendsRangeMode);
@@ -3613,8 +3734,9 @@
                 if (!neverLoaded('trends')) renderTrendsChartForRange();
                 // The range that failed is no longer asked for.
                 const range = sourceState('range');
-                range.applied = ++range.seq;
-                range.error = null;
+                cancel(range);
+                range.error = range.okAt = null;
+                range.shownKey = undefined;
                 renderSource('range');
                 clearActionError('range');
             }
@@ -3625,7 +3747,7 @@
         // logic can render it exactly like the presets do. A custom range is charted for every
         // path currently tracked, not narrowed to one path, so it never mislabels one series' data
         // as the whole picture.
-        async function applyTrendsCustomRange() {
+        async function applyTrendsCustomRange(restart) {
             const startInput = document.getElementById('trendsCustomStart').value;
             const endInput = document.getElementById('trendsCustomEnd').value;
             if (!startInput || !endInput) {
@@ -3642,18 +3764,25 @@
             const endIso = end.toISOString();
 
             const coverages = [];
-            return loadSource('range', () => Promise.all(allTrends.map(async (t) => {
-                const data = await getJSON('/api/history?path=' + encodeURIComponent(t.path) +
-                    '&start=' + encodeURIComponent(startIso) + '&end=' + encodeURIComponent(endIso));
-                if (data.coverage) coverages.push(data.coverage);
-                return { ...t, history: data.history || [] };
-            })), merged => {
+            return loadSource('range', async signal => {
+                // Without the tracked paths, asking for nothing would "succeed".
+                if (!sourceState('trends').okAt) await fetchTrends();
+                if (!sourceState('trends').okAt) {
+                    throw Object.assign(new Error(), { status: 0, key: 'rangeNeedsTrends' });
+                }
+                return Promise.all(allTrends.map(async (t) => {
+                    const data = await getJSON('/api/history?path=' + encodeURIComponent(t.path) +
+                        '&start=' + encodeURIComponent(startIso) + '&end=' + encodeURIComponent(endIso), signal);
+                    if (data.coverage) coverages.push(data.coverage);
+                    return { ...t, history: data.history || [] };
+                }));
+            }, merged => {
                 trendsCustomChartData = merged;
                 // One path reaching back to the start means the chart does too.
                 const starts = coverages.map(c => Date.parse(c.availableFrom)).filter(Number.isFinite);
                 trendsCustomAvailableFrom = starts.length && !coverages.some(c => c.complete) ? Math.min(...starts) : null;
                 renderTrendsChartForRange();
-            }, startIso + endIso);
+            }, restart, startIso + endIso);
         }
 
         function drawTrendsChart(trends) {
@@ -4091,14 +4220,14 @@
             };
         }
 
-        function fetchQuotaPolicies() {
-            return loadSource('quotaPolicies', () => getJSON('/api/quota-policies'), data => {
+        function fetchQuotaPolicies(restart) {
+            return loadSource('quotaPolicies', signal => getJSON('/api/quota-policies', signal), data => {
                 document.getElementById('quotaPolicyCount').textContent = (data.count || 0) + translations[currentLang].infoQuotaPoliciesCount;
 
                 allQuotaPolicies = (data.items || []).map(flattenQuotaPolicy);
                 const sorted = [...allQuotaPolicies].sort((a, b) => sortCompare(a, b, quotaPolicySort.field, quotaPolicySort.order));
                 renderQuotaPolicies(sorted);
-            });
+            }, restart);
         }
 
         // renderQuotaPolicyConditions turns status.conditions into a compact
@@ -4235,18 +4364,23 @@
         }
 
         function fetchPolicies() {
-            return Promise.all([
-                loadSource('policies', () => getJSON('/api/policies'), data => {
-                    document.getElementById('policyCount').textContent = (data.count || 0) + translations[currentLang].infoPoliciesCount;
-                    allPolicies = data.policies || [];
-                    renderPolicies([...allPolicies].sort((a, b) => sortCompare(a, b, policySort.field, policySort.order)));
-                }),
-                loadSource('violations', () => getJSON('/api/violations'), data => {
-                    document.getElementById('violationCount').textContent = (data.count || 0) + translations[currentLang].infoViolationsCount;
-                    allViolations = data.violations || [];
-                    renderViolations([...allViolations].sort((a, b) => sortCompare(a, b, violationSort.field, violationSort.order)));
-                }),
-            ]);
+            return Promise.all([loadPolicies(), loadViolations()]);
+        }
+
+        function loadPolicies(restart) {
+            return loadSource('policies', signal => getJSON('/api/policies', signal), data => {
+                document.getElementById('policyCount').textContent = (data.count || 0) + translations[currentLang].infoPoliciesCount;
+                allPolicies = data.policies || [];
+                renderPolicies([...allPolicies].sort((a, b) => sortCompare(a, b, policySort.field, policySort.order)));
+            }, restart);
+        }
+
+        function loadViolations(restart) {
+            return loadSource('violations', signal => getJSON('/api/violations', signal), data => {
+                document.getElementById('violationCount').textContent = (data.count || 0) + translations[currentLang].infoViolationsCount;
+                allViolations = data.violations || [];
+                renderViolations([...allViolations].sort((a, b) => sortCompare(a, b, violationSort.field, violationSort.order)));
+            }, restart);
         }
 
         function renderPolicies(policies) {

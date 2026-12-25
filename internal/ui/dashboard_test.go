@@ -71,8 +71,11 @@ const posts = [];
 globalThis.fetch = async (url, options = {}) => {
   requests.push(url);
   if (options.method === 'POST') posts.push({ url, body: JSON.parse(options.body || '{}') });
-  const aborted = new Promise((_, reject) => options.signal &&
-    options.signal.addEventListener('abort', () => reject(options.signal.reason)));
+  const aborted = new Promise((_, reject) => {
+    if (!options.signal) return;
+    if (options.signal.aborted) return reject(options.signal.reason);
+    options.signal.addEventListener('abort', () => reject(options.signal.reason));
+  });
   const answer = typeof api[url] === 'function' ? api[url](options) : [200, api[url]];
   const [status, body, type = 'application/json'] = await Promise.race([answer, aborted]);
   return { status, ok: status < 300, headers: { get: () => type }, json: async () => { if (body instanceof Error) throw body; return structuredClone(body); } };

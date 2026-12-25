@@ -143,21 +143,42 @@ assert.ok(shown('reasonsError') && text('reasonsError').includes('explanations')
 `)
 }
 
-// tableNodes models the focusable and scrollable nodes of a table: a rebuild makes new ones, scrolled to the top.
+// tableNodes models the focusable nodes and file lists of a table: a rebuild
+// makes new ones, scrolled to the top. An id that is in no table is null.
 const tableNodes = `
-const nodes = (id) => {
-  const table = document.getElementById(id);
+const unesc = s => s.replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" })[e]);
+const byId = document.getElementById;
+const listIds = new Set();
+document.getElementById = id => (id.startsWith('files-') && !listIds.has(id) ? null : byId(id));
+const nodes = (tableId) => {
+  const table = byId(tableId);
   let inner = '', made = [];
   Object.defineProperty(table, 'innerHTML', { get: () => inner, set: v => {
     inner = v;
-    made = [...v.matchAll(/data-(focus|scroll)="([^"]*)"/g)].map(m => ({ scrollTop: 0, dataset: { [m[1]]: m[2] },
+    listIds.forEach(id => elements.delete(id));
+    listIds.clear();
+    made = [...v.matchAll(/data-focus="([^"]*)"/g)].map(m => ({ dataset: { focus: unesc(m[1]) },
       focus() { document.activeElement = this; } }));
+    for (const m of v.matchAll(/(?:id="([^"]*)" )?data-scroll="([^"]*)">([\s\S]*?)<\/div>\s*<\/td>\s*<\/tr>/g)) {
+      const node = { scrollTop: 0, innerHTML: m[3], dataset: { scroll: unesc(m[2]) } };
+      made.push(node);
+      if (m[1]) { listIds.add(m[1]); elements.set(m[1], node); }
+    }
   } });
   table.contains = n => made.includes(n);
-  table.querySelectorAll = sel => made.filter(n => sel.includes('data-focus') ? n.dataset.focus : n.dataset.scroll);
-  return (kind, value) => made.find(n => n.dataset[kind] === value);
+  table.querySelectorAll = sel => made.filter(n => (sel.includes('data-focus') ? n.dataset.focus : n.dataset.scroll) !== undefined);
+  // part is a path, or a PV name, that only one row's identity holds.
+  const find = (kind, part) => made.find(n => (n.dataset[kind] || '').includes(part));
+  find.list = part => { const n = find('scroll', part); return n ? n.innerHTML : ''; };
+  return find;
 };
-const openRow = path => ({ dataset: { rowId: 'quota-row-0', path, kind: 'quota' }, setAttribute() {} });
+// openRow is the row element a click hands over.
+const openRow = (path, pv = 'pv', index = 0) => {
+  document.getElementById('quota-row-' + index).style.display = 'none';
+  return { dataset: { rowId: 'quota-row-' + index, path, kind: 'quota', key: JSON.stringify([pv, path]) }, setAttribute() {} };
+};
+const filesURL = path => '/api/files?path=' + encodeURIComponent(path);
+const files = (...names) => ({ files: names.map(name => ({ name, sizeStr: '1 B' })) });
 `
 
 func TestExpandedRowScrollFocusAndInputSurviveARefresh(t *testing.T) {
@@ -165,12 +186,11 @@ func TestExpandedRowScrollFocusAndInputSurviveARefresh(t *testing.T) {
 const find = nodes('quotaTable');
 api['/api/files?path=%2Fx%2Fone'] = { files: [{ name: 'kept-file', sizeStr: '1 B' }] };
 await fetchQuotas();
-document.getElementById('quota-row-0').style.display = 'none';
 await toggleFileList(openRow('/x/one'));
 const search = document.getElementById('searchInput');
 search.value = 'o';
 find('scroll', '/x/one').scrollTop = 40;
-find('focus', 'row:/x/one').focus();
+find('focus', '/x/one"').focus();
 // Another row sorts in front and the data changes, so the table is rebuilt.
 api['/api/quotas'] = [row({ directory: 'two', path: '/x/two', usedPct: 99 }), row({ directory: 'one', path: '/x/one', usedStr: '9 B' })];
 await fetchQuotas();
@@ -179,14 +199,13 @@ const rows = html('quotaTable');
 assert.ok(rows.includes('9 B') && rows.includes('kept-file'), rows);
 assert.strictEqual(rows.split('aria-expanded="true"').length, 2);
 assert.strictEqual(find('scroll', '/x/one').scrollTop, 40);
-assert.strictEqual(document.activeElement, find('focus', 'row:/x/one'));
+assert.strictEqual(document.activeElement, find('focus', '/x/one"'));
 assert.strictEqual(search.value, 'o');
 // The open list is refetched, and a failure keeps it, marked.
 fail('/api/files?path=%2Fx%2Fone', 'ls-broke');
 await fetchQuotas();
 await settle();
-assert.ok((html('quotaTable') + html('files-quota-row-1')).includes('ls-broke'));
-const after = html('files-quota-row-1');
+const after = find.list('/x/one');
 assert.ok(after.includes('the file list') && /as of .* refresh failed/.test(after) && after.includes('Retry') && after.includes('kept-file'), after);
 `)
 }
@@ -229,25 +248,23 @@ for (const [url, load, make, table, id] of [
     api[url] = () => slow.wait.then(() => late);
     const first = load();
     api[url] = ok(make('new-data'));
-    await load();
+    await load(true);
     slow.release();
     await first;
     assert.ok(html(table).includes('new-data') && !html(table).includes('old-data'), url + html(table));
     assert.strictEqual(text(id), '', url);
   }
 }
-// A slow answer is still shown when nothing newer has answered.
-const a = later(), b = later();
+// A tick during a slow load starts no second one, and the slow answer is shown.
+const a = later();
 api['/api/quotas'] = () => a.wait.then(() => [200, [row({ directory: 'first' })]]);
+const before = count('/api/quotas');
 const first = fetchQuotas();
-api['/api/quotas'] = () => b.wait.then(() => [200, [row({ directory: 'second' })]]);
 const second = fetchQuotas();
 a.release();
-await first;
+await Promise.all([first, second]);
+assert.strictEqual(count('/api/quotas'), before + 1);
 assert.ok(html('quotaTable').includes('first'));
-b.release();
-await second;
-assert.ok(html('quotaTable').includes('second'));
 `)
 }
 
@@ -302,9 +319,10 @@ func TestTabSurvivesAReloadAndABadHashFallsBack(t *testing.T) {
 await fetchConfig();
 switchTab('policies');
 assert.strictEqual(location.hash, '#policies');
-for (const [hash, want] of [['#quotapolicies', 'quotapolicies'], ['#audit', 'audit'], ['#nonsense', 'quotas'], ['#__proto__', 'quotas'], ['', 'quotas']]) {
+for (const [hash, want, from = 'quotas'] of [['#quotapolicies', 'quotapolicies'], ['#audit', 'audit'],
+  ['#nonsense', 'quotas', 'audit'], ['#__proto__', 'quotas', 'policies'], ['', 'quotas']]) {
   location.hash = hash;
-  currentTab = 'quotas';
+  currentTab = from;
   winEvents.DOMContentLoaded();
   await settle();
   assert.strictEqual(currentTab, want, hash);
@@ -319,7 +337,8 @@ assert.strictEqual(currentTab, 'quotas');
 }
 
 func TestErrorTextIsNotInterpretedAsHTML(t *testing.T) {
-	runRefreshPage(t, `
+	runRefreshPage(t, tableNodes+`
+const find = nodes('quotaTable');
 const evil = '<img src=x onerror=alert(1)>';
 fail('/api/quotas', evil);
 fail('/api/files?path=%2Fx%2Fone', evil);
@@ -328,9 +347,8 @@ assert.ok(text('quotasError').includes(evil));
 assert.strictEqual(html('quotasError'), '');
 heal('/api/quotas');
 await fetchQuotas();
-document.getElementById('quota-row-0').style.display = 'none';
-await toggleFileList({ dataset: { rowId: 'quota-row-0', path: '/x/one', kind: 'quota' }, setAttribute() {} });
-const all = html('files-quota-row-0') + html('quotaTable');
+await toggleFileList(openRow('/x/one'));
+const all = find.list('/x/one') + html('quotaTable');
 assert.ok(all.includes('&lt;img') && !all.includes('<img'), all);
 `)
 }
