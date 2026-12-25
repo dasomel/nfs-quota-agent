@@ -1,0 +1,211 @@
+package ui
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"k8s.io/client-go/kubernetes/fake"
+)
+
+func TestListedRefusesAReusedIDWithDifferentContent(t *testing.T) {
+	agent := threeOrphans()
+	srv := &Server{agent: agent}
+	body := listed(testRunID, `"dryRun":false,"paths":["/base/a","/base/gone"]`)
+	if code, _ := post(t, srv, listedURL, body); code != http.StatusOK {
+		t.Fatalf("first: %d", code)
+	}
+	for name, fields := range map[string]string{
+		"other path":  `"dryRun":false,"paths":["/base/b"]`,
+		"order":       `"dryRun":false,"paths":["/base/gone","/base/a"]`,
+		"dry run":     `"paths":["/base/a","/base/gone"]`,
+		"split paths": `"dryRun":false,"paths":["/base/a/base/gone"]`,
+	} {
+		code, reply := post(t, srv, listedURL, listed(testRunID, fields))
+		if code != http.StatusUnprocessableEntity || reply.Code != "request_id_reused" || reply.Error == "" || reply.Results != nil {
+			t.Errorf("%s: %d %+v", name, code, reply)
+		}
+	}
+	// The record is as it was, and nothing more was removed.
+	code, reply := post(t, srv, listedURL, body)
+	if code != http.StatusOK || !reflect.DeepEqual(reply.codes(), []string{"deleted", "not_found"}) ||
+		!reflect.DeepEqual(agent.removedPaths, []string{"/base/a"}) {
+		t.Fatalf("repeat: %d %+v, removed %v", code, reply, agent.removedPaths)
+	}
+}
+
+// serveListed runs one request in the background; the channel gets its recorder.
+func serveListed(ctx context.Context, srv *Server, body io.Reader) <-chan *httptest.ResponseRecorder {
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		srv.routes().ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodPost, listedURL, body))
+		done <- w
+	}()
+	return done
+}
+
+func gatedRun(body string) (*gatedAgent, *Server, <-chan *httptest.ResponseRecorder) {
+	agent := &gatedAgent{fakeAgent: threeOrphans(), entered: make(chan struct{}), release: make(chan struct{})}
+	srv := &Server{agent: agent}
+	first := serveListed(context.Background(), srv, strings.NewReader(body))
+	<-agent.entered
+	return agent, srv, first
+}
+
+func TestListedCapsTheRequestsWaitingOnARun(t *testing.T) {
+	body := listed(testRunID, `"dryRun":false,"paths":["/base/a"]`)
+	agent, srv, first := gatedRun(body)
+	var waiting []<-chan *httptest.ResponseRecorder
+	for range 4 {
+		waiting = append(waiting, serveListed(context.Background(), srv, strings.NewReader(body)))
+		time.Sleep(50 * time.Millisecond)
+	}
+	var over *httptest.ResponseRecorder
+	select {
+	case over = <-serveListed(context.Background(), srv, strings.NewReader(body)):
+	case <-time.After(2 * time.Second):
+	}
+	close(agent.release)
+	for _, done := range append(waiting, first) {
+		if w := <-done; w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"deleted"`) {
+			t.Errorf("waiter: %d %s", w.Code, w.Body)
+		}
+	}
+	if over == nil || over.Code != http.StatusTooManyRequests || !strings.Contains(over.Body.String(), "run_in_progress") {
+		t.Fatalf("over the cap: %+v", over)
+	}
+	// Those that left no longer count.
+	if code, _ := post(t, srv, listedURL, body); code != http.StatusOK || len(agent.removedPaths) != 1 {
+		t.Fatalf("status %d, removed %v", code, agent.removedPaths)
+	}
+}
+
+func TestListedWaiterKeepsNoBody(t *testing.T) {
+	path := `"/base/` + strings.Repeat("x", 4000) + `"`
+	body := listed(testRunID, `"dryRun":false,"paths":[`+path+strings.Repeat(","+path, 999)+`]`)
+	agent, srv, first := gatedRun(body)
+	heap := func() int64 {
+		runtime.GC()
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		return int64(m.HeapAlloc)
+	}
+	before := heap()
+	var waiting []<-chan *httptest.ResponseRecorder
+	for range 4 {
+		waiting = append(waiting, serveListed(context.Background(), srv, strings.NewReader(body)))
+		time.Sleep(500 * time.Millisecond)
+	}
+	grown := heap() - before
+	close(agent.release)
+	for _, done := range append(waiting, first) {
+		<-done
+	}
+	// Four retained path lists would be about 16 MB.
+	if grown > 6<<20 {
+		t.Fatalf("four waiters keep %d bytes", grown)
+	}
+}
+
+func TestListedBoundsConcurrentDecoding(t *testing.T) {
+	agent := threeOrphans()
+	srv := &Server{agent: agent}
+	body := func(id string) string { return listed(id, `"paths":["/base/a"]`) }
+	var held []<-chan *httptest.ResponseRecorder
+	var pipes []*io.PipeWriter
+	for _, id := range []string{"run-held-00000000-1", "run-held-00000000-2"} {
+		pr, pw := io.Pipe()
+		held = append(held, serveListed(context.Background(), srv, pr))
+		if _, err := pw.Write([]byte(body(id)[:1])); err != nil { // returns once it is being read
+			t.Fatal(err)
+		}
+		pipes = append(pipes, pw)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	over := <-serveListed(ctx, srv, strings.NewReader(body(testRunID)))
+	var wg sync.WaitGroup
+	for i, pw := range pipes {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = pw.Write([]byte(body("run-held-00000000-" + string(rune('1'+i)))[1:]))
+			_ = pw.Close()
+		}()
+	}
+	for _, done := range held {
+		if w := <-done; w.Code != http.StatusOK {
+			t.Errorf("held: %d %s", w.Code, w.Body)
+		}
+	}
+	wg.Wait()
+	if over.Code != http.StatusTooManyRequests || !strings.Contains(over.Body.String(), "too_many_requests") {
+		t.Fatalf("third decode: %d %s", over.Code, over.Body)
+	}
+	if code, _ := post(t, srv, listedURL, body(testRunID)); code != http.StatusOK {
+		t.Fatalf("after release: %d", code)
+	}
+}
+
+// A recorded answer is read only by who could run the deletion.
+func TestListedReplayIsBehindAuthAndOriginChecks(t *testing.T) {
+	agent := threeOrphans()
+	srv := &Server{agent: agent, authToken: "secret"}
+	body := listed(testRunID, `"dryRun":false,"paths":["/base/a"]`)
+	send := func(token, origin string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, listedURL, strings.NewReader(body))
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		}
+		w := httptest.NewRecorder()
+		srv.routes().ServeHTTP(w, r)
+		return w
+	}
+	if w := send("secret", ""); w.Code != http.StatusOK {
+		t.Fatalf("run: %d %s", w.Code, w.Body)
+	}
+	for _, tt := range []struct {
+		name, token, origin string
+		status              int
+	}{
+		{"no token", "", "", 401},
+		{"wrong token", "guess", "", 401},
+		{"cross origin", "secret", "https://evil.example", 403},
+	} {
+		w := send(tt.token, tt.origin)
+		if w.Code != tt.status || strings.Contains(w.Body.String(), "deleted") || strings.Contains(w.Body.String(), "/base/a") {
+			t.Errorf("%s: %d %s", tt.name, w.Code, w.Body)
+		}
+	}
+}
+
+// JSON cannot carry such a path back, so the list says the row cannot be named.
+func TestOrphanListMarksPathsThatAreNotUTF8(t *testing.T) {
+	agent := threeOrphans()
+	agent.orphans = []OrphanInfo{
+		{Path: "/base/bad\xff", DirName: "bad\xff", CanDelete: true},
+		{Path: "/base/ok\ufffd", DirName: "ok\ufffd", CanDelete: true},
+	}
+	w := httptest.NewRecorder()
+	(&Server{agent: agent, client: fake.NewSimpleClientset()}).routes().
+		ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/orphans", nil))
+	var reply struct {
+		Orphans []map[string]interface{} `json:"orphans"`
+	}
+	decodeJSON(t, w.Body, &reply)
+	if len(reply.Orphans) != 2 || reply.Orphans[0]["invalidName"] != true || reply.Orphans[1]["invalidName"] != nil {
+		t.Fatalf("orphans %v", reply.Orphans)
+	}
+}

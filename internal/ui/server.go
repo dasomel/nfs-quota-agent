@@ -36,6 +36,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -88,6 +89,8 @@ type OrphanInfo struct {
 	FirstSeen time.Time `json:"firstSeen"`
 	Age       string    `json:"age"`
 	CanDelete bool      `json:"canDelete"`
+	// InvalidName marks a path that is not valid UTF-8 (D37).
+	InvalidName bool `json:"invalidName,omitempty"`
 }
 
 // PVInfo contains PV and PVC binding information
@@ -194,6 +197,9 @@ type Server struct {
 	pvTimeout time.Duration // test override of pvListTimeout
 
 	cleanupRuns cleanupRuns // D33: results of recent listed deletions
+
+	decodeOnce  sync.Once
+	decodeSlots chan struct{} // D36: listed-deletion bodies being decoded
 }
 
 // D11: unauthenticated callers control how often a rejection happens and how
@@ -748,6 +754,14 @@ func (ui *Server) handleAPIOrphans(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 		return
+	}
+
+	// D37: JSON replaces bytes that are not UTF-8, so the page could not send such
+	// a path back and, worse, might name a different directory with the
+	// replaced one. It is marked and the page does not offer to delete it.
+	// Cost: removed on the host, or by the automatic cleanup.
+	for i := range orphans {
+		orphans[i].InvalidName = !utf8.ValidString(orphans[i].Path)
 	}
 
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{

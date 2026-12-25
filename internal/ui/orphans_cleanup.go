@@ -18,6 +18,8 @@ package ui
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -48,6 +50,20 @@ const (
 	cleanupRunsMaxSize = 16 << 20
 )
 
+// D36: the memory of requests that are not running is bounded too. At most
+// cleanupDecodeMax bodies are read and decoded at once; a further one waits,
+// with its body unread, for cleanupDecodeWait and is then refused. At most
+// cleanupRunWaitersMax repeats wait on a running one, holding its ID and digest
+// only. Cost: with slow uploads an honest request can be refused (the server's
+// read timeout bounds how long a slot is held). The waiter refusal has its own
+// code, run_in_progress, because that run may well be deleting. Escape hatch:
+// repeat the request; raise the constants with the container's memory limit.
+const (
+	cleanupDecodeMax     = 2
+	cleanupDecodeWait    = 5 * time.Second
+	cleanupRunWaitersMax = 4
+)
+
 var requestIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
 
 // D33: listed deletion is idempotent per requestId. A browser re-sends a POST by
@@ -59,8 +75,8 @@ var requestIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
 // while cleanupRunsMax runs are in progress, and a repeat of an answer above the
 // size bound gets only its counts. The record is per process:
 // after a restart, on another replica, or once evicted, a repeat runs again and
-// answers not_found for what is already gone. The repeat's body is not compared
-// with the first one. An ID reveals nothing new: reading a record needs the same
+// answers not_found for what is already gone. A repeat whose paths, their order
+// or dry run differ from the first is refused, by digest. An ID reveals nothing new: reading a record needs the same
 // authentication as running the deletion and listing the orphans. Escape hatch:
 // send a new requestId to force a new run.
 type cleanupRuns struct {
@@ -71,17 +87,19 @@ type cleanupRuns struct {
 }
 
 type cleanupRun struct {
-	id     string
-	done   chan struct{} // closed once status and body are set
-	status int
-	body   []byte
-	at     time.Time // when it finished
+	id      string
+	digest  [sha256.Size]byte // of the request that claimed it
+	waiters int               // repeats waiting for done
+	done    chan struct{}     // closed once status and body are set
+	status  int
+	body    []byte
+	at      time.Time // when it finished
 }
 
 // get returns the run recorded for id. With claim, it records a new one if there
 // is none, and first reports that the caller has to perform it; run is nil if
 // there is no room for another run in progress.
-func (c *cleanupRuns) get(id string, now time.Time, claim bool) (run *cleanupRun, first bool) {
+func (c *cleanupRuns) get(id string, digest [sha256.Size]byte, now time.Time, claim bool) (run *cleanupRun, first bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.evict(now)
@@ -94,10 +112,27 @@ func (c *cleanupRuns) get(id string, now time.Time, claim bool) (run *cleanupRun
 	if c.byID == nil {
 		c.byID = make(map[string]*cleanupRun)
 	}
-	run = &cleanupRun{id: id, done: make(chan struct{})}
+	run = &cleanupRun{id: id, digest: digest, done: make(chan struct{})}
 	c.byID[id] = run
 	c.evict(now) // the oldest finished answer makes room
 	return run, true
+}
+
+// addWaiter counts one more repeat waiting for run, unless there are too many.
+func (c *cleanupRuns) addWaiter(run *cleanupRun) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if run.waiters >= cleanupRunWaitersMax {
+		return false
+	}
+	run.waiters++
+	return true
+}
+
+func (c *cleanupRuns) removeWaiter(run *cleanupRun) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	run.waiters--
 }
 
 // finish records the answer of run; compact is kept instead of a body above the
@@ -163,53 +198,21 @@ func (ui *Server) handleAPIOrphansDeleteListed(w http.ResponseWriter, r *http.Re
 	// connection for up to listedWriteTimeout.
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(listedWriteTimeout))
 
-	var req struct {
-		DryRun    *bool           `json:"dryRun"`
-		DryRun2   *bool           `json:"dry_run"`
-		RequestID string          `json:"requestId"`
-		Paths     json.RawMessage `json:"paths"`
-	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxListedBody))
-	if err := dec.Decode(&req); err != nil {
-		refuseBody(w, err, "invalid request body")
+	req, ok := ui.readListedRequest(w, r)
+	if !ok {
 		return
 	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		refuseBody(w, err, "invalid request body")
-		return
-	}
-	var paths []string
-	if err := json.Unmarshal(req.Paths, &paths); err != nil || paths == nil {
-		writeError(w, http.StatusBadRequest, "paths must be an array of strings")
-		return
-	}
-	if len(paths) > maxListedPaths {
-		writeError(w, http.StatusRequestEntityTooLarge,
-			fmt.Sprintf("too many paths: %d, at most %d per request", len(paths), maxListedPaths))
-		return
-	}
-	for _, path := range paths {
-		if len(path) > maxListedPathLen {
-			writeError(w, http.StatusBadRequest, fmt.Sprintf("a path is longer than %d bytes", maxListedPathLen))
-			return
-		}
-	}
-	if !requestIDPattern.MatchString(req.RequestID) {
-		writeError(w, http.StatusBadRequest, "requestId must be 16 to 64 characters of A-Z, a-z, 0-9, _ or -")
-		return
-	}
-
-	dryRun := true
-	if req.DryRun != nil {
-		dryRun = *req.DryRun
-	} else if req.DryRun2 != nil {
-		dryRun = *req.DryRun2
-	}
+	paths, dryRun, digest := req.paths, req.dryRun, req.digest()
 
 	// Looked up before the checks below: they can change after the first run,
 	// and a repeat of it must not be told that nothing was deleted.
-	if run, _ := ui.cleanupRuns.get(req.RequestID, ui.clock(), false); run != nil {
-		answerRun(w, r, run)
+	if run, _ := ui.cleanupRuns.get(req.id, digest, ui.clock(), false); run != nil {
+		if run.digest != digest {
+			refuseReusedID(w)
+			return
+		}
+		// req and paths are not used past here, so a waiter keeps no body.
+		ui.answerRun(w, r, run)
 		return
 	}
 
@@ -229,12 +232,12 @@ func (ui *Server) handleAPIOrphansDeleteListed(w http.ResponseWriter, r *http.Re
 		}
 	}
 
-	run, first := ui.cleanupRuns.get(req.RequestID, ui.clock(), true)
+	run, first := ui.cleanupRuns.get(req.id, digest, ui.clock(), true)
 	switch {
 	case run == nil:
-		w.WriteHeader(http.StatusTooManyRequests)
-		_ = json.NewEncoder(w).Encode(map[string]string{
-			"error": "too many deletion runs are in progress; try again later", "code": "too_many_runs"})
+		refuseBusy(w, "too_many_runs", "too many deletion runs are in progress; try again later")
+	case run.digest != digest:
+		refuseReusedID(w)
 	case first:
 		// The client going away must not fail the run its repeat will read.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), listedWriteTimeout)
@@ -244,8 +247,103 @@ func (ui *Server) handleAPIOrphansDeleteListed(w http.ResponseWriter, r *http.Re
 		w.WriteHeader(status)
 		_, _ = w.Write(body)
 	default:
-		answerRun(w, r, run)
+		ui.answerRun(w, r, run)
 	}
+}
+
+type listedRequest struct {
+	id     string
+	paths  []string
+	dryRun bool
+}
+
+// digest covers everything that changes what the request does: the dry run and
+// the paths in order.
+func (l listedRequest) digest() (sum [sha256.Size]byte) {
+	h := sha256.New()
+	_ = binary.Write(h, binary.BigEndian, l.dryRun)
+	for _, path := range l.paths {
+		_ = binary.Write(h, binary.BigEndian, uint32(len(path))) // #nosec G115 -- at most maxListedPathLen
+		_, _ = io.WriteString(h, path)
+	}
+	h.Sum(sum[:0])
+	return sum
+}
+
+// readListedRequest reads and checks the body, at most cleanupDecodeMax at once.
+// On false the request has been answered.
+func (ui *Server) readListedRequest(w http.ResponseWriter, r *http.Request) (listedRequest, bool) {
+	ui.decodeOnce.Do(func() { ui.decodeSlots = make(chan struct{}, cleanupDecodeMax) })
+	wait := time.NewTimer(cleanupDecodeWait)
+	defer wait.Stop()
+	select {
+	case ui.decodeSlots <- struct{}{}:
+		defer func() { <-ui.decodeSlots }()
+	case <-wait.C:
+		refuseBusy(w, "too_many_requests", "too many deletion requests are being read; try again")
+		return listedRequest{}, false
+	case <-r.Context().Done():
+		refuseBusy(w, "too_many_requests", "too many deletion requests are being read; try again")
+		return listedRequest{}, false
+	}
+
+	var req struct {
+		DryRun    *bool           `json:"dryRun"`
+		DryRun2   *bool           `json:"dry_run"`
+		RequestID string          `json:"requestId"`
+		Paths     json.RawMessage `json:"paths"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxListedBody))
+	if err := dec.Decode(&req); err != nil {
+		refuseBody(w, err, "invalid request body")
+		return listedRequest{}, false
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		refuseBody(w, err, "invalid request body")
+		return listedRequest{}, false
+	}
+	var paths []string
+	if err := json.Unmarshal(req.Paths, &paths); err != nil || paths == nil {
+		writeError(w, http.StatusBadRequest, "paths must be an array of strings")
+		return listedRequest{}, false
+	}
+	if len(paths) > maxListedPaths {
+		writeError(w, http.StatusRequestEntityTooLarge,
+			fmt.Sprintf("too many paths: %d sent, the limit is %d per request; select at most %d directories and repeat",
+				len(paths), maxListedPaths, maxListedPaths))
+		return listedRequest{}, false
+	}
+	for _, path := range paths {
+		if len(path) > maxListedPathLen {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("a path is longer than %d bytes", maxListedPathLen))
+			return listedRequest{}, false
+		}
+	}
+	if !requestIDPattern.MatchString(req.RequestID) {
+		writeError(w, http.StatusBadRequest, "requestId must be 16 to 64 characters of A-Z, a-z, 0-9, _ or -")
+		return listedRequest{}, false
+	}
+
+	dryRun := true
+	if req.DryRun != nil {
+		dryRun = *req.DryRun
+	} else if req.DryRun2 != nil {
+		dryRun = *req.DryRun2
+	}
+
+	return listedRequest{id: req.RequestID, paths: paths, dryRun: dryRun}, true
+}
+
+func refuseBusy(w http.ResponseWriter, code, message string) {
+	w.WriteHeader(http.StatusTooManyRequests)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": message, "code": code})
+}
+
+// refuseReusedID answers a request whose ID belongs to a different one.
+func refuseReusedID(w http.ResponseWriter) {
+	w.WriteHeader(http.StatusUnprocessableEntity)
+	_ = json.NewEncoder(w).Encode(map[string]string{
+		"error": "this requestId was used for a different request; send a new one", "code": "request_id_reused"})
 }
 
 func (ui *Server) performRun(ctx context.Context, run *cleanupRun, paths []string, dryRun bool) (status int, body []byte) {
@@ -285,13 +383,25 @@ func countUnique(paths []string) int {
 	return len(seen)
 }
 
-func answerRun(w http.ResponseWriter, r *http.Request, run *cleanupRun) {
+// answerRun answers a repeat with the recorded result, waiting for it if needed.
+func (ui *Server) answerRun(w http.ResponseWriter, r *http.Request, run *cleanupRun) {
 	select {
 	case <-run.done:
-		w.WriteHeader(run.status)
-		_, _ = w.Write(run.body)
-	case <-r.Context().Done():
+	default:
+		if !ui.cleanupRuns.addWaiter(run) {
+			refuseBusy(w, "run_in_progress",
+				"this run is still in progress and enough requests are waiting for it; refresh the list later")
+			return
+		}
+		defer ui.cleanupRuns.removeWaiter(run)
+		select {
+		case <-run.done:
+		case <-r.Context().Done():
+			return
+		}
 	}
+	w.WriteHeader(run.status)
+	_, _ = w.Write(run.body)
 }
 
 // deleteListed removes those of paths that one scan reports as past their grace

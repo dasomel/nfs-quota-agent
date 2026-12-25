@@ -24,7 +24,8 @@ func TestListedBoundsTheNumberAndLengthOfPaths(t *testing.T) {
 		status, removed       int
 	}{
 		{"at the count limit", manyPaths(10000), "", 200, 2},
-		{"over the count limit", manyPaths(10001), "10000", 413, 0},
+		{"over the count limit", manyPaths(10001),
+			"10001 sent, the limit is 10000 per request; select at most 10000 directories and repeat", 413, 0},
 		{"at the length limit", `"dryRun":false,"paths":["/base/a","` + strings.Repeat("x", 4096) + `"]`, "", 200, 1},
 		{"over the length limit", `"dryRun":false,"paths":["/base/a","` + strings.Repeat("x", 4097) + `"]`, "4096", 400, 0},
 	} {

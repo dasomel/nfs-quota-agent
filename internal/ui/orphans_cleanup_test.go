@@ -336,16 +336,16 @@ func TestListedRecordIsBoundedInBytes(t *testing.T) {
 	var runs cleanupRuns
 	now := time.Unix(1000, 0)
 	for i := range 5 {
-		run, _ := runs.get(strconv.Itoa(i), now, true)
+		run, _ := runs.get(strconv.Itoa(i), [32]byte{}, now, true)
 		runs.finish(run, 200, make([]byte, cleanupRunsMaxSize/2), nil, now)
 	}
 	if len(runs.byID) != 2 || runs.size > cleanupRunsMaxSize {
 		t.Fatalf("%d runs, %d bytes", len(runs.byID), runs.size)
 	}
 	// Of an answer above the limit only the compact form is kept.
-	run, _ := runs.get("big", now, true)
+	run, _ := runs.get("big", [32]byte{}, now, true)
 	runs.finish(run, 500, make([]byte, cleanupRunsMaxSize+1), []byte("compact"), now)
-	got, _ := runs.get("big", now, false)
+	got, _ := runs.get("big", [32]byte{}, now, false)
 	if got == nil || got.status != 200 || string(got.body) != "compact" || runs.size > cleanupRunsMaxSize {
 		t.Fatalf("record %+v, %d bytes", got, runs.size)
 	}
@@ -434,7 +434,7 @@ func TestListedClaimIsExclusive(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, first := runs.get(testRunID, time.Unix(1000, 0), true); first {
+			if _, first := runs.get(testRunID, [32]byte{}, time.Unix(1000, 0), true); first {
 				firsts.Add(1)
 			}
 		}()

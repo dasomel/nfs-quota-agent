@@ -192,7 +192,8 @@ func TestOrphanStringsExistInBothLanguages(t *testing.T) {
 const keys = ['selectionDropped', 'confirmListLabel', 'confirmDeleteSelected', 'cleanupSummary', 'confirmCleanup',
   'cleanupNotAllowed', 'cleanupNothingEligible', 'deleteDone', 'deletePartial', 'deleteAllFailed', 'deleteSignedOut',
   'deleteRefused', 'deleteFailed', 'deleteSummary', 'deleteUnknown', 'listRefreshed', 'listNotRefreshed', 'deleting', 'confirmDeleteSelectedBtn',
-  'reasonNotFound', 'reasonGracePeriod', 'scannedCount', 'yesCleanUp', 'deleteAllGone', 'deleteCountRefused',
+  'reasonNotFound', 'reasonGracePeriod', 'deleteRefusedStale', 'noResults', 'notFromAgent', 'invalidName',
+  'cleanupUnnamed', 'scanFailed', 'scannedCount', 'yesCleanUp', 'deleteAllGone', 'deleteCountRefused',
   'deleteCountGone', 'deleteCountUnknown', 'deleteUnexpected', 'noResult', 'deleteUnsupported', 'loadingPreview',
   'orphanLoadFailed', 'orphanListStale', 'scanDone', 'infoOrphansFound'];
 for (const lang of ['en', 'ko']) for (const k of keys) assert.ok(translations[lang][k], lang + ' ' + k);
@@ -246,7 +247,7 @@ for (const answer of lost) {
 `)
 }
 
-func TestRefusalByTheServerSaysNothingWasDeleted(t *testing.T) {
+func TestRefusalByTheServerSaysItDeletedNothing(t *testing.T) {
 	runOrphanPage(t, `
 orphans = [orphan('a')];
 for (const [status, body] of [[403, { error: 'deletion not allowed in dry-run mode' }], [409, { error: 'standby' }],
@@ -257,7 +258,7 @@ for (const [status, body] of [[403, { error: 'deletion not allowed in dry-run mo
   await confirmDelete();
   const r = result();
   assert.strictEqual(r.color, 'var(--color-status-critical)', r.text);
-  assert.ok(r.text.includes('Nothing was deleted') && r.text.includes(body.error), r.text);
+  assert.ok(r.text.includes('deleted nothing for it') && r.text.includes(body.error), r.text);
 }
 `)
 }
@@ -473,7 +474,7 @@ assert.strictEqual(r.color, warning, r.text);
 assert.ok(r.text.includes('3 of 3') && r.text.includes('1 unexpected result') && !r.text.includes('4'), r.text);
 r = await run([]);
 assert.strictEqual(r.color, warning, r.text);
-assert.ok(r.text.includes('Deleted 0 of 3') && r.text.includes('Outcome unknown: 3.'), r.text);
+assert.ok(r.text.includes('Outcome unknown') && !r.text.includes('Deleted 0'), r.text);
 r = await run([done('a'), done('a'), null]);
 assert.strictEqual(r.color, warning, r.text);
 assert.ok(r.text.includes('Deleted 1 of 3') && r.text.includes('2 unexpected results'), r.text);
@@ -667,7 +668,7 @@ assert.ok(result().text.includes('이미 끝났습니다'), result().text);
 `)
 }
 
-func TestTooManyPathsAndTooManyRunsSayNothingWasDeleted(t *testing.T) {
+func TestTooManyPathsAndTooManyRunsAreRefusals(t *testing.T) {
 	runOrphanPage(t, `
 orphans = [orphan('a')];
 for (const [status, body] of [[413, { error: 'too many paths' }], [429, { error: 'too many runs', code: 'too_many_runs' }]]) {
@@ -677,7 +678,7 @@ for (const [status, body] of [[413, { error: 'too many paths' }], [429, { error:
   await confirmDelete();
   const r = result();
   assert.strictEqual(r.color, 'var(--color-status-critical)', r.text);
-  assert.ok(r.text.includes('Nothing was deleted: ' + body.error), r.text);
+  assert.ok(r.text.includes('deleted nothing for it') && r.text.includes('Reason: ' + body.error), r.text);
 }
 `)
 }

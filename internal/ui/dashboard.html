@@ -844,7 +844,7 @@
                     <div style="flex: 1; min-width: 0;">
                         <span id="cleanupResultMessage" tabindex="-1" style="display: block; max-height: 240px; overflow-y: auto; white-space: pre-line; overflow-wrap: anywhere; font-weight: 500; color: #22c55e;"></span>
                     </div>
-                    <button onclick="hideCleanupResultPanel()" style="background: #64748b; color: white; border: none; padding: 4px 12px; border-radius: 6px; cursor: pointer; font-size: 0.875rem;" data-i18n="dismiss">Dismiss</button>
+                    <button id="cleanupDismissBtn" onclick="dismissResult()" style="background: #64748b; color: white; border: none; padding: 4px 12px; border-radius: 6px; cursor: pointer; font-size: 0.875rem;" data-i18n="dismiss">Dismiss</button>
                 </div>
                 </div>
                 <div role="status">
@@ -1327,9 +1327,15 @@
                 deleteCountUnknown: "Outcome unknown: {unknown}.",
                 deleteUnexpected: "The answer also held {unexpected} unexpected {unexpected:result|results}, which {unexpected:was|were} ignored.",
                 noResult: "no result received; outcome unknown",
+                noResults: "the answer held no result for them",
+                notFromAgent: "the answer was not from the agent (not JSON)",
+                invalidName: "cannot be deleted from the dashboard — remove it on the host",
+                cleanupUnnamed: "{unnamed} cannot be deleted from the dashboard (name is not valid UTF-8) — remove on the host.",
+                scanFailed: "Scan failed: {error}",
                 deleteUnsupported: "This agent does not support deleting listed directories, so nothing was sent to be deleted by it. Reload the page or upgrade the agent.",
                 deleteSummary: "This deletion already finished: {deleted} deleted, {left} not deleted (a failed one may be partly removed). The result is too large to show in full. Check the list before trying again.",
-                deleteRefused: "Nothing was deleted: {error}",
+                deleteRefused: "This agent refused the request and deleted nothing for it. If an earlier attempt reached another agent, directories may already be gone; the list has been refreshed — check it. Reason: {error}",
+                deleteRefusedStale: "This agent refused the request and deleted nothing for it. If an earlier attempt reached another agent, directories may already be gone; the list could not be refreshed — refresh it and check before trying again. Reason: {error}",
                 deleteUnknown: "Outcome unknown: the server may have deleted some or all of the {total} {total:directory|directories} ({error}).",
                 listRefreshed: "The list has been refreshed.",
                 listNotRefreshed: "The list could not be refreshed yet; refresh before trying again.",
@@ -1553,9 +1559,15 @@
                 deleteCountUnknown: "결과를 알 수 없음: {unknown}개.",
                 deleteUnexpected: "응답에 예상하지 않은 결과 {unexpected}개가 있어 무시했습니다.",
                 noResult: "결과를 받지 못해 알 수 없습니다",
+                noResults: "응답에 해당 결과가 없습니다",
+                notFromAgent: "응답이 에이전트가 보낸 것이 아닙니다(JSON이 아닙니다)",
+                invalidName: "대시보드에서 삭제할 수 없습니다 — 호스트에서 제거하세요",
+                cleanupUnnamed: "{unnamed}개는 대시보드에서 삭제할 수 없습니다(이름이 올바른 UTF-8이 아님) — 호스트에서 제거하세요.",
+                scanFailed: "스캔에 실패했습니다: {error}",
                 deleteUnsupported: "이 에이전트는 나열한 디렉토리만 삭제하는 기능을 지원하지 않아, 이 에이전트에는 삭제 요청이 전달되지 않았습니다. 페이지를 새로 고치거나 에이전트를 업그레이드하세요.",
                 deleteSummary: "이 삭제 작업은 이미 끝났습니다. {deleted}개 삭제, {left}개는 삭제하지 못했습니다(실패한 항목은 일부만 삭제되었을 수 있습니다). 결과가 너무 커서 전부 표시할 수 없습니다. 다시 시도하기 전에 목록을 확인하세요.",
-                deleteRefused: "아무것도 삭제하지 않았습니다: {error}",
+                deleteRefused: "이 에이전트는 요청을 거부했으며 이 요청으로는 아무것도 지우지 않았습니다. 앞선 시도가 다른 에이전트에 도달했다면 디렉토리가 이미 삭제되었을 수 있습니다. 목록을 새로 고쳤으니 확인하세요. 사유: {error}",
+                deleteRefusedStale: "이 에이전트는 요청을 거부했으며 이 요청으로는 아무것도 지우지 않았습니다. 앞선 시도가 다른 에이전트에 도달했다면 디렉토리가 이미 삭제되었을 수 있습니다. 목록을 새로 고치지 못했으니 새로 고쳐 확인한 뒤 다시 시도하세요. 사유: {error}",
                 deleteUnknown: "결과를 알 수 없습니다. 서버가 디렉토리 {total}개 중 일부 또는 전부를 삭제했을 수 있습니다 ({error}).",
                 listRefreshed: "목록을 새로 고쳤습니다.",
                 listNotRefreshed: "아직 목록을 새로 고치지 못했습니다. 다시 시도하기 전에 새로 고치세요.",
@@ -2802,7 +2814,9 @@
                 // The server refuses to delete an orphan still in its grace
                 // period, so don't offer a checkbox that can only fail.
                 const checkbox = orphanDeleteEnabled
-                    ? (o.canDelete
+                    ? (o.invalidName
+                        ? '<td onclick="event.stopPropagation()"><input type="checkbox" class="orphan-checkbox" disabled title="' + esc(dict.invalidName) + '" aria-label="' + esc(dict.invalidName) + '"></td>'
+                        : o.canDelete
                         ? '<td onclick="event.stopPropagation()"><input type="checkbox" class="orphan-checkbox" data-path="' + esc(o.path) + '" onchange="selectOrphan(this)"' + (selectedOrphans.has(o.path) ? ' checked' : '') + '></td>'
                         : '<td onclick="event.stopPropagation()"><input type="checkbox" class="orphan-checkbox" disabled title="' + esc(dict.statusGracePeriod) + '" aria-label="' + esc(dict.statusGracePeriod) + '"></td>')
                     : '';
@@ -2815,7 +2829,7 @@
                         <td>${esc(o.sizeStr)}</td>
                         <td>${firstSeen}</td>
                         <td>${esc(o.age)}</td>
-                        <td>${status}</td>
+                        <td>${status}${o.invalidName ? '<div>' + esc(dict.invalidName) + '</div>' : ''}</td>
                     </tr>
                     <tr class="file-list-row" id="${rowId}" style="display:none;">
                         <td colspan="${colCount}">
@@ -2843,8 +2857,13 @@
             });
         }
 
+        // An orphan whose name is not UTF-8 reaches the page altered (D37).
+        function deletablePaths() {
+            return new Set(orphanDeleteEnabled ? allOrphans.filter(o => o.canDelete && !o.invalidName).map(o => o.path) : []);
+        }
+
         function dropStaleSelection() {
-            const deletable = new Set(orphanDeleteEnabled ? allOrphans.filter(o => o.canDelete).map(o => o.path) : []);
+            const deletable = deletablePaths();
             const dropped = [...selectedOrphans].filter(path => !deletable.has(path));
             dropped.forEach(path => selectedOrphans.delete(path));
             // Paths being deleted vanish because of the run, which reports them.
@@ -2903,6 +2922,8 @@
             document.getElementById('cleanupConfirmBtn').disabled = busy;
             document.getElementById('cleanupCancelBtn').disabled = busy;
             document.getElementById('cleanupConfirmPanel').setAttribute('aria-busy', String(busy));
+            // The progress of a sent request stays on screen.
+            document.getElementById('cleanupDismissBtn').style.display = busy ? 'none' : '';
         }
 
         // The panel keeps its own copy of the list: what it names is what gets
@@ -2931,11 +2952,16 @@
             const { kind, orphans, counts } = confirmState;
             const total = { total: orphans.length };
             document.getElementById('cleanupConfirmMessage').textContent = kind === 'cleanup'
-                ? fillMessage('cleanupSummary', counts) + ' ' + fillMessage('confirmCleanup', total)
+                ? cleanupCounts(counts) + ' ' + fillMessage('confirmCleanup', total)
                 : fillMessage('confirmDeleteSelected', total);
             document.getElementById('cleanupConfirmBtn').textContent = busy ? fillMessage('deleting', total)
                 : kind === 'cleanup' ? translations[currentLang].yesCleanUp
                 : fillMessage('confirmDeleteSelectedBtn', total);
+        }
+
+        function cleanupCounts(counts) {
+            return fillMessage('cleanupSummary', counts) +
+                (counts.unnamed ? ' ' + fillMessage('cleanupUnnamed', counts) : '');
         }
 
         function closeConfirmPanel() {
@@ -2961,6 +2987,13 @@
             if (confirmState) hideCleanupConfirmPanel();
         }
 
+        // Dismissing the loading message gives up on the preview.
+        function dismissResult() {
+            if (busy) return;
+            if (previewLoading) cancelConfirmFlow();
+            else hideCleanupResultPanel();
+        }
+
         function focusConfirmTrigger() {
             // Focus that has moved into another dialog stays there.
             const dialog = document.activeElement.closest && document.activeElement.closest('[role="dialog"], [role="alertdialog"]');
@@ -2972,7 +3005,7 @@
 
         function deleteSelectedOrphans(event) {
             if (repeatClick(event) || flowActive()) return;
-            const selected = allOrphans.filter(o => selectedOrphans.has(o.path))
+            const selected = allOrphans.filter(o => selectedOrphans.has(o.path) && !o.invalidName)
                 .sort((a, b) => sortCompare(a, b, orphanSort.field, orphanSort.order));
             if (selected.length === 0) return;
             showDeleteConfirm('selected', selected);
@@ -2980,6 +3013,7 @@
 
         // Statuses with which the server answers only before deleting anything.
         const REFUSAL_STATUSES = [400, 403, 409, 413];
+        const REFUSAL_CODES = ['scan_failed', 'too_many_runs', 'too_many_requests', 'request_id_reused'];
 
         // getRandomValues, unlike randomUUID, also works over plain HTTP.
         function newRequestId() {
@@ -3001,15 +3035,22 @@
                 // An agent without this route answers with its dashboard page.
                 const page = response.status === 200 && (response.headers.get('content-type') || '').includes('text/html');
                 if (page || response.status === 404 || response.status === 405) return { unsupported: true };
-                const data = await response.json();
+                let data;
+                try {
+                    data = await response.json();
+                } catch (err) {
+                    if (!(err instanceof SyntaxError)) throw err;
+                    // The parser's text would only puzzle the reader.
+                    return { unknown: () => translations[currentLang].notFromAgent + ', HTTP ' + response.status };
+                }
                 if (response.ok && Array.isArray(data.results)) return { results: data.results, scanned: data.scanned };
                 // A repeat of a finished run whose answer was not kept in full.
                 if (response.ok && data.code === 'result_too_large') {
                     return { summary: { deleted: data.cleaned, left: data.notDeleted } };
                 }
-                // The codes are the agent's own, so a proxy's 429 stays unknown.
-                const refused = REFUSAL_STATUSES.includes(response.status) ||
-                    data.code === 'scan_failed' || data.code === 'too_many_runs';
+                // The codes are the agent's own, so a proxy's 429 stays unknown, as
+                // does run_in_progress: that run may be deleting.
+                const refused = REFUSAL_STATUSES.includes(response.status) || REFUSAL_CODES.includes(data.code);
                 if (refused && data.error) return { refused: data.error };
                 return { unknown: 'HTTP ' + response.status };
             } catch (err) {
@@ -3054,7 +3095,9 @@
             const none = counts.refused + counts.failed === counts.total && !unexpected;
             showCleanupResult(() => {
                 const head = [];
-                if (counts.deleted === counts.total) head.push(fillMessage('deleteDone', counts));
+                if (counts.unknown === counts.total) {
+                    head.push(fillMessage('deleteUnknown', { total: counts.total, error: translations[currentLang].noResults }));
+                } else if (counts.deleted === counts.total) head.push(fillMessage('deleteDone', counts));
                 else if (counts.refused === counts.total) head.push(fillMessage('deleteAllFailed', counts));
                 else if (counts.gone === counts.total) head.push(fillMessage('deleteAllGone', counts));
                 else {
@@ -3080,11 +3123,24 @@
             busy = true;
             const paths = state.orphans.map(o => o.path);
             const total = paths.length;
+            const picked = paths.filter(path => selectedOrphans.has(path));
+            // For an outcome without per-path results: the refresh says what is
+            // gone, and the selected ones among it are named. A timed refresh
+            // during the run may already have unselected them.
+            const refresh = async () => {
+                inFlight.clear();
+                const refreshed = await fetchOrphans();
+                const deletable = deletablePaths();
+                const gone = refreshed ? picked.filter(path => !deletable.has(path)) : [];
+                if (gone.length) showSelectionNotice([...new Set([...droppedPaths, ...gone])]);
+                return refreshed;
+            };
             const showUnknown = async error => {
                 let refreshed = false;
-                showCleanupResult(() => fillMessage('deleteUnknown', { total, error }) + ' ' +
-                    translations[currentLang][refreshed ? 'listRefreshed' : 'listNotRefreshed'], true);
-                refreshed = await fetchOrphans();
+                showCleanupResult(() => fillMessage('deleteUnknown', {
+                    total, error: typeof error === 'function' ? error() : error
+                }) + ' ' + translations[currentLang][refreshed ? 'listRefreshed' : 'listNotRefreshed'], true);
+                refreshed = await refresh();
                 renderResult();
             };
             try {
@@ -3104,14 +3160,23 @@
                     showSelectionNotice([]);
                     if (outcome.unsupported) {
                         showCleanupResult(() => translations[currentLang].deleteUnsupported, 'error');
-                    } else if (outcome.summary) {
-                        showCleanupResult(() => fillMessage('deleteSummary', outcome.summary), true);
+                        await refresh();
                     } else if (outcome.refused) {
-                        showCleanupResult(() => fillMessage('deleteRefused', { error: outcome.refused }), 'error');
+                        // A re-send may have reached this agent after another
+                        // one deleted: say only what this answer tells.
+                        let refreshed = false;
+                        showCleanupResult(() => fillMessage(refreshed ? 'deleteRefused' : 'deleteRefusedStale',
+                            { error: outcome.refused }), 'error');
+                        refreshed = await refresh();
+                        renderResult();
                     } else {
-                        showDeleteResults(state.kind, paths, outcome);
+                        if (outcome.summary) {
+                            showCleanupResult(() => fillMessage('deleteSummary', outcome.summary), true);
+                        } else {
+                            showDeleteResults(state.kind, paths, outcome);
+                        }
+                        await fetchOrphans();
                     }
-                    await fetchOrphans();
                 }
             } catch (err) {
                 console.error('Failed to report the deletion:', err);
@@ -3129,7 +3194,7 @@
                 const response = await apiFetch('/api/orphans/scan', { method: 'POST' });
                 const data = await response.json();
                 if (data.error) {
-                    showError(data.error);
+                    showScanFailure(data.error);
                     return;
                 }
                 fetchOrphans();
@@ -3137,8 +3202,15 @@
                 showSelectionNotice([]);
                 showCleanupResult(() => fillMessage('scanDone', { total: data.count || 0 }));
             } catch (err) {
-                showError(translations[currentLang].errorPrefix + 'scanOrphans: ' + err.message);
+                // The sign-in notice is already shown.
+                if (!err.authRequired) showScanFailure(err.message);
             }
+        }
+
+        // Replaces an earlier "Scan completed", which would read as this scan's.
+        function showScanFailure(error) {
+            showError(fillMessage('scanFailed', { error }));
+            if (!busy && !previewLoading) showCleanupResult(() => fillMessage('scanFailed', { error }), 'error');
         }
 
         async function showCleanupConfirmPanel(event) {
@@ -3155,9 +3227,11 @@
                 if (seq !== previewSeq) return;
 
                 const orphans = data.orphans || [];
-                const eligible = orphans.filter(o => o.canDelete);
-                const counts = { total: orphans.length, eligible: eligible.length, kept: orphans.length - eligible.length };
-                const refusal = key => () => fillMessage('cleanupSummary', counts) + ' ' + translations[currentLang][key];
+                const past = orphans.filter(o => o.canDelete);
+                const eligible = past.filter(o => !o.invalidName);
+                const counts = { total: orphans.length, eligible: past.length, kept: orphans.length - past.length,
+                    unnamed: past.length - eligible.length };
+                const refusal = key => () => cleanupCounts(counts) + (key ? ' ' + translations[currentLang][key] : '');
 
                 // The server refuses a delete when cleanup is disabled or the
                 // agent runs in dry-run mode, and never deletes orphans still in
@@ -3167,7 +3241,7 @@
                     return;
                 }
                 if (eligible.length === 0) {
-                    showCleanupResult(refusal('cleanupNothingEligible'));
+                    showCleanupResult(refusal(counts.unnamed ? '' : 'cleanupNothingEligible'), counts.unnamed > 0);
                     return;
                 }
 
