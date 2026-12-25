@@ -177,6 +177,28 @@ A `failed` PV has a fixed cause in `nfs.io/quota-status-reason`, for example `Li
 
 If the cause is that limits are not enforced, fixing the mount while the agent runs does not help: the pod keeps its own mount of the export. Follow [Stop the agent first](#stop-the-agent-first), remount, then let the agent start again.
 
+### Check a host
+
+`doctor` reports whether this host and configuration can enforce quotas, with the fix for what cannot: the filesystem type, whether limits are enforced, quota tools, the ext4 kernel modules, btrfs subvolumes, export options, the base and server paths, the mapping files, the node label, and the API limit and interval values as `run` validates them. It works before and after installing and changes nothing. In the agent pod, pass the arguments of the DaemonSet (the chart's defaults shown; flags of `run` that it does not use are listed on stderr). The base path must be absolute:
+
+```bash
+kubectl -n nfs-quota-agent exec daemonset/nfs-quota-agent -- /nfs-quota-agent doctor \
+  --nfs-base-path=/export --nfs-server-path=/data --provisioner-name=nfs.csi.k8s.io
+```
+
+On the NFS server node, with a binary built by `make build-linux` (the base path is then the export directory itself):
+
+```bash
+sudo ./nfs-quota-agent-linux-amd64 doctor --nfs-base-path=/data --nfs-server-path=/data \
+  --provisioner-name=nfs.csi.k8s.io --kubeconfig="$HOME/.kube/config"
+```
+
+Each check is `ok`, `warn`, `fail` or `skipped`; `--format=json` prints the same as one document. The exit code is `0` when no check failed, `1` when at least one did and `2` for a usage error. Read `skipped` as not checked. The pod cannot see the server's export table or its own node name, so those checks print the command to run instead. On the node, the mapping files hold the pod's paths (`/export/...`), which `doctor` reports as outside the base path.
+
+With several NFS servers, the PVs of the other servers have no directory here, so when the PVs name more than one server `server-path` warns, never fails, and lists the servers with their PV counts. With one server it fails only when more than half of the volumes, and at least two, are mapped by last path element or have no directory.
+
+In an active/standby setup, pass `--ha-active-file` as the agent gets it. Without it, `doctor` asks the standby's filesystem about enforcement, and a read-only mount there is reported as `fail`. With it, and the file absent, `enforcement` is skipped; the other checks still run.
+
 ## Prerequisites
 
 - Kubernetes cluster (v1.29+; the chart always installs the QuotaPolicy CRD, whose validation rules use the CEL `quantity()` library. Verified on kind 1.32, kind 1.37 (XFS only) and k3s 1.34 (CI Air-Gap E2E) and k3s 1.35/1.36 (manual) — see [`hack/compatibility-matrix.json`](hack/compatibility-matrix.json))

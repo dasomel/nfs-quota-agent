@@ -177,6 +177,28 @@ kubectl get pv -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.metadata.an
 
 원인이 한도 미강제라면 에이전트가 실행 중인 상태에서 마운트만 고쳐서는 해결되지 않습니다. 파드가 export의 마운트를 따로 잡고 있기 때문입니다. [에이전트를 먼저 중지](#에이전트를-먼저-중지) 절차대로 중지하고 다시 마운트한 뒤 에이전트를 시작하십시오.
 
+### 호스트 점검
+
+`doctor`는 이 호스트와 설정으로 쿼타를 강제할 수 있는지, 안 된다면 어떻게 고치는지 알려 줍니다. 파일시스템 종류, 리밋 강제 여부, 쿼타 도구, ext4 커널 모듈, btrfs 서브볼륨, export 옵션, 기준 경로와 서버 경로, 매핑 파일, 노드 레이블, 그리고 `run`이 검증하는 API 한도·주기 값을 확인합니다. 설치 전후에 모두 쓸 수 있고 아무것도 바꾸지 않습니다. 에이전트 파드에서는 DaemonSet의 인자를 그대로 넘깁니다(아래는 차트 기본값이며, `doctor`가 쓰지 않는 `run` 플래그는 stderr에 나열합니다). 기준 경로는 절대 경로여야 합니다.
+
+```bash
+kubectl -n nfs-quota-agent exec daemonset/nfs-quota-agent -- /nfs-quota-agent doctor \
+  --nfs-base-path=/export --nfs-server-path=/data --provisioner-name=nfs.csi.k8s.io
+```
+
+NFS 서버 노드에서는 `make build-linux`로 만든 바이너리를 사용합니다(이때 기준 경로는 export 디렉토리 자체입니다).
+
+```bash
+sudo ./nfs-quota-agent-linux-amd64 doctor --nfs-base-path=/data --nfs-server-path=/data \
+  --provisioner-name=nfs.csi.k8s.io --kubeconfig="$HOME/.kube/config"
+```
+
+각 항목은 `ok`, `warn`, `fail`, `skipped` 중 하나이며, `--format=json`은 같은 내용을 문서 하나로 출력합니다. 종료 코드는 실패한 항목이 없으면 `0`, 하나라도 있으면 `1`, 사용법 오류는 `2`입니다. `skipped`는 확인하지 못했다는 뜻입니다. 파드에서는 서버의 export 테이블과 자기 노드 이름을 볼 수 없어, 해당 항목은 대신 실행할 명령을 알려 줍니다. 노드에서 실행하면 매핑 파일의 경로가 파드 기준(`/export/...`)이라 `doctor`가 기준 경로 밖이라고 보고합니다.
+
+NFS 서버가 여러 대이면 다른 서버의 PV는 이 호스트에 디렉토리가 없습니다. 따라서 PV들이 둘 이상의 서버를 가리키면 `server-path`는 `fail` 없이 `warn`만 내고, 서버별 PV 수를 함께 보여 줍니다. 서버가 하나면 마지막 경로 요소로 매핑되거나 디렉토리가 없는 볼륨이 절반을 넘고 두 개 이상일 때만 `fail`입니다.
+
+active/standby 구성에서는 에이전트에 주는 `--ha-active-file`을 그대로 넘겨야 합니다. 넘기지 않으면 `doctor`가 standby의 파일시스템에 강제 여부를 묻고, 그곳의 읽기 전용 마운트는 `fail`로 보고됩니다. 넘겼고 파일이 없으면 `enforcement`는 `skipped`이며 다른 항목은 그대로 확인합니다.
+
 ## 사전 요구사항
 
 - Kubernetes 클러스터 (v1.29+; 차트는 QuotaPolicy CRD를 항상 설치하며, 이 CRD의 검증 규칙이 CEL `quantity()` 라이브러리를 사용합니다. 검증된 환경은 kind 1.32·kind 1.37(XFS만)·k3s 1.34(CI Air-Gap E2E)와 k3s 1.35·1.36(수동)입니다 — [`hack/compatibility-matrix.json`](hack/compatibility-matrix.json) 참고)

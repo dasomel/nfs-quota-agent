@@ -29,6 +29,7 @@ func commands() []command {
 		{name: "cleanup", summary: "Remove orphaned quotas", flags: runCleanup},
 		{name: "ui", summary: "Start web UI dashboard", flags: runUI},
 		{name: "audit", summary: "Query audit logs", flags: auditCmd},
+		{name: "doctor", summary: "Check that this host can enforce quotas (read-only)", flags: doctorCmd},
 		{name: "completion", summary: "Generate shell completion script", args: completion.Shells,
 			plain: func(args []string) { completion.RunCompletion(args, completionCommands()) }},
 		{name: "version", summary: "Print version information",

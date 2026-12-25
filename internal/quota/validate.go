@@ -22,11 +22,24 @@ import (
 	"unicode"
 )
 
-// validateQuotaArg rejects empty strings, strings containing whitespace,
-// single or double quotes, or control characters.
+// validateQuotaArg rejects empty strings, strings beginning with '-', and
+// strings containing whitespace, single or double quotes, or control
+// characters.
+//
+// D1: a leading '-' is refused for every value. Reason: values are passed as
+// their own argv elements, where the tools parse them as options (a base path
+// "-fcenable" reads as xfs_quota -f -c enable). No legitimate value has one:
+// paths are absolute or a base joined with a volume path, IDs are unsigned.
+// Cost: a relative base path or volume directory starting with '-' is refused.
+// Escape hatch: use an absolute base path ("./-name" does not help: joining
+// cleans it back to "-name").
 func validateQuotaArg(kind, value string) error {
 	if value == "" {
 		return fmt.Errorf("invalid %s %q: cannot be empty", kind, value)
+	}
+
+	if strings.HasPrefix(value, "-") {
+		return fmt.Errorf("invalid %s %q: begins with '-', which the quota tools read as an option", kind, value)
 	}
 
 	for _, r := range value {
@@ -75,6 +88,11 @@ func validateQuotaArg(kind, value string) error {
 // project's on-disk state as a match -- a false "verified" outcome, not
 // just a failure.
 func validateProjectName(projectName string) error {
+	// Ahead of validateQuotaArg, which refuses it too but cannot say why it
+	// matters for a name.
+	if strings.HasPrefix(projectName, "-") {
+		return fmt.Errorf("invalid projectName %q: collides with repquota -P's separator line ('---...') and would be skipped as one, not resolved", projectName)
+	}
 	if err := validateQuotaArg("projectName", projectName); err != nil {
 		return err
 	}
@@ -88,9 +106,6 @@ func validateProjectName(projectName string) error {
 	}
 	if strings.HasPrefix(projectName, "#") {
 		return fmt.Errorf("invalid projectName %q: a leading '#' is parsed as a numeric project ID row, not this name, and can resolve to a different project's path", projectName)
-	}
-	if strings.HasPrefix(projectName, "-") {
-		return fmt.Errorf("invalid projectName %q: collides with repquota -P's separator line ('---...') and would be skipped as one, not resolved", projectName)
 	}
 	return nil
 }

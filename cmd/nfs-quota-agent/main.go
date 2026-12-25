@@ -88,6 +88,7 @@ Commands:
   cleanup      Remove orphaned quotas (no matching PV)
   ui           Start web UI dashboard
   audit        Query audit logs
+  doctor       Check that this host can enforce quotas (read-only)
   completion   Generate shell completion script
   version      Print version information
 
@@ -117,6 +118,9 @@ Examples:
 
   # Query audit logs
   nfs-quota-agent audit --file=/var/log/nfs-quota-agent/audit.log
+
+  # Check the host and configuration (changes nothing)
+  nfs-quota-agent doctor --nfs-base-path=/export
 
   # Generate shell completion
   source <(nfs-quota-agent completion bash)
