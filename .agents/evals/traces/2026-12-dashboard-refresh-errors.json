@@ -7,6 +7,7 @@
     "paths": [
       "internal/ui/**",
       "internal/policy/**",
+      "internal/history/**",
       "docs/**"
     ]
   },
@@ -14,12 +15,12 @@
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "Page: per-source load state with notices and Retry, one request at a time per source and open file list with a 35 s bound and a still-loading notice, superseded answers dropped, stale, previous-filter and never-loaded markers, expansion/scroll/focus kept by row identity across a rebuild, unchanged tables not rebuilt, auto-refresh for every tab with a pause while hidden, active tab in the URL fragment. Server: GET /api/status answers 500 when the export cannot be listed; GetAllNamespacePolicies returns list failures, so GET /api/policies answers 500; /api/quotas, /api/trends and /api/policies order their rows totally. No deletion logic, response shape, chart, RBAC or quota code changed; the page now asks for a fresh orphan list after a scan or deletion instead of possibly joining an earlier request. Accessibility, pagination and CSP are not part of this change; the only mobile change is that the Retry button does not wrap."
+      "summary": "Page: per-source load state with notices and Retry, one request at a time per source and open file list with a 35 s bound and a still-loading notice, superseded answers dropped, stale, previous-filter and never-loaded markers, expansion/scroll/focus kept by row identity across a rebuild, unchanged tables not rebuilt, auto-refresh for every tab with a pause while hidden, active tab in the URL fragment. Server: GET /api/status answers 500 when the export cannot be listed; GetAllNamespacePolicies returns list failures, so GET /api/policies answers 500; /api/quotas, /api/trends and /api/policies order their rows totally. No deletion logic, response shape, chart, RBAC or quota code changed; the page now asks for a fresh orphan list after a scan or deletion instead of possibly joining an earlier request. Accessibility, pagination and CSP are not part of this change; the mobile changes are that the Retry button does not wrap and that file lists keep to the visible width of a sideways-scrolling table. A second fix round removed the dependency on AbortSignal.any and AbortSignal.timeout, ends a deletion run when its answer is shown (deleted rows leave the table, rows of an unknown outcome cannot be selected until a list loads; the deletion request and its 11 minute limit are unchanged), moved the still-loading notices to a line of fixed height in the header, and marks rows of a previous filter or range while the new one loads."
     },
     {
       "id": "e2",
       "type": "reproduction",
-      "summary": "On the previous page 16 of the first 17 new page tests failed (the en/ko key parity test already passed); the two server tests failed: /api/status answered 200 with zero directories for an unlistable export, and GetAllNamespacePolicies returned no error when a list failed. A later fix round, from an independent code review and a browser QA pass of commit 4609845, added tests that failed on that commit for: file lists written under another row or throwing when the row was not shown, rows sharing a path, hung and repeated requests, a failed filter or range presenting old data, a custom range before trends, Korean particle placeholders, an empty next-step label, the wrapping Retry button, and unstable row order (Go). The added hash-fallback and /api/policies 500 assertions were confirmed to fail against deliberately broken code.",
+      "summary": "On the previous page 16 of the first 17 new page tests failed (the en/ko key parity test already passed); the two server tests failed: /api/status answered 200 with zero directories for an unlistable export, and GetAllNamespacePolicies returned no error when a list failed. A later fix round, from an independent code review and a browser QA pass of commit 4609845, added tests that failed on that commit for: file lists written under another row or throwing when the row was not shown, rows sharing a path, hung and repeated requests, a failed filter or range presenting old data, a custom range before trends, Korean particle placeholders, an empty next-step label, the wrapping Retry button, and unstable row order (Go). The added hash-fallback and /api/policies 500 assertions were confirmed to fail against deliberately broken code. A second fix round added tests that failed on d0dcd30 for: loading and deleting without AbortSignal.any and AbortSignal.timeout, the run lock held while the list hung, the file-list width rule, unmarked rows during a filter or range change, the still-loading notice inside the boxes and file lists, and open file lists not reloaded on returning to Quotas. The page tie-break tests were confirmed to fail with either tie-break removed.",
       "evidence": [
         "artifact:internal/ui/dashboard_refresh_test.go",
         "artifact:internal/ui/server_test.go",
@@ -27,7 +28,8 @@
         "artifact:internal/ui/dashboard_loads_test.go",
         "artifact:internal/ui/dashboard_rows_test.go",
         "artifact:internal/ui/server_order_test.go",
-        "artifact:internal/history/order_test.go"
+        "artifact:internal/history/order_test.go",
+        "artifact:internal/ui/dashboard_feedback_test.go"
       ]
     },
     {
@@ -46,7 +48,7 @@
       "type": "regression_verification",
       "status": "passed",
       "summary": "go test -race ./... passes.",
-      "scope": "Go handler, history and policy tests against fakes, and the page script against a stub DOM in Node, which has no layout, focus model or real scrolling. An independent QA lane ran head 4609845 in headless Chromium over CDP against the real UI server with fake agent and Kubernetes clients: per-source errors, first-load unknown state, stale markers, state kept across refresh, out-of-order answers dropped, Quota Policies on the timer, hidden-document pause, hash routing, HTML in error text shown as text and unaffected part-1 deletion were observed passing; a hung request and the Retry button at 375 px were observed failing and were fixed afterwards. The commits of the fix round were not re-run in a browser by their author, and no screen reader or live cluster was used.",
+      "scope": "Go handler, history and policy tests against fakes, and the page script against a stub DOM in Node, which has no layout, focus model or real scrolling. An independent QA lane ran head 4609845 and head d0dcd30 in headless Chromium over CDP against the real UI server with fake agent and Kubernetes clients. On d0dcd30 it observed: one in-flight request per hung source, still-loading at about 5 s, error and Retry at about 35 s, other sources still refreshing, Retry aborting the old request, rows keeping their own files under search, filter and sort, equal-usage rows keeping one order over 10 refreshes while main reordered every time, the default order of the first 12 rows identical to main, and no uncaught exception in the console. The commits after d0dcd30 were not re-run in a browser by their author; the file-list CSS and the header line have not been seen in a browser. No screen reader or live cluster was used.",
       "evidence": [
         "test:go-test-race-./...",
         "test:go-test-internal-ui"
@@ -55,13 +57,13 @@
     {
       "id": "e5",
       "type": "completion_claim",
-      "summary": "Within the verified scope, a failed load is shown by its own source until that source succeeds, data that was not loaded is not shown as zero or empty, and a refresh keeps the operator's place."
+      "summary": "In the Node tests, a failed load is shown by its own source until that source succeeds, data that was not loaded is not shown as zero or empty, and a refresh keeps the operator's place. The second fix round is not verified in a browser."
     },
     {
       "id": "e6",
       "type": "task_outcome",
       "state": "A",
-      "summary": "Complete and verified"
+      "summary": "Implemented and verified by tests; the second fix round is not verified in a browser"
     }
   ]
 }
