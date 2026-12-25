@@ -167,7 +167,7 @@ In **Live mode** (cleanup.dryRun=false):
 1. Select orphans using checkboxes.
 2. Click the **Delete Selected** button.
 3. Check the listed paths in the confirmation panel and confirm. **Cancel** (focused when the panel opens) or `Escape` closes it without deleting.
-4. The listed orphans are removed in one request. While it runs, the delete buttons are disabled. An orphan still in its grace period is never deleted. Anything other than "all deleted" is shown as a warning (or as an error when the server refused or failed every path) and names each such path with the reason; a path no longer listed as an orphan is reported as possibly already deleted. If the answer is lost (network error, timeout, proxy error page), the outcome is reported as unknown and the list is reloaded: the server may have deleted some or all of the paths. If the list cannot be loaded, the error is shown and the old rows and the selection are kept.
+4. The listed orphans are removed in one request. While it runs, the delete buttons are disabled. An orphan still in its grace period is never deleted. Anything other than "all deleted" is shown as a warning (or as an error when the server refused or failed every path) and names each such path with the reason. "Nothing was deleted" is said only when nothing was attempted; after a failed removal the page says that the directory may be partly removed; a path no longer listed as an orphan is reported as possibly already deleted. If the answer is lost (network error, timeout, proxy error page), the outcome is reported as unknown and the list is reloaded: the server may have deleted some or all of the paths. If the list cannot be loaded, the error is shown and the old rows and the selection are kept.
 
 ---
 
@@ -241,7 +241,7 @@ The Web UI uses the following REST APIs:
 
 ### `POST /api/orphans/cleanup`
 
-Removes **every** orphan past its grace period. The body is JSON with `dryRun` (or `dry_run`), which defaults to `true`; the reply holds the counts `scanned`, `orphaned`, `eligible`, `skipped` and `cleaned`. A request without a body gets `400`. Unknown fields are ignored: a `paths` field here does not limit what is removed. To delete only named directories, use the route below.
+Removes **every** orphan past its grace period. The body is JSON with `dryRun` (or `dry_run`), which defaults to `true`; the reply holds the counts `scanned`, `orphaned`, `eligible`, `skipped` and `cleaned`. A request without a body gets `400`, and a body larger than 64 KiB gets `413`. Unknown fields are ignored: a `paths` field here does not limit what is removed. To delete only named directories, use the route below.
 
 ### `POST /api/orphans/delete-listed`
 
@@ -252,10 +252,10 @@ Removes only the listed paths. The dashboard uses it for both **Delete Selected*
 ```
 
 - `requestId` (required): 16 to 64 characters of `A-Z`, `a-z`, `0-9`, `_` or `-`, new for each deletion.
-- `paths` (required): an array of strings. An empty array removes nothing.
+- `paths` (required): an array of at most 10000 strings of at most 4096 bytes each. An empty array removes nothing.
 - `dryRun`: defaults to `true`.
 
-The server scans once and removes a listed path only if that scan reports it as an orphan past its grace period. `results` has one entry per requested path, in request order:
+The server scans once and removes a listed path only if that scan reports it as an orphan past its grace period. `results` has one entry per distinct requested path, in the order first listed; a repeated path is handled and reported once:
 
 ```json
 {"scanned": 12, "orphaned": 2, "eligible": 1, "skipped": 1, "cleaned": 1,
@@ -268,18 +268,17 @@ The server scans once and removes a listed path only if that scan reports it as 
 | `would_delete` | Would be removed (`dryRun` true) |
 | `not_found` | Not in the server's orphan scan; it may already have been deleted |
 | `grace_period` | Still within the grace period |
-| `duplicate` | Listed earlier in the same request |
-| `failed` | Removal failed; `error` holds the reason |
+| `failed` | Removal failed; `error` holds the reason. The directory may be partly removed |
 
-**Repeats.** A request with a `requestId` seen before gets the first request's answer and deletes nothing more; if the first is still running, the repeat waits for it. Browsers may re-send a POST by themselves when a connection drops, which this covers. The repeat's other fields are not compared with the first. The record is in memory: it holds the answers of the last 32 runs (16 MiB in total, but always the newest) for up to 5 minutes, and is not shared between replicas or kept across restarts.
+**Repeats.** A request with a `requestId` seen before gets the first request's answer and deletes nothing more; if the first is still running, the repeat waits for it. Browsers may re-send a POST by themselves when a connection drops, which this covers. The repeat's other fields are not compared with the first. The record is in memory: it holds the last 32 runs, those in progress included, and at most 16 MiB of answers for up to 5 minutes, and is not shared between replicas or kept across restarts. While 32 runs are in progress a new `requestId` gets `429` with `"code": "too_many_runs"` and nothing is removed. An answer above 16 MiB is sent in full once; a repeat gets `200` with `"code": "result_too_large"`, `cleaned` and `notDeleted` instead of `results`, and deletes nothing.
 
-**Errors.** A missing or malformed `requestId` or `paths`, and malformed JSON, get `400`; a body larger than 4 MiB gets `413`. If the scan fails (for example the PVs cannot be listed), the reply is `500` with `"code": "scan_failed"` and nothing is removed. The checks for cleanup being enabled, dry-run mode, HA standby, authentication and cross-origin requests are those of `/api/orphans/cleanup`.
+**Errors.** A missing or malformed `requestId` or `paths`, and malformed JSON, get `400`; a path longer than 4096 bytes gets `400`; more than 10000 paths, or a body larger than 4 MiB, gets `413`. If the scan fails (for example the PVs cannot be listed), the reply is `500` with `"code": "scan_failed"` and nothing is removed. The checks for cleanup being enabled, dry-run mode, HA standby, authentication and cross-origin requests are those of `/api/orphans/cleanup`.
 
 **Limits.** Grace periods are judged by the one scan at the start of the run. A directory that is removed and created again while a long run is in progress can be deleted without a new grace period.
 
 **Older agents.** An agent without this route answers it with the dashboard page (`200`, `text/html`) and deletes nothing. The dashboard reports that listed deletion is not supported; reload the page or upgrade the agent.
 
-`GET /api/orphans` answers `500` with `{"error": ...}` when the scan fails, instead of an empty list.
+`GET /api/orphans`, `POST /api/orphans/scan` and `POST /api/orphans/delete` answer `500` with `{"error": ...}` when the scan fails, instead of an empty list or `orphan not found`.
 
 ---
 

@@ -143,7 +143,7 @@ orphans.find(o => o.dirName === 'd').canDelete = false;
 await confirmDelete();
 const r = result();
 assert.strictEqual(r.color, 'var(--color-status-warning)', r.text);
-assert.ok(r.text.startsWith('Deleted 1 of 4 directories.') && r.text.includes('Refused or failed: 2.') &&
+assert.ok(r.text.startsWith('Deleted 1 of 4 directories.') && r.text.includes('Deletion failed for 1 of 4') && r.text.includes('Refused: 1.') &&
   r.text.includes('No longer listed: 1.'), r.text);
 for (const want of ['/x/b: device busy', '/x/c: no longer listed as an orphan here — it may already have been deleted',
   '/x/d: back within its grace period']) {
@@ -191,7 +191,7 @@ func TestOrphanStringsExistInBothLanguages(t *testing.T) {
 	runOrphanPage(t, `
 const keys = ['selectionDropped', 'confirmListLabel', 'confirmDeleteSelected', 'cleanupSummary', 'confirmCleanup',
   'cleanupNotAllowed', 'cleanupNothingEligible', 'deleteDone', 'deletePartial', 'deleteAllFailed', 'deleteSignedOut',
-  'deleteRefused', 'deleteUnknown', 'listRefreshed', 'listNotRefreshed', 'deleting', 'confirmDeleteSelectedBtn',
+  'deleteRefused', 'deleteFailed', 'deleteSummary', 'deleteUnknown', 'listRefreshed', 'listNotRefreshed', 'deleting', 'confirmDeleteSelectedBtn',
   'reasonNotFound', 'reasonGracePeriod', 'scannedCount', 'yesCleanUp', 'deleteAllGone', 'deleteCountRefused',
   'deleteCountGone', 'deleteCountUnknown', 'deleteUnexpected', 'noResult', 'deleteUnsupported', 'loadingPreview',
   'orphanLoadFailed', 'orphanListStale', 'scanDone', 'infoOrphansFound'];
@@ -574,11 +574,11 @@ assert.ok(text('cleanupConfirmMessage').includes('Delete these 2 directories pas
 failures['/x/a'] = failures['/x/b'] = 'busy';
 await confirmDelete();
 assert.strictEqual(result().text.split('\n')[0],
-  'Nothing was deleted. The server refused or failed 2 of 2 directories. Scanned: 7 directories.');
+  'Deletion failed for 2 of 2 directories. A failed directory may be partly removed. Scanned: 7 directories.');
 toggleLanguage();
 await settle();
 const head = result().text.split('\n')[0];
-assert.ok(head.startsWith('아무것도 삭제하지 못했습니다.') && head.endsWith('.') && !head.includes('{') && !head.includes(':.'), head);
+assert.ok(head.startsWith('디렉토리 2개 중 2개의 삭제에 실패했습니다.') && head.endsWith('.') && !head.includes('{') && !head.includes(':.'), head);
 `)
 }
 
@@ -617,4 +617,76 @@ assert.strictEqual(document.activeElement, button('cleanUpBtn'));
 			t.Errorf("not focusable: %s", want)
 		}
 	}
+}
+
+// "Nothing was deleted" only for refusals made before any removal: a failed one
+// may have removed part of the directory.
+func TestFailedRemovalDoesNotClaimNothingWasDeleted(t *testing.T) {
+	runOrphanPage(t, `
+const run = async results => {
+  orphans = [orphan('a'), orphan('b')];
+  await fetchOrphans();
+  api['/api/orphans/delete-listed'] = () => [200, { scanned: 1, results }];
+  await showCleanupConfirmPanel();
+  await confirmDelete();
+  return result();
+};
+const failed = n => ({ path: '/x/' + n, code: 'failed', error: 'msg-' + n });
+const grace = n => ({ path: '/x/' + n, code: 'grace_period' });
+for (const results of [[failed('a'), failed('b')], [failed('a'), grace('b')]]) {
+  const r = await run(results);
+  assert.strictEqual(r.color, 'var(--color-status-critical)', r.text);
+  const head = r.text.split('\\n')[0];
+  assert.ok(head.startsWith('Deletion failed') && head.includes('partly removed') && !r.text.includes('Nothing was deleted'), r.text);
+  assert.ok(r.text.includes('/x/a: msg-a'), r.text);
+  toggleLanguage();
+  await settle();
+  assert.ok(result().text.includes('일부만 삭제') && !result().text.includes('아무것도 삭제'), result().text);
+  toggleLanguage();
+  await settle();
+}
+const r = await run([grace('a'), grace('b')]);
+assert.ok(r.text.startsWith('Nothing was deleted.') && !r.text.includes('partly'), r.text);
+`)
+}
+
+func TestCompactReplayIsAWarning(t *testing.T) {
+	runOrphanPage(t, `
+orphans = [orphan('a'), orphan('b'), orphan('c')];
+await fetchOrphans();
+await showCleanupConfirmPanel();
+api['/api/orphans/delete-listed'] = () => [200, { code: 'result_too_large', error: 'server text', cleaned: 2, notDeleted: 1 }];
+await confirmDelete();
+const r = result();
+assert.strictEqual(r.color, 'var(--color-status-warning)', r.text);
+assert.ok(r.text.includes('already finished: 2 deleted, 1 not deleted'), r.text);
+assert.ok(!/Nothing was deleted|Successfully|Outcome unknown/.test(r.text), r.text);
+toggleLanguage();
+await settle();
+assert.ok(result().text.includes('이미 끝났습니다'), result().text);
+`)
+}
+
+func TestTooManyPathsAndTooManyRunsSayNothingWasDeleted(t *testing.T) {
+	runOrphanPage(t, `
+orphans = [orphan('a')];
+for (const [status, body] of [[413, { error: 'too many paths' }], [429, { error: 'too many runs', code: 'too_many_runs' }]]) {
+  await fetchOrphans();
+  api['/api/orphans/delete-listed'] = () => [status, body];
+  await showCleanupConfirmPanel();
+  await confirmDelete();
+  const r = result();
+  assert.strictEqual(r.color, 'var(--color-status-critical)', r.text);
+  assert.ok(r.text.includes('Nothing was deleted: ' + body.error), r.text);
+}
+`)
+}
+
+func TestFailedScanIsShown(t *testing.T) {
+	runOrphanPage(t, `
+api['/api/orphans/scan'] = () => [500, { error: 'list PVs: boom' }];
+await scanOrphans();
+assert.ok(text('error').includes('list PVs: boom'), text('error'));
+assert.ok(!text('cleanupResultMessage').includes('Scan completed'));
+`)
 }

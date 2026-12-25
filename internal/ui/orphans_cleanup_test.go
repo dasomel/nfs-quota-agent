@@ -87,8 +87,9 @@ func TestListedNeverDeletesWhatIsNotAnEligibleOrphan(t *testing.T) {
 	if code != http.StatusOK || !reflect.DeepEqual(agent.removedPaths, []string{"/base/a"}) {
 		t.Fatalf("status %d, removed %v", code, agent.removedPaths)
 	}
-	want := []string{"not_found", "not_found", "not_found", "not_found", "not_found", "not_found", "duplicate",
-		"grace_period", "deleted", "duplicate"}
+	// The null entry is "" again, and /base/a is listed twice.
+	want := []string{"not_found", "not_found", "not_found", "not_found", "not_found", "not_found",
+		"grace_period", "deleted"}
 	if !reflect.DeepEqual(reply.codes(), want) || reply.Results[1].Path != "/base/x/../a" {
 		t.Fatalf("results %+v", reply.Results)
 	}
@@ -336,16 +337,17 @@ func TestListedRecordIsBoundedInBytes(t *testing.T) {
 	now := time.Unix(1000, 0)
 	for i := range 5 {
 		run, _ := runs.get(strconv.Itoa(i), now, true)
-		runs.finish(run, 200, make([]byte, cleanupRunsMaxSize/2), now)
+		runs.finish(run, 200, make([]byte, cleanupRunsMaxSize/2), nil, now)
 	}
 	if len(runs.byID) != 2 || runs.size > cleanupRunsMaxSize {
 		t.Fatalf("%d runs, %d bytes", len(runs.byID), runs.size)
 	}
-	// One answer above the limit is still kept, so its repeat is answered.
+	// Of an answer above the limit only the compact form is kept.
 	run, _ := runs.get("big", now, true)
-	runs.finish(run, 200, make([]byte, cleanupRunsMaxSize+1), now)
-	if got, _ := runs.get("big", now, false); got == nil || len(runs.byID) != 1 {
-		t.Fatalf("%d runs", len(runs.byID))
+	runs.finish(run, 500, make([]byte, cleanupRunsMaxSize+1), []byte("compact"), now)
+	got, _ := runs.get("big", now, false)
+	if got == nil || got.status != 200 || string(got.body) != "compact" || runs.size > cleanupRunsMaxSize {
+		t.Fatalf("record %+v, %d bytes", got, runs.size)
 	}
 }
 

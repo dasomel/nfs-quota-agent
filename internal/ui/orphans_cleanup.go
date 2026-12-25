@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -29,8 +30,17 @@ import (
 )
 
 // Limits of a listed deletion.
+//
+// D34: one request names at most maxListedPaths paths of at most
+// maxListedPathLen (PATH_MAX) bytes, in at most maxListedBody bytes, so the rows,
+// audit records and memory of one run are bounded. Cost: a longer list is refused
+// whole; the body bound is the tighter one for very long paths (an average above
+// about 400 bytes at the full count). Escape hatch: /api/orphans/cleanup removes
+// everything eligible without a list.
 const (
 	maxListedBody      = 4 << 20
+	maxListedPaths     = 10000
+	maxListedPathLen   = 4096
 	listedWriteTimeout = 10 * time.Minute
 
 	cleanupRunTTL      = 5 * time.Minute
@@ -40,12 +50,14 @@ const (
 
 var requestIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
 
-// D2: listed deletion is idempotent per requestId. A browser re-sends a POST by
+// D33: listed deletion is idempotent per requestId. A browser re-sends a POST by
 // itself when the connection drops before the answer; without this the second
 // request reports not_found for everything the first one deleted. A repeat gets
 // the first run's answer, waiting for it if it is still running. Cost: up to
-// cleanupRunsMax answers (cleanupRunsMaxSize bytes, or the newest one if that
-// alone is larger) stay in memory for cleanupRunTTL. The record is per process:
+// cleanupRunsMax runs, in progress ones included, and cleanupRunsMaxSize bytes
+// of finished answers stay in memory for cleanupRunTTL; a new ID is refused
+// while cleanupRunsMax runs are in progress, and a repeat of an answer above the
+// size bound gets only its counts. The record is per process:
 // after a restart, on another replica, or once evicted, a repeat runs again and
 // answers not_found for what is already gone. The repeat's body is not compared
 // with the first one. An ID reveals nothing new: reading a record needs the same
@@ -67,7 +79,8 @@ type cleanupRun struct {
 }
 
 // get returns the run recorded for id. With claim, it records a new one if there
-// is none, and first reports that the caller has to perform it.
+// is none, and first reports that the caller has to perform it; run is nil if
+// there is no room for another run in progress.
 func (c *cleanupRuns) get(id string, now time.Time, claim bool) (run *cleanupRun, first bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -75,17 +88,26 @@ func (c *cleanupRuns) get(id string, now time.Time, claim bool) (run *cleanupRun
 	if run = c.byID[id]; run != nil || !claim {
 		return run, false
 	}
+	if len(c.byID)-len(c.finished) >= cleanupRunsMax {
+		return nil, false
+	}
 	if c.byID == nil {
 		c.byID = make(map[string]*cleanupRun)
 	}
 	run = &cleanupRun{id: id, done: make(chan struct{})}
 	c.byID[id] = run
+	c.evict(now) // the oldest finished answer makes room
 	return run, true
 }
 
-func (c *cleanupRuns) finish(run *cleanupRun, status int, body []byte, now time.Time) {
+// finish records the answer of run; compact is kept instead of a body above the
+// size bound.
+func (c *cleanupRuns) finish(run *cleanupRun, status int, body, compact []byte, now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if len(body) > cleanupRunsMaxSize {
+		status, body = http.StatusOK, compact
+	}
 	run.status, run.body, run.at = status, body, now
 	c.finished = append(c.finished, run)
 	c.size += len(body)
@@ -96,8 +118,8 @@ func (c *cleanupRuns) finish(run *cleanupRun, status int, body []byte, now time.
 func (c *cleanupRuns) evict(now time.Time) {
 	for len(c.finished) > 0 {
 		oldest := c.finished[0]
-		if now.Sub(oldest.at) < cleanupRunTTL && len(c.finished) <= cleanupRunsMax &&
-			(c.size <= cleanupRunsMaxSize || len(c.finished) == 1) {
+		if now.Sub(oldest.at) < cleanupRunTTL && len(c.byID) <= cleanupRunsMax &&
+			c.size <= cleanupRunsMaxSize {
 			return
 		}
 		c.finished[0] = nil
@@ -108,8 +130,9 @@ func (c *cleanupRuns) evict(now time.Time) {
 }
 
 // orphanResult says what happened to one requested path. Code is one of
-// "deleted", "would_delete" (dryRun), "not_found", "grace_period",
-// "duplicate" or "failed"; Error is set for "failed".
+// "deleted", "would_delete" (dryRun), "not_found", "grace_period" or "failed";
+// Error is set for "failed". Only "failed" may have removed part of the
+// directory.
 type orphanResult struct {
 	Path  string `json:"path"`
 	Code  string `json:"code"`
@@ -160,6 +183,17 @@ func (ui *Server) handleAPIOrphansDeleteListed(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, "paths must be an array of strings")
 		return
 	}
+	if len(paths) > maxListedPaths {
+		writeError(w, http.StatusRequestEntityTooLarge,
+			fmt.Sprintf("too many paths: %d, at most %d per request", len(paths), maxListedPaths))
+		return
+	}
+	for _, path := range paths {
+		if len(path) > maxListedPathLen {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("a path is longer than %d bytes", maxListedPathLen))
+			return
+		}
+	}
 	if !requestIDPattern.MatchString(req.RequestID) {
 		writeError(w, http.StatusBadRequest, "requestId must be 16 to 64 characters of A-Z, a-z, 0-9, _ or -")
 		return
@@ -196,27 +230,59 @@ func (ui *Server) handleAPIOrphansDeleteListed(w http.ResponseWriter, r *http.Re
 	}
 
 	run, first := ui.cleanupRuns.get(req.RequestID, ui.clock(), true)
-	if first {
+	switch {
+	case run == nil:
+		w.WriteHeader(http.StatusTooManyRequests)
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"error": "too many deletion runs are in progress; try again later", "code": "too_many_runs"})
+	case first:
 		// The client going away must not fail the run its repeat will read.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), listedWriteTimeout)
 		defer cancel()
-		ui.performRun(ctx, run, paths, dryRun)
+		// Written from here, not from the record: that may hold only the counts.
+		status, body := ui.performRun(ctx, run, paths, dryRun)
+		w.WriteHeader(status)
+		_, _ = w.Write(body)
+	default:
+		answerRun(w, r, run)
 	}
-	answerRun(w, r, run)
 }
 
-func (ui *Server) performRun(ctx context.Context, run *cleanupRun, paths []string, dryRun bool) {
+func (ui *Server) performRun(ctx context.Context, run *cleanupRun, paths []string, dryRun bool) (status int, body []byte) {
 	// Kept if the run panics, so that waiting repeats are released.
-	status, body := http.StatusInternalServerError, []byte(`{"error":"the deletion run did not finish"}`)
-	defer func() { ui.cleanupRuns.finish(run, status, body, ui.clock()) }()
+	status, body = http.StatusInternalServerError, []byte(`{"error":"the deletion run did not finish"}`)
+	var compact []byte
+	defer func() { ui.cleanupRuns.finish(run, status, body, compact, ui.clock()) }()
 
 	code, reply := ui.deleteListed(ctx, paths, dryRun)
 	encoded, err := json.Marshal(reply)
 	if err != nil {
 		slog.Error("Failed to encode the deletion result", "error", err)
-		return
+		return status, body
 	}
-	status, body = code, append(encoded, '\n')
+	cleaned, _ := reply["cleaned"].(int)
+	compact = compactResult(cleaned, countUnique(paths)-cleaned)
+	return code, append(encoded, '\n')
+}
+
+// compactResult is what a repeat is told when the answer was too large to keep.
+func compactResult(cleaned, notDeleted int) []byte {
+	encoded, _ := json.Marshal(map[string]interface{}{ // strings and ints only
+		"code": "result_too_large",
+		"error": fmt.Sprintf("this run already finished: %d deleted, %d not deleted; "+
+			"the result is too large to replay in full; refresh the list", cleaned, notDeleted),
+		"cleaned":    cleaned,
+		"notDeleted": notDeleted,
+	})
+	return append(encoded, '\n')
+}
+
+func countUnique(paths []string) int {
+	seen := make(map[string]bool, len(paths))
+	for _, path := range paths {
+		seen[path] = true
+	}
+	return len(seen)
 }
 
 func answerRun(w http.ResponseWriter, r *http.Request, run *cleanupRun) {
@@ -230,6 +296,7 @@ func answerRun(w http.ResponseWriter, r *http.Request, run *cleanupRun) {
 
 // deleteListed removes those of paths that one scan reports as past their grace
 // period. A path is only ever matched against that scan, never used as given.
+// A repeated path is handled and reported once.
 func (ui *Server) deleteListed(ctx context.Context, paths []string, dryRun bool) (int, map[string]interface{}) {
 	orphans, err := ui.agent.ListOrphans(ctx)
 	if err != nil {
@@ -251,11 +318,13 @@ func (ui *Server) deleteListed(ctx context.Context, paths []string, dryRun bool)
 	seen := make(map[string]bool, len(paths))
 	results := make([]orphanResult, 0, len(paths))
 	for _, path := range paths {
+		if seen[path] {
+			continue
+		}
+		seen[path] = true
 		result := orphanResult{Path: path}
 		orphan, found := byPath[path]
 		switch {
-		case seen[path]:
-			result.Code = "duplicate"
 		case !found:
 			result.Code = "not_found"
 		case !orphan.CanDelete:
@@ -276,7 +345,6 @@ func (ui *Server) deleteListed(ctx context.Context, paths []string, dryRun bool)
 			result.Code = "deleted"
 			cleaned++
 		}
-		seen[path] = true
 		results = append(results, result)
 	}
 

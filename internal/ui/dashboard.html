@@ -1319,14 +1319,16 @@
                 deleting: "Deleting {total}…",
                 deleteDone: "Successfully deleted {deleted} of {total} {total:directory|directories}.",
                 deletePartial: "Deleted {deleted} of {total} {total:directory|directories}.",
-                deleteAllFailed: "Nothing was deleted. The server refused or failed {refused} of {total} {total:directory|directories}.",
+                deleteAllFailed: "Nothing was deleted. The server refused {refused} of {total} {total:directory|directories}.",
                 deleteAllGone: "{gone} of {total} {total:directory is|directories are} no longer listed as orphaned here and may already have been deleted.",
-                deleteCountRefused: "Refused or failed: {refused}.",
+                deleteCountRefused: "Refused: {refused}.",
+                deleteFailed: "Deletion failed for {failed} of {total} {total:directory|directories}. A failed directory may be partly removed.",
                 deleteCountGone: "No longer listed: {gone}.",
                 deleteCountUnknown: "Outcome unknown: {unknown}.",
                 deleteUnexpected: "The answer also held {unexpected} unexpected {unexpected:result|results}, which {unexpected:was|were} ignored.",
                 noResult: "no result received; outcome unknown",
                 deleteUnsupported: "This agent does not support deleting listed directories, so nothing was sent to be deleted by it. Reload the page or upgrade the agent.",
+                deleteSummary: "This deletion already finished: {deleted} deleted, {left} not deleted (a failed one may be partly removed). The result is too large to show in full. Check the list before trying again.",
                 deleteRefused: "Nothing was deleted: {error}",
                 deleteUnknown: "Outcome unknown: the server may have deleted some or all of the {total} {total:directory|directories} ({error}).",
                 listRefreshed: "The list has been refreshed.",
@@ -1543,14 +1545,16 @@
                 deleting: "{total}개 삭제 중…",
                 deleteDone: "디렉토리 {total}개 중 {deleted}개를 성공적으로 삭제했습니다.",
                 deletePartial: "디렉토리 {total}개 중 {deleted}개를 삭제했습니다.",
-                deleteAllFailed: "아무것도 삭제하지 못했습니다. 서버가 디렉토리 {total}개 중 {refused}개를 거부했거나 삭제에 실패했습니다.",
+                deleteAllFailed: "아무것도 삭제하지 않았습니다. 서버가 디렉토리 {total}개 중 {refused}개를 거부했습니다.",
                 deleteAllGone: "디렉토리 {total}개 중 {gone}개는 이제 여기의 고아 목록에 없습니다. 이미 삭제되었을 수 있습니다.",
-                deleteCountRefused: "거부 또는 실패: {refused}개.",
+                deleteCountRefused: "거부: {refused}개.",
+                deleteFailed: "디렉토리 {total}개 중 {failed}개의 삭제에 실패했습니다. 실패한 디렉토리는 일부만 삭제되었을 수 있습니다.",
                 deleteCountGone: "목록에 없음: {gone}개.",
                 deleteCountUnknown: "결과를 알 수 없음: {unknown}개.",
                 deleteUnexpected: "응답에 예상하지 않은 결과 {unexpected}개가 있어 무시했습니다.",
                 noResult: "결과를 받지 못해 알 수 없습니다",
                 deleteUnsupported: "이 에이전트는 나열한 디렉토리만 삭제하는 기능을 지원하지 않아, 이 에이전트에는 삭제 요청이 전달되지 않았습니다. 페이지를 새로 고치거나 에이전트를 업그레이드하세요.",
+                deleteSummary: "이 삭제 작업은 이미 끝났습니다. {deleted}개 삭제, {left}개는 삭제하지 못했습니다(실패한 항목은 일부만 삭제되었을 수 있습니다). 결과가 너무 커서 전부 표시할 수 없습니다. 다시 시도하기 전에 목록을 확인하세요.",
                 deleteRefused: "아무것도 삭제하지 않았습니다: {error}",
                 deleteUnknown: "결과를 알 수 없습니다. 서버가 디렉토리 {total}개 중 일부 또는 전부를 삭제했을 수 있습니다 ({error}).",
                 listRefreshed: "목록을 새로 고쳤습니다.",
@@ -2999,7 +3003,13 @@
                 if (page || response.status === 404 || response.status === 405) return { unsupported: true };
                 const data = await response.json();
                 if (response.ok && Array.isArray(data.results)) return { results: data.results, scanned: data.scanned };
-                const refused = REFUSAL_STATUSES.includes(response.status) || data.code === 'scan_failed';
+                // A repeat of a finished run whose answer was not kept in full.
+                if (response.ok && data.code === 'result_too_large') {
+                    return { summary: { deleted: data.cleaned, left: data.notDeleted } };
+                }
+                // The codes are the agent's own, so a proxy's 429 stays unknown.
+                const refused = REFUSAL_STATUSES.includes(response.status) ||
+                    data.code === 'scan_failed' || data.code === 'too_many_runs';
                 if (refused && data.error) return { refused: data.error };
                 return { unknown: 'HTTP ' + response.status };
             } catch (err) {
@@ -3021,7 +3031,7 @@
                 const r = byPath.get(path);
                 const code = r && r.code;
                 const kind = code === 'deleted' ? 'deleted' : code === 'not_found' ? 'gone'
-                    : code === 'grace_period' || code === 'failed' ? 'refused' : 'unknown';
+                    : code === 'grace_period' ? 'refused' : code === 'failed' ? 'failed' : 'unknown';
                 return { path, kind, code, error: r && r.error };
             });
             return { items, unexpected };
@@ -3037,18 +3047,20 @@
 
         function showDeleteResults(kind, paths, outcome) {
             const { items, unexpected } = matchResults(paths, outcome.results);
-            const counts = { total: paths.length, deleted: 0, refused: 0, gone: 0, unknown: 0, unexpected };
+            const counts = { total: paths.length, deleted: 0, refused: 0, failed: 0, gone: 0, unknown: 0, unexpected };
             items.forEach(item => counts[item.kind]++);
             items.filter(item => item.kind !== 'unknown').forEach(item => selectedOrphans.delete(item.path));
             const complete = counts.deleted === counts.total && !unexpected;
-            const refused = counts.refused === counts.total && !unexpected;
+            const none = counts.refused + counts.failed === counts.total && !unexpected;
             showCleanupResult(() => {
                 const head = [];
                 if (counts.deleted === counts.total) head.push(fillMessage('deleteDone', counts));
                 else if (counts.refused === counts.total) head.push(fillMessage('deleteAllFailed', counts));
                 else if (counts.gone === counts.total) head.push(fillMessage('deleteAllGone', counts));
                 else {
-                    head.push(fillMessage('deletePartial', counts));
+                    // "Nothing was deleted" is never said once a removal has failed.
+                    if (counts.deleted || !counts.failed) head.push(fillMessage('deletePartial', counts));
+                    if (counts.failed) head.push(fillMessage('deleteFailed', counts));
                     if (counts.refused) head.push(fillMessage('deleteCountRefused', counts));
                     if (counts.gone) head.push(fillMessage('deleteCountGone', counts));
                     if (counts.unknown) head.push(fillMessage('deleteCountUnknown', counts));
@@ -3060,7 +3072,7 @@
                 const lines = items.filter(item => item.kind !== 'deleted')
                     .map(item => item.path + ': ' + deleteFailureText(item));
                 return [head.join(' '), ...lines].join('\n');
-            }, complete ? false : refused ? 'error' : true);
+            }, complete ? false : none ? 'error' : true);
         }
 
         async function runDelete(state) {
@@ -3092,6 +3104,8 @@
                     showSelectionNotice([]);
                     if (outcome.unsupported) {
                         showCleanupResult(() => translations[currentLang].deleteUnsupported, 'error');
+                    } else if (outcome.summary) {
+                        showCleanupResult(() => fillMessage('deleteSummary', outcome.summary), true);
                     } else if (outcome.refused) {
                         showCleanupResult(() => fillMessage('deleteRefused', { error: outcome.refused }), 'error');
                     } else {
@@ -3178,7 +3192,7 @@
         function showCleanupResult(msg, level = false) {
             const message = document.getElementById('cleanupResultMessage');
             const panel = document.getElementById('cleanupResultPanel');
-            // level: false success, true warning, 'error' nothing was done, 'info' progress.
+            // level: false success, true warning, 'error' all refused or failed, 'info' progress.
             const color = level === 'error' ? 'var(--color-status-critical)' : level === 'info' ? 'var(--color-ink-secondary)'
                 : level ? 'var(--color-status-warning)' : '#22c55e';
             panel.style.display = 'flex'; // shown first, so the text change is announced

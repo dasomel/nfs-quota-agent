@@ -20,10 +20,13 @@ limitations under the License.
 package ui
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -190,7 +193,7 @@ type Server struct {
 	pvPending *pvFlight
 	pvTimeout time.Duration // test override of pvListTimeout
 
-	cleanupRuns cleanupRuns // D2: results of recent listed deletions
+	cleanupRuns cleanupRuns // D33: results of recent listed deletions
 }
 
 // D11: unauthenticated callers control how often a rejection happens and how
@@ -814,8 +817,11 @@ func (ui *Server) handleAPIOrphansDelete(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	ctx := r.Context()
-	orphans := ui.agent.GetOrphans(ctx)
+	orphans, err := ui.agent.ListOrphans(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 
 	var targetOrphan *OrphanInfo
 	for _, o := range orphans {
@@ -1240,14 +1246,23 @@ func (ui *Server) handleAPIOrphansScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx := r.Context()
-	orphans := ui.agent.GetOrphans(ctx)
+	orphans, err := ui.agent.ListOrphans(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
 		"orphans": orphans,
 		"count":   len(orphans),
 	})
 }
+
+// D35: /api/orphans/cleanup reads two booleans, so its body is bounded. It is
+// read whole, so that padding after the value counts too; any other read error
+// is left to the decoder, as before. Cost: a larger body is refused. Escape
+// hatch: none needed, send only the two fields.
+const maxCleanupBody = 64 << 10
 
 func (ui *Server) handleAPIOrphansCleanup(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
@@ -1268,7 +1283,13 @@ func (ui *Server) handleAPIOrphansCleanup(w http.ResponseWriter, r *http.Request
 		DryRun  *bool `json:"dryRun"`
 		DryRun2 *bool `json:"dry_run"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxCleanupBody))
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		refuseBody(w, err, "invalid request body")
+		return
+	}
+	if err := json.NewDecoder(bytes.NewReader(data)).Decode(&req); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid request body"})
 		return
