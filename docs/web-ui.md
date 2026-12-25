@@ -145,7 +145,7 @@ Manage orphaned directories (requires `--enable-auto-cleanup`).
 
 **Features:**
 - **Scan Now**: Trigger an immediate orphan directory scan.
-- **Clean Up**: Opens an inline confirmation panel that lists every orphan past its grace period (path, size, age) and, once confirmed, deletes exactly those paths, one request each. A directory that becomes eligible while the panel is open is not deleted.
+- **Clean Up**: Opens an inline confirmation panel that lists every orphan past its grace period (path, size, age) and, once confirmed, deletes exactly those paths in one request. A directory that becomes eligible while the panel is open is not deleted.
 - **Checkbox selection**: Select individual orphans for target removal. Orphans still in their grace period show a disabled checkbox and cannot be selected. The selection survives refreshes; a selected directory that is no longer listed or deletable is removed from it, with a notice.
 - **Delete Selected**: Delete the selected orphans (Live mode only), after a confirmation panel that lists them.
 - **Btrfs notice**: When running on a Btrfs filesystem, project/projid-based orphan cleanup is disabled since Btrfs enforces quotas via qgroups.
@@ -167,7 +167,7 @@ In **Live mode** (cleanup.dryRun=false):
 1. Select orphans using checkboxes.
 2. Click the **Delete Selected** button.
 3. Check the listed paths in the confirmation panel and confirm. **Cancel** (focused when the panel opens) or `Escape` closes it without deleting.
-4. The listed orphans are removed. An orphan still in its grace period is refused by the server (`403`) and never deleted. If any deletion fails, the result is shown as a warning (or as an error when nothing was deleted) and names each failed path with the reason.
+4. The listed orphans are removed in one request. While it runs, the delete buttons are disabled. An orphan still in its grace period is never deleted. If any deletion fails, the result is shown as a warning (or as an error when nothing was deleted) and names each failed path with the reason. If the answer is lost (network error, timeout, proxy error page), the outcome is reported as unknown and the list is refreshed: the server may have deleted some or all of the paths.
 
 ---
 
@@ -237,6 +237,34 @@ The Web UI uses the following REST APIs:
 | `/api/trends` | GET | Usage trends |
 | `/api/policies` | GET | Namespace policies |
 | `/api/violations` | GET | Policy violations |
+
+### `POST /api/orphans/cleanup`
+
+The body is JSON with `dryRun` (or `dry_run`), which defaults to `true`. Without `paths`, every orphan past its grace period is removed and the reply holds only the counts `scanned`, `orphaned`, `eligible`, `skipped` and `cleaned`. A request without a body gets `400`. Bodies larger than 4 MiB get `413`.
+
+With `paths`, only the listed paths are considered:
+
+```json
+{"dryRun": false, "paths": ["/export/team-a/old-claim"]}
+```
+
+The server scans once and removes a listed path only if that scan reports it as an orphan past its grace period. The reply adds `results`, one entry per requested path in request order:
+
+```json
+{"scanned": 12, "orphaned": 2, "eligible": 1, "skipped": 1, "cleaned": 1,
+ "results": [{"path": "/export/team-a/old-claim", "code": "deleted"}]}
+```
+
+| `code` | Meaning |
+|--------|---------|
+| `deleted` | Removed |
+| `would_delete` | Would be removed (`dryRun` true) |
+| `not_found` | Not in the server's orphan scan |
+| `grace_period` | Still within the grace period |
+| `duplicate` | Listed earlier in the same request |
+| `failed` | Removal failed; `error` holds the reason |
+
+An empty list removes nothing. `paths` that is `null` or not an array of strings, and malformed JSON, get `400`. If the scan itself fails (for example the PVs cannot be listed), the reply is `500` with `"code": "scan_failed"` and nothing is removed. The checks for cleanup being enabled, dry-run mode, HA standby, authentication and cross-origin requests are the same with or without `paths`.
 
 ---
 

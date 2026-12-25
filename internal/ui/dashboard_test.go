@@ -34,7 +34,8 @@ function element() {
   const el = { innerHTML: '', textContent: '', value: '', title: '', style: {}, dataset: {}, listeners: {},
     classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
     addEventListener(t, f) { el.listeners[t] = f; }, setAttribute() {}, querySelector: () => element(),
-    querySelectorAll: () => [], closest: () => element(), dispatchEvent() {},
+    querySelectorAll: () => [],
+    closest: sel => (sel.includes('dialog') ? null : element()), dispatchEvent() {},
     focus() { document.activeElement = el; }, appendChild() {} };
   const child = { scrollTop: 0, children: [] };
   Object.defineProperty(el, 'firstElementChild', { get: () => (el.innerHTML ? child : null) });
@@ -60,12 +61,13 @@ const api = { '/api/quotas': [], '/api/config': {}, '/api/quota-reasons': {
   '/api/status': { disk: { usedPct: 1 }, summary: {}, pvStatusAvailable: true } };
 const requests = [];
 const posts = [];
-// An api entry may be a function, answering [status, body] for the request.
+// An api entry may be a function, answering [status, body] for the request, or
+// a promise of it. Throwing makes fetch reject; an Error body is not JSON.
 globalThis.fetch = async (url, options = {}) => {
   requests.push(url);
   if (options.method === 'POST') posts.push({ url, body: JSON.parse(options.body || '{}') });
-  const [status, body] = typeof api[url] === 'function' ? api[url](options) : [200, api[url]];
-  return { status, ok: status < 300, json: async () => structuredClone(body) };
+  const [status, body] = typeof api[url] === 'function' ? await api[url](options) : [200, api[url]];
+  return { status, ok: status < 300, json: async () => { if (body instanceof Error) throw body; return structuredClone(body); } };
 };
 const settle = () => new Promise(r => setTimeout(r, 10));
 const html = id => document.getElementById(id).innerHTML;

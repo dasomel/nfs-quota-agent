@@ -268,12 +268,19 @@ func (a *QuotaAgent) cleanupOrphans(ctx context.Context) {
 
 // findOrphans finds directories without matching PVs
 func (a *QuotaAgent) findOrphans(ctx context.Context) []ui.OrphanInfo {
+	orphans, _ := a.ListOrphans(ctx) // the failure is logged there
+	return orphans
+}
+
+// ListOrphans is findOrphans for a caller that must tell "no orphans" from "the
+// scan failed".
+func (a *QuotaAgent) ListOrphans(ctx context.Context) ([]ui.OrphanInfo, error) {
 	var orphans []ui.OrphanInfo
 
 	pvList, err := a.client.CoreV1().PersistentVolumes().List(ctx, metav1.ListOptions{})
 	if err != nil {
 		slog.Error("Failed to list PVs for orphan detection", "error", err)
-		return orphans
+		return orphans, fmt.Errorf("list PVs: %w", err)
 	}
 
 	live := a.livePaths(pvList.Items)
@@ -286,7 +293,7 @@ func (a *QuotaAgent) findOrphans(ctx context.Context) []ui.OrphanInfo {
 	entries, err := os.ReadDir(a.nfsBasePath)
 	if err != nil {
 		slog.Error("Failed to read base path", "error", err)
-		return orphans
+		return orphans, fmt.Errorf("read base path: %w", err)
 	}
 
 	a.orphanMu.Lock()
@@ -359,7 +366,7 @@ func (a *QuotaAgent) findOrphans(ctx context.Context) []ui.OrphanInfo {
 		}
 	}
 
-	return orphans
+	return orphans, nil
 }
 
 // trackOrphan tracks when an orphan was first seen

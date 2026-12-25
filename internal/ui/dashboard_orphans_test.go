@@ -1,9 +1,11 @@
 package ui
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
-// orphanServer fakes the orphan endpoints with the server's per-path rules, and
-// stubs the row checkboxes from the rendered table. removed is what was deleted.
+// orphanServer fakes the orphan endpoints with the server's rules, and stubs the row checkboxes from the rendered table. removed is what was deleted.
 const orphanServer = `
 let orphans = [], removed = [];
 const failures = {};
@@ -11,22 +13,22 @@ const orphan = (name, o) => Object.assign({ path: '/x/' + name, dirName: name, s
   firstSeen: '2026-01-01T00:00:00Z', age: name + '-age', canDelete: true }, o);
 const drop = p => { orphans = orphans.filter(o => o.path !== p); removed.push(p); };
 api['/api/orphans'] = () => [200, { orphans, count: orphans.length, config: { enabled: true, dryRun: false, gracePeriod: '1h' } }];
-api['/api/orphans/delete'] = options => {
-  const { path } = JSON.parse(options.body);
-  const o = orphans.find(o => o.path === path);
-  if (!o) return [404, { error: 'orphan not found' }];
-  if (!o.canDelete) return [403, { error: 'orphan is still within its grace period' }];
-  if (failures[path]) return [500, { error: failures[path] }];
-  drop(path);
-  return [200, { success: true }];
-};
 api['/api/orphans/cleanup'] = options => {
-  const eligible = orphans.filter(o => o.canDelete);
-  const counts = { orphaned: orphans.length, eligible: eligible.length, skipped: orphans.length - eligible.length };
-  if (JSON.parse(options.body).dryRun) return [200, counts];
-  eligible.forEach(o => drop(o.path));
-  return [200, Object.assign(counts, { cleaned: eligible.length })];
+  const { paths: wanted } = JSON.parse(options.body);
+  const results = wanted.map(path => {
+    const o = orphans.find(o => o.path === path);
+    if (!o) return { path, code: 'not_found' };
+    if (!o.canDelete) return { path, code: 'grace_period' };
+    if (failures[path]) return { path, code: 'failed', error: failures[path] };
+    drop(path);
+    return { path, code: 'deleted' };
+  });
+  return [200, { scanned: 7, results }];
 };
+const sent = () => posts.filter(p => p.url === '/api/orphans/cleanup');
+const later = () => { let release; const wait = new Promise(r => { release = r; }); return { wait, release }; };
+const press = o => keydown.forEach(f => f(Object.assign({ key: 'Escape', target: element(), preventDefault() {} }, o)));
+const button = id => document.getElementById(id);
 
 const table = document.getElementById('orphanTable');
 let rows = '', boxes = [];
@@ -142,7 +144,7 @@ await confirmDelete();
 const r = result();
 assert.strictEqual(r.color, 'var(--color-status-warning)', r.text);
 assert.ok(r.text.includes('3') && r.text.includes('failed'), r.text);
-for (const want of ['/x/b', 'device busy', '/x/c', 'orphan not found', '/x/d', 'still within its grace period', 'no longer eligible']) {
+for (const want of ['/x/b: device busy', '/x/c: no longer listed as orphaned', '/x/d: back within its grace period']) {
   assert.ok(r.text.includes(want), want + ': ' + r.text);
 }
 assert.ok(!r.text.includes('/x/a') && !/complete|success/i.test(r.text), r.text);
@@ -172,12 +174,12 @@ for (const [open, trigger] of [[showCleanupConfirmPanel, 'cleanUpBtn'], [deleteS
   await open();
   assert.strictEqual(panel(), 'flex');
   assert.strictEqual(document.activeElement, document.getElementById('cleanupCancelBtn'), trigger);
-  const sent = posts.length;
-  keydown.forEach(f => f({ key: 'Escape', target: element(), preventDefault() {} }));
+  const count = posts.length;
+  press({});
   await settle();
   assert.strictEqual(panel(), 'none');
   assert.strictEqual(document.activeElement, document.getElementById(trigger));
-  assert.strictEqual(posts.length, sent);
+  assert.strictEqual(posts.length, count);
 }
 assert.deepStrictEqual(removed, []);
 `)
@@ -187,7 +189,221 @@ func TestOrphanStringsExistInBothLanguages(t *testing.T) {
 	runOrphanPage(t, `
 const keys = ['selectionDropped', 'confirmListLabel', 'confirmDeleteSelected', 'cleanupSummary', 'confirmCleanup',
   'cleanupNotAllowed', 'cleanupNothingEligible', 'deleteDone', 'deletePartial', 'deleteAllFailed', 'deleteSignedOut',
-  'noLongerEligible', 'unknownError'];
+  'deleteRefused', 'deleteUnknown', 'listRefreshed', 'listNotRefreshed', 'deleting', 'confirmDeleteSelectedBtn',
+  'reasonNotFound', 'reasonGracePeriod', 'scannedCount', 'yesCleanUp'];
 for (const lang of ['en', 'ko']) for (const k of keys) assert.ok(translations[lang][k], lang + ' ' + k);
+`)
+}
+
+func TestCleanupSendsOnePostWithExactlyThePreviewedPaths(t *testing.T) {
+	runOrphanPage(t, `
+orphans = [orphan('a'), orphan('b'), orphan('c')];
+await fetchOrphans();
+await showCleanupConfirmPanel();
+orphans.push(orphan('late'));
+await confirmDelete();
+assert.strictEqual(sent().length, 1);
+assert.deepStrictEqual(sent()[0].body, { dryRun: false, paths: paths('a', 'b', 'c') });
+assert.strictEqual(posts.length, 1);
+assert.ok(result().text.includes('Scanned: 7'), result().text);
+`)
+}
+
+// A lost answer says nothing about what the server did.
+func TestLostAnswerIsAnUnknownOutcome(t *testing.T) {
+	runOrphanPage(t, `
+const real = api['/api/orphans/cleanup'];
+const lost = [
+  o => { real(o); throw new TypeError('Failed to fetch'); },
+  o => { real(o); return [502, new SyntaxError('Unexpected token <')]; },
+  o => { real(o); return [504, { error: 'upstream timed out' }]; },
+  o => { real(o); return [200, new SyntaxError('Unexpected end of JSON input')]; },
+  o => { real(o); return [500, { error: 'internal' }]; },
+];
+for (const answer of lost) {
+  orphans = [orphan('a'), orphan('b')];
+  await fetchOrphans();
+  api['/api/orphans/cleanup'] = answer;
+  await showCleanupConfirmPanel();
+  await confirmDelete();
+  const r = result();
+  assert.strictEqual(r.color, 'var(--color-status-warning)', r.text);
+  assert.ok(r.text.includes('Outcome unknown') && r.text.includes('list has been refreshed'), r.text);
+  assert.ok(!r.text.includes('Nothing was deleted'), r.text);
+  assert.ok(!rows.includes('/x/a'), 'table not refreshed');
+  assert.strictEqual(panel(), 'none');
+  assert.strictEqual(button('cleanUpBtn').disabled, false);
+}
+`)
+}
+
+func TestRefusalByTheServerSaysNothingWasDeleted(t *testing.T) {
+	runOrphanPage(t, `
+orphans = [orphan('a')];
+for (const [status, body] of [[403, { error: 'deletion not allowed in dry-run mode' }], [409, { error: 'standby' }],
+    [500, { error: 'list PVs: boom', code: 'scan_failed' }]]) {
+  await fetchOrphans();
+  api['/api/orphans/cleanup'] = () => [status, body];
+  await showCleanupConfirmPanel();
+  await confirmDelete();
+  const r = result();
+  assert.strictEqual(r.color, 'var(--color-status-critical)', r.text);
+  assert.ok(r.text.includes('Nothing was deleted') && r.text.includes(body.error), r.text);
+}
+`)
+}
+
+func TestLatePreviewCannotReplaceAnotherPanel(t *testing.T) {
+	runOrphanPage(t, `
+orphans = [orphan('a'), orphan('b'), orphan('c')];
+await fetchOrphans();
+tick('a');
+const list = api['/api/orphans'], slow = later();
+api['/api/orphans'] = () => slow.wait.then(list);
+const pending = showCleanupConfirmPanel();
+assert.ok(button('cleanUpBtn').disabled && button('deleteSelectedBtn').disabled);
+deleteSelectedOrphans(); // refused while the preview loads
+assert.notStrictEqual(panel(), 'flex');
+press({}); // gives up on the preview
+assert.ok(!button('cleanUpBtn').disabled);
+deleteSelectedOrphans();
+const before = listed();
+assert.strictEqual(before.length, 1);
+slow.release();
+await pending;
+assert.deepStrictEqual(listed(), before);
+await confirmDelete();
+assert.deepStrictEqual(removed, paths('a'));
+`)
+}
+
+func TestBusyRunSendsOnceAndDisablesTriggers(t *testing.T) {
+	runOrphanPage(t, `
+orphans = [orphan('a'), orphan('b'), orphan('c')];
+await fetchOrphans();
+tick('a');
+const real = api['/api/orphans/cleanup'], slow = later();
+api['/api/orphans/cleanup'] = o => slow.wait.then(() => real(o));
+await showCleanupConfirmPanel();
+const confirm = button('cleanupConfirmBtn').onclick;
+const run = confirm();
+confirm();
+for (const id of ['cleanUpBtn', 'deleteSelectedBtn', 'cleanupConfirmBtn', 'cleanupCancelBtn']) assert.ok(button(id).disabled, id);
+assert.strictEqual(text('cleanupConfirmBtn'), 'Deleting 3…');
+assert.strictEqual(result().text, 'Deleting 3…');
+await showCleanupConfirmPanel();
+deleteSelectedOrphans();
+press({});
+assert.strictEqual(panel(), 'flex');
+slow.release();
+await run;
+await settle();
+assert.strictEqual(sent().length, 1);
+assert.strictEqual(panel(), 'none');
+for (const id of ['cleanUpBtn', 'deleteSelectedBtn', 'cleanupConfirmBtn', 'cleanupCancelBtn']) assert.ok(!button(id).disabled, id);
+// The second click of a double-click does not open a panel.
+await showCleanupConfirmPanel({ detail: 2 });
+assert.strictEqual(panel(), 'none');
+`)
+}
+
+func TestSignedOutRunKeepsTheSelection(t *testing.T) {
+	runOrphanPage(t, `
+orphans = [orphan('a'), orphan('b')];
+await fetchOrphans();
+tick('a', 'b');
+api['/api/orphans/cleanup'] = () => [401, { error: 'unauthorized' }];
+deleteSelectedOrphans();
+const gets = requests.filter(u => u === '/api/orphans').length;
+await confirmDelete();
+assert.strictEqual(sent().length, 1);
+assert.strictEqual(requests.filter(u => u === '/api/orphans').length, gets);
+assert.deepStrictEqual(checked(), paths('a', 'b'));
+assert.strictEqual(text('selectedCount'), '2');
+const r = result();
+assert.ok(r.text.includes('Nothing was confirmed deleted') && /sign in again/i.test(r.text), r.text);
+assert.strictEqual(panel(), 'none');
+`)
+}
+
+func TestDeletedPathsLeaveTheSelection(t *testing.T) {
+	runOrphanPage(t, `
+orphans = [orphan('a'), orphan('b'), orphan('c')];
+await fetchOrphans();
+tick('a', 'b');
+orphans = orphans.filter(o => o.dirName !== 'b');
+await fetchOrphans();
+assert.ok(text('orphanSelectionNotice').includes('/x/b'));
+deleteSelectedOrphans();
+assert.strictEqual(text('cleanupConfirmBtn'), 'Delete 1 selected');
+const list = api['/api/orphans'];
+api['/api/orphans'] = () => [500, { error: 'listing failed' }]; // the refresh after the run fails
+await confirmDelete();
+assert.strictEqual(text('orphanSelectionNotice'), '');
+// The directory is created again: it must not come back selected.
+api['/api/orphans'] = list;
+orphans.push(orphan('a'));
+await fetchOrphans();
+assert.deepStrictEqual(checked(), []);
+`)
+}
+
+func TestPanelEscapesNamesAndDescribesThem(t *testing.T) {
+	runOrphanPage(t, `
+orphans = [orphan('<img src=x>', { sizeStr: '<s>', age: '<a>' })];
+await fetchOrphans();
+await showCleanupConfirmPanel();
+const out = html('cleanupConfirmList');
+assert.ok(out.includes('&lt;img src=x&gt;') && !/<img|<s>|<a>/.test(out), out);
+assert.ok(text('cleanupConfirmSummary').includes('/x/<img src=x>'));
+`)
+	if !strings.Contains(dashboardHTML, `aria-describedby="cleanupConfirmSummary"`) {
+		t.Error("the confirm dialog is not described by the unlabelled summary")
+	}
+}
+
+func TestNoConfirmPanelInDryRunOrWhenDisabled(t *testing.T) {
+	runOrphanPage(t, `
+orphans = [orphan('a')];
+const list = api['/api/orphans'];
+for (const config of [{ enabled: true, dryRun: true }, { enabled: false, dryRun: false }]) {
+  api['/api/orphans'] = () => { const [s, b] = list(); return [s, Object.assign(b, { config })]; };
+  await fetchOrphans();
+  await showCleanupConfirmPanel();
+  assert.notStrictEqual(panel(), 'flex');
+  assert.ok(result().text.includes('Nothing was deleted'), result().text);
+  assert.ok(!button('cleanUpBtn').disabled);
+}
+assert.strictEqual(posts.length, 0);
+`)
+}
+
+func TestEscapeInAFieldLeavesThePanelOpen(t *testing.T) {
+	runOrphanPage(t, `
+orphans = [orphan('a')];
+await fetchOrphans();
+await showCleanupConfirmPanel();
+for (const tagName of ['INPUT', 'SELECT', 'TEXTAREA']) {
+  press({ target: { tagName } });
+  assert.strictEqual(panel(), 'flex', tagName);
+}
+`)
+}
+
+func TestLanguageSwitchRerendersPanelAndResult(t *testing.T) {
+	runOrphanPage(t, `
+orphans = [orphan('a'), orphan('b')];
+await fetchOrphans();
+await showCleanupConfirmPanel();
+toggleLanguage();
+await settle();
+assert.ok(text('cleanupConfirmMessage').includes('삭제하시겠습니까'), text('cleanupConfirmMessage'));
+assert.strictEqual(text('cleanupConfirmBtn'), '예, 정리합니다');
+failures['/x/b'] = 'busy';
+await confirmDelete();
+assert.ok(result().text.includes('삭제했고'), result().text);
+toggleLanguage();
+await settle();
+assert.ok(result().text.startsWith('Deleted 1 of 2') && result().text.includes('/x/b: busy'), result().text);
 `)
 }
