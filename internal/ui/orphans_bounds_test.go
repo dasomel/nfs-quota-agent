@@ -2,6 +2,7 @@ package ui
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -13,6 +14,15 @@ import (
 
 	"k8s.io/client-go/kubernetes/fake"
 )
+
+// quietLogs drops the server's log for a test whose removal errors are megabytes
+// long: go test -v printed 138 MB of them, and the CI runner stopped answering.
+func quietLogs(t *testing.T) {
+	t.Helper()
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.DiscardHandler))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+}
 
 func manyPaths(n int) string {
 	return `"dryRun":false,"paths":["/base/a"` + strings.Repeat(`,"/base/b"`, n-1) + `]`
@@ -94,6 +104,7 @@ func TestListedRefusesANewRunWhenTooManyAreInProgress(t *testing.T) {
 // An answer above the size bound is not kept in full; its repeat says what the
 // run did and does not run it again.
 func TestListedOversizedAnswerIsRememberedCompactly(t *testing.T) {
+	quietLogs(t)
 	agent := threeOrphans()
 	agent.removeErr = errors.New(strings.Repeat("x", cleanupRunsMaxSize))
 	srv := &Server{agent: agent}
@@ -115,6 +126,7 @@ func TestListedOversizedAnswerIsRememberedCompactly(t *testing.T) {
 }
 
 func TestListedRecordSizeFollowsEviction(t *testing.T) {
+	quietLogs(t)
 	agent := threeOrphans()
 	now := time.Unix(1000, 0)
 	srv := &Server{agent: agent, now: func() time.Time { return now }}
