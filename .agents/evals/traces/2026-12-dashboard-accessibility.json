@@ -13,7 +13,7 @@
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "Page only: tab semantics with arrow keys and number keys 1-6 (5 now opens Quota Policies, 6 Audit Logs), translated accessible names, document language and title, decorative pictographs hidden, text alternatives for charts, theme colors meeting WCAG 2.1 AA ratios, sort and expand state, status as text, live regions written only on change, focus trap and return for the sign-in dialog, skip link, landmarks and headings, reduced motion, 24px targets, narrow-screen rules. The superseded-rows marker changed from 45% opacity to a dashed outline because the faded text failed contrast. No server, API, deletion logic, CSP, chart, RBAC or quota code changed; no dependency added. Wide tables keep horizontal scroll; no pinned column. Single-key shortcuts still cannot be turned off (WCAG 2.1.4)."
+      "summary": "Page only: tab semantics with arrow keys and number keys for the shown tabs in tab bar order (5 opens Quota Policies and 6 Audit Logs when all are shown), translated accessible names, document language and title, decorative pictographs hidden, text alternatives for charts, theme colors meeting WCAG 2.1 AA ratios, sort and expand state, status as text, live regions written only on change, focus trap and return for the sign-in dialog, skip link, landmarks and headings, reduced motion, 24px targets, narrow-screen rules. The superseded-rows marker changed from 45% opacity to a dashed outline because the faded text failed contrast. No server, API, deletion logic, CSP, chart, RBAC or quota code changed; no dependency added. Wide tables keep horizontal scroll; no pinned column. Fix round after review and browser QA: focus moves through one helper when its element is removed, hidden or rebuilt; single-key shortcuts can be turned off and are suppressed during confirmation, deletion and IME composition; leaving the Orphans tab cancels a confirmation; rows open through a button; chart names, header tooltips, button capitals, attention row height and usage-bar contrast."
     },
     {
       "id": "e2",
@@ -45,14 +45,43 @@
     },
     {
       "id": "e5",
-      "type": "completion_claim",
-      "summary": "The listed findings are addressed in the page and checked by static and stub-DOM tests; rendering, zoom, narrow-screen layout and screen reader behaviour are not verified."
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "An independent QA lane ran commit fc0f317 in headless Chromium over CDP against the real UI server: keyboard-only traversal of all six tabs with no invisible stop; axe-core reported violations for 2 rules against 7 on main; measured text contrast had no failing pair against 4 light and 9 dark groups on main; no page-level horizontal scroll at 320 px and 200 % zoom; all targets at least 24 px except the skip link; no live-region change over routine refreshes; reduced motion honoured. It found the focus defects fixed in this round.",
+      "scope": "Commit fc0f317 only, as reported to the author by the lead. No real screen reader was used.",
+      "evidence": [
+        "artifact:internal/ui/dashboard.html"
+      ]
     },
     {
       "id": "e6",
+      "type": "bug_fix",
+      "summary": "The findings of the review and the browser QA were fixed, with a test for each written first and seen failing (the superseded-rows rule test guards an existing rule and was checked by removing the rule).",
+      "evidence": [
+        "artifact:internal/ui/dashboard_focus_test.go",
+        "artifact:internal/ui/dashboard.html"
+      ]
+    },
+    {
+      "id": "e7",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "go test ./internal/ui/ passes with this round's changes.",
+      "scope": "Static checks and the page script against a stub DOM in Node. The commits of this round were NOT re-run in a browser by the author; no screen reader was used.",
+      "evidence": [
+        "test:go-test-internal-ui"
+      ]
+    },
+    {
+      "id": "e8",
+      "type": "completion_claim",
+      "summary": "The listed findings are addressed and checked by static and stub-DOM tests; this round's rendering, focus behaviour in a real browser, row heights and screen reader behaviour are not verified."
+    },
+    {
+      "id": "e9",
       "type": "task_outcome",
       "state": "A",
-      "summary": "Implemented and verified by tests; not verified in a browser or with a screen reader"
+      "summary": "Implemented and verified by tests; this round not verified in a browser, and no screen reader used"
     }
   ]
 }

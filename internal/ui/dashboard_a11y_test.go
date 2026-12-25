@@ -155,7 +155,7 @@ func TestStylesForFocusMotionTargetsAndNarrowScreens(t *testing.T) {
 	}
 	for name, want := range map[string]string{
 		"focus ring":       `:focus-visible\s*\{[^}]*outline: 2px solid var\(--color-focus-ring\)`,
-		"unclipped ring":   `\.expandable-row:focus-visible[^{]*\{[^}]*outline-offset: -2px`,
+		"unclipped ring":   `th\.sortable:focus-visible[^{]*\{[^}]*outline-offset: -2px`,
 		"reduced motion":   `@media \(prefers-reduced-motion: reduce\)\s*\{\s*\*[^{]*\{[^}]*transition: none !important;[^}]*animation: none !important`,
 		"target size":      `button, select, summary, input[^{]*\{\s*min-width: 24px;\s*min-height: 24px`,
 		"checkbox size":    `input\[type="checkbox"\]\s*\{\s*width: 24px;\s*height: 24px`,

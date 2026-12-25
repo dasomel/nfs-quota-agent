@@ -11,6 +11,8 @@
             --color-border: #e7e6e1;
             --color-border-strong: #949079;
             --color-track: #999580;
+            /* Track of a usage bar, 3:1 under every fill; its border marks the bar. */
+            --color-bar-track: #e7e6e1;
             --color-ink-primary: #0b0b0b;
             --color-ink-secondary: #52514e;
             --color-ink-muted: #6c6b67;
@@ -69,6 +71,7 @@
             --color-border: #383835;
             --color-border-strong: #6d6d67;
             --color-track: #6d6d67;
+            --color-bar-track: #383835;
             --color-ink-primary: #ffffff;
             --color-ink-secondary: #c3c2b7;
             --color-ink-muted: #999892;
@@ -147,7 +150,8 @@
             font-weight: 600;
             text-transform: uppercase;
             letter-spacing: 0.06em;
-            transition: all 0.2s;
+            /* Never "all": an animated visibility would refuse focus after sign-in. */
+            transition: color 0.2s, border-color 0.2s, background-color 0.2s;
         }
         .theme-toggle:hover, .btn-ghost:hover {
             border-color: var(--color-accent);
@@ -171,7 +175,7 @@
             font-weight: 600;
             text-transform: uppercase;
             letter-spacing: 0.06em;
-            transition: all 0.2s;
+            transition: color 0.2s, border-color 0.2s;
             border-bottom: 2px solid transparent;
             margin-bottom: -1px;
         }
@@ -305,6 +309,8 @@
             overflow-wrap: anywhere;
         }
         .attention-list li[hidden] { display: none; }
+        /* 24px to click or tap without making the row taller than its text. */
+        .attention-list .copy-btn { margin-block: -3px; }
         .reason-code { overflow-wrap: normal; word-break: normal; }
         .attention-list li:first-child { border-top: none; }
         .att-line { display: flex; flex-wrap: wrap; gap: 2px var(--spacing-sm); align-items: center; min-width: 0; }
@@ -347,8 +353,9 @@
             margin-bottom: var(--spacing-md);
         }
         .ns-bar-bg {
-            height: 8px;
-            background: var(--color-track);
+            height: 10px;
+            background: var(--color-bar-track);
+            border: 1px solid var(--color-border-strong);
             border-radius: var(--rounding-pill);
             overflow: hidden;
         }
@@ -435,8 +442,9 @@
         }
         .usage-bar {
             width: 120px;
-            height: 8px;
-            background: var(--color-track);
+            height: 10px;
+            background: var(--color-bar-track);
+            border: 1px solid var(--color-border-strong);
             border-radius: var(--rounding-pill);
             overflow: hidden;
         }
@@ -588,7 +596,7 @@
             outline-offset: 2px;
         }
         /* A ring outside a full-width row or header is cut off by the scroll box. */
-        .expandable-row:focus-visible, th.sortable:focus-visible, .file-list:focus-visible { outline-offset: -2px; }
+        th.sortable:focus-visible, .file-list:focus-visible { outline-offset: -2px; }
         button, select, summary, input:not([type="checkbox"]):not([type="radio"]) {
             min-width: 24px;
             min-height: 24px;
@@ -610,6 +618,8 @@
         h2.table-title { line-height: 1.5; }
         h2.card-title { line-height: 1.5; }
         .btn-solid { border: none; border-radius: var(--rounding-md); cursor: pointer; font-size: 0.875rem; padding: 6px 12px; }
+        .btn-caps { font-size: 0.875rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; }
+        .row-toggle { flex: none; background: transparent; border: none; padding: 0; margin-right: 4px; cursor: pointer; }
         .btn-accent { background: var(--color-btn-accent-bg); color: var(--color-on-solid); }
         .btn-danger { background: var(--color-btn-danger-bg); color: var(--color-on-solid); }
         .btn-neutral { background: var(--color-btn-neutral-bg); color: var(--color-on-solid); }
@@ -625,6 +635,14 @@
             border: none;
             cursor: pointer;
             text-align: left;
+        }
+        .dir-bar-track {
+            flex-grow: 1;
+            height: 14px;
+            background: var(--color-bar-track);
+            border: 1px solid var(--color-border-strong);
+            border-radius: 0 4px 4px 0;
+            overflow: hidden;
         }
         .dir-bar-name {
             width: min(180px, 35%);
@@ -786,33 +804,37 @@
                 <span id="haStandbyBadge" class="badge warning" style="display:none; margin-left: 8px;"><span aria-hidden="true">⏸️ </span><span data-i18n="haStandbyBadge">HA Standby — quota mutations refused</span></span>
             </div>
             <div style="display: flex; align-items: center; gap: 16px;">
-                <button id="langToggleBtn" class="theme-toggle" onclick="toggleLanguage()" aria-label="KO: switch to Korean" data-i18n-aria="langSwitch">🇰🇷 KO</button>
+                <button id="langToggleBtn" class="theme-toggle" onclick="toggleLanguage()" title="KO: switch to Korean" data-i18n-title="langSwitch" aria-label="KO: switch to Korean" data-i18n-aria="langSwitch">🇰🇷 KO</button>
                 <button id="refreshBtn" class="theme-toggle" onclick="refreshData()" title="Refresh now" data-i18n-title="refreshNow" aria-label="Refresh now" data-i18n-aria="refreshNow">🔄</button>
-                <button id="themeToggleBtn" class="theme-toggle" onclick="toggleTheme()" aria-label="Switch to dark theme" data-i18n-aria="themeDark">🌙</button>
-                <button id="shortcutBtn" class="theme-toggle" onclick="toggleShortcutHelp()" title="Keyboard shortcuts (?)" data-i18n-title="shortcutTitle" aria-label="Keyboard shortcuts" data-i18n-aria="shortcutName" aria-expanded="false" aria-controls="shortcutHelp">?</button>
+                <button id="themeToggleBtn" class="theme-toggle" onclick="toggleTheme()" title="Switch to dark theme" aria-label="Switch to dark theme" data-i18n-aria="themeDark">🌙</button>
+                <button id="shortcutBtn" class="theme-toggle" onclick="toggleShortcutHelp()" title="Keyboard shortcuts" data-i18n-title="shortcutName" aria-label="Keyboard shortcuts" data-i18n-aria="shortcutName" aria-expanded="false" aria-controls="shortcutHelp">?</button>
                 <div class="refresh-info">
                     <span data-i18n="lastUpdated">Last updated</span>: <span id="lastUpdate">-</span>
                     <div id="loadingLine" class="loading-line" role="status"></div>
-                    <div style="display: flex; align-items: center; gap: 6px; margin-top: 4px;">
+                    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px;">
                         <span data-i18n="autoRefresh">Auto-refresh</span>:
-                        <button id="autoRefreshToggleBtn" class="theme-toggle" style="padding: 2px 6px; font-size: 0.75rem;" onclick="toggleAutoRefresh()" aria-label="Pause auto-refresh" data-i18n-aria="autoPause">⏸️</button>
+                        <button id="autoRefreshToggleBtn" class="theme-toggle" style="padding: 2px 6px; font-size: 0.75rem;" onclick="toggleAutoRefresh()" title="Pause auto-refresh" aria-label="Pause auto-refresh" data-i18n-aria="autoPause">⏸️</button>
                         <select id="autoRefreshIntervalSelect" aria-label="Auto-refresh interval" data-i18n-aria="intervalLabel" class="filter-select" style="padding: 2px 4px; font-size: 0.75rem; border-radius: 4px;" onchange="changeAutoRefreshInterval()">
                             <option value="5">5s</option>
                             <option value="10" selected>10s</option>
                             <option value="30">30s</option>
                             <option value="60">60s</option>
                         </select>
+                        <label style="display: flex; align-items: center; gap: 4px;"><input type="checkbox" id="singleKeysToggle" checked onchange="setShortcutKeys(this.checked)"><span data-i18n="singleKeys">Single-key shortcuts</span></label>
                     </div>
                 </div>
             </div>
         </header>
 
         <div id="shortcutHelp" class="shortcut-help" style="display: none;">
-            <div><kbd>R</kbd><span data-i18n="keyRefresh">Refresh data</span></div>
-            <div><kbd>/</kbd><span data-i18n="keySearch">Focus search</span></div>
-            <div><kbd>1-6</kbd><span data-i18n="keyTabs">Switch tabs, in tab bar order</span></div>
+            <div id="singleKeyHelp">
+                <div><kbd>R</kbd><span data-i18n="keyRefresh">Refresh data</span></div>
+                <div><kbd>/</kbd><span data-i18n="keySearch">Focus the search (Quotas) or action filter (Audit Logs)</span></div>
+                <div><kbd id="tabKeys">1-6</kbd><span data-i18n="keyTabs">Switch tabs</span>: <span id="tabKeyNames"></span></div>
+                <div><kbd>?</kbd><span data-i18n="keyHelp">Show or hide this list (Esc closes)</span></div>
+            </div>
+            <div id="singleKeysOffNote" style="display: none;" data-i18n="singleKeysOff">Single-key shortcuts are off. Esc closes this list.</div>
             <div><kbd>← →</kbd><span data-i18n="keyArrows">On the tab bar: previous or next tab (Home, End: first, last)</span></div>
-            <div><kbd>?</kbd><span data-i18n="keyHelp">Show or hide this list (Esc closes)</span></div>
         </div>
 
         <nav aria-label="Dashboard views" data-i18n-aria="navLabel">
@@ -848,6 +870,7 @@
         </div>
 
         <div id="fileAnnounce" class="sr-only" role="status"></div>
+        <div id="recoveryAnnounce" class="sr-only" role="status"></div>
 
         <div id="tab-quotas" class="tab-content active" role="tabpanel" aria-labelledby="tab-btn-quotas" tabindex="0">
         <div role="status">
@@ -874,7 +897,7 @@
 
         <section class="attention" aria-labelledby="attentionTitle">
             <div class="attention-head">
-                <h2 id="attentionTitle"><span data-i18n="attentionTitle">Needs attention</span><span id="attentionCounts"></span></h2>
+                <h2 id="attentionTitle" tabindex="-1"><span data-i18n="attentionTitle">Needs attention</span><span id="attentionCounts"></span></h2>
                 <button type="button" class="btn-ghost" id="attentionMore" style="display:none;" onclick="toggleAttention()"></button>
             </div>
             <div class="attention-note" id="attentionNote" style="display:none;" data-i18n="pvStatusUnavailable">Volume apply status is unavailable, so failed volumes cannot be listed here.</div>
@@ -883,7 +906,7 @@
 
         <div class="table-container files-scroll">
             <div class="table-header">
-                <h2 class="table-title" data-i18n="tableTitleQuotas">Directory Quotas</h2>
+                <h2 class="table-title" id="quotasTitle" tabindex="-1" data-i18n="tableTitleQuotas">Directory Quotas</h2>
                 <div style="display: flex; gap: 8px; align-items: center;">
                     <button onclick="exportQuotasCSV()" class="theme-toggle" style="font-size: 0.875rem; padding: 6px 12px;"><span aria-hidden="true">📥 </span><span data-i18n="btnExportCSV">Export CSV</span></button>
                     <input type="text" class="search-input" id="searchInput" placeholder="Search directories..." data-i18n-placeholder="searchPlaceholder" aria-label="Search volumes" data-i18n-aria="searchLabel">
@@ -948,11 +971,11 @@
             </div>
             <div class="table-container" id="orphanCard">
                 <div class="table-header">
-                    <h2 class="table-title" data-i18n="tableTitleOrphans">Orphaned Directories</h2>
+                    <h2 class="table-title" id="orphansTitle" tabindex="-1" data-i18n="tableTitleOrphans">Orphaned Directories</h2>
                     <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
                         <span id="orphanInfo" style="color: var(--color-ink-muted); font-size: 0.875rem;"></span>
-                        <button onclick="scanOrphans()" class="btn-solid btn-accent"><span aria-hidden="true">🔍 </span><span data-i18n="btnScanNow">Scan Now</span></button>
-                        <button id="cleanUpBtn" onclick="showCleanupConfirmPanel(event)" class="btn-solid btn-warn"><span aria-hidden="true">🧹 </span><span data-i18n="btnCleanUp">Clean Up</span></button>
+                        <button id="scanBtn" onclick="scanOrphans()" class="btn-solid btn-accent btn-caps"><span aria-hidden="true">🔍 </span><span data-i18n="btnScanNow">Scan Now</span></button>
+                        <button id="cleanUpBtn" onclick="showCleanupConfirmPanel(event)" class="btn-solid btn-warn btn-caps"><span aria-hidden="true">🧹 </span><span data-i18n="btnCleanUp">Clean Up</span></button>
                         <button id="deleteSelectedBtn" onclick="deleteSelectedOrphans(event)" class="btn-solid btn-danger" style="display:none; padding:8px 16px;"><span aria-hidden="true">🗑️ </span><span data-i18n="btnDeleteSelected">Delete Selected</span> (<span id="selectedCount">0</span>)</button>
                     </div>
                 </div>
@@ -1068,7 +1091,7 @@
 
             <div class="table-container">
                 <div class="table-header">
-                    <h2 class="table-title" data-i18n="tableTitleTrends">Usage Trends</h2>
+                    <h2 class="table-title" id="trendsTitle" tabindex="-1" data-i18n="tableTitleTrends">Usage Trends</h2>
                     <span id="trendInfo" style="color: var(--color-ink-muted); font-size: 0.875rem;"></span>
                 </div>
                 <div id="trendCoverageNote" class="attention-note" style="display: none;"></div>
@@ -1106,7 +1129,7 @@
             </div>
             <div class="table-container" style="margin-bottom: 24px;">
                 <div class="table-header">
-                    <h2 class="table-title" data-i18n="tableTitlePolicies">Namespace Policies</h2>
+                    <h2 class="table-title" id="policiesTitle" tabindex="-1" data-i18n="tableTitlePolicies">Namespace Policies</h2>
                     <span id="policyCount" style="color: var(--color-ink-muted); font-size: 0.875rem;"></span>
                 </div>
                 <table>
@@ -1127,7 +1150,7 @@
             </div>
             <div class="table-container">
                 <div class="table-header">
-                    <h2 class="table-title" data-i18n="tableTitleViolations">Policy Violations</h2>
+                    <h2 class="table-title" id="violationsTitle" tabindex="-1" data-i18n="tableTitleViolations">Policy Violations</h2>
                     <span id="violationCount" style="color: var(--color-ink-muted); font-size: 0.875rem;"></span>
                 </div>
                 <table>
@@ -1157,7 +1180,7 @@
             </div>
             <div class="table-container">
                 <div class="table-header">
-                    <h2 class="table-title" data-i18n="tableTitleQuotaPolicies">Quota Policies</h2>
+                    <h2 class="table-title" id="quotaPoliciesTitle" tabindex="-1" data-i18n="tableTitleQuotaPolicies">Quota Policies</h2>
                     <span id="quotaPolicyCount" style="color: var(--color-ink-muted); font-size: 0.875rem;"></span>
                 </div>
                 <table>
@@ -1211,7 +1234,7 @@
             </div>
             <div class="table-container" role="region" tabindex="0" aria-labelledby="auditTitle">
                 <div class="table-header">
-                    <h2 class="table-title" id="auditTitle" data-i18n="tableTitleAudit">Audit Logs</h2>
+                    <h2 class="table-title" id="auditTitle" tabindex="-1" data-i18n="tableTitleAudit">Audit Logs</h2>
                     <div style="display: flex; gap: 8px; align-items: center;">
                         <button onclick="exportAuditCSV()" class="theme-toggle" style="font-size: 0.875rem; padding: 6px 12px;"><span aria-hidden="true">📥 </span><span data-i18n="btnExportCSV">Export CSV</span></button>
                         <span id="auditCount" style="color: var(--color-ink-muted); font-size: 0.875rem;">-</span>
@@ -1419,10 +1442,10 @@
             document.body.classList.remove('auth-locked');
             const resolve = authResolve;
             authPending = authResolve = null;
-            // Back to where the keyboard was, or to the content if that is gone.
-            const back = authOpener && authOpener !== document.body && authOpener.isConnected !== false
-                ? authOpener : document.getElementById('main');
-            back.focus();
+            // Back to where the keyboard was. A run or preview that was signed
+            // out has closed what it was on: then to what started it.
+            const closed = ['cleanupConfirmPanel', 'cleanupResultMessage'].some(id => document.getElementById(id) === authOpener);
+            moveFocus(authOpener, ...(closed ? [confirmTriggerId, 'cleanUpBtn'].map(id => document.getElementById(id)) : []));
             resolve();
             // Queued reads reload themselves. Unless they were a whole refresh,
             // the rest of the page still shows what it loaded before.
@@ -1483,7 +1506,6 @@
                 sharedPath: "Shares its directory with another PV",
                 noMatch: "No volume matches the filter.",
                 clearFilter: "Clear filter",
-                shortcutTitle: "Keyboard shortcuts (?)",
                 syncPending: "Apply pending",
                 syncUnknown: "Apply status unknown",
                 noPV: "No PV",
@@ -1491,9 +1513,11 @@
                 copied: "Copied",
                 chartsTitle: "Charts",
                 keyRefresh: "Refresh data",
-                keySearch: "Focus search",
-                keyTabs: "Switch tabs, in tab bar order",
+                keySearch: "Focus the search (Quotas) or action filter (Audit Logs)",
+                keyTabs: "Switch tabs",
                 keyHelp: "Show or hide this list (Esc closes)",
+                singleKeys: "Single-key shortcuts",
+                singleKeysOff: "Single-key shortcuts are off. Esc closes this list.",
                 statusOk: "OK (<90%)",
                 statusWarning: "Warning (≥90%)",
                 statusExceeded: "Exceeded (≥100%)",
@@ -1706,7 +1730,9 @@
                 trendsChartLabel: "Usage over time, {count} series. The table that follows gives the first and latest value of each.",
                 thFirstValue: "First value",
                 thLatestValue: "Latest value",
-                filterBar: "Filter the table by {name}, {size} used",
+                filterBar: "{name} {size}, filter the table by this directory",
+                clearBar: "{name} {size}, clear the table search",
+                sourceRecovered: "Loaded again: {what}.",
                 successText: "Success",
                 failText: "Failed",
                 trendUp: "Increasing",
@@ -1764,7 +1790,6 @@
                 sharedPath: "다른 PV와 같은 디렉토리를 씁니다",
                 noMatch: "필터와 일치하는 볼륨이 없습니다.",
                 clearFilter: "필터 지우기",
-                shortcutTitle: "키보드 단축키 (?)",
                 syncPending: "적용 대기 중",
                 syncUnknown: "적용 상태 알 수 없음",
                 noPV: "PV 없음",
@@ -1772,9 +1797,11 @@
                 copied: "복사됨",
                 chartsTitle: "차트",
                 keyRefresh: "데이터 새로고침",
-                keySearch: "검색창 포커스",
-                keyTabs: "탭 전환 (탭 표시 순서)",
+                keySearch: "검색창(Quotas) 또는 작업 필터(감사 로그)로 이동",
+                keyTabs: "탭 전환",
                 keyHelp: "이 목록 열기/닫기 (Esc로 닫기)",
+                singleKeys: "단일 키 단축키",
+                singleKeysOff: "단일 키 단축키가 꺼져 있습니다. Esc로 이 목록을 닫습니다.",
                 statusOk: "정상 (<90%)",
                 statusWarning: "경고 (≥90%)",
                 statusExceeded: "초과 (≥100%)",
@@ -1987,7 +2014,9 @@
                 trendsChartLabel: "시간에 따른 사용량, {count}개 계열. 이어지는 표에 각 계열의 처음 값과 최신 값이 있습니다.",
                 thFirstValue: "처음 값",
                 thLatestValue: "최신 값",
-                filterBar: "{name} 값으로 표 거르기, {size} 사용",
+                filterBar: "{name} {size}, 이 디렉터리로 표 거르기",
+                clearBar: "{name} {size}, 표 검색 지우기",
+                sourceRecovered: "{what}: 다시 불러왔습니다.",
                 successText: "성공",
                 failText: "실패",
                 trendUp: "증가",
@@ -2037,6 +2066,7 @@
             document.documentElement.lang = currentLang;
             updateControlLabels();
             updateTitle();
+            renderShortcutHelp();
             renderConfirm();
             renderResult();
             renderSelectionNotice();
@@ -2046,10 +2076,14 @@
         // Names that depend on what a button would do next.
         function updateControlLabels() {
             const dict = translations[currentLang];
-            document.getElementById('themeToggleBtn').setAttribute('aria-label',
-                dict[document.body.classList.contains('dark') ? 'themeLight' : 'themeDark']);
-            document.getElementById('autoRefreshToggleBtn').setAttribute('aria-label',
-                dict[autoRefreshEnabled ? 'autoPause' : 'autoResume']);
+            // The hover hint is the name, which a screen reader then says once.
+            const name = (id, text) => {
+                const button = document.getElementById(id);
+                button.title = text;
+                button.setAttribute('aria-label', text);
+            };
+            name('themeToggleBtn', dict[document.body.classList.contains('dark') ? 'themeLight' : 'themeDark']);
+            name('autoRefreshToggleBtn', dict[autoRefreshEnabled ? 'autoPause' : 'autoResume']);
         }
 
         const TAB_TITLES = { quotas: 'tabQuotas', orphans: 'tabOrphans', trends: 'tabTrends', policies: 'tabPolicies',
@@ -2072,16 +2106,16 @@
             status: { what: 'srcStatus', load: again => fetchStatus(again) },
             config: { what: 'srcConfig', head: 'loadFailedConfig', load: again => fetchConfig(again) },
             reasons: { what: 'srcReasons', head: 'loadFailedReasons', load: again => fetchReasons(again) },
-            quotas: { what: 'srcQuotas', load: again => fetchQuotas(again), tables: [['quotaTable', 8]] },
-            orphans: { what: 'srcOrphans', load: again => fetchOrphans(again), notice: 'orphanLoadError', tables: [['orphanTable', 7]] },
-            trends: { what: 'srcTrends', load: again => loadTrends(again), tables: [['trendTable', 7]] },
-            historyStats: { what: 'srcHistoryStats', load: again => loadHistoryStats(again) },
-            range: { what: 'srcRange', load: again => applyTrendsCustomRange(again),
+            quotas: { what: 'srcQuotas', content: 'quotasTitle', load: again => fetchQuotas(again), tables: [['quotaTable', 8]] },
+            orphans: { what: 'srcOrphans', content: 'orphansTitle', load: again => fetchOrphans(again), notice: 'orphanLoadError', tables: [['orphanTable', 7]] },
+            trends: { what: 'srcTrends', content: 'trendsTitle', load: again => loadTrends(again), tables: [['trendTable', 7]] },
+            historyStats: { what: 'srcHistoryStats', content: 'trendsTitle', load: again => loadHistoryStats(again) },
+            range: { what: 'srcRange', content: 'trendsTitle', load: again => applyTrendsCustomRange(again),
                 previous: 'shownPreviousRange', dim: 'trends-chart-wrapper', onScreen: () => sourceState('trends').okAt },
-            policies: { what: 'srcPolicies', load: again => loadPolicies(again), tables: [['policyTable', 6]] },
-            violations: { what: 'srcViolations', load: again => loadViolations(again), tables: [['violationTable', 6]] },
-            quotaPolicies: { what: 'srcQuotaPolicies', load: again => fetchQuotaPolicies(again), tables: [['quotaPolicyTable', 11]] },
-            audit: { what: 'srcAudit', load: again => fetchAuditLogs(again), tables: [['auditTable', 7]],
+            policies: { what: 'srcPolicies', content: 'policiesTitle', load: again => loadPolicies(again), tables: [['policyTable', 6]] },
+            violations: { what: 'srcViolations', content: 'violationsTitle', load: again => loadViolations(again), tables: [['violationTable', 6]] },
+            quotaPolicies: { what: 'srcQuotaPolicies', content: 'quotaPoliciesTitle', load: again => fetchQuotaPolicies(again), tables: [['quotaPolicyTable', 11]] },
+            audit: { what: 'srcAudit', content: 'auditTitle', load: again => fetchAuditLogs(again), tables: [['auditTable', 7]],
                 previous: 'shownPreviousFilter', dim: 'auditTable', onScreen: () => sourceState('audit').okAt },
         };
         const TAB_SOURCES = { quotas: ['status', 'quotas'], orphans: ['orphans'], trends: ['trends', 'historyStats'],
@@ -2204,6 +2238,7 @@
         function settleSource(name, data, failure, apply, key = '') {
             const source = sourceState(name);
             const before = source.okAt;
+            const failed = Boolean(source.error);
             if (!failure) {
                 source.error = null;
                 source.okAt = new Date();
@@ -2226,6 +2261,9 @@
             }
             renderSource(name);
             renderUpdated();
+            // Said once: when the notice of a failure goes away.
+            if (failure || failed) setText(document.getElementById('recoveryAnnounce'), failure ? ''
+                : fillMessage('sourceRecovered', { what: translations[currentLang][SOURCES[name].what] }));
         }
 
         function errorText(err) {
@@ -2238,7 +2276,7 @@
         }
 
         function renderSource(name) {
-            const { what, head, previous, onScreen, tables = [], notice = name + 'Error' } = SOURCES[name];
+            const { what, head, previous, onScreen, content, tables = [], notice = name + 'Error' } = SOURCES[name];
             const source = sourceState(name);
             const dict = translations[currentLang];
             const parts = [];
@@ -2253,6 +2291,8 @@
             // textContent: the detail is text from the server or the browser.
             setText(document.getElementById(notice), parts.join(' '));
             const box = document.getElementById(notice + 'Box');
+            // Retry goes away with the notice; what it loaded takes the keyboard.
+            if (!parts.length) rescueFocus(box, content && document.getElementById(content));
             box.style.display = parts.length ? '' : 'none';
             if (!source.error || source.okAt) return;
             // An empty table or a spinner would read as "none" or "still coming".
@@ -2273,21 +2313,46 @@
                 ? new Date(Math.min(...times)).toLocaleTimeString() : '-';
         }
 
+        // D43: the one place that finds the keyboard a new home when the element
+        // holding it is removed, hidden or refuses it: the first candidate that
+        // takes it, else the open tab's panel, else main. Never body. Cost: a
+        // focus that a browser rejects is only seen by asking activeElement.
+        function moveFocus(...candidates) {
+            for (const el of [...candidates, document.getElementById('tab-' + currentTab), document.getElementById('main')]) {
+                if (!el || el === document.body || el.isConnected === false || el.disabled ||
+                    (el.style && el.style.display === 'none') || (el.getClientRects && !el.getClientRects().length)) continue;
+                el.focus({ preventScroll: true });
+                if (document.activeElement === el) return;
+            }
+        }
+
+        function holdsFocus(el) {
+            const active = document.activeElement;
+            return active === el || Boolean(el.contains && active && el.contains(active));
+        }
+
+        // Call before hiding gone, while it still holds the keyboard.
+        function rescueFocus(gone, ...fallbacks) {
+            if (holdsFocus(gone)) moveFocus(...fallbacks);
+        }
+
         // Replaces a table's content only when it changes, and then puts the
         // keyboard and the scroll positions of inner lists back where they were.
         const renderedHTML = new WeakMap();
         function setHTML(el, html) {
             if (renderedHTML.get(el) === html) return;
-            const active = document.activeElement;
-            const focused = active && active.dataset && el.contains && el.contains(active) ? active.dataset.focus : undefined;
+            const held = holdsFocus(el);
+            let holder = held ? document.activeElement : null;
+            // A control without an identity, such as Retry in a file list,
+            // hands the keyboard to the nearest thing around it that has one.
+            if (holder && holder.closest) holder = holder.closest('[data-focus]');
+            const focused = holder && holder.dataset ? holder.dataset.focus : undefined;
             const scrolls = new Map(Array.from(el.querySelectorAll('[data-scroll]'), n => [n.dataset.scroll, n.scrollTop]));
             el.innerHTML = html;
             renderedHTML.set(el, html);
             if (scrolls.size) el.querySelectorAll('[data-scroll]').forEach(n => { n.scrollTop = scrolls.get(n.dataset.scroll) || 0; });
-            if (focused !== undefined) {
-                const same = Array.from(el.querySelectorAll('[data-focus]')).find(n => n.dataset.focus === focused);
-                if (same) same.focus({ preventScroll: true });
-            }
+            if (held) moveFocus(focused === undefined ? null
+                : Array.from(el.querySelectorAll('[data-focus]')).find(n => n.dataset.focus === focused));
         }
 
         // helpers:start (no DOM; exercised by TestDashboardHelpers)
@@ -2501,6 +2566,25 @@
             startAutoRefreshTimer();
         }
 
+        // WCAG 2.1.4: single-character shortcuts can be turned off; kept like the
+        // theme and language.
+        let singleKeys = true;
+
+        function setShortcutKeys(on) {
+            singleKeys = on;
+            localStorage.setItem('singleKeys', on ? 'on' : 'off');
+            renderShortcutHelp();
+        }
+
+        // The number keys are those of the tabs on screen, in their order.
+        function renderShortcutHelp() {
+            const shown = TABS.filter(tabShown);
+            setText(document.getElementById('tabKeys'), shown.length > 1 ? '1-' + shown.length : '1');
+            setText(document.getElementById('tabKeyNames'), shown.map(tab => translations[currentLang][TAB_TITLES[tab]]).join(', '));
+            document.getElementById('singleKeyHelp').style.display = singleKeys ? '' : 'none';
+            document.getElementById('singleKeysOffNote').style.display = singleKeys ? 'none' : '';
+        }
+
         function toggleShortcutHelp(show) {
             const panel = document.getElementById('shortcutHelp');
             const open = show === undefined ? panel.style.display === 'none' : show;
@@ -2532,7 +2616,11 @@
             order[at < 0 ? 0 : (at + step + order.length) % order.length].focus();
         }
 
+        // What "/" goes to on each tab. Elsewhere the key stays the browser's.
+        const TAB_FILTER = { quotas: 'searchInput', audit: 'auditActionFilter' };
+
         document.addEventListener('keydown', (e) => {
+            if (e.isComposing || e.keyCode === 229) return; // an input method is typing
             if (authPending) { // signed out: no refresh or tab switching
                 if (e.key === 'Tab') trapAuthFocus(e);
                 return;
@@ -2558,6 +2646,9 @@
                 return;
             }
 
+            // No single-character shortcut while one is turned off, or while a
+            // deletion waits for confirmation or runs.
+            if (!singleKeys || confirmState || busy) return;
             const key = e.key.toLowerCase();
             if (key === '?') {
                 e.preventDefault();
@@ -2566,16 +2657,18 @@
                 e.preventDefault();
                 refreshData();
             } else if (key === '/') {
-                e.preventDefault();
-                const searchInput = document.getElementById('searchInput');
-                if (searchInput) {
-                    searchInput.focus();
-                    searchInput.select();
+                const control = TAB_FILTER[currentTab] && document.getElementById(TAB_FILTER[currentTab]);
+                if (control) {
+                    e.preventDefault();
+                    control.focus();
+                    if (control.select) control.select();
                 }
-            } else if (/^[1-6]$/.test(key)) {
-                e.preventDefault();
-                const target = TABS[Number(key) - 1];
-                if (tabShown(target)) switchTab(target);
+            } else if (/^[1-9]$/.test(key)) {
+                const target = TABS.filter(tabShown)[Number(key) - 1];
+                if (target) {
+                    e.preventDefault();
+                    switchTab(target);
+                }
             }
         });
 
@@ -2586,7 +2679,7 @@
         }
 
         document.addEventListener('keydown', (e) => {
-            if (e.target.classList && (e.target.classList.contains('sortable') || e.target.classList.contains('expandable-row')) && (e.key === 'Enter' || e.key === ' ')) {
+            if (e.target.classList && e.target.classList.contains('sortable') && (e.key === 'Enter' || e.key === ' ')) {
                 e.preventDefault();
                 e.target.click();
             }
@@ -2662,6 +2755,8 @@
                 const btn = document.getElementById('themeToggleBtn');
                 if (btn) btn.textContent = '☀️';
             }
+            singleKeys = localStorage.getItem('singleKeys') !== 'off';
+            document.getElementById('singleKeysToggle').checked = singleKeys;
             const savedLang = localStorage.getItem('lang');
             if (savedLang) {
                 currentLang = savedLang;
@@ -2876,6 +2971,8 @@
 
         let attentionExpanded = false;
 
+        const attentionTitle = () => document.getElementById('attentionTitle');
+
         function toggleAttention() {
             attentionExpanded = !attentionExpanded;
             fitAttention();
@@ -2889,9 +2986,13 @@
             const items = list && list.children ? Array.from(list.children) : [];
             items.forEach(li => { li.hidden = false; });
             const cut = items.findIndex((li, i) => i >= 1 && li.getBoundingClientRect().bottom + window.scrollY > window.innerHeight);
-            if (cut >= 0 && !attentionExpanded) items.slice(cut).forEach(li => { li.hidden = true; });
-            const dict = translations[currentLang];
+            if (cut < 0) rescueFocus(button, attentionTitle());
             button.style.display = cut >= 0 ? '' : 'none';
+            if (cut >= 0 && !attentionExpanded) items.slice(cut).forEach(li => {
+                rescueFocus(li, button);
+                li.hidden = true;
+            });
+            const dict = translations[currentLang];
             button.textContent = attentionExpanded ? dict.showFewer : dict.showAll.replace('{n}', items.length);
             button.setAttribute('aria-expanded', String(attentionExpanded));
         }
@@ -2913,9 +3014,10 @@
                 .replace('{exceeded}', count('exceeded'))
                 .replace('{warning}', count('warning'));
             // A refresh replaces the buttons; put the keyboard back on the same one.
-            const active = document.activeElement;
-            const focused = active && active.dataset && body.contains && body.contains(active) ? active.dataset.copy : undefined;
+            const held = holdsFocus(body);
+            const focused = held && document.activeElement.dataset ? document.activeElement.dataset.copy : undefined;
             if (items.length === 0) {
+                if (held) moveFocus(attentionTitle());
                 // Without apply status an empty list is not "all clear".
                 body.innerHTML = pvStatusAvailable && !neverLoaded('status') ? '<div class="attention-empty">' + esc(dict.attentionEmpty) + '</div>' : '';
                 fitAttention();
@@ -2945,10 +3047,8 @@
                     action + '</li>';
             }).join('') + '</ul>';
             fitAttention();
-            if (focused !== undefined) {
-                const same = Array.from(body.querySelectorAll('.copy-btn')).find(b => b.dataset.copy === focused);
-                if (same) same.focus();
-            }
+            if (held) moveFocus(focused !== undefined &&
+                Array.from(body.querySelectorAll('.copy-btn')).find(b => b.dataset.copy === focused), attentionTitle());
         }
 
         function renderNamespaceSummary(quotas) {
@@ -3057,13 +3157,13 @@
                 if (q.sharedPath) noteHtml += (noteHtml ? ' · ' : '') + esc(dict.sharedPath);
                 const limitTip = q.enforcedLimitBytes > 0 ? dict.lastLimit + ': ' + q.enforcedLimitStr : '';
                 const expand = hasFiles
-                    ? `class="expandable-row" tabindex="0" aria-expanded="${Boolean(open)}" aria-controls="${rowId}" onclick="toggleFileList(this)" data-kind="quota" data-row-id="${rowId}" data-path="${esc(q.path)}" data-key="${esc(key)}" data-focus="${esc('row:' + key)}"`
+                    ? `class="expandable-row" onclick="toggleFileList(this)" data-kind="quota" data-row-id="${rowId}" data-path="${esc(q.path)}" data-key="${esc(key)}"`
                     : '';
 
                 return `
                     <tr ${expand}>
-                        <td title="${esc(tip)}">${stateBadge(state)}<div class="secondary">${noteHtml}</div></td>
-                        <td><div class="name-line"><span class="expand-icon${open ? ' expanded' : ''}" id="icon-${rowId}" aria-hidden="true">${hasFiles ? '▶' : ''}</span><span class="dir-name truncate" title="${esc(q.path)}">${esc(q.directory || '-')}</span>${q.directory ? copyButton(q.directory, key) : ''}</div></td>
+                        <td>${hasFiles ? rowToggle(rowId, open, fillMessage('filesLabel', { name: q.directory || q.path }), key) : ''}<span title="${esc(tip)}">${stateBadge(state)}</span><div class="secondary" title="${esc(tip)}">${noteHtml}</div></td>
+                        <td><div class="name-line"><span class="dir-name truncate" title="${esc(q.path)}">${esc(q.directory || '-')}</span>${q.directory ? copyButton(q.directory, key) : ''}</div></td>
                         <td>${pvcDisplay}</td>
                         <td>${pvDisplay}</td>
                         <td>${esc(q.usedStr)}</td>
@@ -3087,6 +3187,14 @@
         // Expanded rows are kept by identity: a rebuild renumbers the rows. A row
         // that the search or filter hides stays expanded and is not loaded.
         const openRows = { quota: new Map(), orphan: new Map() };
+
+        // The keyboard and screen reader control of a row; its click reaches the
+        // row, which mouse users click anywhere.
+        function rowToggle(rowId, open, name, key) {
+            return '<button type="button" class="row-toggle" aria-expanded="' + Boolean(open) + '" aria-controls="' + rowId +
+                '" aria-label="' + esc(name) + '" data-focus="' + esc('row:' + key) + '"><span class="expand-icon' + (open ? ' expanded' : '') +
+                '" id="icon-' + rowId + '" aria-hidden="true">▶</span></button>';
+        }
 
         // data-scroll stays the last attribute.
         function fileListRow(rowId, columns, key, open, name) {
@@ -3132,6 +3240,7 @@
             if (!list) return;
             const content = fileListHTML(open);
             if (list.shown === content) return;
+            rescueFocus(list, list); // from its Retry, which is about to go
             const top = list.scrollTop;
             list.innerHTML = list.shown = content;
             list.scrollTop = top;
@@ -3175,7 +3284,7 @@
             const expand = row.style.display === 'none';
             row.style.display = expand ? '' : 'none';
             icon.classList[expand ? 'add' : 'remove']('expanded');
-            rowEl.setAttribute('aria-expanded', String(expand));
+            rowEl.querySelector('.row-toggle').setAttribute('aria-expanded', String(expand));
             if (!expand) {
                 closeFiles(kind, key);
                 return;
@@ -3237,7 +3346,15 @@
         document.getElementById('searchInput').addEventListener('input', applyQuotaView);
 
         function switchTab(tabName) {
+            // A confirmation is not left open on a hidden tab. A run goes on,
+            // and its result is there on return.
+            if (tabName !== 'orphans' && !busy) cancelConfirmFlow(false);
+            // The panel about to be hidden must not take the keyboard with it.
+            const left = currentTab;
             currentTab = tabName;
+            if (tabName !== left) {
+                rescueFocus(document.getElementById('tab-' + left), document.getElementById('tab-btn-' + tabName));
+            }
             // D41: the tab lives in the URL fragment, so a reload keeps it and it
             // can be linked to. replaceState adds no history entry.
             history.replaceState(null, '', '#' + tabName);
@@ -3380,9 +3497,11 @@
                 tabConfig = config;
                 for (const tab of Object.keys(TAB_SOURCES).filter(tab => tab !== 'quotas')) {
                     const button = document.getElementById('tab-btn-' + tab);
+                    if (!tabEnabled(tab)) rescueFocus(button, document.getElementById('tab-btn-quotas'));
                     button.style.display = tabEnabled(tab) ? '' : 'none';
                 }
                 if (!tabEnabled(currentTab)) switchTab('quotas');
+                renderShortcutHelp();
             }, restart);
             // Without the config, a linked tab still shows where one is.
             if (sourceState('config').error) document.getElementById('tab-btn-' + currentTab).style.display = '';
@@ -3413,7 +3532,7 @@
                 if (currentTab === 'orphans') openRows.orphan.forEach((_, path) => loadFiles('orphan', path));
             }, restart).then(current => {
                 // A "Scan completed" whose count the list could not follow.
-                if (!current && scanDoneShown) hideCleanupResultPanel();
+                if (!current && scanDoneShown) dropResult();
                 return current;
             });
         }
@@ -3477,9 +3596,9 @@
                     : `<span class="badge warning"${why === dict.statusGracePeriod ? ' id="' + whyId + '"' : ''}>${dict.statusGracePeriod}</span>`;
 
                 return `
-                    <tr class="expandable-row" tabindex="0" aria-expanded="${Boolean(open)}" aria-controls="${rowId}" onclick="toggleFileList(this)" data-kind="orphan" data-row-id="${rowId}" data-path="${esc(o.path)}" data-key="${esc(o.path)}" data-focus="${esc('row:' + o.path)}">
+                    <tr class="expandable-row" onclick="toggleFileList(this)" data-kind="orphan" data-row-id="${rowId}" data-path="${esc(o.path)}" data-key="${esc(o.path)}">
                         ${checkbox}
-                        <td><span class="expand-icon${open ? ' expanded' : ''}" id="icon-${rowId}" aria-hidden="true">▶</span><span class="dir-name">${esc(o.dirName)}</span></td>
+                        <td>${rowToggle(rowId, open, fillMessage('filesLabel', { name: o.dirName }), o.path)}<span class="dir-name">${esc(o.dirName)}</span></td>
                         <td title="${esc(o.path)}">${esc(truncate(o.path, 40))}</td>
                         <td>${esc(o.sizeStr)}</td>
                         <td>${firstSeen}</td>
@@ -3537,7 +3656,9 @@
             const selected = selectedCheckboxes.length;
 
             document.getElementById('selectedCount').textContent = selected;
-            document.getElementById('deleteSelectedBtn').style.display = selected > 0 ? '' : 'none';
+            const deleteButton = document.getElementById('deleteSelectedBtn');
+            if (selected === 0) rescueFocus(deleteButton, document.getElementById('cleanUpBtn'));
+            deleteButton.style.display = selected > 0 ? '' : 'none';
 
             const selectAllCheckbox = document.getElementById('selectAllOrphans');
             if (selectAllCheckbox) {
@@ -3618,37 +3739,44 @@
             updateTriggers();
         }
 
-        function hideCleanupConfirmPanel() {
+        // refocus is false when the whole tab is being left.
+        function hideCleanupConfirmPanel(refocus = true) {
             if (busy) return; // a sent request cannot be cancelled
             closeConfirmPanel();
-            focusConfirmTrigger();
+            if (refocus) focusConfirmTrigger();
         }
 
-        function cancelConfirmFlow() {
+        function cancelConfirmFlow(refocus = true) {
             if (previewLoading) {
                 previewSeq++;
                 previewLoading = false;
                 updateTriggers();
                 hideCleanupResultPanel();
-                focusConfirmTrigger();
+                if (refocus) focusConfirmTrigger();
             }
-            if (confirmState) hideCleanupConfirmPanel();
+            if (confirmState) hideCleanupConfirmPanel(refocus);
         }
 
         // Dismissing the loading message gives up on the preview.
         function dismissResult() {
             if (busy) return;
             if (previewLoading) cancelConfirmFlow();
-            else hideCleanupResultPanel();
+            else dropResult();
+        }
+
+        // Closes the result notice; the keyboard goes back to what produced it.
+        let resultTrigger = 'cleanUpBtn';
+        function dropResult() {
+            rescueFocus(document.getElementById('cleanupResultPanel'), document.getElementById(resultTrigger));
+            hideCleanupResultPanel();
         }
 
         function focusConfirmTrigger() {
             // Focus that has moved into another dialog stays there.
             const dialog = document.activeElement.closest && document.activeElement.closest('[role="dialog"], [role="alertdialog"]');
             if (authPending || (dialog && dialog.id !== 'cleanupConfirmPanel')) return;
-            const trigger = document.getElementById(confirmTriggerId);
             // Delete Selected is hidden once nothing is selected.
-            document.getElementById(trigger.style.display === 'none' ? 'cleanUpBtn' : confirmTriggerId).focus();
+            moveFocus(document.getElementById(confirmTriggerId), document.getElementById('cleanUpBtn'));
         }
 
         function deleteSelectedOrphans(event) {
@@ -3777,6 +3905,8 @@
         async function runDelete(state) {
             if (busy || confirmState !== state) return;
             busy = true;
+            const startTab = currentTab;
+            resultTrigger = confirmTriggerId;
             const paths = state.orphans.map(o => o.path);
             const total = paths.length;
             const picked = paths.filter(path => selectedOrphans.has(path));
@@ -3846,7 +3976,8 @@
                 busy = false;
                 inFlight.clear();
                 closeConfirmPanel();
-                focusConfirmTrigger();
+                // Someone who has moved to another tab stays where they are.
+                if (currentTab === startTab) focusConfirmTrigger();
             }
         }
 
@@ -3862,6 +3993,7 @@
                 fetchOrphans(true);
                 if (busy) return; // the run's progress and result stay
                 showSelectionNotice([]);
+                resultTrigger = 'scanBtn';
                 showCleanupResult(() => fillMessage('scanDone', { total: data.count || 0 }));
                 scanDoneShown = true;
             } catch (err) {
@@ -3873,14 +4005,16 @@
         // Replaces an earlier "Scan completed", which would read as this scan's.
         function showScanFailure(error) {
             showError(fillMessage('scanFailed', { error }), 'scan');
-            if (!busy && !previewLoading) showCleanupResult(() => fillMessage('scanFailed', { error }), 'error');
+            if (busy || previewLoading) return;
+            resultTrigger = 'scanBtn';
+            showCleanupResult(() => fillMessage('scanFailed', { error }), 'error');
         }
 
         async function showCleanupConfirmPanel(event) {
             if (repeatClick(event) || flowActive()) return;
             const seq = ++previewSeq;
             previewLoading = true;
-            confirmTriggerId = 'cleanUpBtn';
+            confirmTriggerId = resultTrigger = 'cleanUpBtn';
             updateTriggers();
             showCleanupResult(() => translations[currentLang].loadingPreview, 'info');
             const message = document.getElementById('cleanupResultMessage');
@@ -4637,8 +4771,8 @@
                     : `<span class="badge ok">${dict.qpCurrent}</span>`;
 
                 return `
-                    <tr class="expandable-row" tabindex="0" aria-expanded="${open}" aria-controls="${rowId}" onclick="toggleQuotaPolicyDetail(this)" data-row-id="${rowId}" data-key="${esc(key)}" data-focus="${esc('row:' + key)}">
-                        <td><span class="expand-icon${open ? ' expanded' : ''}" id="icon-${rowId}" aria-hidden="true">▶</span><strong>${esc(p.name)}</strong><div class="pvc-ns">${esc(p.namespace)}</div></td>
+                    <tr class="expandable-row" onclick="toggleQuotaPolicyDetail(this)" data-row-id="${rowId}" data-key="${esc(key)}">
+                        <td>${rowToggle(rowId, open, fillMessage('claimsLabel', { name: key }), key)}<strong>${esc(p.name)}</strong><div class="pvc-ns">${esc(p.namespace)}</div></td>
                         <td>${esc(p.priority)}</td>
                         <td>${esc(p.defaultQuota || '-')}</td>
                         <td>${esc(p.minQuota || '-')}</td>
@@ -4669,12 +4803,12 @@
                 openPolicies.add(rowEl.dataset.key);
                 row.style.display = '';
                 if (icon) icon.classList.add('expanded');
-                rowEl.setAttribute('aria-expanded', 'true');
+                rowEl.querySelector('.row-toggle').setAttribute('aria-expanded', 'true');
             } else {
                 openPolicies.delete(rowEl.dataset.key);
                 row.style.display = 'none';
                 if (icon) icon.classList.remove('expanded');
-                rowEl.setAttribute('aria-expanded', 'false');
+                rowEl.querySelector('.row-toggle').setAttribute('aria-expanded', 'false');
             }
         }
 
@@ -4819,7 +4953,7 @@
             const freeColor = 'var(--color-track)';
             
             const svg = `
-                <svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" style="transform: rotate(-90deg); cursor: pointer;">
+                <svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" style="transform: rotate(-90deg); cursor: pointer;" aria-hidden="true" focusable="false">
                     ${showFreeArc ? `<circle cx="${size/2}" cy="${size/2}" r="${radius}" fill="transparent" stroke="${freeColor}" stroke-width="${strokeWidth}" stroke-dasharray="${freeDashArray}" stroke-dashoffset="${freeDashOffset}" stroke-linecap="butt" />` : ''}
                     ${showUsedArc ? `<circle cx="${size/2}" cy="${size/2}" r="${radius}" fill="transparent" stroke="${usedColor}" stroke-width="${strokeWidth}" stroke-dasharray="${usedDashArray}" stroke-dashoffset="${usedDashOffset}" stroke-linecap="butt" />` : ''}
                 </svg>
@@ -4877,6 +5011,7 @@
             const wrapper = document.getElementById('dir-bar-chart-wrapper');
             
             if (!quotas || quotas.length === 0) {
+                rescueFocus(container);
                 container.style.display = 'none';
                 return;
             }
@@ -4887,11 +5022,12 @@
             
             let chartData = [];
             if (sorted.length <= 8) {
-                chartData = sorted.map(q => ({ name: q.directory, used: q.used, usedStr: q.usedStr }));
+                chartData = sorted.map(q => ({ key: rowKey(q), name: q.directory, used: q.used, usedStr: q.usedStr }));
             } else {
-                chartData = sorted.slice(0, 8).map(q => ({ name: q.directory, used: q.used, usedStr: q.usedStr }));
+                chartData = sorted.slice(0, 8).map(q => ({ key: rowKey(q), name: q.directory, used: q.used, usedStr: q.usedStr }));
                 const otherUsed = sorted.slice(8).reduce((acc, q) => acc + q.used, 0);
                 chartData.push({
+                    key: 'other', action: 'clearBar',
                     name: currentLang === 'en' ? 'Other' : '기타',
                     used: otherUsed,
                     usedStr: formatSize(otherUsed)
@@ -4905,10 +5041,10 @@
             chartData.forEach(d => {
                 const pct = (d.used / maxUsed) * 100;
                 html += `
-                    <button type="button" class="dir-bar" onclick="filterByDirectory(this)" data-name="${esc(d.name)}" aria-label="${esc(fillMessage('filterBar', { name: d.name, size: d.usedStr }))}">
+                    <button type="button" class="dir-bar" onclick="filterByDirectory(this)" data-name="${esc(d.name)}" data-focus="${esc('bar:' + d.key)}" aria-label="${esc(fillMessage(d.action || 'filterBar', { name: d.name, size: d.usedStr }))}">
                         <span class="dir-bar-name" title="${esc(d.name)}">${esc(d.name)}</span>
                         <span style="flex-grow: 1; display: flex; align-items: center; gap: 8px;">
-                            <span style="flex-grow: 1; background: var(--color-track); height: 12px; border-radius: 0 4px 4px 0; overflow: hidden;">
+                            <span class="dir-bar-track">
                                 <span style="display: block; width: ${pct}%; background: ${barColor}; height: 100%; border-radius: 0 4px 4px 0; transition: width 0.3s ease;"></span>
                             </span>
                             <span style="font-size: 11px; font-weight: 600; font-family: var(--font-mono); color: var(--color-ink-secondary); min-width: 60px;">${esc(d.usedStr)}</span>
@@ -4917,7 +5053,7 @@
                 `;
             });
             html += '</div>';
-            wrapper.innerHTML = html;
+            setHTML(wrapper, html);
         }
 
         function filterByDirectory(dirNameOrElement) {

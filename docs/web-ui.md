@@ -292,15 +292,18 @@ The server scans once and removes a listed path only if that scan reports it as 
 | Key | Action |
 |-----|--------|
 | `R` | Refresh data |
-| `1-6` | Switch tabs, in tab bar order (Quotas, Orphans, Trends, Policies, Quota Policies, Audit); a tab that is not served is skipped |
+| `1` … `6` | Switch to the tabs that are shown, in tab bar order. With every feature on: `1` Quotas, `2` Orphans, `3` Trends, `4` Policies, `5` Quota Policies, `6` Audit Logs. A tab that is not served takes no number, so the later ones move up |
+| `/` | Focus the search on Quotas and the action filter on Audit Logs; on other tabs the key is left to the browser |
+| `?` | Show or hide the shortcut list |
+| `Esc` | Close the shortcut list; cancel a delete confirmation or preview |
 | `←` `→`, `Home`, `End` | On the tab bar: previous, next, first, last tab |
-| `Tab`, `Enter`, `Space` | Move between controls; sort a column or expand a row |
-| `/` | Focus search |
-| `?` | Show or hide the shortcut list (`Esc` closes) |
+| `Tab`, `Enter`, `Space` | Move between controls; sort a column, or open a row with its ▶ button |
 
-*Note: Key presses with Cmd, Ctrl or Alt are left to the browser. Keyboard shortcuts are automatically disabled when typing in inputs, textareas, or select elements.*
+`R`, `/`, `?` and the number keys are single-key shortcuts. Clear **Single-key shortcuts** in the header to turn all of them off; the choice is saved in `localStorage` and the `?` button still shows the list. They also do nothing while you type in a field, while an input method is composing, while the sign-in dialog or a delete confirmation is open, and while a deletion runs. Key presses with Cmd, Ctrl or Alt are left to the browser.
 
-Number key `5` used to open Audit Logs; it now opens Quota Policies and `6` opens Audit Logs.
+Opening another tab in any way (click, keys, link, back or forward) cancels an open delete confirmation or preview: nothing is sent. A deletion that is already running goes on, and its result is there when you come back.
+
+Earlier versions had number keys for five tabs, with `5` for Audit Logs and none for Quota Policies.
 
 ---
 
@@ -308,18 +311,19 @@ Number key `5` used to open Audit Logs; it now opens Quota Policies and `6` open
 
 Supported in the page:
 
-- **Keyboard**: a **Skip to main content** link, tabs with arrow-key movement, sortable headers, expandable rows and their file lists (focusable, so they scroll with the arrow keys). In the sign-in dialog `Tab` stays inside; it cannot be closed without signing in, and afterwards focus returns to where it was.
-- **Screen readers**: controls are named in the UI language and the page language follows the switch; tab, sort, expand and filter states are exposed; the page title names the open tab. The disk chart has a text description, the trend chart a table of first and latest values per series, and the top-directory bars are buttons. Load errors, stale-data notices and deletion results are announced; a refresh that succeeds is not.
-- **Color**: status is also written as text. Text colors meet 4.5:1 and control boundaries, focus rings and chart lines 3:1 in both themes, computed from the CSS by `TestContrast`.
-- **Motion and size**: transitions are off with `prefers-reduced-motion`; controls are at least 24×24 CSS px.
+- **Keyboard**: a **Skip to main content** link, tabs with arrow-key movement, sortable headers, a button in each expandable row, and focusable file lists (they scroll with the arrow keys). In the sign-in dialog `Tab` stays inside; it cannot be closed without signing in.
+- **Focus**: a refresh keeps it on the same control. After sign-in it returns to where it was, or to the button that started a delete whose confirmation has closed. **Dismiss** returns it to the button that produced the notice. When a **Retry** notice goes away after a success, it moves to the heading of what was loaded, and the recovery is announced. Where no such control is shown, it goes to the open tab's panel.
+- **Screen readers**: controls are named in the UI language and the page language follows the switch; tab, sort, expand and filter states are exposed; the page title names the open tab. The disk chart has a text description, the trend chart a table of first and latest values per series, and the top-directory bars are buttons. Load errors, recoveries, stale-data notices and deletion results are announced; a routine refresh is not.
+- **Color**: status is also written as text. Text colors meet 4.5:1, and control boundaries, focus rings, chart lines and usage-bar fills 3:1 in both themes, computed from the CSS by `TestContrast`.
+- **Motion and size**: transitions are off with `prefers-reduced-motion`; controls are at least 24×24 CSS px, except the skip link.
 
-Known limits:
+Known limits (no conformance claim is made):
 
-- Not tried with a screen reader, and not checked in a browser at 200% zoom or 320 px width.
+- Not tried with a screen reader.
 - On narrow screens wide tables scroll sideways inside their box; the name column is not pinned.
-- The single-key shortcuts (`R`, `/`, `?`, `1-6`) cannot be turned off or remapped (WCAG 2.1.4).
-- Some details are only in tooltips: chart values under the pointer and the reason behind a Quota Policy condition badge.
-- The filled part of a usage bar is below 3:1 against its track in places; the percentage next to it carries the value.
+- Single-key shortcuts can be turned off but not remapped.
+- Some information is only in tooltips, which the keyboard cannot open: chart values under the pointer, the reason behind a Quota Policy condition badge, a failed volume's explanation in the table (the **Needs attention** list shows it), and the full text of names shortened in the Orphans, Policies and Audit tables.
+- The confirmation of a copy (✓) is not reliably announced.
 
 ---
 

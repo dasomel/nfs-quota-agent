@@ -115,6 +115,7 @@ func TestContrast(t *testing.T) {
 		add(4.5, status, "surface", "card", "row-hover:100:card", status+":12:card")
 	}
 	add(4.5, "accent", "accent:12:card")
+	add(4.5, "ink-secondary", "ink-secondary:12:card")        // the progress result panel
 	add(4.5, "status-critical", "status-critical:10:surface") // the action error banner
 	add(4.5, "ink-muted", "ink-muted:12:card")
 	add(4.5, "ink-primary", "status-warning:10:card") // confirm panel
@@ -125,6 +126,10 @@ func TestContrast(t *testing.T) {
 	add(3, "focus-ring", "surface", "card", "row-hover:100:card")
 	add(3, "accent", "surface") // selected tab and pressed chip
 	add(3, "track", "card")
+	// A usage bar's fill against its track.
+	for _, fill := range []string{"status-good", "status-warning", "status-serious", "status-critical", "ink-muted", "series-1"} {
+		add(3, fill, "bar-track")
+	}
 	add(3, "status-critical", "surface") // notice border
 	for _, n := range []string{"1", "2", "3", "4", "5"} {
 		add(3, "series-"+n, "card")

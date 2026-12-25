@@ -175,7 +175,8 @@ const nodes = (tableId) => {
 // openRow is the row element a click hands over.
 const openRow = (path, pv = 'pv', index = 0) => {
   document.getElementById('quota-row-' + index).style.display = 'none';
-  return { dataset: { rowId: 'quota-row-' + index, path, kind: 'quota', key: JSON.stringify([pv, path]) }, setAttribute() {} };
+  const button = { setAttribute(k, v) { if (k === 'aria-expanded') this.expanded = v; } };
+  return { dataset: { rowId: 'quota-row-' + index, path, kind: 'quota', key: JSON.stringify([pv, path]) }, button, querySelector: () => button };
 };
 const filesURL = path => '/api/files?path=' + encodeURIComponent(path);
 const files = (...names) => ({ files: names.map(name => ({ name, sizeStr: '1 B' })) });
@@ -216,7 +217,7 @@ const policy = n => ({ items: [{ metadata: { name: 'p', namespace: 'ns', generat
 api['/api/quota-policies'] = policy(1);
 await fetchQuotaPolicies();
 document.getElementById('qp-row-0').style.display = 'none';
-toggleQuotaPolicyDetail({ dataset: { rowId: 'qp-row-0', key: 'ns/p' }, setAttribute() {} });
+toggleQuotaPolicyDetail({ dataset: { rowId: 'qp-row-0', key: 'ns/p' }, querySelector: () => element() });
 api['/api/quota-policies'] = policy(2);
 await fetchQuotaPolicies();
 assert.ok(html('quotaPolicyTable').includes('aria-expanded="true"'), html('quotaPolicyTable'));

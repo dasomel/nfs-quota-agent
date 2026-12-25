@@ -85,9 +85,9 @@ for (const mod of ['metaKey', 'ctrlKey', 'altKey']) {
 }
 el('tab-btn-orphans').style.display = 'none';
 press('2');
-assert.strictEqual(currentTab, 'quotas', 'hidden tab');
+assert.strictEqual(currentTab, 'trends', 'a hidden tab takes no number');
 `)
-	for _, want := range []string{`<kbd>1-6</kbd>`, `<kbd>← →</kbd>`} {
+	for _, want := range []string{`<kbd id="tabKeys">1-6</kbd>`, `<kbd>← →</kbd>`} {
 		if !strings.Contains(dashboardHTML, want) {
 			t.Errorf("shortcut help lacks %s", want)
 		}
@@ -156,7 +156,7 @@ await fetchOrphans();
 await fetchQuotaPolicies();
 for (const [table, rowId] of [['quotaTable', 'quota-row-0'], ['orphanTable', 'orphan-row-0'], ['quotaPolicyTable', 'qp-row-0']]) {
   const out = html(table);
-  assert.ok(out.includes('aria-expanded="false" aria-controls="' + rowId + '"'), table + out);
+  assert.ok(out.includes('class="row-toggle" aria-expanded="false" aria-controls="' + rowId + '"'), table + out);
   assert.ok(out.includes('id="' + rowId + '"'), table);
   assert.ok(/<div class="file-list" role="group" tabindex="0" aria-label="[^"<>]+"/.test(out), table + out);
 }
@@ -189,7 +189,7 @@ const table = chart.slice(chart.indexOf('<div class="sr-only"><table>'));
 assert.ok(table.includes('a&lt;b') && table.includes('1 KiB') && table.includes('2 KiB') && !table.includes('a<b'), table);
 drawDirBarChart([row({ directory: 'd"1', usedStr: '1 B' })]);
 assert.ok(html('dir-bar-chart-wrapper').includes('<button type="button" class="dir-bar"'));
-assert.ok(html('dir-bar-chart-wrapper').includes('aria-label="Filter the table by d&quot;1, 1 B used"'), html('dir-bar-chart-wrapper'));
+assert.ok(html('dir-bar-chart-wrapper').includes('aria-label="d&quot;1 1 B, filter the table by this directory"'), html('dir-bar-chart-wrapper'));
 `)
 }
 
