@@ -75,8 +75,8 @@ func TestCompletionCoversTheParser(t *testing.T) {
 			}
 		})
 	}
-	// run, status, top, report, cleanup, ui and audit.
-	if withFlags != 7 {
+	// run, status, top, report, cleanup, ui, audit and doctor.
+	if withFlags != 8 {
 		t.Errorf("%d commands with flags", withFlags)
 	}
 }

@@ -334,6 +334,10 @@ func isWellFormedProjectFile(data []byte) bool {
 	return true
 }
 
+// WellFormedProjectFile reports whether every entry line of a projects or
+// projid file has its ':' separator, as recovery at start requires.
+func WellFormedProjectFile(data []byte) bool { return isWellFormedProjectFile(data) }
+
 // RecoverProjectFile restores filename from its RemoveLineFromFile backup
 // sidecar under stateDir when filename looks truncated or corrupt from a
 // crash mid-rewrite: zero-length while a non-empty sidecar exists, or

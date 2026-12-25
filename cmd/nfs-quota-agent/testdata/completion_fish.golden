@@ -11,6 +11,7 @@ complete -c nfs-quota-agent -n '__fish_use_subcommand' -a report -d 'Generate qu
 complete -c nfs-quota-agent -n '__fish_use_subcommand' -a cleanup -d 'Remove orphaned quotas'
 complete -c nfs-quota-agent -n '__fish_use_subcommand' -a ui -d 'Start web UI dashboard'
 complete -c nfs-quota-agent -n '__fish_use_subcommand' -a audit -d 'Query audit logs'
+complete -c nfs-quota-agent -n '__fish_use_subcommand' -a doctor -d 'Check that this host can enforce quotas (read-only)'
 complete -c nfs-quota-agent -n '__fish_use_subcommand' -a completion -d 'Generate shell completion script'
 complete -c nfs-quota-agent -n '__fish_use_subcommand' -a version -d 'Print version information'
 complete -c nfs-quota-agent -n '__fish_use_subcommand' -a help -d 'Show help'
@@ -93,6 +94,38 @@ complete -c nfs-quota-agent -n '__fish_seen_subcommand_from audit' -l namespace 
 complete -c nfs-quota-agent -n '__fish_seen_subcommand_from audit' -l pv -d 'Filter by PV name' -r
 complete -c nfs-quota-agent -n '__fish_seen_subcommand_from audit' -l start -d 'Start time (RFC3339 format)' -r
 
+# doctor command options
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from doctor' -l audit-log-path -d 'Accepted so the DaemonSet\'s arguments can be passed; not used' -r -F
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from doctor' -l cleanup-dry-run -d 'Accepted so the DaemonSet\'s arguments can be passed; not used'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from doctor' -l cleanup-interval -d 'Accepted so the DaemonSet\'s arguments can be passed; not used' -r
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from doctor' -l enable-audit -d 'Accepted so the DaemonSet\'s arguments can be passed; not used'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from doctor' -l enable-auto-cleanup -d 'Accepted so the DaemonSet\'s arguments can be passed; not used'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from doctor' -l enable-events -d 'Accepted so the DaemonSet\'s arguments can be passed; not used'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from doctor' -l enable-history -d 'Accepted so the DaemonSet\'s arguments can be passed; not used'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from doctor' -l enable-policy -d 'Accepted so the DaemonSet\'s arguments can be passed; not used'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from doctor' -l enable-quota-policy -d 'Accepted so the DaemonSet\'s arguments can be passed; not used'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from doctor' -l enable-ui -d 'Accepted so the DaemonSet\'s arguments can be passed; not used'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from doctor' -l format -d 'Output format: table, json' -r -a 'table json'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from doctor' -l ha-active-file -d 'The agent\'s --ha-active-file; a standby is not asked about enforcement' -r -F
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from doctor' -l history-interval -d 'Accepted so the DaemonSet\'s arguments can be passed; not used' -r
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from doctor' -l history-path -d 'Accepted so the DaemonSet\'s arguments can be passed; not used' -r -F
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from doctor' -l history-retention -d 'Accepted so the DaemonSet\'s arguments can be passed; not used' -r
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from doctor' -l kube-api-burst -d 'Accepted so the DaemonSet\'s arguments can be passed; not used' -r
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from doctor' -l kube-api-qps -d 'Accepted so the DaemonSet\'s arguments can be passed; not used' -r
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from doctor' -l kubeconfig -d 'Path to kubeconfig file (optional, uses in-cluster config if not set)' -r -F
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from doctor' -l metrics-addr -d 'Accepted so the DaemonSet\'s arguments can be passed; not used' -r -a ':9090 :8080 :9100'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from doctor' -l nfs-base-path -d 'Local path where NFS is mounted' -r -a '(__fish_complete_directories)'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from doctor' -l nfs-server-path -d 'NFS server\'s export path' -r -a '(__fish_complete_directories)'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from doctor' -l orphan-grace-period -d 'Accepted so the DaemonSet\'s arguments can be passed; not used' -r
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from doctor' -l process-all-nfs -d 'The agent\'s --process-all-nfs'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from doctor' -l projects-file -d 'Projects file the agent writes' -r -F
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from doctor' -l projid-file -d 'Projid file the agent writes' -r -F
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from doctor' -l provisioner-name -d 'The agent\'s --provisioner-name' -r -a 'nfs.csi.k8s.io cluster.local/nfs-subdir-external-provisioner'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from doctor' -l quota-policy-single-writer -d 'Accepted so the DaemonSet\'s arguments can be passed; not used'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from doctor' -l state-dir -d 'Accepted so the DaemonSet\'s arguments can be passed; not used' -r -a '(__fish_complete_directories)'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from doctor' -l sync-interval -d 'Accepted so the DaemonSet\'s arguments can be passed; not used' -r -a '10s 30s 1m 5m'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from doctor' -l ui-addr -d 'Accepted so the DaemonSet\'s arguments can be passed; not used' -r -a ':8080 :3000 :9000'
+
 complete -c nfs-quota-agent -n '__fish_seen_subcommand_from completion' -a 'bash zsh fish'
 
-complete -c nfs-quota-agent -n '__fish_seen_subcommand_from help' -a 'run status top report cleanup ui audit completion version help'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from help' -a 'run status top report cleanup ui audit doctor completion version help'

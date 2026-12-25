@@ -6,6 +6,8 @@ From the reason on a PV to its cause, the command that confirms it, and the fix.
 
 ## Start here
 
+Start with `nfs-quota-agent doctor`: a read-only check of the host and configuration that names the fix ([how to run it](../README.md#check-a-host)).
+
 Set these once. The namespace and pod names are those of a Helm release called `nfs-quota-agent`; with several NFS server nodes pick the pod on the node that holds the volume (`kubectl -n $NS get pod -o wide`).
 
 ```bash

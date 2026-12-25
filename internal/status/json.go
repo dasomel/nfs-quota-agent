@@ -253,3 +253,6 @@ func ShowTopJSON(basePath string, count int, watch bool) error {
 		time.Sleep(topInterval)
 	}
 }
+
+// WriteJSON writes doc indented, escaped as the status documents are.
+func WriteJSON(w io.Writer, doc any) error { return writeJSON(w, doc, "  ") }

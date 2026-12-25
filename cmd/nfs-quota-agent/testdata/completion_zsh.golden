@@ -11,6 +11,7 @@ _nfs_quota_agent() {
         'cleanup:Remove orphaned quotas'
         'ui:Start web UI dashboard'
         'audit:Query audit logs'
+        'doctor:Check that this host can enforce quotas (read-only)'
         'completion:Generate shell completion script'
         'version:Print version information'
         'help:Show help'
@@ -118,11 +119,45 @@ _nfs_quota_agent() {
                         '--start=[Start time (RFC3339 format)]:start:' \
                         '--help[Show help]'
                     ;;
+                doctor)
+                    _arguments \
+                        '--audit-log-path=[Accepted so the DaemonSet'\''s arguments can be passed; not used]:audit-log-path:_files' \
+                        '--cleanup-dry-run[Accepted so the DaemonSet'\''s arguments can be passed; not used]' \
+                        '--cleanup-interval=[Accepted so the DaemonSet'\''s arguments can be passed; not used]:cleanup-interval:' \
+                        '--enable-audit[Accepted so the DaemonSet'\''s arguments can be passed; not used]' \
+                        '--enable-auto-cleanup[Accepted so the DaemonSet'\''s arguments can be passed; not used]' \
+                        '--enable-events[Accepted so the DaemonSet'\''s arguments can be passed; not used]' \
+                        '--enable-history[Accepted so the DaemonSet'\''s arguments can be passed; not used]' \
+                        '--enable-policy[Accepted so the DaemonSet'\''s arguments can be passed; not used]' \
+                        '--enable-quota-policy[Accepted so the DaemonSet'\''s arguments can be passed; not used]' \
+                        '--enable-ui[Accepted so the DaemonSet'\''s arguments can be passed; not used]' \
+                        '--format=[Output format\: table, json]:format:(table json)' \
+                        '--ha-active-file=[The agent'\''s --ha-active-file; a standby is not asked about enforcement]:ha-active-file:_files' \
+                        '--history-interval=[Accepted so the DaemonSet'\''s arguments can be passed; not used]:history-interval:' \
+                        '--history-path=[Accepted so the DaemonSet'\''s arguments can be passed; not used]:history-path:_files' \
+                        '--history-retention=[Accepted so the DaemonSet'\''s arguments can be passed; not used]:history-retention:' \
+                        '--kube-api-burst=[Accepted so the DaemonSet'\''s arguments can be passed; not used]:kube-api-burst:' \
+                        '--kube-api-qps=[Accepted so the DaemonSet'\''s arguments can be passed; not used]:kube-api-qps:' \
+                        '--kubeconfig=[Path to kubeconfig file (optional, uses in-cluster config if not set)]:kubeconfig:_files' \
+                        '--metrics-addr=[Accepted so the DaemonSet'\''s arguments can be passed; not used]:metrics-addr:(:9090 :8080 :9100)' \
+                        '--nfs-base-path=[Local path where NFS is mounted]:nfs-base-path:_directories' \
+                        '--nfs-server-path=[NFS server'\''s export path]:nfs-server-path:_directories' \
+                        '--orphan-grace-period=[Accepted so the DaemonSet'\''s arguments can be passed; not used]:orphan-grace-period:' \
+                        '--process-all-nfs[The agent'\''s --process-all-nfs]' \
+                        '--projects-file=[Projects file the agent writes]:projects-file:_files' \
+                        '--projid-file=[Projid file the agent writes]:projid-file:_files' \
+                        '--provisioner-name=[The agent'\''s --provisioner-name]:provisioner-name:(nfs.csi.k8s.io cluster.local/nfs-subdir-external-provisioner)' \
+                        '--quota-policy-single-writer[Accepted so the DaemonSet'\''s arguments can be passed; not used]' \
+                        '--state-dir=[Accepted so the DaemonSet'\''s arguments can be passed; not used]:state-dir:_directories' \
+                        '--sync-interval=[Accepted so the DaemonSet'\''s arguments can be passed; not used]:sync-interval:(10s 30s 1m 5m)' \
+                        '--ui-addr=[Accepted so the DaemonSet'\''s arguments can be passed; not used]:ui-addr:(:8080 :3000 :9000)' \
+                        '--help[Show help]'
+                    ;;
                 completion)
                     _values 'completion argument' bash zsh fish
                     ;;
                 help)
-                    _values 'help argument' run status top report cleanup ui audit completion version help
+                    _values 'help argument' run status top report cleanup ui audit doctor completion version help
                     ;;
             esac
             ;;
