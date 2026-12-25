@@ -497,6 +497,20 @@
             text-transform: uppercase;
             letter-spacing: 0.06em;
         }
+        .source-error {
+            display: flex;
+            gap: 12px;
+            align-items: center;
+            justify-content: space-between;
+            border: 1px dashed var(--color-status-critical);
+            color: var(--color-status-critical);
+            padding: 10px 16px;
+            margin-bottom: 12px;
+            border-radius: var(--rounding-md);
+            overflow-wrap: anywhere;
+            font-size: 14px;
+        }
+
         .error {
             background: rgba(208, 59, 59, 0.1);
             border: 1px solid var(--color-status-critical);
@@ -717,6 +731,24 @@
         </div>
 
         <div id="error" class="error" role="alert" style="display: none;"></div>
+        <div role="status">
+            <div id="statusErrorBox" class="source-error" style="display:none">
+                <span id="statusError"></span>
+                <button type="button" class="btn-ghost" onclick="retrySource('status')" data-i18n="retry">Retry</button>
+            </div>
+        </div>
+        <div role="status">
+            <div id="configErrorBox" class="source-error" style="display:none">
+                <span id="configError"></span>
+                <button type="button" class="btn-ghost" onclick="retrySource('config')" data-i18n="retry">Retry</button>
+            </div>
+        </div>
+        <div role="status">
+            <div id="reasonsErrorBox" class="source-error" style="display:none">
+                <span id="reasonsError"></span>
+                <button type="button" class="btn-ghost" onclick="retrySource('reasons')" data-i18n="retry">Retry</button>
+            </div>
+        </div>
 
         <div class="tabs">
             <button class="tab active" onclick="switchTab('quotas')" id="tab-btn-quotas" data-i18n="tabQuotas">📊 Quotas</button>
@@ -728,6 +760,12 @@
         </div>
 
         <div id="tab-quotas" class="tab-content active">
+        <div role="status">
+            <div id="quotasErrorBox" class="source-error" style="display:none">
+                <span id="quotasError"></span>
+                <button type="button" class="btn-ghost" onclick="retrySource('quotas')" data-i18n="retry">Retry</button>
+            </div>
+        </div>
         <div class="disk-line">
             <span><span data-i18n="cardDiskTotal">Disk Total</span> <strong id="diskTotal">-</strong></span>
             <span><span data-i18n="cardDiskUsed">Disk Used</span> <strong id="diskUsed">-</strong> (<span id="diskUsedPct">-</span>)</span>
@@ -815,7 +853,7 @@
                 </div>
                 <div class="card">
                     <div class="card-title" data-i18n="cardOrphaned">Orphaned</div>
-                    <div class="card-value" id="orphanCount">0</div>
+                    <div class="card-value" id="orphanCount">-</div>
                 </div>
             </div>
             <div class="table-container" id="orphanCard">
@@ -848,7 +886,10 @@
                 </div>
                 </div>
                 <div role="status">
-                    <div id="orphanLoadError" style="display: none; padding: 12px 16px; overflow-wrap: anywhere; color: var(--color-status-critical);"></div>
+                    <div id="orphanLoadErrorBox" class="source-error" style="display:none">
+                        <span id="orphanLoadError"></span>
+                        <button type="button" class="btn-ghost" onclick="retrySource('orphans')" data-i18n="retry">Retry</button>
+                    </div>
                 </div>
                 <div role="status">
                     <div id="orphanSelectionNotice" style="display: none; padding: 12px 16px; overflow-wrap: anywhere; color: var(--color-status-warning);"></div>
@@ -875,6 +916,24 @@
         </div>
 
         <div id="tab-trends" class="tab-content">
+            <div role="status">
+                <div id="trendsErrorBox" class="source-error" style="display:none">
+                    <span id="trendsError"></span>
+                    <button type="button" class="btn-ghost" onclick="retrySource('trends')" data-i18n="retry">Retry</button>
+                </div>
+            </div>
+            <div role="status">
+                <div id="historyStatsErrorBox" class="source-error" style="display:none">
+                    <span id="historyStatsError"></span>
+                    <button type="button" class="btn-ghost" onclick="retrySource('historyStats')" data-i18n="retry">Retry</button>
+                </div>
+            </div>
+            <div role="status">
+                <div id="rangeErrorBox" class="source-error" style="display:none">
+                    <span id="rangeError"></span>
+                    <button type="button" class="btn-ghost" onclick="retrySource('range')" data-i18n="retry">Retry</button>
+                </div>
+            </div>
             <div class="cards" style="grid-template-columns: repeat(3, 1fr);">
                 <div class="card">
                     <div class="card-title" data-i18n="cardHistoryEntries">History Entries</div>
@@ -943,6 +1002,18 @@
         </div>
 
         <div id="tab-policies" class="tab-content">
+            <div role="status">
+                <div id="policiesErrorBox" class="source-error" style="display:none">
+                    <span id="policiesError"></span>
+                    <button type="button" class="btn-ghost" onclick="retrySource('policies')" data-i18n="retry">Retry</button>
+                </div>
+            </div>
+            <div role="status">
+                <div id="violationsErrorBox" class="source-error" style="display:none">
+                    <span id="violationsError"></span>
+                    <button type="button" class="btn-ghost" onclick="retrySource('violations')" data-i18n="retry">Retry</button>
+                </div>
+            </div>
             <div class="table-container" style="margin-bottom: 24px;">
                 <div class="table-header">
                     <span class="table-title" data-i18n="tableTitlePolicies">Namespace Policies</span>
@@ -988,6 +1059,12 @@
         </div>
 
         <div id="tab-quotapolicies" class="tab-content">
+            <div role="status">
+                <div id="quotaPoliciesErrorBox" class="source-error" style="display:none">
+                    <span id="quotaPoliciesError"></span>
+                    <button type="button" class="btn-ghost" onclick="retrySource('quotaPolicies')" data-i18n="retry">Retry</button>
+                </div>
+            </div>
             <div class="table-container">
                 <div class="table-header">
                     <span class="table-title" data-i18n="tableTitleQuotaPolicies">Quota Policies</span>
@@ -1017,6 +1094,12 @@
         </div>
 
         <div id="tab-audit" class="tab-content">
+            <div role="status">
+                <div id="auditErrorBox" class="source-error" style="display:none">
+                    <span id="auditError"></span>
+                    <button type="button" class="btn-ghost" onclick="retrySource('audit')" data-i18n="retry">Retry</button>
+                </div>
+            </div>
             <div class="audit-filters">
                 <select class="filter-select" id="auditActionFilter" onchange="fetchAuditLogs()">
                     <option value="" data-i18n="optAllActions">All Actions</option>
@@ -1111,9 +1194,11 @@
         let droppedPaths = []; // named by the selection notice
         let renderResultText = null; // rebuilds the result in the current language
         let confirmTriggerId = '';
-        let orphansLoaded = false;
-        let orphanLoadError = ''; // why the last load of the list failed
+        let scanDoneShown = false; // the result panel says a scan completed
         let listTimeoutMs = 60000;
+        // A load that never answers must end up marked as failed. Generous,
+        // because listing a large export walks its directories.
+        let loadTimeoutMs = 5 * 60000;
         let deleteTimeoutMs = 11 * 60000; // longer than the server's 10 minute write deadline
 
         // D4: the API token lives in sessionStorage only (not localStorage, a
@@ -1228,6 +1313,17 @@
             en: {
                 title: "📊 NFS Quota Dashboard",
                 version: "nfs-quota-agent",
+                srcStatus: "the disk status", srcQuotas: "the volume list", srcOrphans: "the orphan list", srcTrends: "the usage trends",
+                srcHistoryStats: "the history statistics", srcRange: "the custom range", srcPolicies: "the namespace policies",
+                srcViolations: "the policy violations", srcFiles: "the file list", srcQuotaPolicies: "the quota policies", srcAudit: "the audit log",
+                loadFailed: "Could not load {what} ({error}).",
+                loadFailedConfig: "Could not load the configuration ({error}). Some tabs may be missing.",
+                loadFailedReasons: "Could not load the failure explanations ({error}). Failed volumes show their reason code without an explanation.",
+                loadStale: "Shown as of {time} — refresh failed; it may be out of date.",
+                loadNever: "Nothing has been loaded yet.",
+                noAnswer: "no answer",
+                notLoaded: "Not loaded",
+                retry: "Retry",
                 lastUpdated: "Last updated",
                 autoRefresh: "Auto-refresh",
                 tabQuotas: "📊 Quotas",
@@ -1342,8 +1438,6 @@
                 deleteSignedOut: "Nothing was confirmed deleted. Your selection is kept; sign in again, then repeat the action.",
                 reasonNotFound: "no longer listed as an orphan here — it may already have been deleted",
                 loadingPreview: "Loading the list of directories to delete…",
-                orphanLoadFailed: "Could not load the orphan list ({error}).",
-                orphanListStale: "The rows shown may be out of date.",
                 scanDone: "Scan completed. Found {total} orphaned {total:directory|directories}.",
                 reasonGracePeriod: "back within its grace period",
                 scannedCount: "Scanned: {scanned} {scanned:directory|directories}.",
@@ -1460,6 +1554,17 @@
             ko: {
                 title: "📊 NFS 쿼터 대시보드",
                 version: "nfs-quota-agent",
+                srcStatus: "디스크 상태", srcQuotas: "볼륨 목록", srcOrphans: "고아 목록", srcTrends: "사용량 추세",
+                srcHistoryStats: "이력 통계", srcRange: "사용자 지정 범위", srcPolicies: "네임스페이스 정책",
+                srcViolations: "정책 위반", srcFiles: "파일 목록", srcQuotaPolicies: "쿼터 정책", srcAudit: "감사 로그",
+                loadFailed: "{what}을(를) 불러오지 못했습니다 ({error}).",
+                loadFailedConfig: "설정을 불러오지 못했습니다 ({error}). 일부 탭이 보이지 않을 수 있습니다.",
+                loadFailedReasons: "실패 사유 설명을 불러오지 못했습니다 ({error}). 실패한 볼륨에는 설명 없이 사유 코드만 표시됩니다.",
+                loadStale: "{time} 기준 데이터입니다 — 새로 고침 실패. 최신이 아닐 수 있습니다.",
+                loadNever: "아직 불러온 데이터가 없습니다.",
+                noAnswer: "응답 없음",
+                notLoaded: "불러오지 못함",
+                retry: "다시 시도",
                 lastUpdated: "마지막 업데이트",
                 autoRefresh: "자동 새로고침",
                 tabQuotas: "📊 쿼터",
@@ -1574,8 +1679,6 @@
                 deleteSignedOut: "삭제가 확인된 항목이 없습니다. 선택은 유지됩니다. 다시 로그인한 뒤 작업을 다시 실행하세요.",
                 reasonNotFound: "이제 여기의 고아 목록에 없습니다. 이미 삭제되었을 수 있습니다",
                 loadingPreview: "삭제할 디렉토리 목록을 불러오는 중…",
-                orphanLoadFailed: "고아 목록을 불러오지 못했습니다 ({error}).",
-                orphanListStale: "표시된 행은 최신이 아닐 수 있습니다.",
                 scanDone: "스캔 완료. 고아 디렉토리 {total}개를 발견했습니다.",
                 reasonGracePeriod: "다시 유예 기간 중",
                 scannedCount: "검사한 디렉토리: {scanned}개.",
@@ -1730,7 +1833,155 @@
             renderConfirm();
             renderResult();
             renderSelectionNotice();
-            renderOrphanLoadError();
+            renderSources();
+        }
+
+        // Each source of data loads on its own: its failure is shown next to what
+        // it feeds and only its own success clears it. D40: a request numbered
+        // below the last applied one is dropped, so an older answer never
+        // replaces a newer one, while a slow source still renders its answers.
+        const SOURCES = {
+            status: { what: 'srcStatus', load: () => fetchStatus() },
+            config: { head: 'loadFailedConfig', load: () => fetchConfig() },
+            reasons: { head: 'loadFailedReasons', load: () => fetchReasons() },
+            quotas: { what: 'srcQuotas', load: () => fetchQuotas(), tables: [['quotaTable', 8]] },
+            orphans: { what: 'srcOrphans', load: () => fetchOrphans(), notice: 'orphanLoadError', tables: [['orphanTable', 7]] },
+            trends: { what: 'srcTrends', load: () => fetchTrends(), tables: [['trendTable', 7]] },
+            historyStats: { what: 'srcHistoryStats', load: () => fetchTrends() },
+            range: { what: 'srcRange', load: () => applyTrendsCustomRange() },
+            policies: { what: 'srcPolicies', load: () => fetchPolicies(), tables: [['policyTable', 6]] },
+            violations: { what: 'srcViolations', load: () => fetchPolicies(), tables: [['violationTable', 6]] },
+            quotaPolicies: { what: 'srcQuotaPolicies', load: () => fetchQuotaPolicies(), tables: [['quotaPolicyTable', 11]] },
+            audit: { what: 'srcAudit', load: () => fetchAuditLogs(), tables: [['auditTable', 7]] },
+        };
+        const TAB_SOURCES = { quotas: ['status', 'quotas'], orphans: ['orphans'], trends: ['trends', 'historyStats'],
+            policies: ['policies', 'violations'], quotapolicies: ['quotaPolicies'], audit: ['audit'] };
+        const sourceStates = Object.create(null);
+
+        function sourceState(name) {
+            return sourceStates[name] || (sourceStates[name] = { seq: 0, applied: 0, key: '', okAt: null, error: null });
+        }
+
+        // Failed with nothing to show for it. The status in particular says
+        // whether apply failures can be seen at all.
+        function neverLoaded(name) {
+            const source = sourceState(name);
+            return Boolean(source.error) && !source.okAt;
+        }
+
+        function retrySource(name) {
+            return SOURCES[name].load();
+        }
+
+        // Rejects with the HTTP status, or without one when nothing answered.
+        async function getJSON(url, timeoutMs = loadTimeoutMs) {
+            let response, data;
+            try {
+                response = await apiFetch(url, { timeoutMs });
+                data = await response.json();
+            } catch (err) {
+                // A body that is not JSON was still answered with a status.
+                if (response && err instanceof SyntaxError) throw Object.assign(new Error(''), { status: response.status });
+                throw err;
+            }
+            if (!response.ok || (data && data.error)) {
+                throw Object.assign(new Error((data && data.error) || ''), { status: response.status });
+            }
+            return data;
+        }
+
+        // Resolves to whether the source is now current. key names what was asked
+        // for; an answer to an older question (another filter) is dropped.
+        async function loadSource(name, get, apply, key = '') {
+            const source = sourceState(name);
+            const seq = ++source.seq;
+            source.key = key;
+            let data, failure = null;
+            try {
+                data = await get();
+            } catch (err) {
+                failure = err;
+            }
+            if (seq < source.applied || key !== source.key) return !source.error;
+            source.applied = seq;
+            settleSource(name, data, failure, apply);
+            return !source.error;
+        }
+
+        function settleSource(name, data, failure, apply) {
+            const source = sourceState(name);
+            const before = source.okAt;
+            if (!failure) {
+                source.error = null;
+                source.okAt = new Date();
+                try {
+                    apply(data);
+                } catch (err) {
+                    console.error('Failed to show ' + name + ':', err);
+                    failure = Object.assign(new Error(err.message), { status: 0 }); // answered, not shown
+                    source.okAt = before;
+                }
+            }
+            source.error = failure;
+            if (!failure) clearActionError(name);
+            // Without the status, "nothing failed" is not known.
+            if (name === 'status' && failure && sourceState('quotas').okAt) {
+                renderChips();
+                renderAttention();
+            }
+            renderSource(name);
+            renderUpdated();
+        }
+
+        function errorText(err) {
+            const detail = err.message;
+            if (err.status === 0) return detail;
+            if (err.status) return 'HTTP ' + err.status + (detail ? ': ' + detail : '');
+            return translations[currentLang].noAnswer + (detail ? ': ' + detail : '');
+        }
+
+        function renderSource(name) {
+            const { what, head, tables = [], notice = name + 'Error' } = SOURCES[name];
+            const source = sourceState(name);
+            const dict = translations[currentLang];
+            // textContent: the detail is text from the server or the browser.
+            document.getElementById(notice).textContent = !source.error ? '' :
+                fillMessage(head || 'loadFailed', { what: what && dict[what], error: errorText(source.error) }) + ' ' +
+                (source.okAt ? fillMessage('loadStale', { time: source.okAt.toLocaleTimeString() }) : head ? '' : dict.loadNever);
+            document.getElementById(notice + 'Box').style.display = source.error ? '' : 'none';
+            if (!source.error || source.okAt) return;
+            // An empty table or a spinner would read as "none" or "still coming".
+            tables.forEach(([id, columns]) => setHTML(document.getElementById(id),
+                '<tr><td colspan="' + columns + '" class="loading">' + esc(dict.notLoaded) + '</td></tr>'));
+            if (name === 'quotas') document.getElementById('attentionBody').innerHTML = '<div class="attention-empty">' + esc(dict.notLoaded) + '</div>';
+        }
+
+        function renderSources() {
+            Object.keys(sourceStates).filter(name => sourceStates[name].error).forEach(renderSource);
+        }
+
+        // The time the current tab's oldest data was loaded.
+        function renderUpdated() {
+            const times = TAB_SOURCES[currentTab].map(name => sourceState(name).okAt);
+            document.getElementById('lastUpdate').textContent = times.every(Boolean)
+                ? new Date(Math.min(...times)).toLocaleTimeString() : '-';
+        }
+
+        // Replaces a table's content only when it changes, and then puts the
+        // keyboard and the scroll positions of inner lists back where they were.
+        const renderedHTML = new WeakMap();
+        function setHTML(el, html) {
+            if (renderedHTML.get(el) === html) return;
+            const active = document.activeElement;
+            const focused = active && active.dataset && el.contains && el.contains(active) ? active.dataset.focus : undefined;
+            const scrolls = new Map(Array.from(el.querySelectorAll('[data-scroll]'), n => [n.dataset.scroll, n.scrollTop]));
+            el.innerHTML = html;
+            renderedHTML.set(el, html);
+            if (scrolls.size) el.querySelectorAll('[data-scroll]').forEach(n => { n.scrollTop = scrolls.get(n.dataset.scroll) || 0; });
+            if (focused !== undefined) {
+                const same = Array.from(el.querySelectorAll('[data-focus]')).find(n => n.dataset.focus === focused);
+                if (same) same.focus({ preventScroll: true });
+            }
         }
 
         // helpers:start (no DOM; exercised by TestDashboardHelpers)
@@ -1894,18 +2145,21 @@
             }
             if (!autoRefreshEnabled) return;
 
+            if (document.hidden) return;
             autoRefreshTimer = setInterval(() => {
-                if (authPending) return; // don't queue more requests behind the form
-
-                fetchStatus();
-                fetchQuotas();
-
-                if (currentTab === 'audit') fetchAuditLogs();
-                else if (currentTab === 'orphans') fetchOrphans();
-                else if (currentTab === 'trends') fetchTrends();
-                else if (currentTab === 'policies') fetchPolicies();
+                if (!authPending) refreshData(); // don't queue more requests behind the form
             }, autoRefreshInterval * 1000);
         }
+
+        // A hidden page asks for nothing; coming back loads at once.
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) {
+                clearInterval(autoRefreshTimer);
+                return;
+            }
+            startAutoRefreshTimer();
+            if (autoRefreshEnabled && !authPending) refreshData();
+        });
 
         function toggleAutoRefresh() {
             autoRefreshEnabled = !autoRefreshEnabled;
@@ -2073,20 +2327,11 @@
             charts.open = sessionStorage.getItem('chartsOpen') === 'true';
             charts.addEventListener('toggle', () => sessionStorage.setItem('chartsOpen', String(charts.open)));
             initAutoRefresh();
+            applyHash();
         });
 
-        async function fetchStatus() {
-            try {
-                const response = await apiFetch('/api/status');
-                const data = await response.json();
-
-                if (data.error) {
-                    showError(data.error);
-                    return;
-                }
-
-                hideError();
-
+        function fetchStatus() {
+            return loadSource('status', () => getJSON('/api/status'), data => {
                 // haActive is true both when this instance owns quota enforcement
                 // and when HA gating is disabled entirely (see AgentInterface.HAActive's
                 // doc comment) -- so the badge only ever renders for the standby case;
@@ -2114,8 +2359,6 @@
                     renderChips();
                     renderAttention();
                 }
-                document.getElementById('lastUpdate').textContent = new Date().toLocaleTimeString();
-
                 // Determine disk status based on thresholds (<80 good, 80-90 warning, 90-95 serious, >=95 critical)
                 let diskStatus = 'good';
                 let diskStatusText = translations[currentLang].statusGood;
@@ -2145,44 +2388,39 @@
 
                 // Render donut chart
                 drawDonutChart(data.disk, diskStatusColor);
-
-            } catch (err) {
-                showError(translations[currentLang].errorPrefix + 'fetchStatus: ' + err.message);
-            }
+            });
         }
 
-        async function fetchQuotas() {
-            try {
-                const response = await apiFetch('/api/quotas');
-                const data = await response.json();
-
-                if (data && data.error) {
-                    showError(data.error);
-                    return;
-                }
-
+        function fetchQuotas() {
+            return loadSource('quotas', async () => {
+                const data = await getJSON('/api/quotas');
+                if (!reasonCatalogue) await fetchReasons();
+                return data;
+            }, data => {
                 allQuotas = Array.isArray(data) ? data : [];
                 quotasLoaded = true;
-                if (!reasonCatalogue) await fetchReasons();
+                const paths = new Set(allQuotas.filter(q => q.usageKnown !== false).map(q => q.path));
+                openRows.quota.forEach((_, path) => { if (!paths.has(path)) openRows.quota.delete(path); });
 
-                renderChips();
-                renderAttention();
-                applyQuotaView();
+                renderQuotaViews();
                 const measured = allQuotas.filter(q => q.usageKnown !== false);
                 renderNamespaceSummary(measured);
                 drawDirBarChart(measured);
-            } catch (err) {
-                showError(translations[currentLang].errorPrefix + 'fetchQuotas: ' + err.message);
-            }
+                if (currentTab === 'quotas') openRows.quota.forEach((_, path) => loadFiles('quota', path));
+            });
         }
 
-        async function fetchReasons() {
-            try {
-                const response = await apiFetch('/api/quota-reasons');
-                if (response.ok) reasonCatalogue = await response.json();
-            } catch (err) {
-                console.error('Failed to fetch quota reasons:', err);
-            }
+        function renderQuotaViews() {
+            renderChips();
+            renderAttention();
+            applyQuotaView();
+        }
+
+        function fetchReasons() {
+            return loadSource('reasons', () => getJSON('/api/quota-reasons'), data => {
+                reasonCatalogue = data;
+                if (quotasLoaded) renderQuotaViews();
+            });
         }
 
         function reasonText(reason) {
@@ -2203,6 +2441,7 @@
         // The single entry point for what the table shows, so search, chip
         // filter and sort survive every refresh.
         function applyQuotaView() {
+            if (!quotasLoaded) return;
             const query = document.getElementById('searchInput').value.toLowerCase();
             const rows = allQuotas.filter(q =>
                 (!stateFilter || rowState(q) === stateFilter) &&
@@ -2225,27 +2464,29 @@
             applyQuotaView();
         }
 
+
         function renderChips() {
             const counts = { failed: 0, exceeded: 0, warning: 0, ok: 0, no_quota: 0 };
+            document.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-pressed', String(c.dataset.state === stateFilter)));
+            if (!quotasLoaded) return;
             allQuotas.forEach(q => { counts[rowState(q)]++; });
             const ids = { failed: 'failedCount', exceeded: 'exceededCount', warning: 'warningCount', ok: 'okCount', no_quota: 'noQuotaCount' };
             Object.keys(ids).forEach(k => { document.getElementById(ids[k]).textContent = counts[k]; });
             // Without apply status a 0 would read as "nothing failed".
             const why = pvStatusAvailable ? '' : translations[currentLang].pvStatusUnavailable;
-            if (!pvStatusAvailable) document.getElementById('failedCount').textContent = '-';
+            if (!pvStatusAvailable || (!counts.failed && neverLoaded('status'))) document.getElementById('failedCount').textContent = '-';
             document.getElementById('failedCount').title = why;
             document.getElementById('failedChip').title = why;
-            document.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-pressed', String(c.dataset.state === stateFilter)));
         }
 
-        function copyButton(value) {
+        function copyButton(value, key) {
             const label = esc(translations[currentLang].copy + ': ' + value);
-            return '<button type="button" class="copy-btn" data-copy="' + esc(value) + '" title="' + label + '" aria-label="' + label +
+            return '<button type="button" class="copy-btn" data-copy="' + esc(value) + (key ? '" data-focus="' + esc('copy:' + key + ':' + value) : '') + '" title="' + label + '" aria-label="' + label +
                 '" onclick="event.stopPropagation(); copyValue(this)">⧉</button>';
         }
 
-        function nameLine(value) {
-            return '<div class="name-line"><span class="truncate" title="' + esc(value) + '">' + esc(value) + '</span>' + copyButton(value) + '</div>';
+        function nameLine(value, key) {
+            return '<div class="name-line"><span class="truncate" title="' + esc(value) + '">' + esc(value) + '</span>' + copyButton(value, key) + '</div>';
         }
 
         async function copyValue(button) {
@@ -2318,7 +2559,7 @@
             const focused = active && active.dataset && body.contains && body.contains(active) ? active.dataset.copy : undefined;
             if (items.length === 0) {
                 // Without apply status an empty list is not "all clear".
-                body.innerHTML = pvStatusAvailable ? '<div class="attention-empty">' + esc(dict.attentionEmpty) + '</div>' : '';
+                body.innerHTML = pvStatusAvailable && !neverLoaded('status') ? '<div class="attention-empty">' + esc(dict.attentionEmpty) + '</div>' : '';
                 fitAttention();
                 return;
             }
@@ -2410,11 +2651,11 @@
                 const message = filtered
                     ? esc(dict.noMatch) + ' <button type="button" class="btn-ghost" onclick="clearFilters()">' + esc(dict.clearFilter) + '</button>'
                     : esc(dict.noQuotas);
-                tbody.innerHTML = `<tr><td colspan="8" class="loading">${message}</td></tr>`;
+                setHTML(tbody, `<tr><td colspan="8" class="loading">${message}</td></tr>`);
                 return;
             }
 
-            tbody.innerHTML = quotas.map((q, idx) => {
+            setHTML(tbody, quotas.map((q, idx) => {
                 const pctStr = q.quota > 0 ? q.usedPct.toFixed(1) + '%' : '-';
                 const barWidth = q.quota > 0 ? Math.min(q.usedPct, 100) : 0;
                 const barColor = getStatusColor(q.status);
@@ -2434,10 +2675,13 @@
                     note = dict.syncUnknown;
                 }
 
-                const pvDisplay = q.pvName ? nameLine(q.pvName)
+                const key = q.pvName || q.path;
+                const open = hasFiles && openRows.quota.get(q.path);
+                if (open) open.rowId = rowId;
+                const pvDisplay = q.pvName ? nameLine(q.pvName, key)
                     : `<span class="badge orphaned">${esc(dict.noPV)}</span>`;
                 const pvcDisplay = q.pvcName
-                    ? nameLine(q.pvcName) + '<div class="pvc-ns truncate" title="' + esc(q.namespace || '') + '">' + esc(q.namespace || '') + '</div>'
+                    ? nameLine(q.pvcName, key) + '<div class="pvc-ns truncate" title="' + esc(q.namespace || '') + '">' + esc(q.namespace || '') + '</div>'
                     : '-';
 
                 let remainingStr = '-';
@@ -2449,13 +2693,13 @@
                 if (q.sharedPath) noteHtml += (noteHtml ? ' · ' : '') + esc(dict.sharedPath);
                 const limitTip = q.enforcedLimitBytes > 0 ? dict.lastLimit + ': ' + q.enforcedLimitStr : '';
                 const expand = hasFiles
-                    ? `class="expandable-row" tabindex="0" aria-expanded="false" onclick="toggleFileList(this)" data-row-id="${rowId}" data-path="${esc(q.path)}"`
+                    ? `class="expandable-row" tabindex="0" aria-expanded="${Boolean(open)}" onclick="toggleFileList(this)" data-kind="quota" data-row-id="${rowId}" data-path="${esc(q.path)}" data-focus="${esc('row:' + q.path)}"`
                     : '';
 
                 return `
                     <tr ${expand}>
                         <td title="${esc(tip)}">${stateBadge(state)}<div class="secondary">${noteHtml}</div></td>
-                        <td><div class="name-line"><span class="expand-icon" id="icon-${rowId}" aria-hidden="true">${hasFiles ? '▶' : ''}</span><span class="dir-name truncate" title="${esc(q.path)}">${esc(q.directory || '-')}</span>${q.directory ? copyButton(q.directory) : ''}</div></td>
+                        <td><div class="name-line"><span class="expand-icon${open ? ' expanded' : ''}" id="icon-${rowId}" aria-hidden="true">${hasFiles ? '▶' : ''}</span><span class="dir-name truncate" title="${esc(q.path)}">${esc(q.directory || '-')}</span>${q.directory ? copyButton(q.directory, key) : ''}</div></td>
                         <td>${pvcDisplay}</td>
                         <td>${pvDisplay}</td>
                         <td>${esc(q.usedStr)}</td>
@@ -2470,72 +2714,82 @@
                             </div>
                         </td>
                     </tr>
-                    <tr class="file-list-row" id="${rowId}" style="display:none;">
-                        <td colspan="8">
-                            <div class="file-list" id="files-${rowId}">
-                                <div class="loading" data-i18n="loading">${dict.loading}</div>
-                            </div>
-                        </td>
-                    </tr>
+                    ${fileListRow(rowId, 8, hasFiles ? q.path : '', open)}
                 `;
-            }).join('');
+            }).join(''));
         }
 
-        async function toggleFileList(rowOrRowId, path) {
-            let rowId, targetPath;
-            if (typeof rowOrRowId === 'string') {
-                rowId = rowOrRowId;
-                targetPath = path;
-            } else {
-                rowId = rowOrRowId.dataset.rowId;
-                targetPath = rowOrRowId.dataset.path;
+        // Expanded rows are kept by path: a rebuild renumbers the rows.
+        const openRows = { quota: new Map(), orphan: new Map() };
+
+        function fileListRow(rowId, columns, path, open) {
+            return `<tr class="file-list-row" id="${rowId}"${open ? '' : ' style="display:none;"'}>
+                        <td colspan="${columns}">
+                            <div class="file-list" id="files-${rowId}" data-scroll="${esc(path)}">${fileListHTML(open)}</div>
+                        </td>
+                    </tr>`;
+        }
+
+        function fileListHTML(open) {
+            const dict = translations[currentLang];
+            if (!open || (!open.data && !open.error)) return `<div class="loading" data-i18n="loading">${dict.loading}</div>`;
+            const failed = !open.error ? '' : '<div class="source-error"><span>' +
+                esc(fillMessage('loadFailed', { what: dict.srcFiles, error: errorText(open.error) }) + ' ' +
+                    (open.okAt ? fillMessage('loadStale', { time: open.okAt.toLocaleTimeString() }) : dict.loadNever)) +
+                '</span><button type="button" class="btn-ghost" data-kind="' + open.kind + '" data-path="' + esc(open.path) +
+                '" onclick="loadFiles(this.dataset.kind, this.dataset.path)">' + esc(dict.retry) + '</button></div>';
+            if (!open.data) return failed;
+            const files = open.data.files || [];
+            if (files.length === 0) {
+                return failed + `<div class="empty-state">${currentLang === 'en' ? 'Empty directory' : '빈 디렉토리'}</div>`;
             }
+            return failed + files.map(f => `
+                <div class="file-item">
+                    <span class="file-item-name">
+                        <span class="file-icon">${f.isDir ? '📁' : '📄'}</span>
+                        <span>${esc(f.name)}</span>
+                    </span>
+                    <span class="file-size">${esc(f.sizeStr)}</span>
+                </div>`).join('');
+        }
+
+        // A failed reload keeps the files already listed, under the error.
+        async function loadFiles(kind, path) {
+            const open = openRows[kind].get(path);
+            if (!open) return;
+            const seq = ++open.seq;
+            let data, error = null;
+            try {
+                data = await getJSON('/api/files?path=' + encodeURIComponent(path));
+            } catch (err) {
+                error = err;
+            }
+            if (openRows[kind].get(path) !== open || seq < open.applied) return;
+            open.applied = seq;
+            open.error = error;
+            if (!error) { open.data = data; open.okAt = new Date(); }
+            const list = document.getElementById('files-' + open.rowId);
+            const content = fileListHTML(open);
+            if (open.shown === content) return;
+            const top = list.scrollTop;
+            list.innerHTML = open.shown = content;
+            list.scrollTop = top;
+        }
+
+        async function toggleFileList(rowEl) {
+            const { rowId, path, kind } = rowEl.dataset;
             const row = document.getElementById(rowId);
             const icon = document.getElementById('icon-' + rowId);
-            const filesDiv = document.getElementById('files-' + rowId);
-            const dict = translations[currentLang];
-
-            if (row.style.display === 'none') {
-                row.style.display = '';
-                icon.classList.add('expanded');
-                if (typeof rowOrRowId !== 'string') rowOrRowId.setAttribute('aria-expanded', 'true');
-
-                try {
-                    const response = await apiFetch('/api/files?path=' + encodeURIComponent(targetPath));
-                    const data = await response.json();
-
-                    if (data.error) {
-                        filesDiv.innerHTML = '<div class="empty-state">' + esc(data.error) + '</div>';
-                        showError(translations[currentLang].errorPrefix + 'toggleFileList: ' + data.error);
-                        return;
-                    }
-
-                    if (!data.files || data.files.length === 0) {
-                        filesDiv.innerHTML = `<div class="empty-state">${currentLang === 'en' ? 'Empty directory' : '빈 디렉토리'}</div>`;
-                        return;
-                    }
-
-                    filesDiv.innerHTML = data.files.map(f => {
-                        const icon = f.isDir ? '📁' : '📄';
-                        return `
-                            <div class="file-item">
-                                <span class="file-item-name">
-                                    <span class="file-icon">${icon}</span>
-                                    <span>${esc(f.name)}</span>
-                                </span>
-                                <span class="file-size">${esc(f.sizeStr)}</span>
-                            </div>
-                        `;
-                    }).join('');
-                } catch (err) {
-                    filesDiv.innerHTML = `<div class="empty-state">${esc(dict.errorPrefix)}${esc(err.message)}</div>`;
-                    showError(translations[currentLang].errorPrefix + 'toggleFileList: ' + err.message);
-                }
-            } else {
-                row.style.display = 'none';
-                icon.classList.remove('expanded');
-                if (typeof rowOrRowId !== 'string') rowOrRowId.setAttribute('aria-expanded', 'false');
+            const expand = row.style.display === 'none';
+            row.style.display = expand ? '' : 'none';
+            icon.classList[expand ? 'add' : 'remove']('expanded');
+            rowEl.setAttribute('aria-expanded', String(expand));
+            if (!expand) {
+                openRows[kind].delete(path);
+                return;
             }
+            openRows[kind].set(path, { kind, path, rowId, seq: 0, applied: 0, data: null, error: null, okAt: null });
+            await loadFiles(kind, path);
         }
 
         function truncate(str, len) {
@@ -2571,20 +2825,31 @@
             }
         }
 
-        function showError(msg) {
+        // The banner is for actions (a scan, a preview, a range). It is cleared
+        // only by the success of what set it.
+        let actionErrorOwner = '';
+        function showError(msg, owner) {
+            actionErrorOwner = owner;
             const el = document.getElementById('error');
             el.textContent = msg;
             el.style.display = 'block';
         }
 
-        function hideError() {
+        function clearActionError(owner) {
+            if (actionErrorOwner !== owner) return;
+            actionErrorOwner = '';
             document.getElementById('error').style.display = 'none';
+            document.getElementById('error').textContent = '';
         }
 
         document.getElementById('searchInput').addEventListener('input', applyQuotaView);
 
         function switchTab(tabName) {
             currentTab = tabName;
+            // D41: the tab lives in the URL fragment, so a reload keeps it and it
+            // can be linked to. replaceState adds no history entry.
+            history.replaceState(null, '', '#' + tabName);
+            renderUpdated();
             document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
             document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
 
@@ -2616,7 +2881,15 @@
             }
         }
 
-        async function fetchAuditLogs() {
+        function applyHash() {
+            const tab = location.hash.slice(1);
+            if (Object.hasOwn(TAB_SOURCES, tab) && tabEnabled(tab)) switchTab(tab);
+            else if (location.hash) switchTab('quotas');
+        }
+
+        window.addEventListener('hashchange', applyHash);
+
+        function fetchAuditLogs() {
             const action = document.getElementById('auditActionFilter').value;
             const limit = document.getElementById('auditLimitFilter').value;
             const failsOnly = document.getElementById('auditFailsOnly').checked;
@@ -2625,23 +2898,11 @@
             if (action) url += '&action=' + action;
             if (failsOnly) url += '&fails_only=true';
 
-            try {
-                const response = await apiFetch(url);
-                const data = await response.json();
-
-                if (data.error) {
-                    renderAuditEmpty(data.error);
-                    showError(translations[currentLang].errorPrefix + 'fetchAuditLogs: ' + data.error);
-                    return;
-                }
-
+            return loadSource('audit', () => getJSON(url), data => {
                 allAuditEntries = data.entries || [];
                 document.getElementById('auditCount').textContent = data.total + (currentLang === 'en' ? ' entries' : '개 항목');
                 renderAuditLogs(allAuditEntries);
-            } catch (err) {
-                renderAuditEmpty(translations[currentLang].errorPrefix + err.message);
-                showError(translations[currentLang].errorPrefix + 'fetchAuditLogs: ' + err.message);
-            }
+            }, url);
         }
 
         function renderAuditLogs(entries) {
@@ -2652,7 +2913,7 @@
                 return;
             }
 
-            tbody.innerHTML = entries.map(e => {
+            setHTML(tbody, entries.map(e => {
                 const timestamp = new Date(e.timestamp).toLocaleString();
                 const quotaStr = e.new_quota_bytes ? formatSize(e.new_quota_bytes) : '-';
                 const statusIcon = e.success ? '✓' : '✗';
@@ -2678,12 +2939,12 @@
                         </td>
                     </tr>
                 `;
-            }).join('');
+            }).join(''));
         }
 
         function renderAuditEmpty(message) {
             const tbody = document.getElementById('auditTable');
-            tbody.innerHTML = `
+            setHTML(tbody, `
                 <tr>
                     <td colspan="7">
                         <div class="empty-state">
@@ -2692,10 +2953,11 @@
                         </div>
                     </td>
                 </tr>
-            `;
+            `);
         }
 
         function refreshData() {
+            if (!sourceState('config').okAt) fetchConfig();
             fetchStatus();
             fetchQuotas();
             if (currentTab === 'audit') fetchAuditLogs();
@@ -2705,37 +2967,31 @@
             else if (currentTab === 'quotapolicies') fetchQuotaPolicies();
         }
 
-        async function fetchConfig() {
-            try {
-                const response = await apiFetch('/api/config');
-                const config = await response.json();
+        // Which optional tabs the agent serves; empty until the config is known.
+        let tabConfig = null;
 
-                if (!config.auditEnabled) {
-                    const auditTab = document.querySelector('.tab[onclick="switchTab(\'audit\')"]');
-                    if (auditTab) auditTab.style.display = 'none';
+        function tabEnabled(tab) {
+            const flag = { audit: 'auditEnabled', orphans: 'cleanupEnabled', trends: 'historyEnabled', policies: 'policyEnabled',
+                quotapolicies: 'quotaPolicyEnabled' }[tab];
+            return !flag || !tabConfig || Boolean(tabConfig[flag]);
+        }
+
+        async function fetchConfig() {
+            await loadSource('config', () => getJSON('/api/config'), config => {
+                tabConfig = config;
+                for (const tab of Object.keys(TAB_SOURCES).filter(tab => tab !== 'quotas')) {
+                    const button = document.getElementById('tab-btn-' + tab);
+                    button.style.display = tabEnabled(tab) ? '' : 'none';
                 }
-                if (config.cleanupEnabled) {
-                    document.getElementById('tab-btn-orphans').style.display = '';
-                }
-                if (config.historyEnabled) {
-                    document.getElementById('tab-btn-trends').style.display = '';
-                }
-                if (config.policyEnabled) {
-                    document.getElementById('tab-btn-policies').style.display = '';
-                }
-                if (config.quotaPolicyEnabled) {
-                    document.getElementById('tab-btn-quotapolicies').style.display = '';
-                }
-            } catch (err) {
-                console.error('Failed to fetch config:', err);
-            }
+                if (!tabEnabled(currentTab)) switchTab('quotas');
+            });
+            // Without the config, a linked tab still shows where one is.
+            if (sourceState('config').error) document.getElementById('tab-btn-' + currentTab).style.display = '';
         }
 
         // Resolves to whether the table now shows the server's list.
-        async function fetchOrphans() {
-            try {
-                const data = await loadOrphans();
-
+        function fetchOrphans() {
+            return loadSource('orphans', loadOrphans, data => {
                 document.getElementById('cleanupEnabled').textContent = data.config.enabled
                     ? (currentLang === 'en' ? 'Enabled' : '활성화됨')
                     : (currentLang === 'en' ? 'Disabled' : '비활성화됨');
@@ -2752,38 +3008,19 @@
 
                 allOrphans = data.orphans || [];
                 dropStaleSelection();
-                const sorted = [...allOrphans].sort((a, b) => sortCompare(a, b, orphanSort.field, orphanSort.order));
-                renderOrphans(sorted);
-                orphansLoaded = true;
-                showOrphanLoadError('');
-                return true;
-            } catch (err) {
-                showOrphanLoadError(err.message);
-                return false;
-            }
+                const paths = new Set(allOrphans.map(o => o.path));
+                openRows.orphan.forEach((_, path) => { if (!paths.has(path)) openRows.orphan.delete(path); });
+                renderOrphans([...allOrphans].sort((a, b) => sortCompare(a, b, orphanSort.field, orphanSort.order)));
+                if (currentTab === 'orphans') openRows.orphan.forEach((_, path) => loadFiles('orphan', path));
+            }).then(current => {
+                // A "Scan completed" whose count the list could not follow.
+                if (!current && scanDoneShown) hideCleanupResultPanel();
+                return current;
+            });
         }
 
-        async function loadOrphans() {
-            const response = await apiFetch('/api/orphans', { timeoutMs: listTimeoutMs });
-            const data = await response.json();
-            if (!response.ok || data.error) throw new Error(data.error || 'HTTP ' + response.status);
-            return data;
-        }
-
-        // A failed load keeps the rows and the selection, marked as possibly old.
-        function showOrphanLoadError(error) {
-            orphanLoadError = error;
-            renderOrphanLoadError();
-            if (!error) return;
-            if (!orphansLoaded) document.getElementById('orphanTable').innerHTML = '';
-            showError(fillMessage('orphanLoadFailed', { error }));
-        }
-
-        function renderOrphanLoadError() {
-            const notice = document.getElementById('orphanLoadError');
-            notice.textContent = !orphanLoadError ? '' : fillMessage('orphanLoadFailed', { error: orphanLoadError }) +
-                (orphansLoaded ? ' ' + translations[currentLang].orphanListStale : '');
-            notice.style.display = orphanLoadError ? '' : 'none';
+        function loadOrphans() {
+            return getJSON('/api/orphans', listTimeoutMs);
         }
 
         function renderOrphans(orphans) {
@@ -2791,56 +3028,55 @@
             const dict = translations[currentLang];
             const colCount = orphanDeleteEnabled ? 7 : 6;
 
-            // The header checkbox and count outlive the rows: clear them with the rows.
-            tbody.innerHTML = '';
-            updateSelectedCount();
+            // The header checkbox and count outlive the rows: update them with the rows.
+            const show = html => {
+                setHTML(tbody, html);
+                // A box the user ticked may differ from markup that did not change.
+                document.querySelectorAll('.orphan-checkbox:not(:disabled)').forEach(cb => { cb.checked = selectedOrphans.has(cb.dataset.path); });
+                updateSelectedCount();
+            };
 
             if (globalFsType === 'btrfs') {
-                tbody.innerHTML = `<tr><td colspan="${colCount}"><div class="empty-state"><div class="empty-state-icon">ℹ️</div><div style="font-weight: 500; margin-bottom: 8px;">Btrfs uses qgroup quotas; projects/projid-based orphan cleanup is not applicable</div></div></td></tr>`;
+                show(`<tr><td colspan="${colCount}"><div class="empty-state"><div class="empty-state-icon">ℹ️</div><div style="font-weight: 500; margin-bottom: 8px;">Btrfs uses qgroup quotas; projects/projid-based orphan cleanup is not applicable</div></div></td></tr>`);
                 return;
             }
 
             if (!orphans || orphans.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="' + colCount + '"><div class="empty-state"><div class="empty-state-icon">✓</div><div>' + dict.noOrphansFound + '</div></div></td></tr>';
+                show('<tr><td colspan="' + colCount + '"><div class="empty-state"><div class="empty-state-icon">✓</div><div>' + dict.noOrphansFound + '</div></div></td></tr>');
                 return;
             }
 
-            tbody.innerHTML = orphans.map((o, idx) => {
+            show(orphans.map((o, idx) => {
                 const status = o.canDelete
                     ? `<span class="badge exceeded">${dict.statusCanDelete}</span>`
                     : `<span class="badge warning">${dict.statusGracePeriod}</span>`;
                 const firstSeen = new Date(o.firstSeen).toLocaleString();
                 const rowId = 'orphan-row-' + idx;
+                const open = openRows.orphan.get(o.path);
+                if (open) open.rowId = rowId;
                 // The server refuses to delete an orphan still in its grace
                 // period, so don't offer a checkbox that can only fail.
                 const checkbox = orphanDeleteEnabled
                     ? (o.invalidName
                         ? '<td onclick="event.stopPropagation()"><input type="checkbox" class="orphan-checkbox" disabled title="' + esc(dict.invalidName) + '" aria-label="' + esc(dict.invalidName) + '"></td>'
                         : o.canDelete
-                        ? '<td onclick="event.stopPropagation()"><input type="checkbox" class="orphan-checkbox" data-path="' + esc(o.path) + '" onchange="selectOrphan(this)"' + (selectedOrphans.has(o.path) ? ' checked' : '') + '></td>'
+                        ? '<td onclick="event.stopPropagation()"><input type="checkbox" class="orphan-checkbox" data-path="' + esc(o.path) + '" data-focus="' + esc('check:' + o.path) + '" onchange="selectOrphan(this)"' + (selectedOrphans.has(o.path) ? ' checked' : '') + '></td>'
                         : '<td onclick="event.stopPropagation()"><input type="checkbox" class="orphan-checkbox" disabled title="' + esc(dict.statusGracePeriod) + '" aria-label="' + esc(dict.statusGracePeriod) + '"></td>')
                     : '';
 
                 return `
-                    <tr class="expandable-row" tabindex="0" aria-expanded="false" onclick="toggleFileList(this)" data-row-id="${rowId}" data-path="${esc(o.path)}">
+                    <tr class="expandable-row" tabindex="0" aria-expanded="${Boolean(open)}" onclick="toggleFileList(this)" data-kind="orphan" data-row-id="${rowId}" data-path="${esc(o.path)}" data-focus="${esc('row:' + o.path)}">
                         ${checkbox}
-                        <td><span class="expand-icon" id="icon-${rowId}" aria-hidden="true">▶</span><span class="dir-name">${esc(o.dirName)}</span></td>
+                        <td><span class="expand-icon${open ? ' expanded' : ''}" id="icon-${rowId}" aria-hidden="true">▶</span><span class="dir-name">${esc(o.dirName)}</span></td>
                         <td title="${esc(o.path)}">${esc(truncate(o.path, 40))}</td>
                         <td>${esc(o.sizeStr)}</td>
                         <td>${firstSeen}</td>
                         <td>${esc(o.age)}</td>
                         <td>${status}${o.invalidName ? '<div>' + esc(dict.invalidName) + '</div>' : ''}</td>
                     </tr>
-                    <tr class="file-list-row" id="${rowId}" style="display:none;">
-                        <td colspan="${colCount}">
-                            <div class="file-list" id="files-${rowId}">
-                                <div class="loading" data-i18n="loading">${dict.loading}</div>
-                            </div>
-                        </td>
-                    </tr>
+                    ${fileListRow(rowId, colCount, o.path, open)}
                 `;
-            }).join('');
-            updateSelectedCount();
+            }).join(''));
         }
 
         function selectOrphan(checkbox) {
@@ -3198,10 +3434,12 @@
                     showScanFailure(data.error);
                     return;
                 }
+                clearActionError('scan');
                 fetchOrphans();
                 if (busy) return; // the run's progress and result stay
                 showSelectionNotice([]);
                 showCleanupResult(() => fillMessage('scanDone', { total: data.count || 0 }));
+                scanDoneShown = true;
             } catch (err) {
                 // The sign-in notice is already shown.
                 if (!err.authRequired) showScanFailure(err.message);
@@ -3210,7 +3448,7 @@
 
         // Replaces an earlier "Scan completed", which would read as this scan's.
         function showScanFailure(error) {
-            showError(fillMessage('scanFailed', { error }));
+            showError(fillMessage('scanFailed', { error }), 'scan');
             if (!busy && !previewLoading) showCleanupResult(() => fillMessage('scanFailed', { error }), 'error');
         }
 
@@ -3223,6 +3461,8 @@
             showCleanupResult(() => translations[currentLang].loadingPreview, 'info');
             const message = document.getElementById('cleanupResultMessage');
             message.focus({ preventScroll: true }); // the disabled trigger drops it
+            const list = sourceState('orphans');
+            const listSeq = ++list.seq;
             try {
                 const data = await loadOrphans();
                 if (seq !== previewSeq) return;
@@ -3250,7 +3490,11 @@
             } catch (err) {
                 if (seq === previewSeq) {
                     hideCleanupResultPanel();
-                    showOrphanLoadError(err.message);
+                    if (listSeq > list.applied) {
+                        list.applied = listSeq;
+                        settleSource('orphans', null, err);
+                    }
+                    showError(fillMessage('loadFailed', { what: translations[currentLang].srcOrphans, error: errorText(err) }), 'orphans');
                 }
             } finally {
                 if (seq === previewSeq) {
@@ -3268,6 +3512,7 @@
             const message = document.getElementById('cleanupResultMessage');
             const panel = document.getElementById('cleanupResultPanel');
             // level: false success, true warning, 'error' all refused or failed, 'info' progress.
+            scanDoneShown = false;
             const color = level === 'error' ? 'var(--color-status-critical)' : level === 'info' ? 'var(--color-ink-secondary)'
                 : level ? 'var(--color-status-warning)' : '#22c55e';
             panel.style.display = 'flex'; // shown first, so the text change is announced
@@ -3282,21 +3527,14 @@
         }
         function hideCleanupResultPanel() {
             renderResultText = null;
+            scanDoneShown = false;
             document.getElementById('cleanupResultPanel').style.display = 'none';
         }
 
-        async function fetchTrends() {
-            try {
-                const response = await apiFetch('/api/trends');
-                const data = await response.json();
-
-                if (data.error) {
-                    showError(data.error);
-                    return;
-                }
-
+        function fetchTrends() {
+            const trends = loadSource('trends', () => getJSON('/api/trends'), data => {
                 if (!data.enabled) {
-                    document.getElementById('trendTable').innerHTML = '<tr><td colspan="7"><div class="empty-state"><div class="empty-state-icon">📈</div><div>' + translations[currentLang].historyNotEnabled + '</div></div></td></tr>';
+                    setHTML(document.getElementById('trendTable'), '<tr><td colspan="7"><div class="empty-state"><div class="empty-state-icon">📈</div><div>' + translations[currentLang].historyNotEnabled + '</div></div></td></tr>');
                     document.getElementById('trends-chart-container').style.display = 'none';
                     document.getElementById('trends-range-controls').style.display = 'none';
                     renderTrendCoverageNote([]);
@@ -3311,21 +3549,18 @@
                 document.getElementById('trends-range-controls').style.display = 'flex';
                 document.getElementById('trendInfo').textContent = (data.count || 0) + translations[currentLang].infoPathsTracked;
 
-                const statsResponse = await apiFetch('/api/history/stats');
-                const statsData = await statsResponse.json();
-                if (statsData.stats) {
-                    document.getElementById('historyEntries').textContent = statsData.stats.entries || 0;
-                    document.getElementById('historyPaths').textContent = statsData.stats.paths || 0;
-                    document.getElementById('historyRetention').textContent = statsData.stats.retention || '-';
-                }
-
                 allTrends = data.trends || [];
                 const sorted = [...allTrends].sort((a, b) => sortCompare(a, b, trendSort.field, trendSort.order));
                 renderTrends(sorted);
                 renderTrendsChartForRange();
-            } catch (err) {
-                showError(translations[currentLang].errorPrefix + 'fetchTrends: ' + err.message);
-            }
+            });
+            const stats = loadSource('historyStats', () => getJSON('/api/history/stats'), data => {
+                if (!data.stats) return;
+                document.getElementById('historyEntries').textContent = data.stats.entries || 0;
+                document.getElementById('historyPaths').textContent = data.stats.paths || 0;
+                document.getElementById('historyRetention').textContent = data.stats.retention || '-';
+            });
+            return Promise.all([trends, stats]);
         }
 
         // getPresetWindowMs returns the lookback window, in ms, for a preset range value.
@@ -3375,7 +3610,13 @@
             if (!isCustom) {
                 trendsCustomChartData = null;
                 trendsCustomAvailableFrom = null;
-                renderTrendsChartForRange();
+                if (!neverLoaded('trends')) renderTrendsChartForRange();
+                // The range that failed is no longer asked for.
+                const range = sourceState('range');
+                range.applied = ++range.seq;
+                range.error = null;
+                renderSource('range');
+                clearActionError('range');
             }
         }
 
@@ -3388,36 +3629,31 @@
             const startInput = document.getElementById('trendsCustomStart').value;
             const endInput = document.getElementById('trendsCustomEnd').value;
             if (!startInput || !endInput) {
-                showError(translations[currentLang].rangeErrorInvalid);
+                showError(translations[currentLang].rangeErrorInvalid, 'range');
                 return;
             }
             const start = new Date(startInput);
             const end = new Date(endInput);
             if (isNaN(start.getTime()) || isNaN(end.getTime()) || start >= end) {
-                showError(translations[currentLang].rangeErrorInvalid);
+                showError(translations[currentLang].rangeErrorInvalid, 'range');
                 return;
             }
             const startIso = start.toISOString();
             const endIso = end.toISOString();
 
-            try {
-                const coverages = [];
-                const merged = await Promise.all(allTrends.map(async (t) => {
-                    const url = '/api/history?path=' + encodeURIComponent(t.path) +
-                        '&start=' + encodeURIComponent(startIso) + '&end=' + encodeURIComponent(endIso);
-                    const resp = await apiFetch(url);
-                    const data = await resp.json();
-                    if (data.coverage) coverages.push(data.coverage);
-                    return { ...t, history: data.history || [] };
-                }));
+            const coverages = [];
+            return loadSource('range', () => Promise.all(allTrends.map(async (t) => {
+                const data = await getJSON('/api/history?path=' + encodeURIComponent(t.path) +
+                    '&start=' + encodeURIComponent(startIso) + '&end=' + encodeURIComponent(endIso));
+                if (data.coverage) coverages.push(data.coverage);
+                return { ...t, history: data.history || [] };
+            })), merged => {
                 trendsCustomChartData = merged;
                 // One path reaching back to the start means the chart does too.
                 const starts = coverages.map(c => Date.parse(c.availableFrom)).filter(Number.isFinite);
                 trendsCustomAvailableFrom = starts.length && !coverages.some(c => c.complete) ? Math.min(...starts) : null;
                 renderTrendsChartForRange();
-            } catch (err) {
-                showError(translations[currentLang].errorPrefix + 'applyTrendsCustomRange: ' + err.message);
-            }
+            }, startIso + endIso);
         }
 
         function drawTrendsChart(trends) {
@@ -3726,11 +3962,11 @@
             const tbody = document.getElementById('trendTable');
 
             if (!trends || trends.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="7"><div class="empty-state"><div class="empty-state-icon">📈</div><div>' + translations[currentLang].noTrendData + '</div></div></td></tr>';
+                setHTML(tbody, '<tr><td colspan="7"><div class="empty-state"><div class="empty-state-icon">📈</div><div>' + translations[currentLang].noTrendData + '</div></div></td></tr>');
                 return;
             }
 
-            tbody.innerHTML = trends.map(t => {
+            setHTML(tbody, trends.map(t => {
                 const trendIcon = t.trend === 'up' ? '↑' : (t.trend === 'down' ? '↓' : '→');
                 const trendClass = t.trend === 'up' ? 'audit-fail' : (t.trend === 'down' ? 'audit-success' : '');
 
@@ -3745,10 +3981,11 @@
                         <td><span class="${trendClass}">${trendIcon}</span></td>
                     </tr>
                 `;
-            }).join('');
+            }).join(''));
         }
 
         function sortOrphans(field) {
+            if (neverLoaded('orphans')) return;
             if (orphanSort.field === field) {
                 orphanSort.order = orphanSort.order === 'asc' ? 'desc' : 'asc';
             } else {
@@ -3761,6 +3998,7 @@
         }
 
         function sortTrends(field) {
+            if (neverLoaded('trends')) return;
             if (trendSort.field === field) {
                 trendSort.order = trendSort.order === 'asc' ? 'desc' : 'asc';
             } else {
@@ -3773,6 +4011,7 @@
         }
 
         function sortPolicies(field) {
+            if (neverLoaded('policies')) return;
             if (policySort.field === field) {
                 policySort.order = policySort.order === 'asc' ? 'desc' : 'asc';
             } else {
@@ -3785,6 +4024,7 @@
         }
 
         function sortViolations(field) {
+            if (neverLoaded('violations')) return;
             if (violationSort.field === field) {
                 violationSort.order = violationSort.order === 'asc' ? 'desc' : 'asc';
             } else {
@@ -3797,6 +4037,7 @@
         }
 
         function sortQuotaPolicies(field) {
+            if (neverLoaded('quotaPolicies')) return;
             if (quotaPolicySort.field === field) {
                 quotaPolicySort.order = quotaPolicySort.order === 'asc' ? 'desc' : 'asc';
             } else {
@@ -3850,24 +4091,14 @@
             };
         }
 
-        async function fetchQuotaPolicies() {
-            try {
-                const response = await apiFetch('/api/quota-policies');
-                const data = await response.json();
-
-                if (data.error) {
-                    showError(data.error);
-                    return;
-                }
-
+        function fetchQuotaPolicies() {
+            return loadSource('quotaPolicies', () => getJSON('/api/quota-policies'), data => {
                 document.getElementById('quotaPolicyCount').textContent = (data.count || 0) + translations[currentLang].infoQuotaPoliciesCount;
 
                 allQuotaPolicies = (data.items || []).map(flattenQuotaPolicy);
                 const sorted = [...allQuotaPolicies].sort((a, b) => sortCompare(a, b, quotaPolicySort.field, quotaPolicySort.order));
                 renderQuotaPolicies(sorted);
-            } catch (err) {
-                showError(translations[currentLang].errorPrefix + 'fetchQuotaPolicies: ' + err.message);
-            }
+            });
         }
 
         // renderQuotaPolicyConditions turns status.conditions into a compact
@@ -3948,20 +4179,22 @@
             const dict = translations[currentLang];
 
             if (!items || items.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="11"><div class="empty-state"><div class="empty-state-icon">📐</div><div>' + dict.noQuotaPolicies + '</div></div></td></tr>';
+                setHTML(tbody, '<tr><td colspan="11"><div class="empty-state"><div class="empty-state-icon">📐</div><div>' + dict.noQuotaPolicies + '</div></div></td></tr>');
                 return;
             }
 
-            tbody.innerHTML = items.map((p, idx) => {
+            setHTML(tbody, items.map((p, idx) => {
                 const rowId = 'qp-row-' + idx;
+                const key = p.namespace + '/' + p.name;
+                const open = openPolicies.has(key);
                 const enforceMaxText = p.enforceMax ? dict.yes : dict.no;
                 const staleBadge = p.stale
                     ? `<span class="badge warning">${dict.qpStale}</span>`
                     : `<span class="badge ok">${dict.qpCurrent}</span>`;
 
                 return `
-                    <tr class="expandable-row" tabindex="0" aria-expanded="false" onclick="toggleQuotaPolicyDetail(this)" data-row-id="${rowId}">
-                        <td><span class="expand-icon" id="icon-${rowId}" aria-hidden="true">▶</span><strong>${esc(p.name)}</strong><div class="pvc-ns">${esc(p.namespace)}</div></td>
+                    <tr class="expandable-row" tabindex="0" aria-expanded="${open}" onclick="toggleQuotaPolicyDetail(this)" data-row-id="${rowId}" data-key="${esc(key)}" data-focus="${esc('row:' + key)}">
+                        <td><span class="expand-icon${open ? ' expanded' : ''}" id="icon-${rowId}" aria-hidden="true">▶</span><strong>${esc(p.name)}</strong><div class="pvc-ns">${esc(p.namespace)}</div></td>
                         <td>${esc(p.priority)}</td>
                         <td>${esc(p.defaultQuota || '-')}</td>
                         <td>${esc(p.minQuota || '-')}</td>
@@ -3973,63 +4206,47 @@
                         <td>${renderQuotaPolicyConditions(p.conditions, dict)}</td>
                         <td>${staleBadge}</td>
                     </tr>
-                    <tr class="file-list-row" id="${rowId}" style="display:none;">
+                    <tr class="file-list-row" id="${rowId}"${open ? '' : ' style="display:none;"'}>
                         <td colspan="11">
-                            <div class="file-list">${renderQuotaPolicyDetail(p, dict)}</div>
+                            <div class="file-list" data-scroll="${esc(key)}">${renderQuotaPolicyDetail(p, dict)}</div>
                         </td>
                     </tr>
                 `;
-            }).join('');
+            }).join(''));
         }
+
+        const openPolicies = new Set(); // namespace/name
 
         function toggleQuotaPolicyDetail(rowEl) {
             const rowId = rowEl.dataset.rowId;
             const row = document.getElementById(rowId);
             const icon = document.getElementById('icon-' + rowId);
             if (row.style.display === 'none') {
+                openPolicies.add(rowEl.dataset.key);
                 row.style.display = '';
                 if (icon) icon.classList.add('expanded');
                 rowEl.setAttribute('aria-expanded', 'true');
             } else {
+                openPolicies.delete(rowEl.dataset.key);
                 row.style.display = 'none';
                 if (icon) icon.classList.remove('expanded');
                 rowEl.setAttribute('aria-expanded', 'false');
             }
         }
 
-        async function fetchPolicies() {
-            try {
-                const [policiesRes, violationsRes] = await Promise.all([
-                    apiFetch('/api/policies'),
-                    apiFetch('/api/violations')
-                ]);
-
-                const policiesData = await policiesRes.json();
-                const violationsData = await violationsRes.json();
-
-                if (policiesData.error) {
-                    showError(policiesData.error);
-                    return;
-                }
-                if (violationsData.error) {
-                    showError(violationsData.error);
-                    return;
-                }
-
-                document.getElementById('policyCount').textContent = (policiesData.count || 0) + translations[currentLang].infoPoliciesCount;
-                document.getElementById('violationCount').textContent = (violationsData.count || 0) + translations[currentLang].infoViolationsCount;
-
-                allPolicies = policiesData.policies || [];
-                allViolations = violationsData.violations || [];
-                
-                const sortedPolicies = [...allPolicies].sort((a, b) => sortCompare(a, b, policySort.field, policySort.order));
-                const sortedViolations = [...allViolations].sort((a, b) => sortCompare(a, b, violationSort.field, violationSort.order));
-                
-                renderPolicies(sortedPolicies);
-                renderViolations(sortedViolations);
-            } catch (err) {
-                showError(translations[currentLang].errorPrefix + 'fetchPolicies: ' + err.message);
-            }
+        function fetchPolicies() {
+            return Promise.all([
+                loadSource('policies', () => getJSON('/api/policies'), data => {
+                    document.getElementById('policyCount').textContent = (data.count || 0) + translations[currentLang].infoPoliciesCount;
+                    allPolicies = data.policies || [];
+                    renderPolicies([...allPolicies].sort((a, b) => sortCompare(a, b, policySort.field, policySort.order)));
+                }),
+                loadSource('violations', () => getJSON('/api/violations'), data => {
+                    document.getElementById('violationCount').textContent = (data.count || 0) + translations[currentLang].infoViolationsCount;
+                    allViolations = data.violations || [];
+                    renderViolations([...allViolations].sort((a, b) => sortCompare(a, b, violationSort.field, violationSort.order)));
+                }),
+            ]);
         }
 
         function renderPolicies(policies) {
@@ -4037,11 +4254,11 @@
             const dict = translations[currentLang];
 
             if (!policies || policies.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="6"><div class="empty-state"><div class="empty-state-icon">📋</div><div>' + dict.noPoliciesDefined + '</div><div style="font-size:0.875rem;color:#64748b;margin-top:8px;">' + dict.createPolicyTip + '</div></div></td></tr>';
+                setHTML(tbody, '<tr><td colspan="6"><div class="empty-state"><div class="empty-state-icon">📋</div><div>' + dict.noPoliciesDefined + '</div><div style="font-size:0.875rem;color:#64748b;margin-top:8px;">' + dict.createPolicyTip + '</div></div></td></tr>');
                 return;
             }
 
-            tbody.innerHTML = policies.map(p => {
+            setHTML(tbody, policies.map(p => {
                 let sourceBadge = '';
                 if (p.source === 'LimitRange') {
                     sourceBadge = '<span class="badge bound">LimitRange</span>';
@@ -4073,7 +4290,7 @@
                         <td>${rqInfo}</td>
                     </tr>
                 `;
-            }).join('');
+            }).join(''));
         }
 
         function renderViolations(violations) {
@@ -4081,11 +4298,11 @@
             const dict = translations[currentLang];
 
             if (!violations || violations.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="6"><div class="empty-state"><div class="empty-state-icon">✓</div><div>' + dict.noViolations + '</div></div></td></tr>';
+                setHTML(tbody, '<tr><td colspan="6"><div class="empty-state"><div class="empty-state-icon">✓</div><div>' + dict.noViolations + '</div></div></td></tr>');
                 return;
             }
 
-            tbody.innerHTML = violations.map(v => {
+            setHTML(tbody, violations.map(v => {
                 let limitStr = '-';
                 let violationBadge = '';
 
@@ -4107,7 +4324,7 @@
                         <td>${violationBadge}</td>
                     </tr>
                 `;
-            }).join('');
+            }).join(''));
         }
 
         function drawDonutChart(disk, progressColor) {

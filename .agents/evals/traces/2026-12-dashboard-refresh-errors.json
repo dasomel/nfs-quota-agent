@@ -1,0 +1,62 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-dashboard-refresh-errors",
+  "task": "Part 2 of issue #305: a dashboard refresh keeps the operator's place, and load errors are per source and honest.",
+  "changeContext": {
+    "paths": [
+      "internal/ui/**",
+      "internal/policy/**",
+      "docs/**"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Page: per-source load state with notices and Retry, request numbering so an older answer is dropped, stale and never-loaded markers, expansion/scroll/focus kept across a rebuild, unchanged tables not rebuilt, auto-refresh for every tab with a pause while hidden, active tab in the URL fragment, load timeouts. Server: GET /api/status answers 500 when the export cannot be listed; GetAllNamespacePolicies returns list failures, so GET /api/policies answers 500. No deletion logic, response shape, chart, RBAC or quota code changed. Accessibility, mobile, pagination and CSP are not part of this change."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "On the previous page 16 of the first 17 new page tests failed (the en/ko key parity test already passed); the two server tests failed: /api/status answered 200 with zero directories for an unlistable export, and GetAllNamespacePolicies returned no error when a list failed.",
+      "evidence": [
+        "artifact:internal/ui/dashboard_refresh_test.go",
+        "artifact:internal/ui/server_test.go",
+        "artifact:internal/policy/policy_test.go"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Each source loads through one function that drops superseded answers and renders its own notice; the shared banner is now only for actions and is cleared only by the success of the action that set it; table updates go through one function that restores focus and inner scroll; the two swallowed server failures are reported.",
+      "evidence": [
+        "artifact:internal/ui/dashboard.html",
+        "artifact:internal/ui/server.go",
+        "artifact:internal/policy/policy.go"
+      ]
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "go test -race ./... passes.",
+      "scope": "Go handler and policy tests against fakes, and the page script against a stub DOM in Node, which has no layout, focus model or real scrolling. The page was not run in a real browser by the author, and no screen reader or live cluster was used.",
+      "evidence": [
+        "test:go-test-race-./...",
+        "test:go-test-internal-ui"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Within the verified scope, a failed load is shown by its own source until that source succeeds, data that was not loaded is not shown as zero or empty, and a refresh keeps the operator's place."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Complete and verified"
+    }
+  ]
+}

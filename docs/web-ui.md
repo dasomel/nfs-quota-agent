@@ -62,7 +62,10 @@ The disk donut, **Usage by Namespace** (PVCs only) and the top-directory chart a
 
 ### Common UI Features
 - **Language Toggle**: Switch between English (`🇺🇸 EN`) and Korean (`🇰🇷 KO`) using the button in the header. The setting is saved in `localStorage`.
-- **Auto-Refresh**: Configure automatic dashboard updates using the play/pause button and the interval select box (5s, 10s, 30s, or 60s). It only polls API endpoints related to the active tab to conserve network bandwidth.
+- **Auto-Refresh**: Configure automatic dashboard updates using the play/pause button and the interval select box (5s, 10s, 30s, or 60s). Each round loads the status, the volume list and the open tab (every tab, Quota Policies included). It pauses while the page is hidden and, unless auto-refresh is off, loads at once when the page is shown again. **Last updated** in the header is the time of the open tab's oldest data.
+- **What a refresh keeps**: expanded rows, scroll positions inside file lists, keyboard focus, typed text, selections, search, filter and sort. A table whose content did not change is not rebuilt. An open file list is loaded again with each refresh.
+- **Load errors**: each source (disk status, volume list, each tab's data, configuration, failure explanations, file list) reports its own failure where it is shown: what failed, the HTTP status or `no answer`, and the time of the data still on screen, with **Retry**. Only that source's next success clears it. Data that was never loaded reads as a dash or **Not loaded**, never as `0` or as an empty list. An answer older than one already shown is ignored. The orphan list times out after 1 minute, other loads after 5 minutes; file lists do not time out in the page.
+- **Links**: the open tab is kept in the URL fragment (`#orphans`, `#trends`, `#policies`, `#quotapolicies`, `#audit`), so a reload or a shared link opens it. An unknown or disabled tab opens Quotas. Sort and filter are not kept across a reload.
 
 ### The `status` command
 
@@ -279,6 +282,8 @@ The server scans once and removes a listed path only if that scan reports it as 
 **Older agents.** An agent without this route answers it with the dashboard page (`200`, `text/html`) and deletes nothing. The dashboard reports that listed deletion is not supported and that an earlier attempt may already have deleted directories; reload the page or upgrade the agent.
 
 `GET /api/orphans`, `POST /api/orphans/scan` and `POST /api/orphans/delete` answer `500` with `{"error": ...}` when the scan fails, instead of an empty list or `orphan not found`.
+
+`GET /api/status` answers `500` with `{"error": ...}` when the export cannot be listed, and `GET /api/policies` when LimitRanges, ResourceQuotas or namespaces cannot be listed; neither reports an empty success.
 
 ---
 

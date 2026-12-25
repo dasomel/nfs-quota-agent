@@ -195,7 +195,7 @@ const keys = ['selectionDropped', 'confirmListLabel', 'confirmDeleteSelected', '
   'reasonNotFound', 'reasonGracePeriod', 'deleteRefusedStale', 'noResults', 'notFromAgent', 'invalidName',
   'cleanupUnnamed', 'scanFailed', 'scannedCount', 'yesCleanUp', 'deleteAllGone', 'deleteCountRefused',
   'deleteCountGone', 'deleteCountUnknown', 'deleteUnexpected', 'noResult', 'deleteUnsupported', 'loadingPreview',
-  'orphanLoadFailed', 'orphanListStale', 'scanDone', 'infoOrphansFound'];
+  'loadFailed', 'loadStale', 'srcOrphans', 'scanDone', 'infoOrphansFound'];
 for (const lang of ['en', 'ko']) for (const k of keys) assert.ok(translations[lang][k], lang + ' ' + k);
 `)
 }
@@ -539,7 +539,7 @@ const list = api['/api/orphans'];
 api['/api/orphans'] = () => [500, { error: 'list PVs: boom' }];
 assert.strictEqual(await fetchOrphans(), false);
 assert.ok(text('orphanLoadError').includes('list PVs: boom') && !text('orphanLoadError').includes('out of date'));
-assert.strictEqual(rows, '');
+assert.ok(rows.includes('Not loaded') && !rows.includes('/x/'), rows);
 api['/api/orphans'] = list;
 await fetchOrphans();
 assert.strictEqual(text('orphanLoadError'), '');

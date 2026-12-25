@@ -44,13 +44,16 @@ function element() {
 }
 const elements = new Map();
 const keydown = [];
+const docEvents = {}, winEvents = {};
+globalThis.location = { hash: '' };
+globalThis.history = { replaceState(_, __, url) { location.hash = url; } };
 globalThis.document = {
   getElementById(id) { if (!elements.has(id)) elements.set(id, element()); return elements.get(id); },
   querySelector: () => element(), querySelectorAll: () => [],
-  addEventListener(t, f) { if (t === 'keydown') keydown.push(f); },
+  addEventListener(t, f) { if (t === 'keydown') keydown.push(f); else docEvents[t] = f; },
   activeElement: { tagName: 'BODY' }, body: element(), createElement: element,
 };
-globalThis.window = { addEventListener() {}, innerHeight: 900, scrollY: 0 };
+globalThis.window = { addEventListener(t, f) { winEvents[t] = f; }, innerHeight: 900, scrollY: 0 };
 const store = () => ({ getItem: () => null, setItem() {}, removeItem() {} });
 globalThis.localStorage = store();
 globalThis.sessionStorage = store();
