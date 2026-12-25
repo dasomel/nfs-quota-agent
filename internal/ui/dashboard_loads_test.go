@@ -48,12 +48,11 @@ sourceState('audit').okAt = null;
 setInterval(() => {}, 1000); // AbortSignal.timeout alone does not keep node running
 const quotas = fetchQuotas(), audit = fetchAuditLogs(), list = loadFiles('quota', JSON.stringify(['pv', '/x/one']));
 await sleep(50);
-assert.ok(shown('quotasError') && text('quotasError').includes('Still loading the volume list'), text('quotasError'));
-assert.ok(shown('auditError') && text('auditError').includes('Still loading'), text('auditError'));
-assert.ok(find.list('/x/one').includes('Still loading') && find.list('/x/one').includes('kept-file'), find.list('/x/one'));
+for (const what of ['the volume list', 'Audit', 'the file list']) assert.ok(text('loadingLine').toLowerCase().includes(what.toLowerCase()), text('loadingLine'));
+assert.ok(find.list('/x/one').includes('kept-file'), find.list('/x/one'));
 await Promise.all([quotas, audit, list]);
 assert.ok(/no answer in 0\.12 s.*as of .*\d.* refresh failed/.test(text('quotasError')), text('quotasError'));
-assert.ok(!text('quotasError').includes('Still loading'), text('quotasError'));
+assert.strictEqual(text('loadingLine'), '');
 assert.ok(text('auditError').includes('no answer in') && html('auditTable').includes('Not loaded'), text('auditError'));
 assert.ok(find.list('/x/one').includes('no answer in') && find.list('/x/one').includes('Retry') && find.list('/x/one').includes('kept-file'), find.list('/x/one'));
 // The next tick asks again.

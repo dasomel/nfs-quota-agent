@@ -514,8 +514,8 @@
         /* On a narrow screen the notice wraps, never the button. */
         .source-error span { min-width: 0; }
         .source-error button { flex-shrink: 0; white-space: nowrap; }
-        .source-error.slow { border-color: var(--color-border-strong); color: var(--color-ink-secondary); }
         #lastUpdate { white-space: nowrap; }
+        .loading-line { width: 280px; max-width: 100%; height: 2.8em; line-height: 1.4; overflow: hidden; font-size: 0.75rem; }
 
         .error {
             background: rgba(208, 59, 59, 0.1);
@@ -639,7 +639,14 @@
         .file-list-row td {
             padding: 0 !important;
         }
+        /* A wide table scrolls sideways; its file lists stay in view. A browser
+           without container units keeps the full table width. */
+        .files-scroll { container-type: inline-size; }
         .file-list {
+            position: sticky;
+            left: 0;
+            box-sizing: border-box;
+            max-width: 100cqw;
             padding: 8px 24px 8px 48px;
             max-height: 300px;
             overflow-y: auto;
@@ -715,6 +722,7 @@
                 <button id="shortcutBtn" class="theme-toggle" onclick="toggleShortcutHelp()" title="Keyboard shortcuts (?)" data-i18n-title="shortcutTitle" aria-expanded="false">?</button>
                 <div class="refresh-info">
                     <span data-i18n="lastUpdated">Last updated</span>: <span id="lastUpdate">-</span>
+                    <div id="loadingLine" class="loading-line" role="status"></div>
                     <div style="display: flex; align-items: center; gap: 6px; margin-top: 4px;">
                         <span data-i18n="autoRefresh">Auto-refresh</span>:
                         <button id="autoRefreshToggleBtn" class="theme-toggle" style="padding: 2px 6px; font-size: 0.75rem;" onclick="toggleAutoRefresh()" title="Pause/Resume Auto-refresh">⏸️</button>
@@ -797,7 +805,7 @@
             <div id="attentionBody"><div class="loading" data-i18n="loading">Loading...</div></div>
         </section>
 
-        <div class="table-container">
+        <div class="table-container files-scroll">
             <div class="table-header">
                 <span class="table-title" data-i18n="tableTitleQuotas">Directory Quotas</span>
                 <div style="display: flex; gap: 8px; align-items: center;">
@@ -900,7 +908,7 @@
                 <div role="status">
                     <div id="orphanSelectionNotice" style="display: none; padding: 12px 16px; overflow-wrap: anywhere; color: var(--color-status-warning);"></div>
                 </div>
-                <div class="orphan-scroll">
+                <div class="orphan-scroll files-scroll">
                 <table>
                     <thead>
                         <tr>
@@ -1197,6 +1205,7 @@
         let previewLoading = false;
         let busy = false;
         const inFlight = new Set(); // paths of the run in progress
+        const unconfirmed = new Set(); // sent for deletion, outcome not yet in a list
         let droppedPaths = []; // named by the selection notice
         let renderResultText = null; // rebuilds the result in the current language
         let confirmTriggerId = '';
@@ -1244,12 +1253,35 @@
         async function sendRequest(url, options, sentToken) {
             const headers = { ...options.headers };
             if (sentToken) headers['Authorization'] = 'Bearer ' + sentToken;
-            // The signal also covers reading the body.
-            if (options.timeoutMs) {
-                const limit = AbortSignal.timeout(options.timeoutMs);
-                options = { ...options, signal: options.signal ? AbortSignal.any([options.signal, limit]) : limit };
+            const send = async options => await fetch(url, { ...options, headers });
+            if (!options.timeoutMs) return send(options);
+            // One controller per request: AbortSignal.any and .timeout are
+            // missing in browsers still in use.
+            const abort = new AbortController();
+            const caller = options.signal;
+            const forward = () => abort.abort(caller.reason);
+            if (caller && caller.aborted) forward();
+            else if (caller) caller.addEventListener('abort', forward);
+            let timedOut = null;
+            const timer = setTimeout(() => {
+                timedOut = Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
+                abort.abort(timedOut);
+            }, options.timeoutMs);
+            try {
+                const response = await send({ ...options, signal: abort.signal });
+                if (response.status === 401) return response;
+                // The limit also covers the body, so it is read before the timer goes.
+                const body = response.json();
+                await body.catch(() => {});
+                // abort() does not take a reason everywhere.
+                if (timedOut) throw timedOut;
+                return { status: response.status, ok: response.ok, headers: response.headers, json: () => body };
+            } catch (err) {
+                throw timedOut || err;
+            } finally {
+                clearTimeout(timer);
+                if (caller) caller.removeEventListener('abort', forward);
             }
-            return await fetch(url, { ...options, headers });
         }
 
         function requestAuthToken(rejected) {
@@ -1331,6 +1363,7 @@
                 stillLoading: "Still loading {what}…",
                 noAnswerIn: "no answer in {n} s",
                 shownPreviousFilter: "The rows shown are for the previous filter (as of {time}), not the current one.",
+                awaitingList: "Waiting for the list to confirm what was deleted",
                 shownPreviousRange: "The chart still shows the previous range.",
                 rangeNeedsTrends: "the usage trends have not been loaded",
                 srcConfig: "the configuration", srcReasons: "the failure explanations",
@@ -1578,6 +1611,7 @@
                 stillLoading: "{what}: 아직 불러오는 중…",
                 noAnswerIn: "{n}초 안에 응답 없음",
                 shownPreviousFilter: "표시된 행은 현재 필터가 아니라 이전 필터의 결과입니다 ({time} 기준).",
+                awaitingList: "삭제 결과를 확인할 목록을 기다리는 중입니다",
                 shownPreviousRange: "차트에는 이전 기간이 그대로 표시되어 있습니다.",
                 rangeNeedsTrends: "사용량 추세를 아직 불러오지 못했습니다",
                 srcConfig: "설정", srcReasons: "실패 사유 설명",
@@ -1870,12 +1904,12 @@
             trends: { what: 'srcTrends', load: again => loadTrends(again), tables: [['trendTable', 7]] },
             historyStats: { what: 'srcHistoryStats', load: again => loadHistoryStats(again) },
             range: { what: 'srcRange', load: again => applyTrendsCustomRange(again),
-                previous: 'shownPreviousRange', onScreen: () => sourceState('trends').okAt },
+                previous: 'shownPreviousRange', dim: 'trends-chart-wrapper', onScreen: () => sourceState('trends').okAt },
             policies: { what: 'srcPolicies', load: again => loadPolicies(again), tables: [['policyTable', 6]] },
             violations: { what: 'srcViolations', load: again => loadViolations(again), tables: [['violationTable', 6]] },
             quotaPolicies: { what: 'srcQuotaPolicies', load: again => fetchQuotaPolicies(again), tables: [['quotaPolicyTable', 11]] },
             audit: { what: 'srcAudit', load: again => fetchAuditLogs(again), tables: [['auditTable', 7]],
-                previous: 'shownPreviousFilter', onScreen: () => sourceState('audit').okAt },
+                previous: 'shownPreviousFilter', dim: 'auditTable', onScreen: () => sourceState('audit').okAt },
         };
         const TAB_SOURCES = { quotas: ['status', 'quotas'], orphans: ['orphans'], trends: ['trends', 'historyStats'],
             policies: ['policies', 'violations'], quotapolicies: ['quotaPolicies'], audit: ['audit'] };
@@ -1906,11 +1940,13 @@
             if (current && !restart && current.key === key) return current.done;
             cancel(state);
             const flight = state.flight = { key, abort: new AbortController(), slow: false };
-            flight.timer = setTimeout(() => { flight.slow = true; onSlow(); }, slowAfterMs);
+            flight.timer = setTimeout(() => { flight.slow = true; renderLoadingLine(); onSlow(); }, slowAfterMs);
+            renderLoadingLine();
             const finish = () => {
                 if (state.flight !== flight) return false;
                 clearTimeout(flight.timer);
                 state.flight = null;
+                renderLoadingLine();
                 return true;
             };
             return (flight.done = run(flight.abort, finish));
@@ -1921,6 +1957,34 @@
             clearTimeout(state.flight.timer);
             state.flight.abort.abort();
             state.flight = null;
+            renderLoadingLine();
+        }
+
+        // A load on screen data that answers another filter or range.
+        function superseded(name) {
+            const { previous, onScreen } = SOURCES[name];
+            const source = sourceState(name);
+            return Boolean(previous && source.flight && source.flight.key !== source.shownKey && onScreen());
+        }
+
+        // Loads come and go on every refresh, so what they say has a line of
+        // fixed height in the header and never moves the page.
+        function renderLoadingLine() {
+            const dict = translations[currentLang];
+            const parts = [];
+            Object.keys(sourceStates).forEach(name => {
+                const source = sourceStates[name];
+                const { what, previous, dim } = SOURCES[name];
+                const other = superseded(name);
+                if (dim) document.getElementById(dim).style.opacity = other ? '0.45' : '';
+                if (other) parts.push(fillMessage(previous, { time: source.okAt && source.okAt.toLocaleTimeString() }));
+                if (source.flight && source.flight.slow) parts.push(fillMessage('stillLoading', { what: dict[what] }));
+            });
+            if ([...openRows.quota.values(), ...openRows.orphan.values()].some(open => open.flight && open.flight.slow)) {
+                parts.push(fillMessage('stillLoading', { what: dict.srcFiles }));
+            }
+            const line = document.getElementById('loadingLine');
+            line.textContent = line.title = parts.join(' ');
         }
 
         // Rejects with the HTTP status, or without one when nothing answered.
@@ -1945,7 +2009,7 @@
         // older than what the orphan preview has already reported.
         function loadSource(name, get, apply, restart = false, key = '') {
             const source = sourceState(name);
-            return oneAtATime(source, key, restart, () => renderSource(name), async (abort, finish) => {
+            return oneAtATime(source, key, restart, () => {}, async (abort, finish) => {
                 const seq = ++source.seq;
                 let data, failure = null;
                 try {
@@ -2011,12 +2075,10 @@
                 else if (time) parts.push(fillMessage('loadStale', { time }));
                 else if (!head) parts.push(dict.loadNever);
             }
-            if (source.flight && source.flight.slow) parts.push(fillMessage('stillLoading', { what: dict[what] }));
             // textContent: the detail is text from the server or the browser.
             document.getElementById(notice).textContent = parts.join(' ');
             const box = document.getElementById(notice + 'Box');
             box.style.display = parts.length ? '' : 'none';
-            box.className = source.error ? 'source-error' : 'source-error slow';
             if (!source.error || source.okAt) return;
             // An empty table or a spinner would read as "none" or "still coming".
             tables.forEach(([id, columns]) => setHTML(document.getElementById(id),
@@ -2025,7 +2087,8 @@
         }
 
         function renderSources() {
-            Object.keys(sourceStates).filter(name => sourceStates[name].error || sourceStates[name].flight?.slow).forEach(renderSource);
+            Object.keys(sourceStates).filter(name => sourceStates[name].error).forEach(renderSource);
+            renderLoadingLine();
         }
 
         // The time the current tab's oldest data was loaded.
@@ -2838,7 +2901,7 @@
                     (open.okAt ? fillMessage('loadStale', { time: open.okAt.toLocaleTimeString() }) : dict.loadNever)) +
                 '</span><button type="button" class="btn-ghost" data-kind="' + open.kind + '" data-key="' + esc(open.key) +
                 '" onclick="loadFiles(this.dataset.kind, this.dataset.key, true)">' + esc(dict.retry) + '</button></div>';
-            const head = (slow ? `<div class="secondary">${slow}</div>` : '') + failed;
+            const head = failed;
             if (!open.data) return head;
             const files = open.data.files || [];
             if (files.length === 0) {
@@ -2976,6 +3039,7 @@
 
             switch (tabName) {
                 case 'quotas':
+                    applyQuotaView(); // loads the file lists a refresh left due
                     fitAttention();
                     break;
                 case 'audit':
@@ -3114,18 +3178,18 @@
                     ? (currentLang === 'en' ? 'Dry-Run' : '시뮬레이션')
                     : (currentLang === 'en' ? 'Live' : '실제 적용');
                 document.getElementById('cleanupGrace').textContent = data.config.gracePeriod;
-                document.getElementById('orphanCount').textContent = data.count || 0;
-                document.getElementById('orphanInfo').textContent = fillMessage('infoOrphansFound', { total: data.count || 0 });
+                showOrphanCount(data.count || 0);
 
                 orphanDeleteEnabled = data.config.enabled && !data.config.dryRun;
                 document.getElementById('orphanSelectHeader').style.display = orphanDeleteEnabled ? '' : 'none';
                 document.getElementById('deleteSelectedBtn').style.display = 'none';
 
                 allOrphans = data.orphans || [];
+                unconfirmed.clear();
                 dropStaleSelection();
                 const paths = new Set(allOrphans.map(o => o.path));
                 openRows.orphan.forEach((_, path) => { if (!paths.has(path)) closeFiles('orphan', path); });
-                renderOrphans([...allOrphans].sort((a, b) => sortCompare(a, b, orphanSort.field, orphanSort.order)));
+                showOrphans();
                 if (currentTab === 'orphans') openRows.orphan.forEach((_, path) => loadFiles('orphan', path));
             }, restart).then(current => {
                 // A "Scan completed" whose count the list could not follow.
@@ -3136,6 +3200,15 @@
 
         function loadOrphans(signal) {
             return getJSON('/api/orphans', signal);
+        }
+
+        function showOrphanCount(total) {
+            document.getElementById('orphanCount').textContent = total;
+            document.getElementById('orphanInfo').textContent = fillMessage('infoOrphansFound', { total });
+        }
+
+        function showOrphans() {
+            renderOrphans([...allOrphans].sort((a, b) => sortCompare(a, b, orphanSort.field, orphanSort.order)));
         }
 
         function renderOrphans(orphans) {
@@ -3173,6 +3246,8 @@
                 const checkbox = orphanDeleteEnabled
                     ? (o.invalidName
                         ? '<td onclick="event.stopPropagation()"><input type="checkbox" class="orphan-checkbox" disabled title="' + esc(dict.invalidName) + '" aria-label="' + esc(dict.invalidName) + '"></td>'
+                        : unconfirmed.has(o.path)
+                        ? '<td onclick="event.stopPropagation()"><input type="checkbox" class="orphan-checkbox" disabled title="' + esc(dict.awaitingList) + '" aria-label="' + esc(dict.awaitingList) + '"></td>'
                         : o.canDelete
                         ? '<td onclick="event.stopPropagation()"><input type="checkbox" class="orphan-checkbox" data-path="' + esc(o.path) + '" data-focus="' + esc('check:' + o.path) + '" onchange="selectOrphan(this)"' + (selectedOrphans.has(o.path) ? ' checked' : '') + '></td>'
                         : '<td onclick="event.stopPropagation()"><input type="checkbox" class="orphan-checkbox" disabled title="' + esc(dict.statusGracePeriod) + '" aria-label="' + esc(dict.statusGracePeriod) + '"></td>')
@@ -3355,7 +3430,7 @@
 
         function deleteSelectedOrphans(event) {
             if (repeatClick(event) || flowActive()) return;
-            const selected = allOrphans.filter(o => selectedOrphans.has(o.path) && !o.invalidName)
+            const selected = allOrphans.filter(o => selectedOrphans.has(o.path) && !o.invalidName && !unconfirmed.has(o.path))
                 .sort((a, b) => sortCompare(a, b, orphanSort.field, orphanSort.order));
             if (selected.length === 0) return;
             showDeleteConfirm('selected', selected);
@@ -3442,6 +3517,13 @@
             const counts = { total: paths.length, deleted: 0, refused: 0, failed: 0, gone: 0, unknown: 0, unexpected };
             items.forEach(item => counts[item.kind]++);
             items.filter(item => item.kind !== 'unknown').forEach(item => selectedOrphans.delete(item.path));
+            // Deleted directories leave the table now; the list may take long.
+            const removed = new Set(items.filter(item => item.kind === 'deleted' || item.kind === 'gone').map(item => item.path));
+            items.filter(item => item.kind === 'unknown').forEach(item => unconfirmed.add(item.path));
+            allOrphans = allOrphans.filter(o => !removed.has(o.path));
+            removed.forEach(path => closeFiles('orphan', path));
+            showOrphanCount(allOrphans.length);
+            showOrphans();
             const complete = counts.deleted === counts.total && !unexpected;
             const none = counts.refused + counts.failed === counts.total && !unexpected;
             showCleanupResult(() => {
@@ -3486,13 +3568,18 @@
                 if (gone.length) showSelectionNotice([...new Set([...droppedPaths, ...gone])]);
                 return refreshed;
             };
-            const showUnknown = async error => {
+            // Without a result per path the sent rows may be gone.
+            const holdRows = () => {
+                paths.forEach(path => unconfirmed.add(path));
+                showOrphans();
+            };
+            const showUnknown = error => {
+                holdRows();
                 let refreshed = false;
                 showCleanupResult(() => fillMessage('deleteUnknown', {
                     total, error: typeof error === 'function' ? error() : error
                 }) + ' ' + translations[currentLang][refreshed ? 'listRefreshed' : 'listNotRefreshed'], true);
-                refreshed = await refresh();
-                renderResult();
+                refresh().then(current => { refreshed = current; renderResult(); });
             };
             try {
                 paths.forEach(path => inFlight.add(path));
@@ -3506,32 +3593,32 @@
                 if (outcome.signedOut) {
                     showCleanupResult(() => translations[currentLang].deleteSignedOut, true);
                 } else if (outcome.unknown) {
-                    await showUnknown(outcome.unknown);
+                    showUnknown(outcome.unknown);
                 } else {
                     showSelectionNotice([]);
                     if (outcome.unsupported) {
                         showCleanupResult(() => translations[currentLang].deleteUnsupported, 'error');
-                        await refresh();
+                        refresh();
                     } else if (outcome.refused) {
                         // A re-send may have reached this agent after an earlier
                         // attempt deleted: say only what this answer tells.
                         let refreshed = false;
                         showCleanupResult(() => fillMessage(refreshed ? 'deleteRefused' : 'deleteRefusedStale',
                             { error: outcome.refused }), 'error');
-                        refreshed = await refresh();
-                        renderResult();
+                        refresh().then(current => { refreshed = current; renderResult(); });
                     } else {
                         if (outcome.summary) {
                             showCleanupResult(() => fillMessage('deleteSummary', outcome.summary), true);
+                            holdRows();
                         } else {
                             showDeleteResults(state.kind, paths, outcome);
                         }
-                        await fetchOrphans(true);
+                        fetchOrphans(true);
                     }
                 }
             } catch (err) {
                 console.error('Failed to report the deletion:', err);
-                await showUnknown(err.message);
+                showUnknown(err.message);
             } finally {
                 busy = false;
                 inFlight.clear();
