@@ -44,7 +44,7 @@
       "type": "regression_verification",
       "status": "passed",
       "summary": "go test -race over ./internal/... and ./cmd/... passes.",
-      "scope": "Stubbed command runner and fake files; the page runs against a stub DOM in Node, which has no layout or accessibility tree. No real prjquota host, no live cluster, and the page was NOT run in a browser by the author.",
+      "scope": "Stubbed command runner and fake files; the page runs against a stub DOM in Node, which has no layout or accessibility tree. No real prjquota host, no live cluster, and the page was NOT run in a browser by the author. Two earlier ./cmd/... runs each had one subprocess test end with exit -1 (the 3-second limit of issue #332, a different test each time); the third run passed.",
       "evidence": [
         "test:go-test-race-internal-cmd"
       ]

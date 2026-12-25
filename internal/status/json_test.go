@@ -100,7 +100,7 @@ func TestTotalQuotaSaturates(t *testing.T) {
 	} {
 		s := snapshot{usages: []DirUsage{{Path: "/e/a", Quota: tc.a}, {Path: "/e/b", Quota: tc.b}}}
 		if got := newStatusDocument(s, PVData{}).Summary.TotalQuota; *got != tc.want {
-			t.Errorf("%d + %d = %d, want %d", tc.a, tc.b, got, tc.want)
+			t.Errorf("%d + %d = %d, want %d", tc.a, tc.b, *got, tc.want)
 		}
 	}
 }
