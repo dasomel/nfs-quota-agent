@@ -824,18 +824,17 @@
                     </div>
                 </div>
             </div>
-        </header>
-
-        <div id="shortcutHelp" class="shortcut-help" style="display: none;">
-            <div id="singleKeyHelp">
-                <div><kbd>R</kbd><span data-i18n="keyRefresh">Refresh data</span></div>
-                <div><kbd>/</kbd><span data-i18n="keySearch">Focus the search (Quotas) or action filter (Audit Logs)</span></div>
-                <div><kbd id="tabKeys">1-6</kbd><span data-i18n="keyTabs">Switch tabs</span>: <span id="tabKeyNames"></span></div>
-                <div><kbd>?</kbd><span data-i18n="keyHelp">Show or hide this list (Esc closes)</span></div>
+            <div id="shortcutHelp" class="shortcut-help" style="display: none;">
+                <div id="singleKeyHelp">
+                    <div><kbd>R</kbd><span data-i18n="keyRefresh">Refresh data</span></div>
+                    <div><kbd>/</kbd><span data-i18n="keySearch">Focus the search (Quotas) or action filter (Audit Logs)</span></div>
+                    <div><kbd id="tabKeys">1-6</kbd><span data-i18n="keyTabs">Switch tabs</span>: <span id="tabKeyNames"></span></div>
+                    <div><kbd>?</kbd><span data-i18n="keyHelp">Show or hide this list (Esc closes)</span></div>
+                </div>
+                <div id="singleKeysOffNote" style="display: none;" data-i18n="singleKeysOff">Single-key shortcuts are off. Esc closes this list.</div>
+                <div><kbd>← →</kbd><span data-i18n="keyArrows">On the tab bar: previous or next tab (Home, End: first, last)</span></div>
             </div>
-            <div id="singleKeysOffNote" style="display: none;" data-i18n="singleKeysOff">Single-key shortcuts are off. Esc closes this list.</div>
-            <div><kbd>← →</kbd><span data-i18n="keyArrows">On the tab bar: previous or next tab (Home, End: first, last)</span></div>
-        </div>
+        </header>
 
         <nav aria-label="Dashboard views" data-i18n-aria="navLabel">
             <div class="tabs" role="tablist" aria-label="Dashboard views" data-i18n-aria="navLabel">
@@ -986,7 +985,7 @@
                         <div id="cleanupConfirmSummary" hidden></div>
                     </div>
                     <div style="display: flex; gap: 8px;">
-                        <button id="cleanupConfirmBtn" class="btn-solid btn-danger" style="padding: 8px 16px; font-weight: 500;">Yes, Clean Up</button>
+                        <button id="cleanupConfirmBtn" data-destructive class="btn-solid btn-danger" style="padding: 8px 16px; font-weight: 500;">Yes, Clean Up</button>
                         <button id="cleanupCancelBtn" onclick="hideCleanupConfirmPanel()" class="btn-solid btn-neutral" style="padding: 8px 16px;" data-i18n="cancel">Cancel</button>
                     </div>
                 </div>
@@ -1797,7 +1796,7 @@
                 copied: "복사됨",
                 chartsTitle: "차트",
                 keyRefresh: "데이터 새로고침",
-                keySearch: "검색창(Quotas) 또는 작업 필터(감사 로그)로 이동",
+                keySearch: "검색창(쿼터) 또는 작업 필터(감사 로그)로 이동",
                 keyTabs: "탭 전환",
                 keyHelp: "이 목록 열기/닫기 (Esc로 닫기)",
                 singleKeys: "단일 키 단축키",
@@ -2318,7 +2317,14 @@
         // takes it, else the open tab's panel, else main. Never body. Cost: a
         // focus that a browser rejects is only seen by asking activeElement.
         function moveFocus(...candidates) {
-            for (const el of [...candidates, document.getElementById('tab-' + currentTab), document.getElementById('main')]) {
+            for (let el of [...candidates, document.getElementById('tab-' + currentTab), document.getElementById('main')]) {
+                // D44: an automatic move never lands on a control that deletes
+                // (data-destructive), where the next Enter would press it. The
+                // open panel's Cancel stands in. Cost: after signing in, the way
+                // back to the button is one key press.
+                if (el && el.dataset && el.dataset.destructive !== undefined) {
+                    el = confirmState ? document.getElementById('cleanupCancelBtn') : null;
+                }
                 if (!el || el === document.body || el.isConnected === false || el.disabled ||
                     (el.style && el.style.display === 'none') || (el.getClientRects && !el.getClientRects().length)) continue;
                 el.focus({ preventScroll: true });
@@ -3262,7 +3268,8 @@
                     setText(document.getElementById('fileAnnounce'),
                         fillMessage('loadFailed', { what: translations[currentLang].srcFiles, error: errorText(error) }) + ' ' + open.path);
                 } else if (!error && open.error) {
-                    setText(document.getElementById('fileAnnounce'), '');
+                    setText(document.getElementById('fileAnnounce'),
+                        fillMessage('sourceRecovered', { what: translations[currentLang].srcFiles }) + ' ' + open.path);
                 }
                 open.error = error;
                 if (!error) { open.data = data; open.okAt = new Date(); }
@@ -3399,8 +3406,11 @@
 
         function applyHash() {
             const tab = location.hash.slice(1);
+            // Back and Forward do not leave the keyboard on an unselected tab.
+            const onTab = TABS.some(t => document.activeElement === document.getElementById('tab-btn-' + t));
             if (Object.hasOwn(TAB_SOURCES, tab) && tabEnabled(tab)) switchTab(tab);
             else if (location.hash) switchTab('quotas');
+            if (onTab) moveFocus(document.getElementById('tab-btn-' + currentTab));
         }
 
         window.addEventListener('hashchange', applyHash);
@@ -3504,7 +3514,10 @@
                 renderShortcutHelp();
             }, restart);
             // Without the config, a linked tab still shows where one is.
-            if (sourceState('config').error) document.getElementById('tab-btn-' + currentTab).style.display = '';
+            if (sourceState('config').error) {
+                document.getElementById('tab-btn-' + currentTab).style.display = '';
+                renderShortcutHelp();
+            }
         }
 
         // Resolves to whether the table now shows the server's list.

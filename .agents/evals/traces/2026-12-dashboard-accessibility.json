@@ -74,14 +74,43 @@
     },
     {
       "id": "e8",
-      "type": "completion_claim",
-      "summary": "The listed findings are addressed and checked by static and stub-DOM tests; this round's rendering, focus behaviour in a real browser, row heights and screen reader behaviour are not verified."
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "An independent QA lane ran head 843bca9 in headless Chromium over CDP: the sign-in, Dismiss, Retry and chart-bar focus cases left no focus on BODY; a 255 s soak took 1020 samples, none on BODY, with no unrequested focus move or scroll; rows toggle once per input; shortcuts are ignored in fields, with modifiers and during IME composition, and the off switch persists; axe reports 1 rule (region) against 2 before and 7 on main; no failing text contrast pair; usage-bar fill against track 3.53 light and 3.23 dark; no page-level horizontal scroll at 320 px and 200 % zoom. It and the review found that focus returns to the delete confirm button after sign-in, so one more Enter sends the delete request; that is fixed in the next commit.",
+      "scope": "Commit 843bca9 only, as reported to the author by the lead. No screen reader was used.",
+      "evidence": [
+        "artifact:internal/ui/dashboard.html"
+      ]
     },
     {
       "id": "e9",
+      "type": "bug_fix",
+      "summary": "Second fix round: automatic focus moves skip controls marked data-destructive (the delete confirm button); a hash change moves focus from tab button to tab button; the shortcut list is inside the banner landmark and is re-rendered when a deep-linked tab is shown without a config; the Korean search help uses the Korean tab name; a recovered file list is announced. A test for each was written first and seen failing; the no-scroll test guards existing behaviour and was checked by removing preventScroll.",
+      "evidence": [
+        "artifact:internal/ui/dashboard_signin_test.go",
+        "artifact:internal/ui/dashboard.html"
+      ]
+    },
+    {
+      "id": "e10",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "go test ./internal/ui/ passes with the second fix round.",
+      "scope": "Static checks and the page script against a stub DOM in Node. The second fix round was NOT re-run in a browser by the author; no screen reader was used.",
+      "evidence": [
+        "test:go-test-internal-ui"
+      ]
+    },
+    {
+      "id": "e11",
+      "type": "completion_claim",
+      "summary": "The listed findings are addressed and checked by static and stub-DOM tests; the second fix round's rendering and focus behaviour in a real browser, and screen reader behaviour, are not verified."
+    },
+    {
+      "id": "e12",
       "type": "task_outcome",
       "state": "A",
-      "summary": "Implemented and verified by tests; this round not verified in a browser, and no screen reader used"
+      "summary": "Implemented and verified by tests; the second fix round not verified in a browser, and no screen reader used"
     }
   ]
 }
