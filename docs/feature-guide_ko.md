@@ -101,7 +101,7 @@ PersistentVolume의 디렉토리이거나, 그 안에 있거나, 그것을 포�
 1. 에이전트가 대응하는 PV가 없는 디렉토리를 감지
 2. 디렉토리가 유예기간에 진입 (설정 가능, 기본값: 24시간)
 3. 유예기간 이후 상태가 "Can Delete"로 변경
-4. **Live 모드**: UI에서 선택하거나 **Clean Up**을 사용해 삭제. 둘 다 대상 경로를 먼저 보여 주고 그 경로만 한 번의 요청으로 삭제([API](web-ui_ko.md#post-apiorphanscleanup) 참고)
+4. **Live 모드**: UI에서 선택하거나 **Clean Up**을 사용해 삭제. 둘 다 대상 경로를 먼저 보여 주고 그 경로만 한 번의 요청으로 삭제([API](web-ui_ko.md#post-apiorphansdelete-listed) 참고. 이전 버전 에이전트에는 없음)
 5. **Dry-Run 모드**: 미리보기만, 실제 삭제 없음
 
 ---

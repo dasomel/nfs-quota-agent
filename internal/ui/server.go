@@ -23,9 +23,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -139,12 +137,6 @@ const (
 	pvListTimeout     = 5 * time.Second
 )
 
-// Limits of a cleanup request that names paths.
-const (
-	maxCleanupBody      = 4 << 20
-	cleanupWriteTimeout = 10 * time.Minute
-)
-
 // FileInfo represents a file or directory entry
 type FileInfo struct {
 	Name    string `json:"name"`
@@ -197,6 +189,8 @@ type Server struct {
 	pvCache   pvListing
 	pvPending *pvFlight
 	pvTimeout time.Duration // test override of pvListTimeout
+
+	cleanupRuns cleanupRuns // D2: results of recent listed deletions
 }
 
 // D11: unauthenticated callers control how often a rejection happens and how
@@ -245,6 +239,7 @@ func (ui *Server) routes() http.Handler {
 	mux.HandleFunc("/api/config", ui.authMiddleware(ui.handleAPIConfig))
 	mux.HandleFunc("/api/orphans", ui.authMiddleware(ui.handleAPIOrphans))
 	mux.HandleFunc("/api/orphans/delete", ui.authMiddleware(ui.handleAPIOrphansDelete))
+	mux.HandleFunc("/api/orphans/delete-listed", ui.authMiddleware(ui.handleAPIOrphansDeleteListed))
 	mux.HandleFunc("/api/orphans/scan", ui.authMiddleware(ui.handleAPIOrphansScan))
 	mux.HandleFunc("/api/orphans/cleanup", ui.authMiddleware(ui.handleAPIOrphansCleanup))
 	mux.HandleFunc("/api/history", ui.authMiddleware(ui.handleAPIHistory))
@@ -743,8 +738,14 @@ func (ui *Server) handleAPIOrphans(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx := r.Context()
-	orphans := ui.agent.GetOrphans(ctx)
+	// A failed scan is not an empty list: after a lost deletion answer an empty
+	// one would read as "all deleted".
+	orphans, err := ui.agent.ListOrphans(r.Context())
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
 
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
 		"orphans": orphans,
@@ -1264,30 +1265,13 @@ func (ui *Server) handleAPIOrphansCleanup(w http.ResponseWriter, r *http.Request
 	}
 
 	var req struct {
-		DryRun  *bool           `json:"dryRun"`
-		DryRun2 *bool           `json:"dry_run"`
-		Paths   json.RawMessage `json:"paths"` // nil only when the key is absent
+		DryRun  *bool `json:"dryRun"`
+		DryRun2 *bool `json:"dry_run"`
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxCleanupBody))
-	if err := dec.Decode(&req); err != nil {
-		refuseCleanupBody(w, err, "invalid request body")
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid request body"})
 		return
-	}
-
-	// D31: with a "paths" key only those paths are considered, so an empty list
-	// removes nothing and null is refused rather than read as "no list", which
-	// would remove everything eligible. Cost: a client that marshals a nil list
-	// gets 400.
-	var paths []string
-	if req.Paths != nil {
-		if err := json.Unmarshal(req.Paths, &paths); err != nil || paths == nil {
-			refuseCleanupBody(w, err, "paths must be an array of strings")
-			return
-		}
-		if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-			refuseCleanupBody(w, err, "invalid request body")
-			return
-		}
 	}
 
 	dryRun := true
@@ -1328,10 +1312,6 @@ func (ui *Server) handleAPIOrphansCleanup(w http.ResponseWriter, r *http.Request
 	}
 
 	ctx := r.Context()
-	if paths != nil {
-		ui.cleanupListed(ctx, w, paths, dryRun)
-		return
-	}
 	orphans := ui.agent.GetOrphans(ctx)
 	scanned := ui.countScannedDirectories()
 
@@ -1352,8 +1332,13 @@ func (ui *Server) handleAPIOrphansCleanup(w http.ResponseWriter, r *http.Request
 		if dryRun {
 			continue
 		}
-		if ui.removeInBulk(orphan) == nil {
+		if err := ui.agent.RemoveOrphan(orphan); err != nil {
+			slog.Error("Failed to remove orphan in bulk cleanup", "path", orphan.Path, "error", err)
+		} else {
 			cleaned++
+			if logger := ui.agent.AuditLogger(); logger != nil {
+				logger.LogCleanup(orphan.Path, orphan.DirName, 0, nil)
+			}
 		}
 	}
 
@@ -1363,103 +1348,6 @@ func (ui *Server) handleAPIOrphansCleanup(w http.ResponseWriter, r *http.Request
 		"eligible": eligible,
 		"skipped":  skipped,
 		"cleaned":  cleaned,
-	})
-}
-
-// removeInBulk removes one orphan of a bulk request and audits the success;
-// RemoveOrphan audits its own failures.
-func (ui *Server) removeInBulk(orphan OrphanInfo) error {
-	if err := ui.agent.RemoveOrphan(orphan); err != nil {
-		slog.Error("Failed to remove orphan in bulk cleanup", "path", orphan.Path, "error", err)
-		return err
-	}
-	if logger := ui.agent.AuditLogger(); logger != nil {
-		logger.LogCleanup(orphan.Path, orphan.DirName, 0, nil)
-	}
-	return nil
-}
-
-func refuseCleanupBody(w http.ResponseWriter, err error, message string) {
-	status := http.StatusBadRequest
-	var tooLarge *http.MaxBytesError
-	if errors.As(err, &tooLarge) {
-		status, message = http.StatusRequestEntityTooLarge, "request body too large"
-	}
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": message})
-}
-
-// orphanResult says what happened to one requested path. Code is one of
-// "deleted", "would_delete" (dryRun), "not_found", "grace_period",
-// "duplicate" or "failed"; Error is set for "failed".
-type orphanResult struct {
-	Path  string `json:"path"`
-	Code  string `json:"code"`
-	Error string `json:"error,omitempty"`
-}
-
-// cleanupListed removes those of paths that one scan reports as past their
-// grace period. A path is only ever matched against that scan, never used as
-// given.
-func (ui *Server) cleanupListed(ctx context.Context, w http.ResponseWriter, paths []string, dryRun bool) {
-	// D32: removing a long list can outlast the server's write timeout, which
-	// would delete and then answer nothing. Cost: a stuck filesystem holds this
-	// connection for up to cleanupWriteTimeout.
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(cleanupWriteTimeout))
-
-	orphans, err := ui.agent.ListOrphans(ctx)
-	if err != nil {
-		slog.Error("Failed to scan for orphans in bulk cleanup", "error", err)
-		w.WriteHeader(http.StatusInternalServerError)
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error(), "code": "scan_failed"})
-		return
-	}
-	scanned := ui.countScannedDirectories()
-
-	byPath := make(map[string]OrphanInfo, len(orphans))
-	eligible := 0
-	for _, orphan := range orphans {
-		byPath[orphan.Path] = orphan
-		if orphan.CanDelete {
-			eligible++
-		}
-	}
-
-	cleaned := 0
-	seen := make(map[string]bool, len(paths))
-	results := make([]orphanResult, 0, len(paths))
-	for _, path := range paths {
-		result := orphanResult{Path: path}
-		orphan, found := byPath[path]
-		switch {
-		case seen[path]:
-			result.Code = "duplicate"
-		case !found:
-			result.Code = "not_found"
-		case !orphan.CanDelete:
-			result.Code = "grace_period"
-		case dryRun:
-			result.Code = "would_delete"
-		default:
-			if err := ui.removeInBulk(orphan); err != nil {
-				result.Code, result.Error = "failed", err.Error()
-			} else {
-				result.Code = "deleted"
-				cleaned++
-				slog.Info("Orphan deleted via UI", "path", orphan.Path, "size", orphan.SizeStr)
-			}
-		}
-		seen[path] = true
-		results = append(results, result)
-	}
-
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{
-		"scanned":  scanned,
-		"orphaned": len(orphans),
-		"eligible": eligible,
-		"skipped":  len(orphans) - eligible,
-		"cleaned":  cleaned,
-		"results":  results,
 	})
 }
 
