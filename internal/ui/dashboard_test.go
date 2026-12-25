@@ -78,8 +78,8 @@ globalThis.fetch = async (url, options = {}) => {
     options.signal.addEventListener('abort', () => reject(options.signal.reason));
   });
   const answer = typeof api[url] === 'function' ? api[url](options) : [200, api[url]];
-  const [status, body, type = 'application/json'] = await Promise.race([answer, aborted]);
-  return { status, ok: status < 300, headers: { get: () => type }, json: async () => { if (body instanceof Error) throw body; return structuredClone(body); } };
+  const [status, body, type = 'application/json', extra = {}] = await Promise.race([answer, aborted]);
+  return { status, ok: status < 300, headers: { get: n => (n.toLowerCase() === 'content-type' ? type : extra[n] ?? null) }, json: async () => { if (body instanceof Error) throw body; return structuredClone(body); } };
 };
 const settle = () => new Promise(r => setTimeout(r, 10));
 const html = id => document.getElementById(id).innerHTML;

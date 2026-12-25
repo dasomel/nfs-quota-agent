@@ -284,7 +284,8 @@ tick('o070');
 api['/api/orphans/delete-listed'] = () => { throw new TypeError('Failed to fetch'); };
 const list = api['/api/orphans'];
 await deleteSelectedOrphans();
-api['/api/orphans'] = () => [500, { error: 'down' }];
+const slow = later();
+api['/api/orphans'] = () => slow.wait.then(() => [500, { error: 'down' }]);
 await confirmDelete();
 go('orphan', 'first');
 assert.strictEqual(boxes.filter(b => b.disabled).length, 0);
@@ -293,6 +294,12 @@ assert.strictEqual(boxes.filter(b => b.disabled).length, 1);
 assert.strictEqual(text('selectedCount'), '0');
 assert.strictEqual(document.getElementById('deleteSelectedBtn').style.display, 'none');
 assert.ok(document.activeElement.dataset === undefined || document.activeElement.dataset.destructive === undefined);
+// Once that refresh fails, nothing on any page can be picked.
+slow.release();
+await settle();
+assert.ok(boxes.length === 50 && boxes.every(b => b.disabled));
+go('orphan', 'first');
+assert.ok(boxes.every(b => b.disabled));
 `)
 }
 
@@ -352,7 +359,7 @@ const list = () => find.list('/x/one');
 const seen = () => (list().match(/class="file-item"/g) || []).length;
 assert.strictEqual(seen(), 50);
 assert.ok(list().includes('1–50 of 120') && list().includes('Page 1 of 3'), list().slice(0, 600));
-const key = JSON.stringify(['pv', '/x/one']);
+const key = rowKey({ pvName: 'pv', path: '/x/one' });
 find('scroll', '/x/one').scrollTop = 40;
 goToPage({ dataset: { list: 'files', kind: 'quota', key, to: 'last' } });
 assert.strictEqual(seen(), 20);
@@ -436,7 +443,7 @@ const find = nodes('quotaTable');
 api['/api/files?path=%2Fx%2Fone'] = files(...Array.from({ length: 60 }, (_, i) => 'f' + pad(i)));
 await fetchQuotas();
 await toggleFileList(openRow('/x/one'));
-const key = JSON.stringify(['pv', '/x/one']);
+const key = rowKey({ pvName: 'pv', path: '/x/one' });
 const list = find('scroll', '/x/one');
 let inner = list.innerHTML, made = [];
 const build = v => [...v.matchAll(/<button[^>]*data-focus="([^"]*)"[^>]*>/g)].map(m => ({ tagName: 'BUTTON',
@@ -727,7 +734,7 @@ table.querySelectorAll = sel => query(sel).map(node => Object.assign(node, {
   querySelector: () => ({ getBoundingClientRect: () => ({ bottom: 50 }) }),
   querySelectorAll: s => s !== '.file-item' ? [] : [...node.innerHTML.matchAll(/<span>(f\d+)<\/span>/g)].map((m, i) => ({
     getBoundingClientRect: () => ({ bottom: 50 + (i - 37) * 20 }), scrollIntoView: o => { brought = [m[1], o.block]; } })) }));
-setPageSize({ value: '25', dataset: { list: 'files', kind: 'quota', key: JSON.stringify(['pv', '/x/one']) } });
+setPageSize({ value: '25', dataset: { list: 'files', kind: 'quota', key: rowKey({ pvName: 'pv', path: '/x/one' }) } });
 assert.deepStrictEqual(brought, ['f00038', 'nearest']);
 `)
 }

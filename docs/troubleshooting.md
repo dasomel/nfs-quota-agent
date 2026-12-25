@@ -90,6 +90,46 @@ The chart has no alert for this state yet. Until it does, add this rule (the sec
     summary: "NFS Quota limits cannot be read on {{ $labels.instance }}"
 ```
 
+## PV information could not be read
+
+The dashboard says that PV information could not be read. Directories, usage and limits stay current; PV, claim, namespace and apply status are the earlier ones, marked **as of** their time, or **PV unknown** where there are none; `/api/quotas` rows and `status --format=json` rows carry `pvKnown: false`, and `status` prints `cannot list PersistentVolumes`. This is not "no PV" and not "nothing failed": apply status is unknown, failed volumes without a directory are not listed, and the Orphans tab reports the failed scan: a list it already shows stays, marked not current, with selection, **Delete Selected** and **Clean Up** off until it can be refreshed. A deletion refused with `scan_failed` removed nothing.
+
+Causes:
+
+- **RBAC**: the ServiceAccount (or the user of `--kubeconfig`) may not `list persistentvolumes`.
+- **The API server is down or unreachable** from the pod or host.
+- **Timeout**: no answer within 5 seconds (large cluster, slow API server), or the browser request ended first.
+
+```bash
+NS=nfs-quota-agent
+kubectl auth can-i list persistentvolumes --as=system:serviceaccount:$NS:nfs-quota-agent
+kubectl get --raw=/readyz
+time kubectl get pv -o name | wc -l
+kubectl -n $NS logs -l app.kubernetes.io/name=nfs-quota-agent --tail=200 | grep -F 'Failed to list PVs'
+```
+
+It clears by itself at the next refresh after the list succeeds (a failed list is remembered for 2 seconds).
+
+## Policy could not be read
+
+The Policies tab shows that policies or violations could not be loaded (`/api/policies`, `/api/violations` answer `500`) and keeps the previous rows marked not current. This is not "no policy" and not "no violations". The agent logs `Failed to get namespace policy for LimitRangeConflict check`; when the LimitRanges are what could not be read, a `QuotaPolicy` keeps its previous `LimitRangeConflict` condition, and one that had none gets none yet.
+
+Causes:
+
+- **RBAC**: `list limitranges`, `list resourcequotas`, `list`/`get namespaces` or, for violations, `list persistentvolumes` is missing. The chart's ClusterRole grants all of these.
+- **The API server is down or unreachable.**
+- **Timeout** or a request that ended early.
+
+```bash
+NS=nfs-quota-agent
+SA=system:serviceaccount:$NS:nfs-quota-agent
+kubectl auth can-i list limitranges --all-namespaces --as=$SA
+kubectl auth can-i list resourcequotas --all-namespaces --as=$SA
+kubectl auth can-i get namespaces --as=$SA
+kubectl auth can-i list namespaces --as=$SA
+kubectl get --raw=/readyz
+```
+
 ## Status reasons
 
 Each section says what `limitInForce` the dashboard uses (`none`, `previous` or `unknown`). `previous` means the limit set before stays, if there was one.

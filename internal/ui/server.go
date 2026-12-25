@@ -345,9 +345,11 @@ func (ui *Server) handleAPIStatus(w http.ResponseWriter, r *http.Request) {
 	// Counted over the same rows /api/quotas returns, so failed volumes whose
 	// directory is gone are included.
 	pvMap, pvStatusAvailable := ui.listPVInfo(r.Context())
+	// A client that could not list is not the same as no client.
+	pvUnread := ui.client != nil && !pvStatusAvailable
 	quotaStatusCounts := map[string]int{"applied": 0, "pending": 0, quotaStatusFailed: 0, "unknown": 0}
-	for _, row := range quotaRows(dirUsages, pvMap, unknown != nil) {
-		if row["pvName"] == "" {
+	for _, row := range quotaRows(dirUsages, pvMap, unknown != nil, pvUnread) {
+		if pvUnread || row["pvName"] == "" {
 			continue
 		}
 		st, _ := row["quotaStatus"].(string)
@@ -389,6 +391,13 @@ func (ui *Server) handleAPIStatus(w http.ResponseWriter, r *http.Request) {
 			"quotaStatusCounts": quotaStatusCounts,
 			"failedCount":       quotaStatusCounts[quotaStatusFailed],
 		},
+	}
+
+	// Written only as false, like the rows' pvKnown.
+	if pvUnread {
+		response["pvKnown"] = false
+		summary := response["summary"].(map[string]interface{})
+		summary["failedCount"], summary["quotaStatusCounts"] = nil, nil
 	}
 
 	// false means the limits are not known, not that there are none: what
@@ -539,11 +548,20 @@ func (ui *Server) handleAPIQuotas(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	pvMap, _ := ui.listPVInfo(r.Context())
+	// D47: a failed list still answers 200 with what the disk says; each row is
+	// marked pvKnown:false, and the header says it for an answer with no row.
+	// The server does not serve the previous listing: the page remembers the PV
+	// fields itself (D48). Cost: other clients get no PV data, and failed volumes
+	// without a directory are missing. Escape hatch: kubectl get pv.
+	pvMap, available := ui.listPVInfo(r.Context())
+	pvUnread := ui.client != nil && !available
+	if pvUnread {
+		w.Header().Set("X-NFS-Quota-PV-Known", "false")
+	}
 
 	sortDirUsages(dirUsages)
 
-	_ = json.NewEncoder(w).Encode(quotaRows(dirUsages, pvMap, unknown != nil))
+	_ = json.NewEncoder(w).Encode(quotaRows(dirUsages, pvMap, unknown != nil, pvUnread))
 }
 
 // sortDirUsages orders directories with a quota first, by share used, then the
@@ -567,8 +585,8 @@ func sortDirUsages(usages []status.DirUsage) {
 
 // quotaRows builds one row per directory, joined with its first PV, plus one row
 // per failed PV that no directory row stands for. unread says the limits could
-// not all be read.
-func quotaRows(dirUsages []status.DirUsage, pvMap map[string][]*PVInfo, unread bool) []map[string]interface{} {
+// not all be read, pvUnread that the PVs could not be listed.
+func quotaRows(dirUsages []status.DirUsage, pvMap map[string][]*PVInfo, unread, pvUnread bool) []map[string]interface{} {
 	quotas := []map[string]interface{}{}
 	listed := make(map[*PVInfo]bool, len(dirUsages))
 	for _, du := range dirUsages {
@@ -608,6 +626,13 @@ func quotaRows(dirUsages []status.DirUsage, pvMap map[string][]*PVInfo, unread b
 			entry["quota"], entry["quotaStr"], entry["usedPct"] = nil, "-", nil
 		}
 		addPVFields(entry, first)
+		// pvKnown is written only as false; what a PV would say is then null.
+		if pvUnread {
+			entry["pvKnown"], entry["pvStatus"] = false, "unknown"
+			for _, k := range []string{"pvName", "pvPhase", "pvcName", "namespace", "isBound", "quotaStatus", "quotaStatusReason", "enforcedLimitBytes"} {
+				entry[k] = nil
+			}
+		}
 		entry["sharedPath"] = false
 		quotas = append(quotas, entry)
 	}
@@ -1397,7 +1422,12 @@ func (ui *Server) handleAPIOrphansCleanup(w http.ResponseWriter, r *http.Request
 	}
 
 	ctx := r.Context()
-	orphans := ui.agent.GetOrphans(ctx)
+	// A failed scan is not "nothing to clean up".
+	orphans, err := ui.agent.ListOrphans(ctx)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	scanned := ui.countScannedDirectories()
 
 	// Orphans still inside --orphan-grace-period (CanDelete false) are

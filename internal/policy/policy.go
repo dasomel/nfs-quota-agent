@@ -30,6 +30,7 @@ import (
 	"slices"
 
 	v1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
@@ -96,6 +97,11 @@ type Violation struct {
 // not gate or influence actual quota sizing, which lives entirely in
 // internal/agent/internal/quota.
 // Priority: LimitRange > Namespace Annotation
+//
+// A read that failed is an error, never "no policy"; a Namespace that does not
+// exist is not a failure. If only a read after the LimitRanges failed, the
+// policy is returned with the error and its LimitRange fields are complete; if
+// the LimitRanges could not be listed, the policy is nil.
 func GetNamespacePolicy(ctx context.Context, client kubernetes.Interface, namespace string) (*NamespacePolicy, error) {
 	if client == nil {
 		return nil, fmt.Errorf("kubernetes client not available")
@@ -110,7 +116,10 @@ func GetNamespacePolicy(ctx context.Context, client kubernetes.Interface, namesp
 	// the namespace, so aggregate across every LimitRange and every PVC item:
 	// effective min is the largest min, effective max is the smallest max.
 	limitRanges, err := client.CoreV1().LimitRanges(namespace).List(ctx, metav1.ListOptions{})
-	if err == nil && len(limitRanges.Items) > 0 {
+	if err != nil {
+		return nil, fmt.Errorf("failed to list LimitRanges in namespace %s: %w", namespace, err)
+	}
+	if len(limitRanges.Items) > 0 {
 		var hasMax, hasMin bool
 		for _, lr := range limitRanges.Items {
 			for _, limit := range lr.Spec.Limits {
@@ -169,7 +178,10 @@ func GetNamespacePolicy(ctx context.Context, client kubernetes.Interface, namesp
 
 	// 2. Get ResourceQuota for namespace total storage
 	resourceQuotas, err := client.CoreV1().ResourceQuotas(namespace).List(ctx, metav1.ListOptions{})
-	if err == nil && len(resourceQuotas.Items) > 0 {
+	if err != nil {
+		return p, fmt.Errorf("failed to list ResourceQuotas in namespace %s: %w", namespace, err)
+	}
+	if len(resourceQuotas.Items) > 0 {
 		for _, rq := range resourceQuotas.Items {
 			// Check for storage quota
 			if hard, ok := rq.Spec.Hard[v1.ResourceRequestsStorage]; ok {
@@ -190,6 +202,9 @@ func GetNamespacePolicy(ctx context.Context, client kubernetes.Interface, namesp
 	// 3. Fallback to namespace annotations if no LimitRange
 	if p.Source == "None" {
 		ns, err := client.CoreV1().Namespaces().Get(ctx, namespace, metav1.GetOptions{})
+		if err != nil && !apierrors.IsNotFound(err) {
+			return p, fmt.Errorf("failed to get namespace %s: %w", namespace, err)
+		}
 		if err == nil && ns.Annotations != nil {
 			// Parse default quota annotation
 			if defaultStr, ok := ns.Annotations[AnnotationDefaultQuota]; ok {
@@ -281,7 +296,7 @@ func GetAllNamespacePolicies(ctx context.Context, client kubernetes.Interface) (
 	for _, namespace := range slices.Sorted(maps.Keys(namespacesWithPolicy)) {
 		pol, err := GetNamespacePolicy(ctx, client, namespace)
 		if err != nil {
-			continue
+			return nil, err
 		}
 		policies = append(policies, *pol)
 	}
@@ -319,7 +334,7 @@ func GetViolations(ctx context.Context, client kubernetes.Interface) ([]Violatio
 		if !ok {
 			p, err := GetNamespacePolicy(ctx, client, namespace)
 			if err != nil {
-				continue
+				return nil, err
 			}
 			pol = p
 			policyCache[namespace] = pol

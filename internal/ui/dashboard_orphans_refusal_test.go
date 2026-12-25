@@ -14,8 +14,7 @@ func TestWholeRequestRefusalSaysOnlyWhatIsKnown(t *testing.T) {
 const known = 'This agent refused the request and deleted nothing for it. An earlier attempt may already have deleted directories; the list has been refreshed — check it.';
 for (const [status, body] of [[400, { error: 'agent not available' }], [403, { error: 'dry-run mode' }], [409, { error: 'standby' }],
     [413, { error: 'too many paths' }], [422, { error: 'reused', code: 'request_id_reused' }],
-    [429, { error: 'too many runs', code: 'too_many_runs' }],
-    [500, { error: 'list PVs: boom', code: 'scan_failed' }]]) {
+    [429, { error: 'too many runs', code: 'too_many_runs' }]]) {
   orphans = [orphan('a'), orphan('b')];
   await fetchOrphans();
   tick('a', 'b');
