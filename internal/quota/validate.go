@@ -31,7 +31,8 @@ import (
 // "-fcenable" reads as xfs_quota -f -c enable). No legitimate value has one:
 // paths are absolute or a base joined with a volume path, IDs are unsigned.
 // Cost: a relative base path or volume directory starting with '-' is refused.
-// Escape hatch: write it as "./-name" or as an absolute path.
+// Escape hatch: use an absolute base path ("./-name" does not help: joining
+// cleans it back to "-name").
 func validateQuotaArg(kind, value string) error {
 	if value == "" {
 		return fmt.Errorf("invalid %s %q: cannot be empty", kind, value)
