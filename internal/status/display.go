@@ -116,7 +116,7 @@ func ShowStatus(basePath string, showAll bool, pvs []PVStatus) error {
 	} else {
 		fmt.Printf("  Total quota:       %s\n", formatTotal(totalQuota))
 	}
-	if warningCount > 0 || exceededCount > 0 {
+	if unknown == nil && (warningCount > 0 || exceededCount > 0) {
 		fmt.Printf("  Warnings:          %d (>90%% used)\n", warningCount)
 		fmt.Printf("  Exceeded:          %d (>100%% used)\n", exceededCount)
 	}
@@ -132,7 +132,15 @@ func warnLimits(out io.Writer, unknown *LimitsError) {
 	if unknown == nil {
 		return
 	}
-	fmt.Fprintf(out, "Warning: %s\nLimits are unknown, not absent; used sizes are apparent file sizes.\n\n", Sanitize(unknown.Error()))
+	fmt.Fprintf(out, "Warning: %s\n%s\n\n", Sanitize(unknown.Error()), unknownNote(unknown.Partial))
+}
+
+// unknownNote says what a table with unread limits means.
+func unknownNote(partial bool) string {
+	if partial {
+		return "Limits shown as unknown are not absent; their used sizes are apparent file sizes."
+	}
+	return "Limits are unknown, not absent; used sizes are apparent file sizes."
 }
 
 // addSaturating stops at the largest value instead of wrapping around: two

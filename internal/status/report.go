@@ -44,6 +44,7 @@ type QuotaReport struct {
 	// read; Warnings then says why.
 	ReportAvailable *bool    `json:"quota_report_available,omitempty" yaml:"quota_report_available,omitempty"`
 	Warnings        []string `json:"warnings,omitempty" yaml:"warnings,omitempty"`
+	partial         bool     // some limits are known all the same
 }
 
 // QuotaEntry represents a single quota entry
@@ -156,6 +157,7 @@ func GenerateReport(basePath, format, outputFile string) (err error) {
 		report.Summary.TotalQuotaBytes, report.Summary.TotalQuota = nil, "unknown"
 		report.Summary.WarningCount, report.Summary.ExceededCount = nil, nil
 		report.ReportAvailable, report.Warnings = new(bool), []string{unknown.Error()}
+		report.partial = unknown.Partial
 		if format == "json" || format == "yaml" || format == "csv" {
 			fmt.Fprintf(os.Stderr, "Warning: %s\n", Sanitize(unknown.Error()))
 		}
@@ -285,7 +287,7 @@ func writeTable(out *os.File, report QuotaReport) error {
 	fmt.Fprintf(out, "  Available: %s\n\n", util.FormatBytes(int64(report.Disk.Available)))
 
 	for _, msg := range report.Warnings {
-		fmt.Fprintf(out, "Warning: %s\nLimits are unknown, not absent; used sizes are apparent file sizes.\n\n", Sanitize(msg))
+		fmt.Fprintf(out, "Warning: %s\n%s\n\n", Sanitize(msg), unknownNote(report.partial))
 	}
 
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)

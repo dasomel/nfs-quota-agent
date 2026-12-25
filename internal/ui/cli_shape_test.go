@@ -26,7 +26,7 @@ func TestCLIStatusSharesTheAPINames(t *testing.T) {
 	}
 	rows := quotaRows([]status.DirUsage{{Path: "/e/d", Used: 1, Quota: 2, QuotaPct: 50}}, map[string][]*PVInfo{
 		"/e/d": {{PVName: "p", QuotaStatus: "failed", QuotaStatusReason: "r", EnforcedLimitBytes: 2}},
-	})
+	}, false)
 	name, num, pct := "s", uint64(1), float64(1)
 	cli := keys(status.StatusDirJSON{
 		DirJSON: status.DirJSON{Directory: &name, Path: &name, Used: &num, Quota: &num, UsedPct: &pct, Status: &name},

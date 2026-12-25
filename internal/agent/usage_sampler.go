@@ -122,7 +122,14 @@ func (a *QuotaAgent) StartUsageSampler(ctx context.Context) <-chan struct{} {
 }
 
 func (a *QuotaAgent) publishUsageSample(sample *status.UsageSample) {
-	a.usageSample.Store(sample)
+	previous := a.usageSample.Swap(sample)
+	// Once per change, not per sample.
+	switch was := previous != nil && previous.ReportFailed; {
+	case sample.ReportFailed && !was:
+		slog.Warn("Quota limits are unknown", "error", sample.ReportError)
+	case !sample.ReportFailed && was:
+		slog.Info("Quota limits can be read again")
+	}
 	a.emitUsageEvents(sample)
 }
 

@@ -19,7 +19,7 @@ import (
 // same; internal/ui tests that they do not drift. Sizes are bytes. Every field
 // is always present; null means there is no such value. The exceptions are
 // quotaReportAvailable and limitKnown, written only as false, when the limits
-// could not be read; the limits, totals and counts are then null too.
+// could not be read; the totals, counts and unread limits are then null too.
 
 // PVData is what the status command learned from the cluster.
 type PVData struct {

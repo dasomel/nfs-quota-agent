@@ -952,7 +952,7 @@ nfs-quota-agent ui --path=/data --addr=:8080
 | `top` | 스냅샷마다 한 줄(JSON Lines): `timestamp`, `path`, `filesystem`, `disk`, `quotas[]`(앞의 행 필드 6개, `-n`개까지), `warnings[]`. `--watch`면 5초마다 한 줄 |
 | `audit` | 항목마다 한 줄(JSON Lines), 오래된 것부터, 로그 파일에 저장된 그대로: `timestamp`, `action`, `path`, `success`, 그리고 기록된 경우 `correlation_id`, `pv_name`, `namespace`, `pvc_name`, `reason`, `replaced_by_pv`, `project_id`, `project_name`, `old_quota_bytes`, `new_quota_bytes`, `enforced_quota_bytes`, `fs_type`, `error`, `node_name`, `agent_id`, `policy{name,uid,generation,outcome,decision_id}`. 일치하는 항목이 없으면 아무것도 출력하지 않습니다. 항목이 아닌 로그 줄은 건너뛰고 그 수를 stderr에 알립니다(`/api/audit`에서는 `skipped`) |
 
-**한도를 읽지 못하면**(보고 명령 실패, projects 또는 projid 파일을 읽을 수 없음, 파일 시스템 미확인) `status`와 `top` 문서에 `"quotaReportAvailable": false`가 붙고, 각 행은 `"status": "unknown"`, `"limitKnown": false`, `quota`와 `usedPct`는 `null`입니다. 이때 `used`는 파일 크기 합계입니다. `summary.totalQuota`, `warningCount`, `exceededCount`는 `0`이 아니라 `null`이며 이유는 `warnings[]`에 있습니다. 이 두 필드는 "항상 존재"의 예외로, `false`일 때만 출력됩니다. `report`도 `quota_report_available`, `limit_known`, `quota_bytes`, `used_pct`, `total_quota_bytes`, `warning_count`, `exceeded_count`로 같게 표시하고(CSV에서는 빈 칸) `warnings[]`를 더합니다. 종료 코드는 `0`입니다.
+**한도를 읽지 못하면**(보고 명령 실패 또는 도구의 오류 보고, projects 또는 projid 파일을 읽을 수 없음, 파일 시스템 미확인) `status`와 `top` 문서에 `"quotaReportAvailable": false`가 붙고, 각 행은 `"status": "unknown"`, `"limitKnown": false`, `quota`와 `usedPct`는 `null`입니다. 이때 `used`는 파일 크기 합계입니다. `summary.totalQuota`, `warningCount`, `exceededCount`는 `0`이 아니라 `null`이며 이유는 `warnings[]`에 있습니다. 이 두 필드는 "항상 존재"의 예외로, `false`일 때만 출력됩니다. `report`도 `quota_report_available`, `limit_known`, `quota_bytes`, `used_pct`, `total_quota_bytes`, `warning_count`, `exceeded_count`로 같게 표시하고(CSV에서는 빈 칸) `warnings[]`를 더합니다. 종료 코드는 `0`입니다.
 
 ```bash
 # 쿼터의 90% 이상을 쓴 디렉토리
@@ -1124,7 +1124,8 @@ nfs_quota_used_percent{directory="prod-data-xyz789",pv="pvc-0b6f2c1e",pvc="data"
 nfs_quota_directories_total 45
 nfs_quota_warning_count 3
 nfs_quota_exceeded_count 1
-# 0: 한도를 읽지 못함. 이때 limit, percent, warning, exceeded 샘플이 없음
+# 0: 한도를 읽지 못함. 이때 warning, exceeded 개수가 없고 읽지 못한 볼륨은 limit, percent도
+# 없어 사용량 알림이 해제됨: docs/troubleshooting_ko.md 참고
 nfs_quota_report_available 1
 
 # 위 사용량 값의 수집 시각

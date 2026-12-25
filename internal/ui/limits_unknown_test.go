@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"k8s.io/client-go/kubernetes/fake"
+
 	"github.com/dasomel/nfs-quota-agent/internal/quota"
 )
 
@@ -152,6 +154,31 @@ assert.strictEqual(document.getElementById('unknownChip').style.display, 'none')
 `)
 }
 
+// A failed volume without a directory, and an empty list.
+func TestPageUnknownLimitsWithoutDirectories(t *testing.T) {
+	runRefreshPage(t, unknownRows+`
+down();
+const gone = row({ directory: 'gone', path: '/x/gone', pvName: 'gone-pv', quota: null, quotaStr: '-', usedPct: null, usedStr: '-',
+  status: 'unknown', limitKnown: false, usageKnown: false, quotaStatus: 'failed', quotaStatusReason: 'FilesystemUnavailable' });
+api['/api/quotas'] = [gone];
+await load();
+assert.ok(!html('quotaTable').includes('apparent size') && !html('quotaTable').includes('No quota'), html('quotaTable'));
+let csv = '';
+downloadCSV = c => { csv = c; };
+exportQuotasCSV();
+assert.ok(csv.includes('-,unknown,unknown,Failed,failed') && !csv.includes('No quota'), csv);
+
+// The status answer arrives after an empty list.
+up(); await load();
+api['/api/quotas'] = [];
+await fetchQuotas();
+assert.ok(html('quotaTable').includes('No quotas found'), html('quotaTable'));
+down(); api['/api/quotas'] = [];
+await fetchQuotas(); await fetchStatus();
+assert.ok(!html('quotaTable').includes('No quotas found') && html('quotaTable').includes('Quota limits could not be read'), html('quotaTable'));
+`)
+}
+
 // A failed apply is known and stays failed; the Korean page says unknown too.
 func TestPageUnknownLimitsInKoreanAndBesideFailures(t *testing.T) {
 	runRefreshPage(t, unknownRows+`
@@ -175,4 +202,34 @@ await load();
 assert.ok(noticeShown() && text('limitsNotice').includes('Limits could not be read'), text('limitsNotice'));
 assert.deepStrictEqual(chips(), ['-', '-', '-', '-']);
 `)
+}
+
+type deniedUIReport struct{}
+
+func (deniedUIReport) Run(name string, _ ...string) ([]byte, error) {
+	if name == "df" {
+		return []byte("Filesystem Type\n/dev/x xfs\n"), nil
+	}
+	return []byte("XFS_GETQUOTA: Operation not permitted\n"), nil
+}
+
+// A denied report that exits 0 is unknown, and a failed volume without a
+// directory does not read "no quota" beside it.
+func TestAPIsOnADeniedReport(t *testing.T) {
+	base := t.TempDir()
+	ui := &Server{basePath: base, nfsServerPath: "/export",
+		client: fake.NewSimpleClientset(failedPV("gone", "/export/gone", "FilesystemUnavailable", ""))}
+	defer quota.SetCommandRunnerForTesting(deniedUIReport{})()
+	var rows []map[string]any
+	apiGet(t, ui.handleAPIQuotas, &rows)
+	if len(rows) != 1 || rows[0]["status"] != "unknown" || rows[0]["limitKnown"] != false || rows[0]["quota"] != nil ||
+		rows[0]["quotaStatus"] != "failed" {
+		t.Errorf("rows = %v", rows)
+	}
+	var st map[string]any
+	apiGet(t, ui.handleAPIStatus, &st)
+	if st["quotaReportAvailable"] != false || st["quotaReportCause"] != "report_denied" ||
+		st["quotaReportError"] != "XFS_GETQUOTA: Operation not permitted" {
+		t.Errorf("status = %v", st)
+	}
 }

@@ -55,19 +55,20 @@ kubectl get events -n default --field-selector involvedObject.name=$PV
 
 ## 한도를 읽지 못함
 
-대시보드는 **한도 확인 불가**를, `status` / `top` / `report`는 경고와 함께 `unknown`을 표시하고 `nfs_quota_report_available`이 `0`이 됩니다. "쿼터 없음"이 아닙니다. 디스크의 한도는 적용 중일 수 있지만 에이전트가 볼 수 없는 상태입니다. 그동안 `nfs_quota_limit_bytes`, `nfs_quota_used_percent`, `nfs_quota_warning_count`, `nfs_quota_exceeded_count`에는 샘플이 없으므로 `NFSQuotaUsageHigh`와 `NFSQuotaUsageExceeded`는 울리지 않고, 울리던 것은 해제됩니다. 사용량은 파일 크기 합계이며 이력 샘플은 저장하지 않습니다(추세 차트는 빈 구간을 선으로 잇습니다).
+대시보드는 **한도 확인 불가**를, `status` / `top` / `report`는 경고와 함께 `unknown`을 표시하고 `nfs_quota_report_available`이 `0`이 됩니다. "쿼터 없음"이 아닙니다. 디스크의 한도는 적용 중일 수 있지만 에이전트가 볼 수 없는 상태입니다. 그동안 `nfs_quota_warning_count`와 `nfs_quota_exceeded_count`에는 샘플이 없고, 한도를 읽지 못한 볼륨에는 `nfs_quota_limit_bytes`와 `nfs_quota_used_percent`가 없습니다. 따라서 그 볼륨의 `NFSQuotaUsageHigh`와 `NFSQuotaUsageExceeded`는 울리지 않고 **울리던 것은 해제되며**, 기록 규칙 `namespace:nfs_quota_limit_bytes:sum`은 사라지거나 읽은 한도만 합산합니다. 그 볼륨의 사용량은 파일 크기 합계이며 이력 샘플은 저장하지 않습니다(추세 차트는 빈 구간을 선으로 잇습니다).
 
 원인과 확인할 것:
 
 - **보고 명령 실패**: 쿼터 집계가 꺼져 있거나(마운트 옵션 `prjquota`, `btrfs quota enable`), 도구가 없거나 권한이 부족하거나, export를 사용할 수 없습니다.
-- **projects 또는 projid 파일을 읽을 수 없음**: 권한이 잘못되었거나, 파일 자리에 디렉토리나 깨진 마운트가 있습니다. 파일이 없는 것은 해당하지 않으며 아직 프로젝트가 없다는 뜻입니다.
+- **쿼터 도구가 오류를 보고함**(`report_denied`): 도구가 성공으로 종료했지만 한도를 읽지 못했습니다. 쿼터 조회 권한이 없을 때의 `xfs_quota`(`XFS_GETQUOTA: Operation not permitted`)와 `repquota`가 그렇습니다. 예를 들어 호스트에서 일반 사용자로 `status`를 실행한 경우이며, root로 실행하세요. `prjquota` 없이 마운트한 XFS export는 오류를 출력하지 않을 수 있어 여기에 해당하지 않습니다. [LimitsNotEnforced](#limitsnotenforced)를 보세요.
+- **projects 또는 projid 파일을 읽을 수 없음**: 권한이 잘못되었거나, 파일 자리에 디렉토리나 깨진 마운트가 있습니다. 파일이 없는 것은 해당하지 않으며 아직 프로젝트가 없다는 뜻입니다. projid만 읽을 수 없으면 보고에 프로젝트 ID로 나온 한도는 계속 표시합니다.
 - **파일 시스템 미확인 또는 미지원**: 경로가 XFS, ext4, btrfs 마운트가 아니거나 `df -T`가 실패했습니다.
 
 ```bash
 NS=nfs-quota-agent
 POD=$(kubectl get pod -n $NS -l app.kubernetes.io/name=nfs-quota-agent -o name | head -1)
 kubectl exec -n $NS $POD -- /nfs-quota-agent status --path=/export --all   # the warning line names the cause
-kubectl logs -n $NS $POD | grep -i 'history sample\|quota report'
+kubectl logs -n $NS $POD | grep 'Quota limits'   # logged when the state changes, with the cause
 # on the NFS server node
 xfs_quota -x -c 'report -p -b' <export>      # XFS
 repquota -P <export>                         # ext4
@@ -75,7 +76,19 @@ btrfs qgroup show -re <export>               # btrfs
 ls -l /etc/projects /etc/projid
 ```
 
-보고를 다시 읽을 수 있게 되면 다음 새로고침에서 알림이 저절로 사라집니다.
+보고를 다시 읽을 수 있게 되면 다음 새로고침에서 알림이 저절로 사라집니다. 로그는 사용량 샘플러가 남기며, 샘플러는 메트릭 엔드포인트가 켜져 있을 때 동작합니다.
+
+차트에는 아직 이 상태에 대한 알림이 없습니다. 그때까지 아래 규칙을 추가하세요(두 번째 조건은 활성 복제본으로 한정합니다).
+
+```yaml
+- alert: NFSQuotaLimitsUnknown
+  expr: nfs_quota_report_available == 0 and nfs_quota_agent_ha_active == 1
+  for: 15m
+  labels:
+    severity: warning
+  annotations:
+    summary: "NFS Quota limits cannot be read on {{ $labels.instance }}"
+```
 
 ## 상태 원인
 

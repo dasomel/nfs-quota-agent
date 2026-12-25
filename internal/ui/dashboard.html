@@ -1554,6 +1554,7 @@
                 cardLimitsUnknown: "limits unknown",
                 limitsUnreadable: "Limits could not be read, so exceeded, warning and no-quota counts are unknown. This does not mean there are no limits.",
                 causeReport: "The quota report command failed.",
+                causeDenied: "The quota tool reported an error.",
                 causeMapping: "The projects or projid file could not be read.",
                 causeFilesystem: "The export's filesystem was not detected or is not supported.",
                 limitsRecovered: "Limits can be read again.",
@@ -1600,6 +1601,7 @@
                 thQuotaStatus: "Quota Status",
                 loading: "Loading...",
                 noQuotas: "No quotas found",
+                noQuotasUnknown: "Quota limits could not be read, and there are no volumes to list.",
                 
                 // New translations
                 Remaining: "Remaining",
@@ -1870,6 +1872,7 @@
                 cardLimitsUnknown: "한도 확인 불가",
                 limitsUnreadable: "한도를 읽지 못했습니다. 초과, 경고, 쿼터 없음 개수를 알 수 없으며, 한도가 없다는 뜻이 아닙니다.",
                 causeReport: "쿼터 보고 명령이 실패했습니다.",
+                causeDenied: "쿼터 도구가 오류를 보고했습니다.",
                 causeMapping: "projects 또는 projid 파일을 읽지 못했습니다.",
                 causeFilesystem: "내보내기 파일 시스템을 확인하지 못했거나 지원하지 않습니다.",
                 limitsRecovered: "한도를 다시 읽을 수 있습니다.",
@@ -1916,6 +1919,7 @@
                 thQuotaStatus: "쿼터 동기화 상태",
                 loading: "불러오는 중...",
                 noQuotas: "설정된 쿼터가 없습니다",
+                noQuotasUnknown: "쿼터 한도를 읽지 못했으며 표시할 볼륨이 없습니다.",
                 
                 // New translations
                 Remaining: "남은 용량",
@@ -3111,7 +3115,7 @@
                 usedText(q),
                 q.limitKnown === false ? translations[currentLang].unknownValue : q.quota > 0 ? q.quotaStr : '-',
                 q.limitKnown === false ? translations[currentLang].unknownValue : q.quota > 0 ? q.usedPct.toFixed(1) + '%' : '-',
-                formatStatus(q.status),
+                formatStatus(q.limitKnown === false ? rowState(q) : q.status),
                 q.quotaStatus || ''
             ]);
             
@@ -3201,6 +3205,8 @@
                 if (quotasLoaded) {
                     renderChips();
                     renderAttention();
+                    // The empty list's message depends on this reply.
+                    if (!allQuotas.length) applyQuotaView();
                 }
                 // Determine disk status based on thresholds (<80 good, 80-90 warning, 90-95 serious, >=95 critical)
                 let diskStatus = 'good';
@@ -3271,7 +3277,7 @@
             return q.limitKnown === false ? q.usedStr + ' (' + translations[currentLang].apparentSize + ')' : q.usedStr;
         }
 
-        const LIMIT_CAUSES = { report_failed: 'causeReport', mapping_unreadable: 'causeMapping', filesystem_unknown: 'causeFilesystem' };
+        const LIMIT_CAUSES = { report_failed: 'causeReport', report_denied: 'causeDenied', mapping_unreadable: 'causeMapping', filesystem_unknown: 'causeFilesystem' };
 
         // The notice stays until limits are read again. setText writes only a
         // change, so the live region says it once.
@@ -3574,7 +3580,7 @@
                 const unanswerable = limitsUnknown() && ['exceeded', 'warning', 'ok', 'no_quota'].includes(stateFilter);
                 const message = filtered
                     ? esc(unanswerable ? dict.filterUnknown : dict.noMatch) + ' <button type="button" class="btn-ghost" onclick="clearFilters()">' + esc(dict.clearFilter) + '</button>'
-                    : esc(dict.noQuotas);
+                    : esc(limitsUnknown() ? dict.noQuotasUnknown : dict.noQuotas);
                 setHTML(tbody, `<tr><td colspan="8" class="loading">${message}</td></tr>`);
                 return;
             }
@@ -3631,7 +3637,7 @@
                         <td><div class="name-line"><span class="dir-name truncate" title="${esc(q.path)}">${esc(q.directory || '-')}</span>${q.directory ? copyButton(q.directory, key) : ''}</div></td>
                         <td>${pvcDisplay}</td>
                         <td>${pvDisplay}</td>
-                        <td>${esc(q.usedStr)}${unread ? '<div class="secondary">' + esc(dict.apparentSize) + '</div>' : ''}</td>
+                        <td>${esc(q.usedStr)}${unread && hasFiles ? '<div class="secondary">' + esc(dict.apparentSize) + '</div>' : ''}</td>
                         <td title="${esc(limitTip)}">${esc(unread ? dict.limitUnreadable : quotaText(q.quota, q.quotaStr))}</td>
                         <td>${remainingStr}</td>
                         <td>

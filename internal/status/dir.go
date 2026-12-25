@@ -43,6 +43,7 @@ func GetDirUsages(basePath, fsType, projectsFile, projidFile string) ([]DirUsage
 // Why the limits could not be read, as LimitsError.Cause.
 const (
 	CauseReport     = "report_failed"
+	CauseDenied     = "report_denied" // the tool exited 0 and reported an error
 	CauseMapping    = "mapping_unreadable"
 	CauseFilesystem = "filesystem_unknown"
 )
@@ -51,63 +52,93 @@ const (
 type LimitsError struct {
 	Cause string
 	Err   error
+	// Partial says some limits are known all the same: only projid is
+	// unreadable, and they could be placed through the projects file.
+	Partial bool
+}
+
+// maxDetail bounds what Detail returns, in characters.
+const maxDetail = 200
+
+// Detail is the first line of the error, cut short: a command's whole output
+// does not belong in a notice.
+func (e *LimitsError) Detail() string {
+	line, _, _ := strings.Cut(strings.TrimSpace(e.Err.Error()), "\n")
+	if r := []rune(line); len(r) > maxDetail {
+		return string(r[:maxDetail]) + "..."
+	}
+	return line
 }
 
 func (e *LimitsError) Error() string {
 	what := "quota report failed"
 	switch e.Cause {
+	case CauseDenied:
+		what = "the quota tool reported an error"
 	case CauseMapping:
 		what = "quota mapping file unreadable"
 	case CauseFilesystem:
 		what = "filesystem not detected or unsupported"
 	}
-	return what + ", limits are missing: " + e.Err.Error()
+	return what + ", limits are missing: " + e.Detail()
 }
 
-// mappingError reports a projects or projid file that is there and cannot be
+// mappingErrors reports a projects or projid file that is there and cannot be
 // read. The report functions drop that error and resolve no project, which
 // looks like "no limits". It asks the readers that take a missing file (no
 // project yet) as empty; the strict report functions do not.
-func mappingError(projectsFile, projidFile string) error {
+func mappingErrors(projectsFile, projidFile string) (projects, projid error) {
 	if _, err := quota.ReadProjectsFile(projectsFile); err != nil {
-		return fmt.Errorf("read projects file %q: %w", projectsFile, err)
+		projects = fmt.Errorf("read projects file %q: %w", projectsFile, err)
 	}
 	if _, err := quota.ReadProjidFile(projidFile); err != nil {
-		return fmt.Errorf("read projid file %q: %w", projidFile, err)
+		projid = fmt.Errorf("read projid file %q: %w", projidFile, err)
 	}
-	return nil
+	return projects, projid
 }
 
 // ReadDirUsages is GetDirUsages that also says why the limits could not be
-// read, nil when they were. Every directory is then marked LimitUnknown.
+// read, nil when they were. A directory whose limit is not known is then marked
+// LimitUnknown: all of them, unless the error is Partial.
 func ReadDirUsages(basePath, fsType, projectsFile, projidFile string) (usages []DirUsage, unknown *LimitsError, err error) {
 
 	// Get quota report based on filesystem type
-	var reportErr, mapErr error
+	var reportErr, projectsErr, projidErr error
 	quotaMap := make(map[string]uint64)
 	usageMap := make(map[string]uint64)
 
 	switch fsType {
 	case "xfs":
-		quotaMap, usageMap, reportErr = quota.GetXFSQuotaReport(basePath, projectsFile, projidFile)
-		mapErr = mappingError(projectsFile, projidFile)
+		quotaMap, usageMap, reportErr = quota.GetXFSQuotaReportChecked(basePath, projectsFile, projidFile)
+		projectsErr, projidErr = mappingErrors(projectsFile, projidFile)
 	case "ext4":
-		quotaMap, usageMap, reportErr = quota.GetExt4QuotaReport(basePath, projectsFile, projidFile)
-		mapErr = mappingError(projectsFile, projidFile)
+		quotaMap, usageMap, reportErr = quota.GetExt4QuotaReportChecked(basePath, projectsFile, projidFile)
+		projectsErr, projidErr = mappingErrors(projectsFile, projidFile)
 	case "btrfs":
 		quotaMap, usageMap, reportErr = quota.GetBtrfsQuotaReport(basePath)
 	case "":
-		unknown = &LimitsError{CauseFilesystem, errors.New("filesystem not detected")}
+		// The callers drop why detection failed; ask again for the notice.
+		_, detectErr := quota.DetectFSType(basePath)
+		if detectErr == nil {
+			detectErr = errors.New("filesystem not detected")
+		}
+		unknown = &LimitsError{Cause: CauseFilesystem, Err: detectErr}
 	default:
-		unknown = &LimitsError{CauseFilesystem, fmt.Errorf("unsupported filesystem %q", fsType)}
+		unknown = &LimitsError{Cause: CauseFilesystem, Err: fmt.Errorf("unsupported filesystem %q", fsType)}
 	}
+	var toolErr *quota.ToolError
 	switch {
+	case errors.As(reportErr, &toolErr):
+		unknown = &LimitsError{Cause: CauseDenied, Err: reportErr}
 	case reportErr != nil:
-		unknown = &LimitsError{CauseReport, reportErr}
-	case mapErr != nil:
-		unknown = &LimitsError{CauseMapping, mapErr}
+		unknown = &LimitsError{Cause: CauseReport, Err: reportErr}
+	case projectsErr != nil:
+		unknown = &LimitsError{Cause: CauseMapping, Err: projectsErr}
+	case projidErr != nil:
+		// Rows printed as "#<id>" were placed through the projects file.
+		unknown = &LimitsError{Cause: CauseMapping, Err: projidErr, Partial: len(quotaMap) > 0}
 	}
-	if unknown != nil {
+	if unknown != nil && !unknown.Partial {
 		// Continue without quota info
 		quotaMap = make(map[string]uint64)
 		usageMap = make(map[string]uint64)
@@ -175,13 +206,14 @@ func ReadDirUsages(basePath, fsType, projectsFile, projidFile string) (usages []
 		}
 
 		du := DirUsage{
-			Path:         dirPath,
-			Used:         used,
-			LimitUnknown: unknown != nil,
+			Path: dirPath,
+			Used: used,
 		}
 
 		// Get quota if available
-		if q, ok := quotaMap[dirPath]; ok {
+		q, limited := quotaMap[dirPath]
+		du.LimitUnknown = unknown != nil && !limited
+		if limited {
 			du.Quota = q
 			if q > 0 {
 				du.QuotaPct = float64(used) / float64(q) * 100

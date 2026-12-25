@@ -25,6 +25,7 @@ type UsageSample struct {
 	// ReportFailed says the quota report was not read, so that a zero Quota in
 	// Dirs does not mean there is no limit.
 	ReportFailed bool
+	ReportError  error // why, when ReportFailed
 }
 
 // CollectUsage runs the filesystem detection, the quota report and the
@@ -39,6 +40,8 @@ func CollectUsage(basePath, projectsFile, projidFile string) *UsageSample {
 	if err == nil {
 		sample.Dirs = dirs
 	}
-	sample.ReportFailed = unknown != nil
+	if unknown != nil {
+		sample.ReportFailed, sample.ReportError = true, unknown
+	}
 	return sample
 }

@@ -346,7 +346,7 @@ func (ui *Server) handleAPIStatus(w http.ResponseWriter, r *http.Request) {
 	// directory is gone are included.
 	pvMap, pvStatusAvailable := ui.listPVInfo(r.Context())
 	quotaStatusCounts := map[string]int{"applied": 0, "pending": 0, quotaStatusFailed: 0, "unknown": 0}
-	for _, row := range quotaRows(dirUsages, pvMap) {
+	for _, row := range quotaRows(dirUsages, pvMap, unknown != nil) {
 		if row["pvName"] == "" {
 			continue
 		}
@@ -396,7 +396,7 @@ func (ui *Server) handleAPIStatus(w http.ResponseWriter, r *http.Request) {
 	response["quotaReportAvailable"] = unknown == nil
 	if unknown != nil {
 		response["quotaReportCause"] = unknown.Cause
-		response["quotaReportError"] = unknown.Err.Error()
+		response["quotaReportError"] = unknown.Detail()
 		summary := response["summary"].(map[string]interface{})
 		for _, k := range []string{"totalQuota", "okCount", "warningCount", "exceededCount", "quotaDirectories"} {
 			summary[k] = nil
@@ -531,7 +531,7 @@ func (ui *Server) handleAPIQuotas(w http.ResponseWriter, r *http.Request) {
 
 	fsType, _ := quota.DetectFSType(ui.basePath)
 	projectsFile, projidFile := ui.projectFiles()
-	dirUsages, err := status.GetDirUsages(ui.basePath, fsType, projectsFile, projidFile)
+	dirUsages, unknown, err := status.ReadDirUsages(ui.basePath, fsType, projectsFile, projidFile)
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
@@ -542,7 +542,7 @@ func (ui *Server) handleAPIQuotas(w http.ResponseWriter, r *http.Request) {
 
 	sortDirUsages(dirUsages)
 
-	_ = json.NewEncoder(w).Encode(quotaRows(dirUsages, pvMap))
+	_ = json.NewEncoder(w).Encode(quotaRows(dirUsages, pvMap, unknown != nil))
 }
 
 // sortDirUsages orders directories with a quota first, by share used, then the
@@ -565,8 +565,9 @@ func sortDirUsages(usages []status.DirUsage) {
 }
 
 // quotaRows builds one row per directory, joined with its first PV, plus one row
-// per failed PV that no directory row stands for.
-func quotaRows(dirUsages []status.DirUsage, pvMap map[string][]*PVInfo) []map[string]interface{} {
+// per failed PV that no directory row stands for. unread says the limits could
+// not all be read.
+func quotaRows(dirUsages []status.DirUsage, pvMap map[string][]*PVInfo, unread bool) []map[string]interface{} {
 	quotas := []map[string]interface{}{}
 	listed := make(map[*PVInfo]bool, len(dirUsages))
 	for _, du := range dirUsages {
@@ -645,6 +646,11 @@ func quotaRows(dirUsages []status.DirUsage, pvMap map[string][]*PVInfo) []map[st
 			"status":     "no_quota",
 			"usageKnown": false,
 			"sharedPath": m.shared,
+		}
+		// Without a directory there is no row to say "no quota" about.
+		if unread {
+			entry["status"], entry["limitKnown"] = "unknown", false
+			entry["quota"], entry["usedPct"] = nil, nil
 		}
 		addPVFields(entry, m.info)
 		quotas = append(quotas, entry)

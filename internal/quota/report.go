@@ -58,7 +58,7 @@ func ExpectedEnforcedBytes(fsType string, sizeBytes int64) int64 {
 // configurable paths of its own (e.g. the status/UI reporting path) can
 // pass those two literals directly.
 func GetXFSQuotaReport(basePath, projectsFile, projidFile string) (map[string]uint64, map[string]uint64, error) {
-	return getXFSQuotaReport(basePath, projectsFile, projidFile, false)
+	return getXFSQuotaReport(basePath, projectsFile, projidFile, false, nil)
 }
 
 // GetXFSQuotaReportStrict is GetXFSQuotaReport for callers that cannot
@@ -66,7 +66,7 @@ func GetXFSQuotaReport(basePath, projectsFile, projidFile string) (map[string]ui
 // returns errors from both configured mapping files after the report command
 // succeeds; the non-strict function keeps its best-effort reporting behavior.
 func GetXFSQuotaReportStrict(basePath, projectsFile, projidFile string) (map[string]uint64, map[string]uint64, error) {
-	return getXFSQuotaReport(basePath, projectsFile, projidFile, true)
+	return getXFSQuotaReport(basePath, projectsFile, projidFile, true, nil)
 }
 
 // readColonMapping reads a "key:value" colon-separated mapping file (the
@@ -105,7 +105,7 @@ func joinNameToPaths(projidMap, projectPaths map[string]string) map[string]strin
 	return nameToPaths
 }
 
-func getXFSQuotaReport(basePath, projectsFile, projidFile string, strict bool) (map[string]uint64, map[string]uint64, error) {
+func getXFSQuotaReport(basePath, projectsFile, projidFile string, strict bool, check func([]byte) error) (map[string]uint64, map[string]uint64, error) {
 	if err := validateQuotaArg("basePath", basePath); err != nil {
 		return nil, nil, err
 	}
@@ -116,6 +116,11 @@ func getXFSQuotaReport(basePath, projectsFile, projidFile string, strict bool) (
 	output, err := defaultRunner.Run("xfs_quota", "-x", "-c", "report -p -b", basePath)
 	if err != nil {
 		return quotaMap, usageMap, err
+	}
+	if check != nil {
+		if err := check(output); err != nil {
+			return quotaMap, usageMap, err
+		}
 	}
 
 	// Parse projid file to get projectName -> projectID mapping
@@ -291,17 +296,17 @@ func parseXFSProjectHardLimitOutput(output []byte, projectID uint32) (uint64, bo
 // every ext4 PV, 100% reproducibly, which is exactly what PR #155's
 // Air-Gap E2E ext4 job hit.
 func GetExt4QuotaReport(basePath, projectsFile, projidFile string) (map[string]uint64, map[string]uint64, error) {
-	return getExt4QuotaReport(basePath, projectsFile, projidFile, false)
+	return getExt4QuotaReport(basePath, projectsFile, projidFile, false, nil)
 }
 
 // GetExt4QuotaReportStrict is GetExt4QuotaReport for callers that cannot
 // safely treat an unreadable project mapping as an empty quota report. The
 // non-strict function keeps its best-effort reporting behavior.
 func GetExt4QuotaReportStrict(basePath, projectsFile, projidFile string) (map[string]uint64, map[string]uint64, error) {
-	return getExt4QuotaReport(basePath, projectsFile, projidFile, true)
+	return getExt4QuotaReport(basePath, projectsFile, projidFile, true, nil)
 }
 
-func getExt4QuotaReport(basePath, projectsFile, projidFile string, strict bool) (map[string]uint64, map[string]uint64, error) {
+func getExt4QuotaReport(basePath, projectsFile, projidFile string, strict bool, check func([]byte) error) (map[string]uint64, map[string]uint64, error) {
 	if err := validateQuotaArg("basePath", basePath); err != nil {
 		return nil, nil, err
 	}
@@ -312,6 +317,11 @@ func getExt4QuotaReport(basePath, projectsFile, projidFile string, strict bool) 
 	output, err := defaultRunner.Run("repquota", "-P", basePath)
 	if err != nil {
 		return quotaMap, usageMap, err
+	}
+	if check != nil {
+		if err := check(output); err != nil {
+			return quotaMap, usageMap, err
+		}
 	}
 
 	// Parse projects file (use projectsFile, not basePath): projectID -> path

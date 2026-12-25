@@ -242,7 +242,7 @@ func (c *Collector) usageMetrics() string {
 		}
 	}
 
-	sb.WriteString("# HELP nfs_quota_report_available Whether the last completed usage sample could read the limits (1) or not (0); while 0 there are no limit, percentage, warning or exceeded samples and used bytes are apparent file sizes\n")
+	sb.WriteString("# HELP nfs_quota_report_available Whether the last completed usage sample could read the limits (1) or not (0); while 0 there are no warning or exceeded samples, and a volume whose limit was not read has no limit or percentage sample and apparent file size as used bytes\n")
 	sb.WriteString("# TYPE nfs_quota_report_available gauge\n")
 	fmt.Fprintf(&sb, "nfs_quota_report_available %d\n\n", boolGauge(!sample.ReportFailed))
 	return sb.String()
