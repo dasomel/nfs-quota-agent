@@ -336,9 +336,13 @@ func (h *Store) GetAllTrends() []TrendData {
 		}
 	}
 
-	// Sort by current usage descending
+	// By current usage, descending; the path settles ties, so that a reload of
+	// the dashboard does not reshuffle equal rows.
 	sort.Slice(trends, func(i, j int) bool {
-		return trends[i].Current > trends[j].Current
+		if trends[i].Current != trends[j].Current {
+			return trends[i].Current > trends[j].Current
+		}
+		return trends[i].Path < trends[j].Path
 	})
 
 	return trends

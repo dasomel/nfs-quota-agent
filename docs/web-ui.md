@@ -62,7 +62,10 @@ The disk donut, **Usage by Namespace** (PVCs only) and the top-directory chart a
 
 ### Common UI Features
 - **Language Toggle**: Switch between English (`🇺🇸 EN`) and Korean (`🇰🇷 KO`) using the button in the header. The setting is saved in `localStorage`.
-- **Auto-Refresh**: Configure automatic dashboard updates using the play/pause button and the interval select box (5s, 10s, 30s, or 60s). It only polls API endpoints related to the active tab to conserve network bandwidth.
+- **Auto-Refresh**: Configure automatic dashboard updates using the play/pause button and the interval select box (5s, 10s, 30s, or 60s). Each round loads the status, the volume list and the open tab (every tab, Quota Policies included). It pauses while the page is hidden and, unless auto-refresh is off, loads at once when the page is shown again. **Last updated** in the header is the time of the open tab's oldest data.
+- **What a refresh keeps**: expanded rows, scroll positions inside file lists, keyboard focus, typed text, selections, search, filter and sort. A table whose content did not change is not rebuilt. An open file list is loaded again with each refresh; a row hidden by the search or filter stays expanded and is loaded again when it is shown. Rows with equal usage keep the same order.
+- **Load errors**: each source (disk status, volume list, each tab's data, configuration, failure explanations, file list) reports its own failure where it is shown: what failed, the HTTP status or `no answer`, and the time of the data still on screen, with **Retry**. Only that source's next success clears it. Data that was never loaded reads as a dash or **Not loaded**, never as `0` or as an empty list. An answer older than one already shown is ignored. Each source and each open file list has at most one load out at a time (the orphan delete preview asks for the orphan list separately): a refresh or a tab switch does not start another, while **Retry** or a changed audit filter or custom range abandons it and asks again. After 5 seconds a load says it is still loading, in a line of fixed height under **Last updated** so that the page does not move; after 35 seconds (the server cannot answer later than 30) it is abandoned and reported as `no answer in 35 s`. While a changed audit filter or custom range is loading, the rows or chart on screen are dimmed and named as the previous ones; if it fails, the notice says so. A list the server cannot produce within its 30-second write timeout cannot be shown here, and **Retry** will not help. The volume list and disk usage of such an export can be read on a host or pod that mounts it with `nfs-quota-agent status --all` or `top`, which have no such timeout; neither lists orphans or the files inside a directory.
+- **Links**: the open tab is kept in the URL fragment (`#orphans`, `#trends`, `#policies`, `#quotapolicies`, `#audit`), so a reload or a shared link opens it. An unknown or disabled tab opens Quotas. Sort and filter are not kept across a reload.
 
 ### The `status` command
 
@@ -147,7 +150,7 @@ Manage orphaned directories (requires `--enable-auto-cleanup`).
 - **Scan Now**: Trigger an immediate orphan directory scan.
 - **Clean Up**: Opens an inline confirmation panel that lists every orphan past its grace period (path, size, age) and, once confirmed, deletes exactly those paths in one request. A directory that becomes eligible while the panel is open is not deleted.
 - **Checkbox selection**: Select individual orphans for target removal. Orphans still in their grace period show a disabled checkbox and cannot be selected. The selection survives refreshes; a selected directory that is no longer listed or deletable is removed from it, with a notice.
-- **Delete Selected**: Delete the selected orphans (Live mode only), after a confirmation panel that lists them.
+- **Delete Selected**: Delete the selected orphans (Live mode only), after a confirmation panel that lists them. The buttons are available again as soon as the answer is shown: deleted directories leave the table at once, and rows whose outcome is unknown cannot be selected until the list has been loaded again.
 - **Btrfs notice**: When running on a Btrfs filesystem, project/projid-based orphan cleanup is disabled since Btrfs enforces quotas via qgroups.
 
 **Columns:**
@@ -279,6 +282,8 @@ The server scans once and removes a listed path only if that scan reports it as 
 **Older agents.** An agent without this route answers it with the dashboard page (`200`, `text/html`) and deletes nothing. The dashboard reports that listed deletion is not supported and that an earlier attempt may already have deleted directories; reload the page or upgrade the agent.
 
 `GET /api/orphans`, `POST /api/orphans/scan` and `POST /api/orphans/delete` answer `500` with `{"error": ...}` when the scan fails, instead of an empty list or `orphan not found`.
+
+`GET /api/status` answers `500` with `{"error": ...}` when the export cannot be listed, and `GET /api/policies` when LimitRanges, ResourceQuotas or namespaces cannot be listed; neither reports an empty success.
 
 ---
 

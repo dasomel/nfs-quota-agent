@@ -26,6 +26,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -235,44 +237,48 @@ func GetAllNamespacePolicies(ctx context.Context, client kubernetes.Interface) (
 
 	// Find namespaces with LimitRanges for PVC
 	limitRanges, err := client.CoreV1().LimitRanges("").List(ctx, metav1.ListOptions{})
-	if err == nil {
-		for _, lr := range limitRanges.Items {
-			for _, limit := range lr.Spec.Limits {
-				if limit.Type == v1.LimitTypePersistentVolumeClaim {
-					namespacesWithPolicy[lr.Namespace] = true
-					break
-				}
+	if err != nil {
+		return nil, fmt.Errorf("failed to list LimitRanges: %w", err)
+	}
+	for _, lr := range limitRanges.Items {
+		for _, limit := range lr.Spec.Limits {
+			if limit.Type == v1.LimitTypePersistentVolumeClaim {
+				namespacesWithPolicy[lr.Namespace] = true
+				break
 			}
 		}
 	}
 
 	// Find namespaces with ResourceQuotas for storage
 	resourceQuotas, err := client.CoreV1().ResourceQuotas("").List(ctx, metav1.ListOptions{})
-	if err == nil {
-		for _, rq := range resourceQuotas.Items {
-			if _, ok := rq.Spec.Hard[v1.ResourceRequestsStorage]; ok {
-				namespacesWithPolicy[rq.Namespace] = true
-			}
+	if err != nil {
+		return nil, fmt.Errorf("failed to list ResourceQuotas: %w", err)
+	}
+	for _, rq := range resourceQuotas.Items {
+		if _, ok := rq.Spec.Hard[v1.ResourceRequestsStorage]; ok {
+			namespacesWithPolicy[rq.Namespace] = true
 		}
 	}
 
 	// Find namespaces with quota annotations
 	nsList, err := client.CoreV1().Namespaces().List(ctx, metav1.ListOptions{})
-	if err == nil {
-		for _, ns := range nsList.Items {
-			if ns.Annotations != nil {
-				_, hasDefault := ns.Annotations[AnnotationDefaultQuota]
-				_, hasMax := ns.Annotations[AnnotationMaxQuota]
-				if hasDefault || hasMax {
-					namespacesWithPolicy[ns.Name] = true
-				}
+	if err != nil {
+		return nil, fmt.Errorf("failed to list namespaces: %w", err)
+	}
+	for _, ns := range nsList.Items {
+		if ns.Annotations != nil {
+			_, hasDefault := ns.Annotations[AnnotationDefaultQuota]
+			_, hasMax := ns.Annotations[AnnotationMaxQuota]
+			if hasDefault || hasMax {
+				namespacesWithPolicy[ns.Name] = true
 			}
 		}
 	}
 
 	// Get full policy for each namespace
 	var policies []NamespacePolicy
-	for namespace := range namespacesWithPolicy {
+	// Sorted: the dashboard reloads the list, and map order changes each time.
+	for _, namespace := range slices.Sorted(maps.Keys(namespacesWithPolicy)) {
 		pol, err := GetNamespacePolicy(ctx, client, namespace)
 		if err != nil {
 			continue

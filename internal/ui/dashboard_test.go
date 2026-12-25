@@ -44,13 +44,16 @@ function element() {
 }
 const elements = new Map();
 const keydown = [];
+const docEvents = {}, winEvents = {};
+globalThis.location = { hash: '' };
+globalThis.history = { replaceState(_, __, url) { location.hash = url; } };
 globalThis.document = {
   getElementById(id) { if (!elements.has(id)) elements.set(id, element()); return elements.get(id); },
   querySelector: () => element(), querySelectorAll: () => [],
-  addEventListener(t, f) { if (t === 'keydown') keydown.push(f); },
+  addEventListener(t, f) { if (t === 'keydown') keydown.push(f); else docEvents[t] = f; },
   activeElement: { tagName: 'BODY' }, body: element(), createElement: element,
 };
-globalThis.window = { addEventListener() {}, innerHeight: 900, scrollY: 0 };
+globalThis.window = { addEventListener(t, f) { winEvents[t] = f; }, innerHeight: 900, scrollY: 0 };
 const store = () => ({ getItem: () => null, setItem() {}, removeItem() {} });
 globalThis.localStorage = store();
 globalThis.sessionStorage = store();
@@ -68,8 +71,11 @@ const posts = [];
 globalThis.fetch = async (url, options = {}) => {
   requests.push(url);
   if (options.method === 'POST') posts.push({ url, body: JSON.parse(options.body || '{}') });
-  const aborted = new Promise((_, reject) => options.signal &&
-    options.signal.addEventListener('abort', () => reject(options.signal.reason)));
+  const aborted = new Promise((_, reject) => {
+    if (!options.signal) return;
+    if (options.signal.aborted) return reject(options.signal.reason);
+    options.signal.addEventListener('abort', () => reject(options.signal.reason));
+  });
   const answer = typeof api[url] === 'function' ? api[url](options) : [200, api[url]];
   const [status, body, type = 'application/json'] = await Promise.race([answer, aborted]);
   return { status, ok: status < 300, headers: { get: () => type }, json: async () => { if (body instanceof Error) throw body; return structuredClone(body); } };

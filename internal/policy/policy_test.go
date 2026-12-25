@@ -19,6 +19,8 @@ package policy
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"testing"
 
 	v1 "k8s.io/api/core/v1"
@@ -650,3 +652,43 @@ func TestGetNamespacePolicy_SingleLimitRange_MultiplePVCItems(t *testing.T) {
 // Ensure kubernetes.Interface is satisfied by the fake clientset used throughout
 // (compile-time check that our helpers build the right type).
 var _ kubernetes.Interface = fake.NewSimpleClientset()
+
+// A failed list must not read as "no policies".
+func TestGetAllNamespacePolicies_ListFailureIsAnError(t *testing.T) {
+	for _, resource := range []string{"limitranges", "resourcequotas", "namespaces"} {
+		client := fake.NewSimpleClientset()
+		client.PrependReactor("list", resource, func(clienttesting.Action) (bool, runtime.Object, error) {
+			return true, nil, errors.New("forbidden")
+		})
+		if _, err := GetAllNamespacePolicies(context.Background(), client); err == nil {
+			t.Errorf("%s: list failure returned no error", resource)
+		}
+	}
+}
+
+// The dashboard reloads the list on a timer; its order must not change.
+func TestGetAllNamespacePolicies_OrderedByNamespace(t *testing.T) {
+	client := fake.NewSimpleClientset()
+	var want []string
+	for i := range 12 {
+		name := fmt.Sprintf("ns-%02d", i)
+		want = append(want, name)
+		ns := &v1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name, Annotations: map[string]string{AnnotationDefaultQuota: "1Gi"}}}
+		if _, err := client.CoreV1().Namespaces().Create(context.Background(), ns, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 10 {
+		policies, err := GetAllNamespacePolicies(context.Background(), client)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, p := range policies {
+			got = append(got, p.Namespace)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("order = %v, want %v", got, want)
+		}
+	}
+}
