@@ -101,7 +101,7 @@ The agent only knows the PVs of its own cluster. Before turning dry-run off, mak
 1. Agent detects directories without matching PVs
 2. Directories enter grace period (configurable, default: 24h)
 3. After grace period, status changes to "Can Delete"
-4. In **Live mode**: select and delete via UI
+4. In **Live mode**: select and delete via UI, or use **Clean Up**; both list the paths first and delete only those
 5. In **Dry-Run mode**: preview only, no deletion
 
 ---

@@ -145,9 +145,9 @@ Manage orphaned directories (requires `--enable-auto-cleanup`).
 
 **Features:**
 - **Scan Now**: Trigger an immediate orphan directory scan.
-- **Clean Up**: Opens an inline confirmation panel that runs a dry-run check, displays the results, and requests final approval before triggering bulk cleanup.
-- **Checkbox selection**: Select individual orphans for target removal. Orphans still in their grace period show a disabled checkbox and cannot be selected.
-- **Delete Selected**: Immediately delete selected orphans (Live mode only, with confirmation).
+- **Clean Up**: Opens an inline confirmation panel that lists every orphan past its grace period (path, size, age) and, once confirmed, deletes exactly those paths, one request each. A directory that becomes eligible while the panel is open is not deleted.
+- **Checkbox selection**: Select individual orphans for target removal. Orphans still in their grace period show a disabled checkbox and cannot be selected. The selection survives refreshes; a selected directory that is no longer listed or deletable is removed from it, with a notice.
+- **Delete Selected**: Delete the selected orphans (Live mode only), after a confirmation panel that lists them.
 - **Btrfs notice**: When running on a Btrfs filesystem, project/projid-based orphan cleanup is disabled since Btrfs enforces quotas via qgroups.
 
 **Columns:**
@@ -166,8 +166,8 @@ Manage orphaned directories (requires `--enable-auto-cleanup`).
 In **Live mode** (cleanup.dryRun=false):
 1. Select orphans using checkboxes.
 2. Click the **Delete Selected** button.
-3. Confirm deletion in the inline approval panel.
-4. Orphans are immediately removed. An orphan still in its grace period is refused by the server (`403`) and never deleted.
+3. Check the listed paths in the confirmation panel and confirm. **Cancel** (focused when the panel opens) or `Escape` closes it without deleting.
+4. The listed orphans are removed. An orphan still in its grace period is refused by the server (`403`) and never deleted. If any deletion fails, the result is shown as a warning (or as an error when nothing was deleted) and names each failed path with the reason.
 
 ---
 

@@ -1,0 +1,15 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-dashboard-safe-deletion",
+  "task": "Part 1 of issue #305: make orphan deletion in the embedded web dashboard safe and honest (selection survives refresh, confirm panel lists what is deleted, partial failure is not shown as success, keyboard and screen-reader handling).",
+  "changeContext": {"paths": ["internal/ui/**", "docs/**"]},
+  "events": [
+    {"id": "e1", "type": "scope_check", "summary": "Change limited to the dashboard's orphan selection, confirm and result handling, its Node-based page tests and the orphan docs. No server, agent, quota, chart or CI change; Clean Up now uses the existing GET /api/orphans and per-path POST /api/orphans/delete, which apply the same enabled, dry-run, HA standby and grace-period checks and the same RemoveOrphan and audit calls as the bulk endpoint."},
+    {"id": "e2", "type": "reproduction", "summary": "The eight new page tests were run with node against the unmodified dashboard.html and all eight failed: selection lost on refresh, no list in the confirm panel, bulk cleanup reported as complete, no Escape handling, new strings absent.", "evidence": ["artifact:internal/ui/dashboard_orphans_test.go"]},
+    {"id": "e3", "type": "bug_fix", "summary": "The selection is kept in a set and dropped entries are reported; the confirm panel holds and lists a snapshot of the paths and only those are deleted; failures are listed per path in warning or error style; focus and Escape handling and status regions were added.", "evidence": ["artifact:internal/ui/dashboard.html"]},
+    {"id": "e4", "type": "regression_verification", "status": "passed", "summary": "The same eight tests pass on the changed page, and the existing internal/ui tests pass.", "scope": "Page script against a stub DOM in Node, and the Go handler tests. No browser rendering, screen reader or live cluster.", "evidence": ["test:go-test-internal-ui"]},
+    {"id": "e5", "type": "completion_claim", "summary": "In the page script, orphan deletion now deletes only the listed paths and reports failures, within the verified scope."},
+    {"id": "e6", "type": "task_outcome", "state": "A", "summary": "Complete and verified"}
+  ]
+}

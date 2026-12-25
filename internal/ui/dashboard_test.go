@@ -34,7 +34,8 @@ function element() {
   const el = { innerHTML: '', textContent: '', value: '', title: '', style: {}, dataset: {}, listeners: {},
     classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
     addEventListener(t, f) { el.listeners[t] = f; }, setAttribute() {}, querySelector: () => element(),
-    querySelectorAll: () => [], closest: () => element(), dispatchEvent() {}, focus() {}, appendChild() {} };
+    querySelectorAll: () => [], closest: () => element(), dispatchEvent() {},
+    focus() { document.activeElement = el; }, appendChild() {} };
   const child = { scrollTop: 0, children: [] };
   Object.defineProperty(el, 'firstElementChild', { get: () => (el.innerHTML ? child : null) });
   return el;
@@ -58,7 +59,14 @@ const api = { '/api/quotas': [], '/api/config': {}, '/api/quota-reasons': {
     StorageClassBindingPathFallbackRejected: { limitInForce: 'previous', en: { explanation: 'w', nextStep: 'n' } } },
   '/api/status': { disk: { usedPct: 1 }, summary: {}, pvStatusAvailable: true } };
 const requests = [];
-globalThis.fetch = async (url) => { requests.push(url); return { status: 200, ok: true, json: async () => structuredClone(api[url]) }; };
+const posts = [];
+// An api entry may be a function, answering [status, body] for the request.
+globalThis.fetch = async (url, options = {}) => {
+  requests.push(url);
+  if (options.method === 'POST') posts.push({ url, body: JSON.parse(options.body || '{}') });
+  const [status, body] = typeof api[url] === 'function' ? api[url](options) : [200, api[url]];
+  return { status, ok: status < 300, json: async () => structuredClone(body) };
+};
 const settle = () => new Promise(r => setTimeout(r, 10));
 const html = id => document.getElementById(id).innerHTML;
 const text = id => String(document.getElementById(id).textContent);
