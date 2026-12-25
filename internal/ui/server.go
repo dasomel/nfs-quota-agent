@@ -306,7 +306,12 @@ func (ui *Server) handleAPIStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	projectsFile, projidFile := ui.projectFiles()
-	dirUsages, _ := status.GetDirUsages(ui.basePath, fsType, projectsFile, projidFile)
+	dirUsages, err := status.GetDirUsages(ui.basePath, fsType, projectsFile, projidFile)
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
 
 	var totalUsed, totalQuota uint64
 	var warningCount, exceededCount, okCount, quotaDirs int

@@ -650,3 +650,16 @@ func TestGetNamespacePolicy_SingleLimitRange_MultiplePVCItems(t *testing.T) {
 // Ensure kubernetes.Interface is satisfied by the fake clientset used throughout
 // (compile-time check that our helpers build the right type).
 var _ kubernetes.Interface = fake.NewSimpleClientset()
+
+// A failed list must not read as "no policies".
+func TestGetAllNamespacePolicies_ListFailureIsAnError(t *testing.T) {
+	for _, resource := range []string{"limitranges", "resourcequotas", "namespaces"} {
+		client := fake.NewSimpleClientset()
+		client.PrependReactor("list", resource, func(clienttesting.Action) (bool, runtime.Object, error) {
+			return true, nil, errors.New("forbidden")
+		})
+		if _, err := GetAllNamespacePolicies(context.Background(), client); err == nil {
+			t.Errorf("%s: list failure returned no error", resource)
+		}
+	}
+}

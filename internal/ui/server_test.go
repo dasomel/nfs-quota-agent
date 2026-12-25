@@ -1924,3 +1924,20 @@ func TestHandleAPIAudit_SkippedLines(t *testing.T) {
 		t.Errorf("code %d, %+v", w.Code, resp)
 	}
 }
+
+// A base path that cannot be listed must not read as "zero directories".
+func TestHandleAPIStatus_UnreadableBasePathIsAnError(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv := &Server{basePath: file}
+	w := httptest.NewRecorder()
+	srv.handleAPIStatus(w, httptest.NewRequest(http.MethodGet, "/api/status", nil))
+
+	var resp map[string]interface{}
+	decodeJSON(t, w.Body, &resp)
+	if w.Code != http.StatusInternalServerError || resp["error"] == nil {
+		t.Fatalf("status = %d, body = %v, want 500 with an error", w.Code, resp)
+	}
+}
