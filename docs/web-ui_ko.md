@@ -86,6 +86,7 @@ Quotas 탭의 첫 화면은 어떤 볼륨에 문제가 있는지, 왜 그런지,
 
 **기능:**
 - **읽지 못한 한도**: 쿼터 보고가 실패하거나, projects 또는 projid 파일을 읽을 수 없거나, 파일 시스템을 확인하지 못하면 볼륨은 **쿼터 없음**이 아니라 **한도 확인 불가**로 표시되고, 쿼터 컬럼은 한도를 읽을 수 없다고 하며, 사용량에는 파일 크기 합계라는 표시가 붙습니다. **초과**, **경고**, **정상**, **쿼터 없음** 칩은 대시를 보이고, **한도 확인 불가** 칩으로 해당 행을 거를 수 있습니다. **조치 필요** 목록은 한도에 가깝거나 넘은 볼륨을 확인하지 못했다고 알리며, 이유가 담긴 알림은 한도를 다시 읽을 때까지 남습니다. CSV에는 `unknown`(한국어 화면에서는 "알 수 없음")으로 기록합니다. 적용 실패 볼륨은 CSV에서도 **실패**로 남습니다. projid 파일만 읽을 수 없으면 보고에 프로젝트 ID로 나온 한도는 계속 표시합니다. `/api/status`는 `quotaReportAvailable`(false이면 `quotaReportCause`: `report_failed`, `report_denied`, `mapping_unreadable`, `filesystem_unknown` 중 하나와 `quotaReportError`)를 담고 `totalQuota`, `okCount`, `warningCount`, `exceededCount`, `quotaDirectories`가 `null`입니다. `/api/quotas` 행은 `status: "unknown"`, `limitKnown: false`이며 `quota`와 `usedPct`가 `null`입니다. [문제 해결](troubleshooting_ko.md#한도를-읽지-못함)을 보세요.
+- **읽지 못한 PV 정보**: PV 목록을 읽지 못해도(RBAC, API 서버, 5초 시간 초과) `/api/quotas`는 모든 디렉터리를 돌려줍니다. 각 행에는 `"pvKnown": false`, `"pvStatus": "unknown"`이 붙고 PV, 클레임, 네임스페이스, 적용 상태 필드는 `null`입니다. `/api/status`에는 `"pvKnown": false`가 붙고 `failedCount`와 `quotaStatusCounts`는 `null`입니다. 이때 디렉터리가 없는 실패 볼륨은 표시되지 않습니다. 이미 PV가 있는 행을 보여 주던 화면은 그 행을 유지하며 최신이 아니라고 표시하고, 처음 불러올 때는 **PV 없음**이 아니라 **PV 알 수 없음**으로 표시합니다. ([확인 방법](troubleshooting_ko.md#pv-정보를-읽지-못함))
 - **정렬 가능한 컬럼**: 헤더 클릭으로 정렬합니다. 기본값은 심각도(실패, 초과, 경고, 정상, 쿼터 없음), 그다음 적용 중인 한도가 없는 실패 볼륨, 그다음 사용률 순입니다. 정렬, 검색, 상태 필터는 갱신 시에도 유지됩니다.
 - **검색**: 디렉토리명, 경로, PV 이름, PVC, 네임스페이스, 실패 사유로 필터링할 수 있습니다.
 - **확장 가능한 행**: 행 클릭 시 해당 디렉토리의 파일 브라우저가 하단에 열려 파일 및 디렉토리 내부 구성을 바로 확인할 수 있습니다.
@@ -290,7 +291,7 @@ Quotas 탭의 첫 화면은 어떤 볼륨에 문제가 있는지, 왜 그런지,
 
 `GET /api/orphans`, `POST /api/orphans/scan`, `POST /api/orphans/delete`는 스캔이 실패하면 빈 목록이나 `orphan not found` 대신 `500`과 `{"error": ...}`를 돌려줍니다.
 
-`GET /api/status`는 export를 읽을 수 없으면, `GET /api/policies`는 LimitRange·ResourceQuota·네임스페이스 목록을 읽지 못하면 `500`과 `{"error": ...}`를 돌려줍니다. 빈 성공 응답을 보내지 않습니다.
+`GET /api/status`는 export를 읽을 수 없으면, `GET /api/policies`와 `GET /api/violations`는 PV, LimitRange, ResourceQuota, 네임스페이스를 읽지 못하면 `500`과 `{"error": ...}`를 돌려줍니다([확인 방법](troubleshooting_ko.md#정책을-읽지-못함)). 빈 성공 응답을 보내지 않습니다. `POST /api/orphans/cleanup`도 스캔에 실패하면 `500`입니다.
 
 ---
 

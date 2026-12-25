@@ -912,6 +912,12 @@
                 <button type="button" class="btn-ghost" onclick="retryLimits()" data-i18n="retry">Retry</button>
             </div>
         </div>
+        <div role="status">
+            <div id="pvNoticeBox" class="source-error" style="display:none">
+                <span id="pvNotice"></span>
+                <button type="button" class="btn-ghost" onclick="retryLimits()" data-i18n="retry">Retry</button>
+            </div>
+        </div>
         <div class="disk-line">
             <span><span data-i18n="cardDiskTotal">Disk Total</span> <strong id="diskTotal">-</strong></span>
             <span><span data-i18n="cardDiskUsed">Disk Used</span> <strong id="diskUsed">-</strong> (<span id="diskUsedPct">-</span>)</span>
@@ -1330,6 +1336,7 @@
         let currentSort = { field: 'status', order: 'asc' };
         let stateFilter = '';
         let pvStatusAvailable = true;
+        let pvListKnown = true;
         // What /api/status last said about the quota report.
         let quotaReport = { available: true, cause: '', error: '' };
         let limitsWereUnknown = false;
@@ -1577,6 +1584,13 @@
                 syncPending: "Apply pending",
                 syncUnknown: "Apply status unknown",
                 noPV: "No PV",
+                pvUnknown: "PV unknown",
+                pvUnreadable: "PV information could not be read from Kubernetes, so PV, claim, namespace and apply status are unknown, and volumes without a directory cannot be listed right now.",
+                pvUnreadKept: "PV information could not be read, and volumes without a directory cannot be listed right now",
+                pvRecovered: "PV information can be read again.",
+                filterPVUnknown: "PV information could not be read, so this filter or search cannot be answered.",
+                noQuotasPVUnknown: "PV information could not be read, so volumes without a directory cannot be listed. No directories were found.",
+                namespacePVUnknown: "PV information could not be read, so usage by namespace is unknown.",
                 copy: "Copy",
                 copied: "Copied",
                 chartsTitle: "Charts",
@@ -1895,6 +1909,13 @@
                 syncPending: "적용 대기 중",
                 syncUnknown: "적용 상태 알 수 없음",
                 noPV: "PV 없음",
+                pvUnknown: "PV 알 수 없음",
+                pvUnreadable: "Kubernetes에서 PV 정보를 읽지 못했습니다. PV, 클레임, 네임스페이스, 적용 상태를 알 수 없으며, 디렉터리가 없는 볼륨은 지금 표시할 수 없습니다.",
+                pvUnreadKept: "PV 정보를 읽지 못했으며, 디렉터리가 없는 볼륨은 지금 표시할 수 없습니다",
+                pvRecovered: "PV 정보를 다시 읽을 수 있습니다.",
+                filterPVUnknown: "PV 정보를 읽지 못해 이 필터나 검색에는 답할 수 없습니다.",
+                noQuotasPVUnknown: "PV 정보를 읽지 못해 디렉터리가 없는 볼륨은 표시할 수 없습니다. 디렉터리는 없습니다.",
+                namespacePVUnknown: "PV 정보를 읽지 못해 네임스페이스별 사용량을 알 수 없습니다.",
                 copy: "복사",
                 copied: "복사됨",
                 chartsTitle: "차트",
@@ -2195,6 +2216,7 @@
             renderSelectionNotice();
             renderSources();
             renderLimitsNotice();
+            renderPVNotice();
         }
 
         // Names that depend on what a button would do next.
@@ -3106,17 +3128,18 @@
         function exportQuotasCSV() {
             if (!allQuotas || allQuotas.length === 0) return;
             const headers = ['Directory', 'Path', 'PV Name', 'PVC Name', 'Namespace', 'Used', 'Quota', 'Usage %', 'Status', 'Quota Status'];
+            const pvText = (q, v) => q.pvKnown === false ? translations[currentLang].unknownValue : v || '';
             const rows = allQuotas.map(q => [
                 q.directory,
                 q.path,
-                q.pvName || '',
-                q.pvcName || '',
-                q.namespace || '',
+                pvText(q, q.pvName),
+                pvText(q, q.pvcName),
+                pvText(q, q.namespace),
                 usedText(q),
                 q.limitKnown === false ? translations[currentLang].unknownValue : q.quota > 0 ? q.quotaStr : '-',
                 q.limitKnown === false ? translations[currentLang].unknownValue : q.quota > 0 ? q.usedPct.toFixed(1) + '%' : '-',
                 formatStatus(q.limitKnown === false ? rowState(q) : q.status),
-                q.quotaStatus || ''
+                pvText(q, q.quotaStatus)
             ]);
             
             const csvContent = [headers.join(','), ...rows.map(r => r.map(escapeCSV).join(','))].join('\n');
@@ -3201,6 +3224,8 @@
                     : translations[currentLang].cardLimitsUnknown) + ')';
                 renderLimitsNotice();
                 pvStatusAvailable = data.pvStatusAvailable !== false;
+                pvListKnown = data.pvKnown !== false;
+                renderPVNotice();
                 document.getElementById('attentionNote').style.display = pvStatusAvailable ? 'none' : '';
                 if (quotasLoaded) {
                     renderChips();
@@ -3250,6 +3275,15 @@
                 const data = await getJSON('/api/quotas', signal);
                 // Not awaited: a catalogue that does not answer must not hold the list.
                 if (!reasonCatalogue) fetchReasons();
+                // Rows that name their PVs are not replaced by rows that cannot:
+                // they stay, with their expansion and focus, marked not current
+                // like after any failed load. An empty answer has no row to say
+                // so; the status does.
+                const unread = Array.isArray(data) &&
+                    (data.some(q => q.pvKnown === false) || (!data.length && !pvListKnown));
+                if (unread && allQuotas.length && !allQuotas.some(q => q.pvKnown === false)) {
+                    throw Object.assign(new Error(''), { status: 0, key: 'pvUnreadKept' });
+                }
                 return data;
             }, data => {
                 allQuotas = Array.isArray(data) ? data : [];
@@ -3301,6 +3335,27 @@
             }
         }
 
+        // Rows kept from before say so in the list's own notice instead.
+        function pvUnknown() {
+            return allQuotas.some(q => q.pvKnown === false) || (!pvListKnown && quotasLoaded && !allQuotas.length);
+        }
+
+        let pvWasUnknown = false;
+        function renderPVNotice() {
+            const dict = translations[currentLang];
+            const error = sourceState('quotas').error;
+            const unknown = pvUnknown() && !(error && error.key === 'pvUnreadKept');
+            setText(document.getElementById('pvNotice'), unknown ? dict.pvUnreadable : '');
+            const box = document.getElementById('pvNoticeBox');
+            if (!unknown) rescueFocus(box, document.getElementById('quotasTitle'));
+            box.style.display = unknown ? '' : 'none';
+            if (pvUnknown() !== pvWasUnknown) {
+                pvWasUnknown = pvUnknown();
+                if (!pvWasUnknown) setText(document.getElementById('recoveryAnnounce'), dict.pvRecovered);
+                else setText(document.getElementById('recoveryAnnounce'), '');
+            }
+        }
+
         function retryLimits() {
             retrySource('status');
             return retrySource('quotas');
@@ -3308,6 +3363,7 @@
 
         function renderQuotaViews() {
             renderLimitsNotice();
+            renderPVNotice();
             renderChips();
             renderAttention();
             applyQuotaView();
@@ -3379,7 +3435,7 @@
             document.getElementById('unknownChip').style.display = counts.unknown || stateFilter === 'unknown' ? '' : 'none';
             // Without apply status a 0 would read as "nothing failed".
             const why = pvStatusAvailable ? '' : translations[currentLang].pvStatusUnavailable;
-            if (!pvStatusAvailable || (!counts.failed && neverLoaded('status'))) document.getElementById('failedCount').textContent = '-';
+            if (!pvStatusAvailable || pvUnknown() || (!counts.failed && neverLoaded('status'))) document.getElementById('failedCount').textContent = '-';
             document.getElementById('failedCount').title = why;
             document.getElementById('failedChip').title = why;
         }
@@ -3466,7 +3522,7 @@
             const count = state => items.filter(q => rowState(q) === state).length;
             document.getElementById('attentionCounts').textContent = items.length === 0 ? '' : dict.attentionCounts
                 .replace('{total}', items.length)
-                .replace('{failed}', pvStatusAvailable ? count('failed') : '-')
+                .replace('{failed}', pvStatusAvailable && !pvUnknown() ? count('failed') : '-')
                 .replace('{exceeded}', limitsUnknown() ? '-' : count('exceeded'))
                 .replace('{warning}', limitsUnknown() ? '-' : count('warning'));
             // A refresh replaces the buttons; put the keyboard back on the same one.
@@ -3475,7 +3531,7 @@
             if (items.length === 0) {
                 if (held) moveFocus(attentionTitle());
                 // Without apply status or limits an empty list is not "all clear".
-                body.innerHTML = pvStatusAvailable && !neverLoaded('status') && !limitsUnknown() ? '<div class="attention-empty">' + esc(dict.attentionEmpty) + '</div>' : '';
+                body.innerHTML = pvStatusAvailable && !pvUnknown() && !neverLoaded('status') && !limitsUnknown() ? '<div class="attention-empty">' + esc(dict.attentionEmpty) + '</div>' : '';
                 attentionBeyond = 0;
                 pageRows('attention', items, '', 0);
                 fitAttention();
@@ -3501,7 +3557,8 @@
                 if (q.limitKnown === false) limit = dict.limitUnreadable +
                     (q.enforcedLimitBytes > 0 ? ' (' + dict.lastLimit + ': ' + q.enforcedLimitStr + ')' : '');
                 const who = q.pvcName ? q.namespace + '/' + q.pvcName : q.directory || q.pvName;
-                const pv = q.pvName ? nameLine(q.pvName) : '<span class="secondary">' + esc(dict.noPV) + '</span>';
+                const pv = q.pvName ? nameLine(q.pvName)
+                    : '<span class="secondary">' + esc(q.pvKnown === false ? dict.pvUnknown : dict.noPV) + '</span>';
                 // No catalogue, no next step: the notice above says why.
                 const action = next ? '<div class="secondary"><strong>' + esc(dict.nextStep) + ':</strong> ' + esc(next) + '</div>' : '';
                 return '<li class="attention-item ' + esc(state) + '">' +
@@ -3520,6 +3577,12 @@
             const listDiv = document.getElementById('namespace-summary-bars');
             if (!quotas || quotas.length === 0) {
                 container.style.display = 'none';
+                return;
+            }
+
+            if (quotas.some(q => q.pvKnown === false)) {
+                container.style.display = 'block';
+                listDiv.innerHTML = '<div class="secondary">' + esc(translations[currentLang].namespacePVUnknown) + '</div>';
                 return;
             }
 
@@ -3577,10 +3640,12 @@
 
             if (!quotas || quotas.length === 0) {
                 const filtered = allQuotas.length > 0 && (stateFilter || document.getElementById('searchInput').value);
+                // A PV, claim or namespace search, and the failed filter, need PV data.
+                const noPVAnswer = pvUnknown() && (stateFilter === 'failed' || Boolean(query));
                 const unanswerable = limitsUnknown() && ['exceeded', 'warning', 'ok', 'no_quota'].includes(stateFilter);
                 const message = filtered
-                    ? esc(unanswerable ? dict.filterUnknown : dict.noMatch) + ' <button type="button" class="btn-ghost" onclick="clearFilters()">' + esc(dict.clearFilter) + '</button>'
-                    : esc(limitsUnknown() ? dict.noQuotasUnknown : dict.noQuotas);
+                    ? esc(noPVAnswer ? dict.filterPVUnknown : unanswerable ? dict.filterUnknown : dict.noMatch) + ' <button type="button" class="btn-ghost" onclick="clearFilters()">' + esc(dict.clearFilter) + '</button>'
+                    : esc(pvUnknown() ? dict.noQuotasPVUnknown : limitsUnknown() ? dict.noQuotasUnknown : dict.noQuotas);
                 setHTML(tbody, `<tr><td colspan="8" class="loading">${message}</td></tr>`);
                 return;
             }
@@ -3601,6 +3666,8 @@
                     const text = reasonText(q.quotaStatusReason);
                     note = q.quotaStatusReason || '';
                     tip = text.nextStep ? text.explanation + ' ' + dict.nextStep + ': ' + text.nextStep : '';
+                } else if (q.pvKnown === false) {
+                    note = dict.syncUnknown;
                 } else if (q.quotaStatus === 'pending') {
                     note = dict.syncPending;
                 } else if (q.pvName && !q.quotaStatus) {
@@ -3614,10 +3681,11 @@
                     due.push(key);
                 }
                 const pvDisplay = q.pvName ? nameLine(q.pvName, key)
+                    : q.pvKnown === false ? `<span class="badge unknown">${esc(dict.pvUnknown)}</span>`
                     : `<span class="badge orphaned">${esc(dict.noPV)}</span>`;
                 const pvcDisplay = q.pvcName
                     ? nameLine(q.pvcName, key) + '<div class="pvc-ns truncate" title="' + esc(q.namespace || '') + '">' + esc(q.namespace || '') + '</div>'
-                    : '-';
+                    : q.pvKnown === false ? esc(dict.unknownValue) : '-';
 
                 let remainingStr = unread ? esc(dict.unknownValue) : '-';
                 if (q.quota > 0) {

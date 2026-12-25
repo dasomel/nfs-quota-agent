@@ -86,6 +86,7 @@ Main quota monitoring view showing all directories with quotas.
 
 **Features:**
 - **Limits that could not be read**: if the quota report fails, the projects or projid file cannot be read, or the filesystem is not detected, volumes read **Limit unknown** (not **No quota**), the quota column says the limit could not be read, and used sizes are labelled as apparent size. The **Exceeded**, **Warning**, **OK** and **No quota** chips show a dash, a **Limit unknown** chip filters those rows, **Needs attention** says volumes near or over a limit could not be checked, and a notice with the reason stays until limits are read again. The CSV says `unknown`. A failed volume stays **Failed**, in the CSV too. If only the projid file is unreadable, limits the report lists by project ID are still shown. `/api/status` carries `quotaReportAvailable` (and, when false, `quotaReportCause`: `report_failed`, `report_denied`, `mapping_unreadable` or `filesystem_unknown`, and `quotaReportError`), with `null` for `totalQuota`, `okCount`, `warningCount`, `exceededCount` and `quotaDirectories`; `/api/quotas` rows carry `status: "unknown"`, `limitKnown: false` and `null` for `quota` and `usedPct`. See [troubleshooting](troubleshooting.md#limits-could-not-be-read).
+- **PV information that could not be read**: if the PVs cannot be listed (RBAC, API server, 5-second timeout), `/api/quotas` still answers with every directory; each row carries `"pvKnown": false`, `"pvStatus": "unknown"` and `null` PV, claim, namespace and apply-status fields, and `/api/status` carries `"pvKnown": false` with `failedCount` and `quotaStatusCounts` `null`. Failed volumes without a directory are not listed then. A page that already shows rows with their PVs keeps them, marked not current; on a first load rows read **PV unknown**, never **No PV**. ([checks](troubleshooting.md#pv-information-could-not-be-read))
 - **Sortable columns**: Click any header to sort. The default is by severity (failed, exceeded, warning, OK, no quota), then failed volumes with no limit in force, then usage. Sort, search and the state filter are kept during refresh.
 - **Search**: Filter by directory name, path, PV name, PVC, namespace or failure reason.
 - **Expandable rows**: Click a row to view directory contents via the integrated File Browser.
@@ -290,7 +291,7 @@ The server scans once and removes a listed path only if that scan reports it as 
 
 `GET /api/orphans`, `POST /api/orphans/scan` and `POST /api/orphans/delete` answer `500` with `{"error": ...}` when the scan fails, instead of an empty list or `orphan not found`.
 
-`GET /api/status` answers `500` with `{"error": ...}` when the export cannot be listed, and `GET /api/policies` when LimitRanges, ResourceQuotas or namespaces cannot be listed; neither reports an empty success.
+`GET /api/status` answers `500` with `{"error": ...}` when the export cannot be listed, and `GET /api/policies` and `GET /api/violations` when the PVs, LimitRanges, ResourceQuotas or a namespace cannot be read ([checks](troubleshooting.md#policy-could-not-be-read)); none reports an empty success. `POST /api/orphans/cleanup` also answers `500` when the scan fails.
 
 ---
 

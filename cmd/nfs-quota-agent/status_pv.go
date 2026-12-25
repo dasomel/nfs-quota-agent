@@ -69,6 +69,7 @@ func statusPVData(kubeconfig, nfsServerPath, basePath string) status.PVData {
 		data.Available = err == nil
 	}
 	if err != nil {
+		data.Unread = true
 		warn("cannot list PersistentVolumes, apply status is not shown: " + status.Sanitize(err.Error()))
 	}
 	return data

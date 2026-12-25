@@ -90,6 +90,46 @@ ls -l /etc/projects /etc/projid
     summary: "NFS Quota limits cannot be read on {{ $labels.instance }}"
 ```
 
+## PV 정보를 읽지 못함
+
+대시보드는 **PV 알 수 없음**을 표시하거나 기존 행을 유지하면서 최신이 아니라고 표시합니다. `/api/quotas`와 `status --format=json`의 행에는 `pvKnown: false`가 붙고, `status`는 `cannot list PersistentVolumes` 경고를 냅니다. "PV 없음"도 "실패 없음"도 아닙니다. 적용 상태를 알 수 없고, 디렉터리가 없는 실패 볼륨은 표시되지 않으며, 고아 탭은 목록 대신 스캔 실패를 알립니다.
+
+원인:
+
+- **RBAC**: ServiceAccount(또는 `--kubeconfig`의 사용자)에 `list persistentvolumes` 권한이 없습니다.
+- **API 서버 장애**이거나 파드나 호스트에서 접근할 수 없습니다.
+- **시간 초과**: 5초 안에 응답이 없거나(큰 클러스터, 느린 API 서버) 브라우저 요청이 먼저 끝났습니다.
+
+```bash
+NS=nfs-quota-agent
+kubectl auth can-i list persistentvolumes --as=system:serviceaccount:$NS:nfs-quota-agent
+kubectl get --raw=/readyz
+time kubectl get pv -o name | wc -l
+kubectl -n $NS logs -l app.kubernetes.io/name=nfs-quota-agent --tail=200 | grep -F 'Failed to list PVs'
+```
+
+목록 조회가 성공하면 다음 새로 고침에서 저절로 사라집니다(실패는 2초 동안 기억됩니다).
+
+## 정책을 읽지 못함
+
+정책 탭은 정책이나 위반을 불러오지 못했다고 알리고(`/api/policies`, `/api/violations`가 `500`) 이전 행을 최신이 아니라고 표시한 채 유지합니다. "정책 없음"도 "위반 없음"도 아닙니다. 에이전트는 `Failed to get namespace policy for LimitRangeConflict check`를 기록합니다. LimitRange를 읽지 못한 경우 `QuotaPolicy`는 이전 `LimitRangeConflict` 조건을 유지하며, 조건이 없던 경우에는 아직 추가하지 않습니다.
+
+원인:
+
+- **RBAC**: `list limitranges`, `list resourcequotas`, `list`/`get namespaces`, (위반의 경우) `list persistentvolumes` 권한이 없습니다. 차트의 ClusterRole은 모두 부여합니다.
+- **API 서버 장애**이거나 접근할 수 없습니다.
+- **시간 초과**이거나 요청이 먼저 끝났습니다.
+
+```bash
+NS=nfs-quota-agent
+SA=system:serviceaccount:$NS:nfs-quota-agent
+kubectl auth can-i list limitranges --all-namespaces --as=$SA
+kubectl auth can-i list resourcequotas --all-namespaces --as=$SA
+kubectl auth can-i get namespaces --as=$SA
+kubectl auth can-i list namespaces --as=$SA
+kubectl get --raw=/readyz
+```
+
 ## 상태 원인
 
 각 절은 대시보드가 쓰는 `limitInForce`(`none`, `previous`, `unknown`)를 표시합니다. `previous`는 이전에 설정한 한도가 있었다면 유지된다는 뜻입니다.

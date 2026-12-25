@@ -1,0 +1,71 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-pv-and-policy-read-errors",
+  "task": "Issue #334 items (a) and (c): a failed PV list and failed policy reads must not be answered as if nothing were wrong.",
+  "changeContext": {
+    "paths": [
+      "internal/ui/**",
+      "internal/policy/**",
+      "internal/quotapolicy/**",
+      "internal/agent/**",
+      "internal/status/**",
+      "cmd/**",
+      "docs/**"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Reading and reporting side only. internal/quota, apply/verify paths, argv, mapping writes, project IDs, charts, RBAC, alerts and CI are unchanged. internal/quotapolicy gains LimitRangeInfo.Unread so an unread LimitRange keeps the previous LimitRangeConflict condition. POST /api/orphans/cleanup now answers 500 on a failed scan. Not done: the rest of issue #334, issue #340, pagination."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Tests written first failed on 04c04b8: /api/quotas answered rows as orphaned with empty PV fields; bulk cleanup answered 200 with counts after a failed scan; status --format=json gave failedCount 0; the policy endpoints answered 200; an unread LimitRange cleared LimitRangeConflict; the two new page tests failed against the old page. All failures were provoked with the fake Kubernetes client (reactors returning an error or context deadline exceeded), not on a real cluster.",
+      "evidence": [
+        "artifact:internal/ui/pv_unknown_test.go",
+        "artifact:internal/policy/read_errors_test.go",
+        "artifact:internal/agent/limitrange_unread_test.go"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Unknown PV data is marked pvKnown:false and the page keeps its last good rows as not current; policy reads return their errors; the LimitRangeConflict condition is left as it was when LimitRanges cannot be read.",
+      "evidence": [
+        "artifact:internal/ui/server.go",
+        "artifact:internal/ui/dashboard.html",
+        "artifact:internal/policy/policy.go"
+      ]
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "go test -race over ./internal/... and ./cmd/... passes.",
+      "scope": "Fake Kubernetes client and stubbed command runner; the page runs against a stub DOM in Node, which has no layout or accessibility tree. No real cluster, and the page was NOT run in a browser by the author.",
+      "evidence": [
+        "test:go-test-race-internal-cmd"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Items (a) and (c) of #334 are implemented and tested against fakes; behaviour on a real cluster and in a browser is unverified.",
+      "evidence": [
+        "test:go-test-race-internal-cmd"
+      ]
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Changes committed locally on fix/pv-and-policy-read-errors; not pushed.",
+      "evidence": [
+        "artifact:internal/ui/server.go"
+      ]
+    }
+  ]
+}

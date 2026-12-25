@@ -919,3 +919,29 @@ func TestRemoveStaysInsideBase(t *testing.T) {
 		}
 	})
 }
+
+// A scan that could not list PVs is an error, also when the request timed out,
+// so no caller can read it as "no orphans" or as "every directory is one".
+func TestListOrphans_PVListTimeoutIsAnError(t *testing.T) {
+	client := fake.NewSimpleClientset()
+	client.PrependReactor("list", "persistentvolumes", func(ktesting.Action) (bool, runtime.Object, error) {
+		return true, nil, context.DeadlineExceeded
+	})
+	a := newTestAgent(t, client)
+	a.orphanGracePeriod = 0
+	dir := filepath.Join(a.nfsBasePath, "live-volume")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	orphans, err := a.ListOrphans(context.Background())
+	if len(orphans) != 0 || !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("ListOrphans = %v, %v", orphans, err)
+	}
+	if err := a.RemoveOrphan(ui.OrphanInfo{Path: dir, DirName: "live-volume", CanDelete: true}); !errors.Is(err, ErrOrphanProtected) {
+		t.Errorf("RemoveOrphan = %v", err)
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatal(err)
+	}
+}

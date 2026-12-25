@@ -20,11 +20,14 @@ import (
 // is always present; null means there is no such value. The exceptions are
 // quotaReportAvailable and limitKnown, written only as false, when the limits
 // could not be read; the totals, counts and unread limits are then null too.
+// status likewise writes pvKnown, only as false, when PersistentVolumes could
+// not be listed; failedCount is then null.
 
 // PVData is what the status command learned from the cluster.
 type PVData struct {
 	PVs       []PVStatus
 	Available bool // the PersistentVolumes were listed
+	Unread    bool // there is a cluster, but listing them failed
 	Warnings  []string
 }
 
@@ -57,6 +60,7 @@ type StatusDirJSON struct {
 	QuotaStatus        *string `json:"quotaStatus"`
 	QuotaStatusReason  *string `json:"quotaStatusReason"`
 	EnforcedLimitBytes *uint64 `json:"enforcedLimitBytes"`
+	PVKnown            *bool   `json:"pvKnown,omitempty"`
 }
 
 // SummaryJSON counts the directories on disk, and the failed volumes.
@@ -66,7 +70,7 @@ type SummaryJSON struct {
 	TotalQuota       *uint64 `json:"totalQuota"`
 	WarningCount     *int    `json:"warningCount"`
 	ExceededCount    *int    `json:"exceededCount"`
-	FailedCount      int     `json:"failedCount"`
+	FailedCount      *int    `json:"failedCount"`
 }
 
 // HeaderJSON starts both documents.
@@ -186,15 +190,22 @@ func newStatusDocument(s snapshot, pvs PVData) StatusDocument {
 	if s.unknown == nil {
 		doc.Summary.TotalQuota, doc.Summary.WarningCount, doc.Summary.ExceededCount = &totalQuota, &warnings, &exceeded
 	}
-	for _, pv := range pvs.PVs {
-		if pv.Failed {
-			doc.Summary.FailedCount++
+	if !pvs.Unread {
+		failed := 0
+		for _, pv := range pvs.PVs {
+			if pv.Failed {
+				failed++
+			}
 		}
+		doc.Summary.FailedCount = &failed
 	}
 
 	// The table's rows and order, without its 20-row limit.
 	for _, row := range dirRows(s.usages, pvs.PVs) {
 		var entry StatusDirJSON
+		if pvs.Unread {
+			entry.PVKnown = new(bool)
+		}
 		if row.dir {
 			entry.DirJSON = dirJSON(row.du)
 		} else if row.du.Path != "" {
