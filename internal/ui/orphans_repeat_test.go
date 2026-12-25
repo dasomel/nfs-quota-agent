@@ -88,6 +88,50 @@ func TestListedCapsTheRequestsWaitingOnARun(t *testing.T) {
 	}
 }
 
+func TestListedWaiterThatLeavesMakesRoom(t *testing.T) {
+	body := listed(testRunID, `"dryRun":false,"paths":["/base/a"]`)
+	agent, srv, first := gatedRun(body)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var waiting []<-chan *httptest.ResponseRecorder
+	for range cleanupRunWaitersMax {
+		waiting = append(waiting, serveListed(ctx, srv, strings.NewReader(body)))
+		time.Sleep(50 * time.Millisecond)
+	}
+	// The places are taken, so those above are waiting.
+	if w := <-serveListed(context.Background(), srv, strings.NewReader(body)); w.Code != http.StatusTooManyRequests {
+		t.Errorf("over the cap: %d %s", w.Code, w.Body)
+	}
+	cancel() // they disconnect while the run is still going
+	for _, done := range waiting {
+		<-done
+	}
+	later := serveListed(context.Background(), srv, strings.NewReader(body))
+	select {
+	case w := <-later:
+		close(agent.release)
+		<-first
+		t.Fatalf("not admitted after the waiters left: %d %s", w.Code, w.Body)
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(agent.release)
+	<-first
+	if w := <-later; w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"deleted"`) {
+		t.Fatalf("later waiter: %d %s", w.Code, w.Body)
+	}
+}
+
+// The decoder would turn the bad byte into U+FFFD, which may name a sibling.
+func TestListedRefusesABodyThatIsNotUTF8(t *testing.T) {
+	agent := threeOrphans()
+	agent.orphans = []OrphanInfo{{Path: "/base/b\ufffd", DirName: "b\ufffd", CanDelete: true}}
+	srv := &Server{agent: agent}
+	code, reply := post(t, srv, listedURL, listed(testRunID, "\"dryRun\":false,\"paths\":[\"/base/b\xff\"]"))
+	if code != http.StatusBadRequest || reply.Error == "" || reply.Results != nil || len(agent.removedPaths) != 0 {
+		t.Fatalf("%d %+v, removed %q", code, reply, agent.removedPaths)
+	}
+}
+
 func TestListedWaiterKeepsNoBody(t *testing.T) {
 	path := `"/base/` + strings.Repeat("x", 4000) + `"`
 	body := listed(testRunID, `"dryRun":false,"paths":[`+path+strings.Repeat(","+path, 999)+`]`)

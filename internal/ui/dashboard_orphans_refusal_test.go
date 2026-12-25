@@ -7,13 +7,14 @@ import (
 )
 
 // A refusal answers one request. A re-send can reach another agent after the
-// first one deleted, so the page must not say that nothing was deleted.
+// first one deleted, also a restarted agent, so the page must not say that
+// nothing was deleted.
 func TestWholeRequestRefusalSaysOnlyWhatIsKnown(t *testing.T) {
 	runOrphanPage(t, `
-const known = 'This agent refused the request and deleted nothing for it. If an earlier attempt reached another agent, directories may already be gone; the list has been refreshed — check it.';
+const known = 'This agent refused the request and deleted nothing for it. An earlier attempt may already have deleted directories; the list has been refreshed — check it.';
 for (const [status, body] of [[400, { error: 'agent not available' }], [403, { error: 'dry-run mode' }], [409, { error: 'standby' }],
     [413, { error: 'too many paths' }], [422, { error: 'reused', code: 'request_id_reused' }],
-    [429, { error: 'too many runs', code: 'too_many_runs' }], [429, { error: 'busy decoding', code: 'too_many_requests' }],
+    [429, { error: 'too many runs', code: 'too_many_runs' }],
     [500, { error: 'list PVs: boom', code: 'scan_failed' }]]) {
   orphans = [orphan('a'), orphan('b')];
   await fetchOrphans();
@@ -30,7 +31,7 @@ for (const [status, body] of [[400, { error: 'agent not available' }], [403, { e
   assert.ok(text('orphanSelectionNotice').includes('/x/a') && !text('orphanSelectionNotice').includes('/x/b'), status + ' ' + text('orphanSelectionNotice'));
   toggleLanguage();
   await settle();
-  assert.ok(result().text.includes('다른 에이전트') && !result().text.includes('아무것도 삭제하지 않았습니다'), result().text);
+  assert.ok(result().text.includes('앞선 시도에서 디렉토리가 이미 삭제되었을 수 있습니다') && !result().text.includes('아무것도 삭제하지 않았습니다'), result().text);
   toggleLanguage();
   await settle();
   tick('b');
@@ -53,7 +54,8 @@ assert.ok(result().text.includes('could not be refreshed') && !result().text.inc
 func TestUnsupportedAndUnknownReportDroppedSelection(t *testing.T) {
 	runOrphanPage(t, `
 for (const [status, body] of [[404, { error: 'no such route' }], [502, { error: 'bad gateway' }],
-    [429, { error: 'still running', code: 'run_in_progress' }]]) {
+    [429, { error: 'still running', code: 'run_in_progress' }],
+    [429, { error: 'busy decoding', code: 'too_many_requests' }]]) {
   orphans = [orphan('a'), orphan('b')];
   await fetchOrphans();
   tick('a', 'b');
@@ -69,7 +71,10 @@ for (const [status, body] of [[404, { error: 'no such route' }], [502, { error: 
   await run;
   await settle();
   assert.ok(text('orphanSelectionNotice').includes('/x/a') && !text('orphanSelectionNotice').includes('/x/b'), status + ' ' + text('orphanSelectionNotice'));
-  if (status !== 404) assert.ok(result().text.startsWith('Outcome unknown'), result().text);
+  if (status !== 404) {
+    const r = result().text;
+    assert.ok(r.startsWith('Outcome unknown') && r.includes('The list has been refreshed') && !r.includes('deleted nothing'), r);
+  }
 }
 `)
 }
@@ -193,5 +198,33 @@ assert.deepStrictEqual(sent()[0].body.paths, paths('a'));
 await showCleanupConfirmPanel();
 assert.notStrictEqual(panel(), 'flex');
 assert.ok(result().text.includes('1 cannot be deleted from the dashboard') && !result().text.includes('past its grace period yet'), result().text);
+`)
+}
+
+// A broken name may arrive equal to a real one; only the real one is sent.
+func TestDeleteSelectedLeavesOutTheAlteredTwinOfAName(t *testing.T) {
+	runOrphanPage(t, `
+orphans = [orphan('b\ufffd', { invalidName: true }), orphan('b\ufffd')];
+await fetchOrphans();
+tick('b\ufffd');
+await deleteSelectedOrphans();
+assert.strictEqual(listed().length, 1);
+await confirmDelete();
+assert.deepStrictEqual(sent()[0].body.paths, paths('b\ufffd'));
+`)
+}
+
+func TestSelectionWhoseNameBecomesInvalidIsDroppedAndReported(t *testing.T) {
+	runOrphanPage(t, `
+orphans = [orphan('b\ufffd')];
+await fetchOrphans();
+tick('b\ufffd');
+// The real directory is gone and one with a broken name arrives as the same path.
+orphans = [orphan('b\ufffd', { invalidName: true })];
+await fetchOrphans();
+assert.ok(text('orphanSelectionNotice').includes('/x/b\ufffd'), text('orphanSelectionNotice'));
+orphans = [orphan('b\ufffd')];
+await fetchOrphans();
+assert.deepStrictEqual(checked(), []);
 `)
 }

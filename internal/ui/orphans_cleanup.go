@@ -29,6 +29,7 @@ import (
 	"regexp"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // Limits of a listed deletion.
@@ -293,13 +294,18 @@ func (ui *Server) readListedRequest(w http.ResponseWriter, r *http.Request) (lis
 		RequestID string          `json:"requestId"`
 		Paths     json.RawMessage `json:"paths"`
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxListedBody))
-	if err := dec.Decode(&req); err != nil {
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxListedBody))
+	if err != nil {
 		refuseBody(w, err, "invalid request body")
 		return listedRequest{}, false
 	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		refuseBody(w, err, "invalid request body")
+	// The decoder replaces a bad byte with U+FFFD, which may name a sibling.
+	if !utf8.Valid(data) {
+		writeError(w, http.StatusBadRequest, "request body is not valid UTF-8")
+		return listedRequest{}, false
+	}
+	if err := json.Unmarshal(data, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
 		return listedRequest{}, false
 	}
 	var paths []string

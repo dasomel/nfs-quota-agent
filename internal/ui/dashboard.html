@@ -1332,10 +1332,10 @@
                 invalidName: "cannot be deleted from the dashboard — remove it on the host",
                 cleanupUnnamed: "{unnamed} cannot be deleted from the dashboard (name is not valid UTF-8) — remove on the host.",
                 scanFailed: "Scan failed: {error}",
-                deleteUnsupported: "This agent does not support deleting listed directories, so nothing was sent to be deleted by it. Reload the page or upgrade the agent.",
+                deleteUnsupported: "This agent does not support deleting listed directories, so nothing was sent to be deleted by it. An earlier attempt may already have deleted directories. Reload the page or upgrade the agent.",
                 deleteSummary: "This deletion already finished: {deleted} deleted, {left} not deleted (a failed one may be partly removed). The result is too large to show in full. Check the list before trying again.",
-                deleteRefused: "This agent refused the request and deleted nothing for it. If an earlier attempt reached another agent, directories may already be gone; the list has been refreshed — check it. Reason: {error}",
-                deleteRefusedStale: "This agent refused the request and deleted nothing for it. If an earlier attempt reached another agent, directories may already be gone; the list could not be refreshed — refresh it and check before trying again. Reason: {error}",
+                deleteRefused: "This agent refused the request and deleted nothing for it. An earlier attempt may already have deleted directories; the list has been refreshed — check it. Reason: {error}",
+                deleteRefusedStale: "This agent refused the request and deleted nothing for it. An earlier attempt may already have deleted directories; the list could not be refreshed — refresh it and check before trying again. Reason: {error}",
                 deleteUnknown: "Outcome unknown: the server may have deleted some or all of the {total} {total:directory|directories} ({error}).",
                 listRefreshed: "The list has been refreshed.",
                 listNotRefreshed: "The list could not be refreshed yet; refresh before trying again.",
@@ -1564,10 +1564,10 @@
                 invalidName: "대시보드에서 삭제할 수 없습니다 — 호스트에서 제거하세요",
                 cleanupUnnamed: "{unnamed}개는 대시보드에서 삭제할 수 없습니다(이름이 올바른 UTF-8이 아님) — 호스트에서 제거하세요.",
                 scanFailed: "스캔에 실패했습니다: {error}",
-                deleteUnsupported: "이 에이전트는 나열한 디렉토리만 삭제하는 기능을 지원하지 않아, 이 에이전트에는 삭제 요청이 전달되지 않았습니다. 페이지를 새로 고치거나 에이전트를 업그레이드하세요.",
+                deleteUnsupported: "이 에이전트는 나열한 디렉토리만 삭제하는 기능을 지원하지 않아, 이 에이전트에는 삭제 요청이 전달되지 않았습니다. 앞선 시도에서 디렉토리가 이미 삭제되었을 수 있습니다. 페이지를 새로 고치거나 에이전트를 업그레이드하세요.",
                 deleteSummary: "이 삭제 작업은 이미 끝났습니다. {deleted}개 삭제, {left}개는 삭제하지 못했습니다(실패한 항목은 일부만 삭제되었을 수 있습니다). 결과가 너무 커서 전부 표시할 수 없습니다. 다시 시도하기 전에 목록을 확인하세요.",
-                deleteRefused: "이 에이전트는 요청을 거부했으며 이 요청으로는 아무것도 지우지 않았습니다. 앞선 시도가 다른 에이전트에 도달했다면 디렉토리가 이미 삭제되었을 수 있습니다. 목록을 새로 고쳤으니 확인하세요. 사유: {error}",
-                deleteRefusedStale: "이 에이전트는 요청을 거부했으며 이 요청으로는 아무것도 지우지 않았습니다. 앞선 시도가 다른 에이전트에 도달했다면 디렉토리가 이미 삭제되었을 수 있습니다. 목록을 새로 고치지 못했으니 새로 고쳐 확인한 뒤 다시 시도하세요. 사유: {error}",
+                deleteRefused: "이 에이전트는 요청을 거부했으며 이 요청으로는 아무것도 지우지 않았습니다. 앞선 시도에서 디렉토리가 이미 삭제되었을 수 있습니다. 목록을 새로 고쳤으니 확인하세요. 사유: {error}",
+                deleteRefusedStale: "이 에이전트는 요청을 거부했으며 이 요청으로는 아무것도 지우지 않았습니다. 앞선 시도에서 디렉토리가 이미 삭제되었을 수 있습니다. 목록을 새로 고치지 못했으니 새로 고쳐 확인한 뒤 다시 시도하세요. 사유: {error}",
                 deleteUnknown: "결과를 알 수 없습니다. 서버가 디렉토리 {total}개 중 일부 또는 전부를 삭제했을 수 있습니다 ({error}).",
                 listRefreshed: "목록을 새로 고쳤습니다.",
                 listNotRefreshed: "아직 목록을 새로 고치지 못했습니다. 다시 시도하기 전에 새로 고치세요.",
@@ -3013,7 +3013,7 @@
 
         // Statuses with which the server answers only before deleting anything.
         const REFUSAL_STATUSES = [400, 403, 409, 413];
-        const REFUSAL_CODES = ['scan_failed', 'too_many_runs', 'too_many_requests', 'request_id_reused'];
+        const REFUSAL_CODES = ['scan_failed', 'too_many_runs', 'request_id_reused'];
 
         // getRandomValues, unlike randomUUID, also works over plain HTTP.
         function newRequestId() {
@@ -3048,8 +3048,9 @@
                 if (response.ok && data.code === 'result_too_large') {
                     return { summary: { deleted: data.cleaned, left: data.notDeleted } };
                 }
-                // The codes are the agent's own, so a proxy's 429 stays unknown, as
-                // does run_in_progress: that run may be deleting.
+                // The codes are the agent's own, so a proxy's 429 stays unknown. So
+                // do run_in_progress and too_many_requests (sent before the request
+                // ID is read): a run of this request may be deleting.
                 const refused = REFUSAL_STATUSES.includes(response.status) || REFUSAL_CODES.includes(data.code);
                 if (refused && data.error) return { refused: data.error };
                 return { unknown: 'HTTP ' + response.status };
@@ -3162,8 +3163,8 @@
                         showCleanupResult(() => translations[currentLang].deleteUnsupported, 'error');
                         await refresh();
                     } else if (outcome.refused) {
-                        // A re-send may have reached this agent after another
-                        // one deleted: say only what this answer tells.
+                        // A re-send may have reached this agent after an earlier
+                        // attempt deleted: say only what this answer tells.
                         let refreshed = false;
                         showCleanupResult(() => fillMessage(refreshed ? 'deleteRefused' : 'deleteRefusedStale',
                             { error: outcome.refused }), 'error');

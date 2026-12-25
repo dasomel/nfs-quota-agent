@@ -431,6 +431,12 @@ for (const answer of [[200, new SyntaxError('Unexpected token <'), 'text/html; c
   const r = result();
   assert.strictEqual(r.color, 'var(--color-status-critical)', r.text);
   assert.ok(r.text.includes('does not support') && r.text.includes('nothing was sent to be deleted'), r.text);
+  assert.ok(r.text.includes('An earlier attempt may already have deleted directories'), r.text);
+  toggleLanguage();
+  await settle();
+  assert.ok(result().text.includes('앞선 시도에서 디렉토리가 이미 삭제되었을 수 있습니다'), result().text);
+  toggleLanguage();
+  await settle();
   assert.ok(!/unknown|successfully/i.test(r.text), r.text);
 }
 assert.ok(posts.every(p => p.url === '/api/orphans/delete-listed'));
