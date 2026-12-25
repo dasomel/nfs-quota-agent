@@ -722,7 +722,7 @@
             left: 0;
             box-sizing: border-box;
             max-width: 100cqw;
-            padding: 8px 24px 8px 48px;
+            padding: 0 24px 8px 48px;
             max-height: 300px;
             overflow-y: auto;
         }
@@ -732,6 +732,7 @@
             padding: 6px 12px;
             border-radius: var(--rounding-sm);
             font-size: 13px;
+            scroll-margin-top: 90px; /* clear of the sticky pager */
         }
         .file-item:hover {
             background: var(--color-row-hover);
@@ -759,6 +760,21 @@
             margin-bottom: 16px;
         }
 
+        .pager { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: var(--spacing-lg);
+            font-size: 0.875rem; color: var(--color-ink-secondary); }
+        .pager button:disabled { background: var(--color-disabled-bg); color: var(--color-disabled-text); cursor: not-allowed; }
+        .pager .filter-select { padding: 2px 6px; }
+        /* Inside a card or a file list the pager brings its own spacing. */
+        .pager.inset { margin: 0; padding: 8px 16px; }
+        .pager-buttons { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; }
+        .pager-buttons button { min-width: 28px; min-height: 28px; }
+        .pager-page-short { display: none; }
+        /* A wide table scrolls sideways; its upper pager stays in view. */
+        .table-container > .pager { position: sticky; left: 0; }
+        /* The rows of a file list scroll under its pager. */
+        .file-list .pager { position: sticky; top: 0; z-index: 1; background: var(--color-surface); }
+        .file-list > :first-child:not(.pager) { margin-top: 8px; }
+
         #orphanCard { overflow-x: visible; }
         .orphan-scroll { overflow-x: auto; }
         /* !important: these buttons set their own colors. A busy one still says what it does. */
@@ -775,7 +791,7 @@
             /* Narrow screens: chips and the list come before the disk summary. */
             #tab-quotas.active { display: flex; flex-direction: column; }
             #tab-quotas > .disk-line { order: 1; }
-            #tab-quotas > .table-container, #tab-quotas > #chartsPanel { order: 2; min-width: 0; }
+            #tab-quotas > .table-container, #tab-quotas > #pager-quota, #tab-quotas > #chartsPanel { order: 2; min-width: 0; }
             .search-input {
                 width: 100%;
                 margin-top: 12px;
@@ -784,6 +800,15 @@
                 flex-direction: column;
                 align-items: flex-start;
             }
+        }
+        @media (max-width: 480px) {
+            .pager, .pager-buttons { gap: 4px; }
+            .pager.inset { padding: 8px; }
+            .pager-range { flex-basis: 100%; }
+            /* Still read out: the page phrase and the name of the select. */
+            .pager-page-short { display: inline; }
+            .pager-page-full, .pager-size-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+            .file-list { padding-left: 12px; padding-right: 12px; }
         }
         @media (prefers-reduced-motion: reduce) {
             *, *::before, *::after {
@@ -870,6 +895,7 @@
 
         <div id="fileAnnounce" class="sr-only" role="status"></div>
         <div id="recoveryAnnounce" class="sr-only" role="status"></div>
+        <div id="pageAnnounce" class="sr-only" role="status"></div>
 
         <div id="tab-quotas" class="tab-content active" role="tabpanel" aria-labelledby="tab-btn-quotas" tabindex="0">
         <div role="status">
@@ -900,17 +926,21 @@
                 <button type="button" class="btn-ghost" id="attentionMore" style="display:none;" onclick="toggleAttention()"></button>
             </div>
             <div class="attention-note" id="attentionNote" style="display:none;" data-i18n="pvStatusUnavailable">Volume apply status is unavailable, so failed volumes cannot be listed here.</div>
+            <nav class="pager inset" id="pager-attention-top" style="display:none"></nav>
             <div id="attentionBody"><div class="loading" data-i18n="loading">Loading...</div></div>
+            <nav class="pager" id="pager-attention" style="display:none"></nav>
         </section>
 
         <div class="table-container files-scroll">
             <div class="table-header">
                 <h2 class="table-title" id="quotasTitle" tabindex="-1" data-i18n="tableTitleQuotas">Directory Quotas</h2>
-                <div style="display: flex; gap: 8px; align-items: center;">
-                    <button onclick="exportQuotasCSV()" class="theme-toggle" style="font-size: 0.875rem; padding: 6px 12px;"><span aria-hidden="true">📥 </span><span data-i18n="btnExportCSV">Export CSV</span></button>
+                <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+                    <span class="secondary" id="exportNote" data-i18n="exportNote">CSV has every volume, whatever the page or filter.</span>
+                    <button onclick="exportQuotasCSV()" aria-describedby="exportNote" class="theme-toggle" style="font-size: 0.875rem; padding: 6px 12px;"><span aria-hidden="true">📥 </span><span data-i18n="btnExportCSV">Export CSV</span></button>
                     <input type="text" class="search-input" id="searchInput" placeholder="Search directories..." data-i18n-placeholder="searchPlaceholder" aria-label="Search volumes" data-i18n-aria="searchLabel">
                 </div>
             </div>
+            <nav class="pager inset" id="pager-quota-top" style="display:none"></nav>
             <table id="quotaTableEl">
                 <thead>
                     <tr>
@@ -929,6 +959,7 @@
                 </tbody>
             </table>
         </div>
+        <nav class="pager" id="pager-quota" style="display:none"></nav>
 
         <details id="chartsPanel">
             <summary data-i18n="chartsTitle">Charts</summary>
@@ -973,6 +1004,7 @@
                     <h2 class="table-title" id="orphansTitle" tabindex="-1" data-i18n="tableTitleOrphans">Orphaned Directories</h2>
                     <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
                         <span id="orphanInfo" style="color: var(--color-ink-muted); font-size: 0.875rem;"></span>
+                        <span id="orphanSelectionInfo" class="secondary"></span>
                         <button id="scanBtn" onclick="scanOrphans()" class="btn-solid btn-accent btn-caps"><span aria-hidden="true">🔍 </span><span data-i18n="btnScanNow">Scan Now</span></button>
                         <button id="cleanUpBtn" onclick="showCleanupConfirmPanel(event)" class="btn-solid btn-warn btn-caps"><span aria-hidden="true">🧹 </span><span data-i18n="btnCleanUp">Clean Up</span></button>
                         <button id="deleteSelectedBtn" onclick="deleteSelectedOrphans(event)" class="btn-solid btn-danger" style="display:none; padding:8px 16px;"><span aria-hidden="true">🗑️ </span><span data-i18n="btnDeleteSelected">Delete Selected</span> (<span id="selectedCount">0</span>)</button>
@@ -1006,6 +1038,8 @@
                 <div role="status">
                     <div id="orphanSelectionNotice" style="display: none; padding: 12px 16px; overflow-wrap: anywhere; color: var(--color-status-warning);"></div>
                 </div>
+                <div id="orphanLockNotice" class="attention-note" style="display: none;" data-i18n="selectionLocked">Selection is locked while the confirmation is open. Press Cancel to change it.</div>
+                <nav class="pager inset" id="pager-orphan-top" style="display:none"></nav>
                 <div class="orphan-scroll files-scroll">
                 <table>
                     <thead>
@@ -1024,6 +1058,7 @@
                     </tbody>
                 </table>
                 </div>
+                <nav class="pager inset" id="pager-orphan" style="display:none"></nav>
             </div>
         </div>
 
@@ -1094,6 +1129,7 @@
                     <span id="trendInfo" style="color: var(--color-ink-muted); font-size: 0.875rem;"></span>
                 </div>
                 <div id="trendCoverageNote" class="attention-note" style="display: none;"></div>
+                <nav class="pager inset" id="pager-trend-top" style="display:none"></nav>
                 <table>
                     <thead>
                         <tr>
@@ -1111,6 +1147,7 @@
                     </tbody>
                 </table>
             </div>
+            <nav class="pager" id="pager-trend" style="display:none"></nav>
         </div>
 
         <div id="tab-policies" class="tab-content" role="tabpanel" aria-labelledby="tab-btn-policies" tabindex="0">
@@ -1131,6 +1168,7 @@
                     <h2 class="table-title" id="policiesTitle" tabindex="-1" data-i18n="tableTitlePolicies">Namespace Policies</h2>
                     <span id="policyCount" style="color: var(--color-ink-muted); font-size: 0.875rem;"></span>
                 </div>
+                <nav class="pager inset" id="pager-policy-top" style="display:none"></nav>
                 <table>
                     <thead>
                         <tr>
@@ -1147,11 +1185,13 @@
                     </tbody>
                 </table>
             </div>
+            <nav class="pager" id="pager-policy" style="display:none"></nav>
             <div class="table-container">
                 <div class="table-header">
                     <h2 class="table-title" id="violationsTitle" tabindex="-1" data-i18n="tableTitleViolations">Policy Violations</h2>
                     <span id="violationCount" style="color: var(--color-ink-muted); font-size: 0.875rem;"></span>
                 </div>
+                <nav class="pager inset" id="pager-violation-top" style="display:none"></nav>
                 <table>
                     <thead>
                         <tr>
@@ -1168,6 +1208,7 @@
                     </tbody>
                 </table>
             </div>
+            <nav class="pager" id="pager-violation" style="display:none"></nav>
         </div>
 
         <div id="tab-quotapolicies" class="tab-content" role="tabpanel" aria-labelledby="tab-btn-quotapolicies" tabindex="0">
@@ -1182,6 +1223,7 @@
                     <h2 class="table-title" id="quotaPoliciesTitle" tabindex="-1" data-i18n="tableTitleQuotaPolicies">Quota Policies</h2>
                     <span id="quotaPolicyCount" style="color: var(--color-ink-muted); font-size: 0.875rem;"></span>
                 </div>
+                <nav class="pager inset" id="pager-quotaPolicy-top" style="display:none"></nav>
                 <table>
                     <thead>
                         <tr>
@@ -1203,6 +1245,7 @@
                     </tbody>
                 </table>
             </div>
+            <nav class="pager" id="pager-quotaPolicy" style="display:none"></nav>
         </div>
 
         <div id="tab-audit" class="tab-content" role="tabpanel" aria-labelledby="tab-btn-audit" tabindex="0">
@@ -1719,7 +1762,27 @@
                 keyArrows: "On the tab bar: previous or next tab (Home, End: first, last)",
                 searchLabel: "Search volumes",
                 chipsLabel: "Filter by state",
-                selectAllLabel: "Select all deletable directories",
+                pagerLabel: "Pages of {list}",
+                pagerTopLabel: "Pages of {list}, top",
+                pagerBottomLabel: "Pages of {list}, bottom",
+                rowMoved: "{name} moved to another page.",
+                selectionLocked: "Selection is locked while the confirmation is open. Press Cancel to change it.",
+                pageFirst: "First page",
+                pagePrev: "Previous page",
+                pageNext: "Next page",
+                pageLast: "Last page",
+                pageSizeLabel: "Rows per page",
+                pageOf: "Page {page} of {pages}",
+                pageRange: "{from}–{to} of {count}",
+                pageHidden: "; {n} hidden by the filter",
+                pageReset: "Back to page 1 of {pages}.",
+                pageMoved: "That page no longer exists. Showing the last page, {page} of {pages}.",
+                selectionCount: "{total} selected, {off} not on this page",
+                exportNote: "CSV has every volume, whatever the page or filter.",
+                auditLatest: "{n} latest entries (the limit); older entries may exist",
+                auditAll: "{n} entries (all that match in the current log file; earlier entries may be in rotated files)",
+                auditSkipped: "{n} {n:line|lines} in the current log file could not be read (not limited to this filter).",
+                selectAllLabel: "Select all deletable directories on this page",
                 selectOrphan: "Select {name}",
                 auditActionLabel: "Filter by action",
                 auditLimitLabel: "Number of entries",
@@ -2003,7 +2066,27 @@
                 keyArrows: "탭 목록에서: 이전/다음 탭 (Home, End: 처음/마지막)",
                 searchLabel: "볼륨 검색",
                 chipsLabel: "상태로 거르기",
-                selectAllLabel: "삭제 가능한 디렉토리 모두 선택",
+                pagerLabel: "{list} 페이지",
+                pagerTopLabel: "{list} 페이지 (위)",
+                pagerBottomLabel: "{list} 페이지 (아래)",
+                rowMoved: "{name} 항목이 다른 페이지로 옮겨졌습니다.",
+                selectionLocked: "확인 창이 열려 있는 동안에는 선택을 바꿀 수 없습니다. 바꾸려면 취소를 누르세요.",
+                pageFirst: "첫 페이지",
+                pagePrev: "이전 페이지",
+                pageNext: "다음 페이지",
+                pageLast: "마지막 페이지",
+                pageSizeLabel: "페이지당 행 수",
+                pageOf: "{pages}페이지 중 {page}페이지",
+                pageRange: "{count}개 중 {from}–{to}",
+                pageHidden: ", 필터로 {n}개 숨김",
+                pageReset: "1페이지로 돌아왔습니다(전체 {pages}페이지).",
+                pageMoved: "보던 페이지가 없어져 마지막 페이지를 표시합니다({pages}페이지 중 {page}페이지).",
+                selectionCount: "{total}개 선택, 그중 {off}개는 이 페이지에 없음",
+                exportNote: "CSV에는 페이지·필터와 관계없이 모든 볼륨이 담깁니다.",
+                auditLatest: "{n}개 최신 항목(조회 한도). 더 오래된 항목이 있을 수 있음",
+                auditAll: "{n}개 항목(현재 로그 파일에서 조건에 맞는 전체이며, 이전 항목은 교체된 로그 파일에 있을 수 있음)",
+                auditSkipped: "현재 로그 파일의 {n}줄은 읽지 못했습니다(이 필터에 한정되지 않음).",
+                selectAllLabel: "이 페이지의 삭제 가능한 디렉토리 모두 선택",
                 selectOrphan: "{name} 선택",
                 auditActionLabel: "작업으로 거르기",
                 auditLimitLabel: "항목 수",
@@ -2345,6 +2428,8 @@
         // Replaces a table's content only when it changes, and then puts the
         // keyboard and the scroll positions of inner lists back where they were.
         const renderedHTML = new WeakMap();
+        // Inner lists keep their position while their row is on another page.
+        const scrollMemory = new WeakMap();
         function setHTML(el, html) {
             if (renderedHTML.get(el) === html) return;
             const held = holdsFocus(el);
@@ -2353,12 +2438,270 @@
             // hands the keyboard to the nearest thing around it that has one.
             if (holder && holder.closest) holder = holder.closest('[data-focus]');
             const focused = holder && holder.dataset ? holder.dataset.focus : undefined;
-            const scrolls = new Map(Array.from(el.querySelectorAll('[data-scroll]'), n => [n.dataset.scroll, n.scrollTop]));
+            const scrolls = scrollMemory.get(el) || new Map();
+            scrollMemory.set(el, scrolls);
+            el.querySelectorAll('[data-scroll]').forEach(n => scrolls.set(n.dataset.scroll, n.scrollTop));
             el.innerHTML = html;
             renderedHTML.set(el, html);
             if (scrolls.size) el.querySelectorAll('[data-scroll]').forEach(n => { n.scrollTop = scrolls.get(n.dataset.scroll) || 0; });
-            if (held) moveFocus(focused === undefined ? null
-                : Array.from(el.querySelectorAll('[data-focus]')).find(n => n.dataset.focus === focused));
+            if (held) moveFocus(...focusTargets(el, focused));
+        }
+
+        // The control with this identity, then, for a pager button that is now
+        // disabled or gone, the controls of the same pager that still work.
+        const PAGER_SIBLINGS = { first: ['next', 'last', 'size'], prev: ['next', 'last', 'size'],
+            next: ['prev', 'first', 'size'], last: ['prev', 'first', 'size'] };
+        function focusTargets(el, focused) {
+            if (focused === undefined) return [];
+            const at = focused.lastIndexOf(':');
+            const siblings = focused.startsWith('pager:') ? PAGER_SIBLINGS[focused.slice(at + 1)] || [] : [];
+            const nodes = Array.from(el.querySelectorAll('[data-focus]'));
+            return [focused, ...siblings.map(where => focused.slice(0, at + 1) + where)]
+                .map(key => nodes.find(n => n.dataset.focus === key));
+        }
+
+        // D45: lists are paginated in the page, after search, filter and sort, so
+        // counts, summaries, selection and CSV keep reading the whole list and the
+        // API stays as it is. Cost: the whole list is still fetched and sorted on
+        // every refresh. Escape hatch: a larger page size.
+        const PAGE_SIZES = [25, 50, 100, 200];
+        const savedPageSize = Number(localStorage.getItem('pageSize'));
+        let pageSize = PAGE_SIZES.includes(savedPageSize) ? savedPageSize : 50;
+        // body holds the rows; id and name are of a row whose controls can have the
+        // keyboard.
+        const LISTS = {
+            attention: { label: 'attentionTitle', heading: 'attentionTitle', redraw: () => renderAttention(),
+                body: 'attentionBody', id: q => q.pvName, name: q => q.pvcName ? q.namespace + '/' + q.pvcName : q.directory || q.pvName },
+            quota: { label: 'tableTitleQuotas', heading: 'quotasTitle', redraw: () => applyQuotaView(),
+                body: 'quotaTable', id: q => rowKey(q), name: q => q.directory || q.pvName },
+            orphan: { label: 'tableTitleOrphans', heading: 'orphansTitle', redraw: () => showOrphans(),
+                body: 'orphanTable', id: o => o.path, name: o => o.dirName },
+            trend: { label: 'tableTitleTrends', heading: 'trendsTitle', redraw: () => renderTrends(sorted(allTrends, trendSort)), body: 'trendTable' },
+            policy: { label: 'tableTitlePolicies', heading: 'policiesTitle', redraw: () => renderPolicies(sorted(allPolicies, policySort)), body: 'policyTable' },
+            violation: { label: 'tableTitleViolations', heading: 'violationsTitle', redraw: () => renderViolations(sorted(allViolations, violationSort)), body: 'violationTable' },
+            quotaPolicy: { label: 'tableTitleQuotaPolicies', heading: 'quotaPoliciesTitle', redraw: () => renderQuotaPolicies(sorted(allQuotaPolicies, quotaPolicySort)),
+                body: 'quotaPolicyTable', id: p => p.namespace + '/' + p.name, name: p => p.namespace + '/' + p.name },
+        };
+        const pageStates = Object.create(null);
+        const newPageState = () => ({ page: 1, pages: 1, from: 1, count: 0, key: undefined, moved: false });
+        const pageState = name => pageStates[name] || (pageStates[name] = newPageState());
+
+        function sorted(rows, sort) {
+            return [...rows].sort((a, b) => sortCompare(a, b, sort.field, sort.order));
+        }
+
+        // A live region says nothing when its text is set to what it holds, so a
+        // repeated message is cleared first and set on the next tick.
+        let pendingPageMessage;
+        function sayPage(message) {
+            const region = document.getElementById('pageAnnounce');
+            clearTimeout(pendingPageMessage);
+            if (region.textContent !== message) {
+                region.textContent = message;
+                return;
+            }
+            region.textContent = '';
+            pendingPageMessage = setTimeout(() => { region.textContent = message; });
+        }
+
+        // Said only for a change of page, never for a routine refresh.
+        function announcePage(state, list, message) {
+            sayPage(list + ': ' + fillMessage(message, state));
+        }
+
+        // The rows of the current page. key names the search, filter and sort: a
+        // new one starts at page 1. A page the data no longer reaches becomes the
+        // last one.
+        function takePage(state, rows, key, list) {
+            const pages = Math.max(1, Math.ceil(rows.length / pageSize));
+            let said = '';
+            if (state.key !== undefined && state.key !== key) {
+                if (state.page > 1) said = 'pageReset';
+                state.page = 1;
+                state.moved = false;
+            }
+            state.key = key;
+            if (state.page > pages) {
+                state.page = pages;
+                state.moved = true;
+                said = 'pageMoved';
+            }
+            const start = (state.page - 1) * pageSize;
+            Object.assign(state, { pages, from: start + 1, count: rows.length });
+            if (said) announcePage(state, list, said);
+            return rows.slice(start, start + pageSize);
+        }
+
+        // id names the pager for focus, data says which list its controls act on.
+        function pagerHTML(id, data, state, total) {
+            const dict = translations[currentLang];
+            const num = n => n.toLocaleString(currentLang);
+            let range = fillMessage('pageRange', { from: num(state.count ? state.from : 0),
+                to: num(Math.min(state.from + pageSize - 1, state.count)), count: num(state.count) });
+            if (total > state.count) range += fillMessage('pageHidden', { n: num(total - state.count) });
+            const button = (where, label, sign, off) => '<button type="button" class="btn-ghost" ' + data + ' data-to="' + where +
+                '" data-focus="' + esc('pager:' + id + ':' + where) + '" aria-label="' + esc(dict[label]) + '" title="' + esc(dict[label]) +
+                '" onclick="goToPage(this)"' + (off ? ' disabled' : '') + '><span aria-hidden="true">' + sign + '</span></button>';
+            const first = state.page <= 1, last = state.page >= state.pages;
+            // One page needs no buttons; the size still applies to a longer list.
+            const buttons = state.pages <= 1 ? '' : '<span class="pager-buttons">' +
+                button('first', 'pageFirst', '«', first) + button('prev', 'pagePrev', '‹', first) +
+                // Narrow screens show the short form; the phrase stays the name.
+                '<span aria-current="page"><span class="pager-page-full">' + esc(fillMessage('pageOf', state)) +
+                '</span><span class="pager-page-short" aria-hidden="true">' + esc(state.page + ' / ' + state.pages) + '</span></span>' +
+                button('next', 'pageNext', '›', last) + button('last', 'pageLast', '»', last) + '</span>';
+            return '<span class="pager-range">' + esc(range) + '</span>' +
+                (state.moved ? '<span>' + esc(fillMessage('pageMoved', state)) + '</span>' : '') + buttons +
+                '<label><span class="pager-size-text">' + esc(dict.pageSizeLabel) + '</span> <select class="filter-select" ' + data +
+                ' data-focus="' + esc('pager:' + id + ':size') + '" onchange="setPageSize(this)">' + PAGE_SIZES.map(n =>
+                '<option value="' + n + '"' + (n === pageSize ? ' selected' : '') + '>' + n + '</option>').join('') + '</select></label>';
+        }
+
+        // Each list has a pager above and one below. total counts the list before
+        // the filter. A list that fits the smallest page, or shows no row, has none.
+        const PAGER_ENDS = [['-top', 'pagerTopLabel'], ['', 'pagerBottomLabel']];
+        function renderPager(name, total) {
+            const dict = translations[currentLang];
+            const { label, heading } = LISTS[name];
+            const state = pageState(name);
+            for (const [end, named] of PAGER_ENDS) {
+                const nav = document.getElementById('pager-' + name + end);
+                if (total <= PAGE_SIZES[0] || !state.count) {
+                    rescueFocus(nav, document.getElementById(heading));
+                    nav.style.display = 'none';
+                    setHTML(nav, '');
+                    continue;
+                }
+                nav.setAttribute('aria-label', fillMessage(named, { list: dict[label] }));
+                nav.style.display = '';
+                setHTML(nav, pagerHTML(name + end, 'data-list="' + name + '"', state, total));
+            }
+        }
+
+        // The row, among rows, whose control holds the keyboard.
+        function focusedRow(name, rows) {
+            const { body, id } = LISTS[name];
+            if (!id || !holdsFocus(document.getElementById(body))) return;
+            const active = document.activeElement;
+            const holder = (active.closest && active.closest('[data-focus], [data-copy]')) || active;
+            const key = holder.dataset && (holder.dataset.focus || holder.dataset.copy);
+            if (!key) return;
+            return rows.find(row => {
+                const own = id(row);
+                return Boolean(own) && (['', 'row:', 'list:', 'check:'].some(kind => key === kind + own) ||
+                    key.startsWith('copy:' + own + ':') || (key.startsWith('pager:files:') && key.includes(':' + own + ':')));
+            });
+        }
+
+        // The page of one list, with its pagers. A refresh that moves the focused
+        // row to another page says so; the page does not follow it, and the
+        // keyboard goes to the upper pager.
+        function pageRows(name, rows, key, total = rows.length) {
+            const state = pageState(name);
+            const held = focusedRow(name, rows);
+            const page = state.page;
+            const shown = takePage(state, rows, key, translations[currentLang][LISTS[name].label]);
+            // Collapsed, the attention list has no other page to go to.
+            const moved = held && state.page === page && !shown.includes(held) && (name !== 'attention' || attentionExpanded);
+            if (moved) sayPage(fillMessage('rowMoved', { name: LISTS[name].name(held) }));
+            renderPager(name, total);
+            if (moved) {
+                moveFocus(...focusTargets(document.getElementById('pager-' + name + '-top'), 'pager:' + name + '-top:next'),
+                    document.getElementById(LISTS[name].heading));
+            }
+            return shown;
+        }
+
+        const openFiles = control => openRows[control.dataset.kind].get(control.dataset.key);
+
+        // Only the operator's own page changes scroll, and never smoothly.
+        function bringIntoView(el, block = 'start') {
+            if (el.scrollIntoView) el.scrollIntoView({ block, behavior: 'instant' });
+        }
+
+        // D46: after the operator's own page or size change, the control in use is
+        // on screen. From the lower pager the keyboard moves to its twin above and
+        // the list shows from its start. Rejected: not scrolling there, which
+        // leaves the operator at the bottom of the new page. Cost: a size change
+        // does not keep a row further down in view.
+        function showListStart(name, control) {
+            const top = document.getElementById('pager-' + name + '-top');
+            const below = 'pager:' + name + ':';
+            const key = control.dataset.focus || '';
+            if (key.startsWith(below)) moveFocus(...focusTargets(top, 'pager:' + name + '-top:' + key.slice(below.length)));
+            bringIntoView(document.getElementById(LISTS[name].heading));
+            if (holdsFocus(top)) bringIntoView(document.activeElement, 'nearest');
+        }
+
+        function fileList(open) {
+            const table = document.getElementById(open.kind === 'quota' ? 'quotaTable' : 'orphanTable');
+            return Array.from(table.querySelectorAll('[data-scroll]')).find(n => n.dataset.scroll === open.key);
+        }
+
+        // The rows on screen of a list, or the files of an open row.
+        function pageNodes(list, open) {
+            if (open) {
+                const box = fileList(open);
+                return box && box.querySelectorAll ? Array.from(box.querySelectorAll('.file-item')) : [];
+            }
+            const body = document.getElementById(LISTS[list].body);
+            const box = list === 'attention' ? body.firstElementChild : body;
+            return Array.from((box && box.children) || []).filter(n => !(n.classList && n.classList.contains('file-list-row')));
+        }
+
+        // The index of the first of nodes below edge, the top of what is in view;
+        // with all of them above it, of the last.
+        function firstInView(nodes, open) {
+            const pager = open && fileList(open)?.querySelector?.('.pager');
+            const edge = pager && pager.getBoundingClientRect ? pager.getBoundingClientRect().bottom : 0;
+            const at = nodes.findIndex(n => n.getBoundingClientRect && n.getBoundingClientRect().bottom > edge);
+            if (at >= 0) return at;
+            return nodes.some(n => n.getBoundingClientRect) ? nodes.length - 1 : 0;
+        }
+
+        function goToPage(button) {
+            const { list, to } = button.dataset;
+            const open = list === 'files' ? openFiles(button) : null;
+            const state = open ? open.paging : pageState(list);
+            const target = to === 'first' ? 1 : to === 'last' ? state.pages : state.page + (to === 'next' ? 1 : -1);
+            state.page = Math.min(Math.max(target, 1), state.pages);
+            state.moved = false;
+            if (open) paintFiles(open, true);
+            else {
+                LISTS[list].redraw();
+                showListStart(list, button);
+            }
+            announcePage(state, open ? open.path : translations[currentLang][LISTS[list].label], 'pageOf');
+        }
+
+        // One size for every list, remembered. The list whose size control was used
+        // goes to the page holding the first row in view, and a file list keeps
+        // that file in view; the others keep their first row.
+        function setPageSize(select) {
+            const { list } = select.dataset;
+            const open = list === 'files' ? openFiles(select) : null;
+            const state = open ? open.paging : pageState(list);
+            const seen = state.from - 1 + firstInView(pageNodes(list, open), open);
+            pageSize = Number(select.value);
+            localStorage.setItem('pageSize', pageSize);
+            const resize = (paging, row) => {
+                paging.page = Math.floor(row / pageSize) + 1;
+                paging.moved = false;
+            };
+            const opened = [...openRows.quota.values(), ...openRows.orphan.values()].filter(other => other.paging);
+            opened.forEach(other => resize(other.paging, other.paging.from - 1));
+            Object.values(pageStates).forEach(paging => resize(paging, paging.from - 1));
+            resize(state, seen);
+            Object.keys(pageStates).forEach(name => LISTS[name].redraw());
+            opened.forEach(other => paintFiles(other));
+            if (!open) showListStart(list, select);
+            else {
+                const offset = seen % pageSize;
+                const row = offset ? pageNodes(list, open)[offset] : undefined;
+                if (row) bringIntoView(row, 'nearest');
+                else if (fileList(open)) fileList(open).scrollTop = 0;
+            }
+            announcePage(state, open ? open.path : translations[currentLang][LISTS[list].label], 'pageOf');
         }
 
         // helpers:start (no DOM; exercised by TestDashboardHelpers)
@@ -2979,9 +3322,12 @@
 
         const attentionTitle = () => document.getElementById('attentionTitle');
 
+        let attentionBeyond = 0; // items that are not on the rendered page
+
         function toggleAttention() {
             attentionExpanded = !attentionExpanded;
-            fitAttention();
+            pageState('attention').page = 1;
+            renderAttention(); // the pagers follow at once
         }
 
         // Shows the rows that end inside the first screen, or all of them once
@@ -2992,14 +3338,15 @@
             const items = list && list.children ? Array.from(list.children) : [];
             items.forEach(li => { li.hidden = false; });
             const cut = items.findIndex((li, i) => i >= 1 && li.getBoundingClientRect().bottom + window.scrollY > window.innerHeight);
-            if (cut < 0) rescueFocus(button, attentionTitle());
-            button.style.display = cut >= 0 ? '' : 'none';
+            const more = cut >= 0 || attentionBeyond > 0;
+            if (!more) rescueFocus(button, attentionTitle());
+            button.style.display = more ? '' : 'none';
             if (cut >= 0 && !attentionExpanded) items.slice(cut).forEach(li => {
                 rescueFocus(li, button);
                 li.hidden = true;
             });
             const dict = translations[currentLang];
-            button.textContent = attentionExpanded ? dict.showFewer : dict.showAll.replace('{n}', items.length);
+            button.textContent = attentionExpanded ? dict.showFewer : dict.showAll.replace('{n}', items.length + attentionBeyond);
             button.setAttribute('aria-expanded', String(attentionExpanded));
         }
 
@@ -3026,10 +3373,16 @@
                 if (held) moveFocus(attentionTitle());
                 // Without apply status an empty list is not "all clear".
                 body.innerHTML = pvStatusAvailable && !neverLoaded('status') ? '<div class="attention-empty">' + esc(dict.attentionEmpty) + '</div>' : '';
+                attentionBeyond = 0;
+                pageRows('attention', items, '', 0);
                 fitAttention();
                 return;
             }
-            body.innerHTML = '<ul class="attention-list">' + items.map(q => {
+            // Collapsed, it is the first page of what is most severe.
+            if (!attentionExpanded) pageState('attention').page = 1;
+            const shown = pageRows('attention', items, '', attentionExpanded ? items.length : 0);
+            attentionBeyond = items.length - shown.length;
+            body.innerHTML = '<ul class="attention-list">' + shown.map(q => {
                 const state = rowState(q);
                 let why = state === 'warning' ? dict.nearLimit : dict.atLimit;
                 let next = dict.sizeAction;
@@ -3111,6 +3464,8 @@
         function renderQuotas(quotas) {
             const tbody = document.getElementById('quotaTable');
             const dict = translations[currentLang];
+            const query = document.getElementById('searchInput').value.toLowerCase();
+            const shown = pageRows('quota', quotas || [], JSON.stringify([query, stateFilter, currentSort]), allQuotas.length);
 
             if (!quotas || quotas.length === 0) {
                 const filtered = allQuotas.length > 0 && (stateFilter || document.getElementById('searchInput').value);
@@ -3122,7 +3477,7 @@
             }
 
             const due = [];
-            setHTML(tbody, quotas.map((q, idx) => {
+            setHTML(tbody, shown.map((q, idx) => {
                 const pctStr = q.quota > 0 ? q.usedPct.toFixed(1) + '%' : '-';
                 const barWidth = q.quota > 0 ? Math.min(q.usedPct, 100) : 0;
                 const barColor = getStatusColor(q.status);
@@ -3228,7 +3583,13 @@
             if (files.length === 0) {
                 return head + `<div class="empty-state">${currentLang === 'en' ? 'Empty directory' : '빈 디렉토리'}</div>`;
             }
-            return head + files.map(f => `
+            const paging = open.paging || (open.paging = newPageState());
+            const shown = takePage(paging, files, '', open.path);
+            const data = 'data-list="files" data-kind="' + open.kind + '" data-key="' + esc(open.key) + '"';
+            const pager = files.length > PAGE_SIZES[0] ? '<nav class="pager inset" aria-label="' +
+                esc(fillMessage('pagerLabel', { list: fillMessage('filesLabel', { name: open.path }) })) + '">' +
+                pagerHTML('files:' + open.kind + ':' + open.key, data, paging, files.length) + '</nav>' : '';
+            return head + pager + shown.map(f => `
                 <div class="file-item">
                     <span class="file-item-name">
                         <span class="file-icon" aria-hidden="true">${f.isDir ? '📁' : '📄'}</span>
@@ -3240,16 +3601,18 @@
         }
 
         // Writes into the list of the row with this identity, if one is shown.
-        function paintFiles(open) {
-            const table = document.getElementById(open.kind === 'quota' ? 'quotaTable' : 'orphanTable');
-            const list = Array.from(table.querySelectorAll('[data-scroll]')).find(n => n.dataset.scroll === open.key);
+        function paintFiles(open, turned) {
+            const list = fileList(open);
             if (!list) return;
             const content = fileListHTML(open);
             if (list.shown === content) return;
-            rescueFocus(list, list); // from its Retry, which is about to go
+            const active = document.activeElement;
+            const focused = holdsFocus(list) && active !== list && active.dataset ? active.dataset.focus : undefined;
+            if (focused === undefined) rescueFocus(list, list); // from its Retry, which is about to go
             const top = list.scrollTop;
             list.innerHTML = list.shown = content;
-            list.scrollTop = top;
+            list.scrollTop = turned ? 0 : top; // another page starts at its top
+            if (focused !== undefined) moveFocus(...focusTargets(list, focused), list);
         }
 
         // A failed reload keeps the files already listed, under the error.
@@ -3426,7 +3789,11 @@
 
             return loadSource('audit', signal => getJSON(url, signal), data => {
                 allAuditEntries = data.entries || [];
-                document.getElementById('auditCount').textContent = data.total + (currentLang === 'en' ? ' entries' : '개 항목');
+                // The server keeps the latest up to the limit and does not say how many it cut.
+                // skipped counts the lines of the whole file that did not parse.
+                document.getElementById('auditCount').textContent =
+                    fillMessage(data.total >= Number(limit) ? 'auditLatest' : 'auditAll', { n: data.total }) +
+                    (data.skipped ? '. ' + fillMessage('auditSkipped', { n: data.skipped }) : '');
                 renderAuditLogs(allAuditEntries);
             }, restart, url);
         }
@@ -3567,16 +3934,26 @@
             const tbody = document.getElementById('orphanTable');
             const dict = translations[currentLang];
             const colCount = orphanDeleteEnabled ? 7 : 6;
+            // While a confirmation lists what will be deleted, the selection holds.
+            const locked = confirmState !== null;
+            document.getElementById('orphanLockNotice').style.display = locked && orphanDeleteEnabled ? '' : 'none';
+            const all = document.getElementById('selectAllOrphans');
+            all.disabled = locked;
+            if (locked) all.setAttribute('aria-describedby', 'orphanLockNotice');
+            else all.removeAttribute('aria-describedby');
 
             // The header checkbox and count outlive the rows: update them with the rows.
             const show = html => {
                 setHTML(tbody, html);
                 // A box the user ticked may differ from markup that did not change.
-                document.querySelectorAll('.orphan-checkbox:not(:disabled)').forEach(cb => { cb.checked = selectedOrphans.has(cb.dataset.path); });
+                document.querySelectorAll('.orphan-checkbox[data-path]').forEach(cb => { cb.checked = selectedOrphans.has(cb.dataset.path); });
                 updateSelectedCount();
             };
 
-            if (globalFsType === 'btrfs') {
+            const btrfs = globalFsType === 'btrfs';
+            const page = pageRows('orphan', btrfs ? [] : orphans || [], JSON.stringify(orphanSort), btrfs ? 0 : (orphans || []).length);
+
+            if (btrfs) {
                 show(`<tr><td colspan="${colCount}"><div class="empty-state"><div class="empty-state-icon" aria-hidden="true">ℹ️</div><div style="font-weight: 500; margin-bottom: 8px;">Btrfs uses qgroup quotas; projects/projid-based orphan cleanup is not applicable</div></div></td></tr>`);
                 return;
             }
@@ -3586,7 +3963,7 @@
                 return;
             }
 
-            show(orphans.map((o, idx) => {
+            show(page.map((o, idx) => {
                 const firstSeen = new Date(o.firstSeen).toLocaleString();
                 const rowId = 'orphan-row-' + idx;
                 const open = openRows.orphan.get(o.path);
@@ -3600,7 +3977,9 @@
                 const checkbox = orphanDeleteEnabled
                     ? '<td onclick="event.stopPropagation()"><input type="checkbox" class="orphan-checkbox"' + named + (why
                         ? ' disabled title="' + esc(why) + '" aria-describedby="' + whyId + '">'
-                        : ' data-path="' + esc(o.path) + '" data-focus="' + esc('check:' + o.path) + '" onchange="selectOrphan(this)"' + (selectedOrphans.has(o.path) ? ' checked' : '') + '>') + '</td>'
+                        : ' data-path="' + esc(o.path) + '" data-focus="' + esc('check:' + o.path) + '"' +
+                            (locked ? ' disabled aria-describedby="orphanLockNotice"' : ' onchange="selectOrphan(this)"') +
+                            (selectedOrphans.has(o.path) ? ' checked' : '') + '>') + '</td>'
                     : '';
                 const reason = o.invalidName ? '<div id="' + whyId + '">' + esc(dict.invalidName) + '</div>'
                     : unconfirmed.has(o.path) ? '<div class="secondary" id="' + whyId + '">' + esc(dict.awaitingList) + '</div>' : '';
@@ -3631,8 +4010,10 @@
         }
 
         function toggleSelectAll(checkbox) {
+            // selectOrphan rewrites the header box, so read it once.
+            const on = checkbox.checked;
             document.querySelectorAll('.orphan-checkbox:not(:disabled)').forEach(cb => {
-                cb.checked = checkbox.checked;
+                cb.checked = on;
                 selectOrphan(cb);
             });
         }
@@ -3663,20 +4044,33 @@
             notice.style.display = droppedPaths.length ? '' : 'none';
         }
 
+        // What Delete Selected would list: the selection on every page.
+        function selectedRows() {
+            return allOrphans.filter(o => selectedOrphans.has(o.path) && !o.invalidName && !unconfirmed.has(o.path));
+        }
+
         function updateSelectedCount() {
-            const allCheckboxes = document.querySelectorAll('.orphan-checkbox:not(:disabled)');
-            const selectedCheckboxes = document.querySelectorAll('.orphan-checkbox:checked');
-            const selected = selectedCheckboxes.length;
+            // Locked boxes count too: they show the selection.
+            const selectable = Array.from(document.querySelectorAll('.orphan-checkbox[data-path]'));
+            const chosen = selectable.filter(box => box.checked).length;
+            // While a confirmation is open, the trigger and the text both count the
+            // selection as it was when the panel opened.
+            const paths = confirmState ? confirmState.selection : selectedRows().map(o => o.path);
+            const counted = new Set(paths);
+            const onPage = selectable.filter(box => counted.has(box.dataset.path)).length;
+            const selected = paths.length;
 
             document.getElementById('selectedCount').textContent = selected;
+            setText(document.getElementById('orphanSelectionInfo'), selected && allOrphans.length > PAGE_SIZES[0]
+                ? fillMessage('selectionCount', { total: selected, off: selected - onPage }) : '');
             const deleteButton = document.getElementById('deleteSelectedBtn');
             if (selected === 0) rescueFocus(deleteButton, document.getElementById('cleanUpBtn'));
             deleteButton.style.display = selected > 0 ? '' : 'none';
 
             const selectAllCheckbox = document.getElementById('selectAllOrphans');
             if (selectAllCheckbox) {
-                selectAllCheckbox.checked = allCheckboxes.length > 0 && selected === allCheckboxes.length;
-                selectAllCheckbox.indeterminate = selected > 0 && selected < allCheckboxes.length;
+                selectAllCheckbox.checked = selectable.length > 0 && chosen === selectable.length;
+                selectAllCheckbox.indeterminate = chosen > 0 && chosen < selectable.length;
             }
         }
 
@@ -3711,7 +4105,7 @@
         // The panel keeps its own copy of the list: what it names is what gets
         // deleted, however the table changes underneath.
         function showDeleteConfirm(kind, orphans, counts) {
-            confirmState = { kind, orphans, counts };
+            confirmState = { kind, orphans, counts, selection: selectedRows().map(o => o.path) };
             confirmTriggerId = kind === 'cleanup' ? 'cleanUpBtn' : 'deleteSelectedBtn';
             document.getElementById('cleanupConfirmList').innerHTML = orphans.map(o =>
                 `<li>${esc(o.path)} (${esc(o.sizeStr)}, ${esc(o.age)})</li>`).join('');
@@ -3724,6 +4118,7 @@
             panel.style.display = 'flex';
             updateTriggers();
             hideCleanupResultPanel();
+            redrawOrphanSelection();
             // On a small screen focusing Cancel would scroll the summary away.
             document.getElementById('cleanupCancelBtn').focus({ preventScroll: true });
             panel.scrollIntoView({ block: 'start' });
@@ -3750,6 +4145,12 @@
             confirmState = null;
             document.getElementById('cleanupConfirmPanel').style.display = 'none';
             updateTriggers();
+            redrawOrphanSelection();
+        }
+
+        // Locks or unlocks the rows. A list that never loaded keeps saying so.
+        function redrawOrphanSelection() {
+            if (sourceState('orphans').okAt) showOrphans();
         }
 
         // refocus is false when the whole tab is being left.
@@ -3794,8 +4195,7 @@
 
         function deleteSelectedOrphans(event) {
             if (repeatClick(event) || flowActive()) return;
-            const selected = allOrphans.filter(o => selectedOrphans.has(o.path) && !o.invalidName && !unconfirmed.has(o.path))
-                .sort((a, b) => sortCompare(a, b, orphanSort.field, orphanSort.order));
+            const selected = sorted(selectedRows(), orphanSort);
             if (selected.length === 0) return;
             showDeleteConfirm('selected', selected);
         }
@@ -4551,13 +4951,14 @@
         function renderTrends(trends) {
             renderTrendCoverageNote(trends || []);
             const tbody = document.getElementById('trendTable');
+            const shown = pageRows('trend', trends || [], JSON.stringify(trendSort));
 
             if (!trends || trends.length === 0) {
                 setHTML(tbody, '<tr><td colspan="7"><div class="empty-state"><div class="empty-state-icon" aria-hidden="true">📈</div><div>' + translations[currentLang].noTrendData + '</div></div></td></tr>');
                 return;
             }
 
-            setHTML(tbody, trends.map(t => {
+            setHTML(tbody, shown.map(t => {
                 const trendIcon = t.trend === 'up' ? '↑' : (t.trend === 'down' ? '↓' : '→');
                 const trendClass = t.trend === 'up' ? 'audit-fail' : (t.trend === 'down' ? 'audit-success' : '');
 
@@ -4768,13 +5169,14 @@
         function renderQuotaPolicies(items) {
             const tbody = document.getElementById('quotaPolicyTable');
             const dict = translations[currentLang];
+            const shown = pageRows('quotaPolicy', items || [], JSON.stringify(quotaPolicySort));
 
             if (!items || items.length === 0) {
                 setHTML(tbody, '<tr><td colspan="11"><div class="empty-state"><div class="empty-state-icon" aria-hidden="true">📐</div><div>' + dict.noQuotaPolicies + '</div></div></td></tr>');
                 return;
             }
 
-            setHTML(tbody, items.map((p, idx) => {
+            setHTML(tbody, shown.map((p, idx) => {
                 const rowId = 'qp-row-' + idx;
                 const key = p.namespace + '/' + p.name;
                 const open = openPolicies.has(key);
@@ -4848,13 +5250,14 @@
         function renderPolicies(policies) {
             const tbody = document.getElementById('policyTable');
             const dict = translations[currentLang];
+            const shown = pageRows('policy', policies || [], JSON.stringify(policySort));
 
             if (!policies || policies.length === 0) {
                 setHTML(tbody, '<tr><td colspan="6"><div class="empty-state"><div class="empty-state-icon" aria-hidden="true">📋</div><div>' + dict.noPoliciesDefined + '</div><div style="font-size:0.875rem;color:var(--color-ink-muted);margin-top:8px;">' + dict.createPolicyTip + '</div></div></td></tr>');
                 return;
             }
 
-            setHTML(tbody, policies.map(p => {
+            setHTML(tbody, shown.map(p => {
                 let sourceBadge = '';
                 if (p.source === 'LimitRange') {
                     sourceBadge = '<span class="badge bound">LimitRange</span>';
@@ -4892,13 +5295,14 @@
         function renderViolations(violations) {
             const tbody = document.getElementById('violationTable');
             const dict = translations[currentLang];
+            const shown = pageRows('violation', violations || [], JSON.stringify(violationSort));
 
             if (!violations || violations.length === 0) {
                 setHTML(tbody, '<tr><td colspan="6"><div class="empty-state"><div class="empty-state-icon" aria-hidden="true">✓</div><div>' + dict.noViolations + '</div></div></td></tr>');
                 return;
             }
 
-            setHTML(tbody, violations.map(v => {
+            setHTML(tbody, shown.map(v => {
                 let limitStr = '-';
                 let violationBadge = '';
 

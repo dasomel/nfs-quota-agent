@@ -40,7 +40,7 @@ Object.defineProperty(table, 'innerHTML', { get: () => rows, set: v => {
     disabled: / disabled/.test(m[1]), checked: / checked/.test(m[1]) }));
 } });
 document.querySelectorAll = sel => !sel.startsWith('.orphan-checkbox') ? [] : boxes.filter(b =>
-  sel.endsWith(':checked') ? b.checked : sel.endsWith(':not(:disabled)') ? !b.disabled : true);
+  sel.endsWith(':checked') ? b.checked : sel.endsWith(':not(:disabled)') ? !b.disabled : sel.endsWith('[data-path]') ? b.dataset.path !== undefined : true);
 const tick = (...names) => names.forEach(n => {
   const box = boxes.find(b => b.dataset.path === '/x/' + n);
   box.checked = true;
@@ -106,11 +106,29 @@ for (const n of ['a', 'b']) {
 assert.strictEqual(document.activeElement, document.getElementById('cleanupCancelBtn'));
 orphans.push(orphan('d'));
 await fetchOrphans();
-tick('c', 'd');
+// Selection is locked while the panel lists what will be deleted.
+assert.ok(boxes.every(b => b.disabled));
 assert.deepStrictEqual(listed(), before);
 await confirmDelete();
 assert.deepStrictEqual(removed.sort(), paths('a', 'b'));
 assert.strictEqual(result().color, 'var(--color-status-good)');
+`)
+}
+
+// The request names what the panel lists, not what is still selected.
+func TestDeleteSelectedPostsTheListedPathsAfterOneVanished(t *testing.T) {
+	runOrphanPage(t, `
+orphans = [orphan('a'), orphan('b'), orphan('c')];
+await fetchOrphans();
+tick('a', 'b');
+await deleteSelectedOrphans();
+orphans = orphans.filter(o => o.dirName !== 'b');
+await fetchOrphans();
+assert.strictEqual(listed().length, 2);
+await confirmDelete();
+assert.deepStrictEqual([...sent()[0].body.paths].sort(), paths('a', 'b'));
+assert.deepStrictEqual(removed, paths('a'));
+assert.ok(result().text.includes('/x/b: no longer listed'), result().text);
 `)
 }
 

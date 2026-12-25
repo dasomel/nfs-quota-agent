@@ -1,0 +1,117 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-dashboard-large-lists",
+  "task": "Part 4 of issue #305: the dashboard stays usable with thousands of volumes.",
+  "changeContext": {
+    "paths": [
+      "internal/ui/**",
+      "docs/**"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Page only: client-side pagination after search, filter and sort for the quota, orphan, trend, policy, violation and quota policy tables, the expanded attention list and the file lists; audit is left unpaged and says whether its server limit was reached; summaries, counts and CSV keep reading the whole list; orphan selection spans pages and Delete Selected lists every selected path. A select-all defect already on main (only the first row was ticked) is fixed because the control had to say which rows it acts on. No server, API, deletion request, CSP, RBAC or quota code changed; no dependency added. No server-side pagination and no virtual scrolling."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "On the page at 519c05c every row is rendered on every refresh: 331,709 bytes of markup at 100 volumes, 3,138,213 at 1,000, 15,768,824 at 5,000 and 63,528,953 at 20,000, with a median page render of 0.8, 7.4, 38.6 and 160.0 ms (7 runs after 2 warmups, Apple M4 Pro, Node 26.15.1). These timings are from the Node stub DOM: string building and sorting, not a browser's parsing, layout or paint. 17 new tests failed on that page before the change.",
+      "evidence": [
+        "artifact:internal/ui/dashboard_bench_test.go",
+        "artifact:internal/ui/dashboard_paging_test.go"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "The single dashboard page renders one page of each long list. In the same stub DOM the markup is 182,019, 215,338, 219,848 and 222,010 bytes at 100, 1,000, 5,000 and 20,000 volumes, with a median render of 0.6, 1.0, 3.2 and 15.4 ms; search, filter and sort alone take 11.0 ms at 20,000.",
+      "evidence": [
+        "artifact:internal/ui/dashboard.html"
+      ]
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "go test -race ./... and go test ./internal/ui/ pass.",
+      "scope": "The page script against a stub DOM in Node, which has no layout, focus order or accessibility tree, plus text checks of the markup and CSS. The page was NOT run in a real browser or with a screen reader by the author; 320 px wrapping and target sizes of the new controls are not measured.",
+      "evidence": [
+        "test:go-test-race-all",
+        "test:go-test-internal-ui"
+      ]
+    },
+    {
+      "id": "e7",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "An independent QA lane, not the author: head 2af9fce and main 519c05c in headless Chromium over CDP against the real UI server with fake data. It did not run the commits made after 2af9fce.",
+      "summary": "Scenarios passed functionally with 46, 1,000, 5,000 and 20,000 volumes; medians of 5 runs. Refresh from response to paint, main to branch: 12 to 11, 139 to 13, 695 to 21 and 3,130 to 48 ms. DOM elements at 20,000: 673k to 3.3k. Longest task during a refresh at 20,000: 2,760 to 0 ms. Worst key delay while refreshing: 8,119 to 13 ms. The server answer for /api/quotas at 20,000 rows took 1.33 s and 10.7 MB and is unchanged by this PR. Orphan run: panel listed 52, POST named 52, 52 removed. axe violations: 0. The first measurement showed unexplained delays of 0.27 to 7 s on the branch three times; they did not recur in 65 further loads.",
+      "evidence": [
+        "artifact:internal/ui/dashboard.html"
+      ]
+    },
+    {
+      "id": "e8",
+      "type": "bug_fix",
+      "summary": "Fixes for the findings of an independent code review and of that browser run: a pager above each list as well as below; a page change scrolls to the start of the list; no buttons on a single page and no pager without rows; narrow-screen layout and a sticky file-list pager; orphan selection locked while a confirm panel is open; the attention pager follows expand and collapse; inner scroll positions survive paging; a focused row moving away is announced; the audit count says it covers the current log file and how many lines could not be read; Korean term made consistent.",
+      "evidence": [
+        "artifact:internal/ui/dashboard.html",
+        "artifact:internal/ui/dashboard_paging_test.go"
+      ]
+    },
+    {
+      "id": "e9",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "go test ./internal/ui/ passes after these fixes.",
+      "scope": "Stub DOM in Node only. The author did not run the commits of this round in a browser: scrolling, the sticky pagers and the 320 px layout are not observed.",
+      "evidence": [
+        "test:go-test-internal-ui"
+      ]
+    },
+    {
+      "id": "e10",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "An independent QA lane, not the author: head a1f7af1 in headless Chromium. It did not run the commit that holds this entry.",
+      "summary": "Pagers above and below stayed in sync; one Tab from the search box reached the upper pager; with a confirm panel open no checkbox on any page was enabled and exactly the panel's 3 paths were removed; narrow pager height 71 to 111 px; a single page showed range text only; a moved row was announced once; the audit skipped count was shown; at 20,000 rows a refresh took 54 ms (45 to 102), with 3,343 elements and a worst key delay of 13 ms; axe found 0 violations and there were no duplicate ids.",
+      "evidence": [
+        "artifact:internal/ui/dashboard.html"
+      ]
+    },
+    {
+      "id": "e11",
+      "type": "bug_fix",
+      "summary": "That run and an independent review found focus left off screen after the lower pager was used; fixed in the commit that holds this entry: the keyboard moves to the upper pager and the list shows from its start. The same commit restores a test that pins the delete request to the confirm panel's list, describes the locked header box, shows the panel-opening selection counts while a panel is open, uses the last row seen for a size change, re-announces an identical message, moves focus from a moved row to the upper pager, says the audit skipped count is not limited to the filter, and shortens the page text on narrow screens.",
+      "evidence": [
+        "artifact:internal/ui/dashboard.html",
+        "artifact:internal/ui/dashboard_paging_test.go",
+        "artifact:internal/ui/dashboard_orphans_test.go"
+      ]
+    },
+    {
+      "id": "e12",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "go test ./internal/ui/ passes after these fixes.",
+      "scope": "Stub DOM in Node only. The commit that holds this entry was NOT re-run in a browser: scroll positions, focus visibility and the 320 px page text are not observed.",
+      "evidence": [
+        "test:go-test-internal-ui"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Long lists are paginated in the page and checked by stub-DOM tests; rendering, layout and focus behaviour in a real browser are not verified."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Implemented and verified by tests; not verified in a browser, and no screen reader used"
+    }
+  ]
+}
