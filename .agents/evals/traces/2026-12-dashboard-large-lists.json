@@ -44,6 +44,35 @@
       ]
     },
     {
+      "id": "e7",
+      "type": "regression_verification",
+      "status": "passed",
+      "scope": "An independent QA lane, not the author: head 2af9fce and main 519c05c in headless Chromium over CDP against the real UI server with fake data. It did not run the commits made after 2af9fce.",
+      "summary": "Scenarios passed functionally with 46, 1,000, 5,000 and 20,000 volumes; medians of 5 runs. Refresh from response to paint, main to branch: 12 to 11, 139 to 13, 695 to 21 and 3,130 to 48 ms. DOM elements at 20,000: 673k to 3.3k. Longest task during a refresh at 20,000: 2,760 to 0 ms. Worst key delay while refreshing: 8,119 to 13 ms. The server answer for /api/quotas at 20,000 rows took 1.33 s and 10.7 MB and is unchanged by this PR. Orphan run: panel listed 52, POST named 52, 52 removed. axe violations: 0. The first measurement showed unexplained delays of 0.27 to 7 s on the branch three times; they did not recur in 65 further loads.",
+      "evidence": [
+        "artifact:internal/ui/dashboard.html"
+      ]
+    },
+    {
+      "id": "e8",
+      "type": "bug_fix",
+      "summary": "Fixes for the findings of an independent code review and of that browser run: a pager above each list as well as below; a page change scrolls to the start of the list; no buttons on a single page and no pager without rows; narrow-screen layout and a sticky file-list pager; orphan selection locked while a confirm panel is open; the attention pager follows expand and collapse; inner scroll positions survive paging; a focused row moving away is announced; the audit count says it covers the current log file and how many lines could not be read; Korean term made consistent.",
+      "evidence": [
+        "artifact:internal/ui/dashboard.html",
+        "artifact:internal/ui/dashboard_paging_test.go"
+      ]
+    },
+    {
+      "id": "e9",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "go test ./internal/ui/ passes after these fixes.",
+      "scope": "Stub DOM in Node only. The author did not run the commits of this round in a browser: scrolling, the sticky pagers and the 320 px layout are not observed.",
+      "evidence": [
+        "test:go-test-internal-ui"
+      ]
+    },
+    {
       "id": "e5",
       "type": "completion_claim",
       "summary": "Long lists are paginated in the page and checked by stub-DOM tests; rendering, layout and focus behaviour in a real browser are not verified."

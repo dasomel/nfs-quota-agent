@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -24,8 +25,8 @@ const buttonIn = (markup, to) => {
 };
 const off = (list, to) => / disabled/.test(buttonIn(pager(list), to));
 // nodes models the focusable controls of a pager, rebuilt when its markup is.
-const controls = list => {
-  const nav = document.getElementById('pager-' + list);
+const controls = (id, list = id) => {
+  const nav = document.getElementById('pager-' + id);
   let inner = '', made = [];
   Object.defineProperty(nav, 'innerHTML', { get: () => inner, set: v => {
     inner = v;
@@ -125,11 +126,12 @@ const search = document.getElementById('searchInput');
 search.value = 'v00320'; // on page 7
 search.listeners.input();
 assert.deepStrictEqual(names(), ['v00320']);
-assert.ok(pager('quota').includes('1–1 of 1; 399 hidden by the filter') && pager('quota').includes('Page 1 of 1'), pager('quota'));
+assert.ok(pager('quota').includes('1–1 of 1; 399 hidden by the filter') && !pager('quota').includes('<button'), pager('quota'));
 assert.ok(text('pageAnnounce').includes('Back to page 1'), text('pageAnnounce'));
 search.value = 'nowhere';
 search.listeners.input();
-assert.ok(html('quotaTable').includes('No volume matches') && pager('quota').includes('0–0 of 0; 400 hidden'), pager('quota'));
+assert.ok(html('quotaTable').includes('No volume matches'));
+assert.ok(!pagerShown('quota') && !pagerShown('quota-top'), pager('quota'));
 api['/api/quotas'] = [];
 clearFilters();
 await fetchQuotas();
@@ -335,7 +337,7 @@ go('attention', 'last');
 assert.strictEqual(items(), 30);
 toggleAttention();
 assert.strictEqual(items(), 50);
-assert.ok(!pagerShown('attention') && html('attentionBody').includes('pv00000'));
+assert.ok(!pagerShown('attention') && !pagerShown('attention-top') && html('attentionBody').includes('pv00000'));
 `)
 }
 
@@ -372,7 +374,14 @@ await fetchAuditLogs();
 assert.strictEqual(text('auditCount'), '100 latest entries (the limit); older entries may exist');
 api['/api/audit?limit=100'] = { entries: entries(7), total: 7 };
 await fetchAuditLogs();
-assert.strictEqual(text('auditCount'), '7 entries (all that match)');
+assert.strictEqual(text('auditCount'), '7 entries (all that match in the current log file; earlier entries may be in rotated files)');
+// The server counts the lines of the file it could not parse; they are not shown.
+api['/api/audit?limit=100'] = { entries: entries(7), total: 7, skipped: 3 };
+await fetchAuditLogs();
+assert.ok(text('auditCount').endsWith('rotated files). 3 lines of the log could not be read.'), text('auditCount'));
+api['/api/audit?limit=100'] = { entries: entries(100), total: 100, skipped: 1 };
+await fetchAuditLogs();
+assert.ok(text('auditCount').startsWith('100 latest') && text('auditCount').endsWith('. 1 line of the log could not be read.'), text('auditCount'));
 `)
 }
 
@@ -381,7 +390,10 @@ func TestPagingTextIsInBothLanguagesAndNamed(t *testing.T) {
 api['/api/quotas'] = volumes(130);
 await fetchQuotas();
 const keys = ['pagerLabel', 'pageFirst', 'pagePrev', 'pageNext', 'pageLast', 'pageSizeLabel', 'pageOf', 'pageRange', 'pageHidden',
-  'pageReset', 'pageMoved', 'selectionCount', 'exportNote', 'auditLatest', 'auditAll', 'selectAllLabel'];
+  'pageReset', 'pageMoved', 'selectionCount', 'exportNote', 'auditLatest', 'auditAll', 'selectAllLabel',
+  'pagerTopLabel', 'auditSkipped', 'selectionLocked', 'rowMoved'];
+// The interface says 디렉토리.
+for (const k of keys) assert.ok(!(translations.ko[k] || '').includes('디렉터리'), k);
 for (const k of keys) {
   assert.ok(translations.en[k] && translations.ko[k], k);
   assert.notStrictEqual(translations.en[k], translations.ko[k], k);
@@ -394,7 +406,7 @@ for (const lang of ['en', 'ko']) {
   for (const [to, k] of [['first', 'pageFirst'], ['prev', 'pagePrev'], ['next', 'pageNext'], ['last', 'pageLast']]) {
     assert.ok(buttonIn(pager('quota'), to).includes('aria-label="' + translations[lang][k] + '"'), lang + to);
   }
-  assert.ok(new RegExp('<label[^>]*>' + translations[lang].pageSizeLabel + ' <select').test(pager('quota')), lang);
+  assert.ok(new RegExp('<label><span class="pager-size-text">' + translations[lang].pageSizeLabel + '</span> <select').test(pager('quota')), lang);
 }
 `)
 }
@@ -436,5 +448,256 @@ goToPage({ dataset: { list: 'files', kind: 'quota', key, to: 'next' } });
 assert.strictEqual(document.activeElement, button('prev'), 'next is disabled on the last page');
 goToPage({ dataset: { list: 'files', kind: 'quota', key, to: 'prev' } });
 assert.strictEqual(document.activeElement, button('next'));
+`)
+}
+
+func TestThereIsAPagerAboveAndBelowEveryList(t *testing.T) {
+	runPagingPage(t, `
+api['/api/quotas'] = volumes(130);
+await fetchQuotas();
+assert.ok(pagerShown('quota-top'));
+go('quota', 'next');
+for (const id of ['quota', 'quota-top']) assert.ok(pager(id).includes('51–100 of 130') && pager(id).includes('Page 2 of 3'), id + pager(id));
+const name = id => document.getElementById('pager-' + id).getAttribute('aria-label');
+assert.ok(name('quota-top').includes('top') && name('quota').includes('bottom'), name('quota-top') + name('quota'));
+assert.ok(name('quota-top').includes('Directory Quotas') && name('quota').includes('Directory Quotas'));
+`)
+	for list, body := range map[string]string{"attention": "attentionBody", "quota": "quotaTable", "orphan": "orphanTable",
+		"trend": "trendTable", "policy": "policyTable", "violation": "violationTable", "quotaPolicy": "quotaPolicyTable"} {
+		top := strings.Index(dashboardHTML, `id="pager-`+list+`-top"`)
+		at, bottom := strings.Index(dashboardHTML, `id="`+body+`"`), strings.Index(dashboardHTML, `id="pager-`+list+`"`)
+		if top < 0 || top > at || bottom < at {
+			t.Errorf("%s: pagers are not above and below the list (%d %d %d)", list, top, at, bottom)
+		}
+	}
+}
+
+func TestAPageChangeShowsTheStartOfTheListAndKeepsFocus(t *testing.T) {
+	runPagingPage(t, `
+const above = controls('quota-top', 'quota'), below = controls('quota');
+const heading = document.getElementById('quotasTitle');
+api['/api/quotas'] = volumes(130);
+await fetchQuotas();
+assert.strictEqual(heading.scrolled, undefined);
+for (const button of [above, below]) {
+  heading.scrolled = undefined;
+  button('next').focus();
+  goToPage(button('next'));
+  assert.deepStrictEqual(heading.scrolled, { block: 'start', behavior: 'instant' });
+  assert.strictEqual(document.activeElement, button('next'), 'the same control of the same pager');
+  goToPage(button('first'));
+}
+above('last').focus();
+goToPage(above('last'));
+assert.strictEqual(document.activeElement, above('prev'), 'last is disabled on the last page');
+heading.scrolled = undefined;
+api['/api/quotas'] = volumes(140);
+await fetchQuotas();
+assert.strictEqual(heading.scrolled, undefined, 'a refresh does not scroll');
+// Fewer rows leave one page and no buttons: the size control takes over.
+above('first').focus();
+api['/api/quotas'] = volumes(40);
+await fetchQuotas();
+assert.ok(document.activeElement.tagName === 'SELECT', document.activeElement.tagName);
+`)
+}
+
+func TestAPageSizeChangeKeepsTheFirstVisibleRowInView(t *testing.T) {
+	runPagingPage(t, `
+// Rows 40px high; the viewport starts at row "seen" of the page.
+let seen = 0, scrolledRow;
+const table = document.getElementById('quotaTable');
+Object.defineProperty(table, 'children', { get: () => names().map((name, i) => ({ name,
+  getBoundingClientRect: () => ({ top: (i - seen) * 40, bottom: (i - seen + 1) * 40 }),
+  scrollIntoView: o => { scrolledRow = name; assert.strictEqual(o.block, 'start'); } })) });
+api['/api/quotas'] = volumes(400);
+await fetchQuotas();
+seen = 38;
+resize('quota', 25);
+assert.deepStrictEqual(names(), span(25, 49));
+assert.strictEqual(scrolledRow, 'v00038');
+seen = 0;
+const heading = document.getElementById('quotasTitle');
+heading.scrolled = scrolledRow = undefined;
+resize('quota', 100);
+// Row 25 was the first one in view.
+assert.deepStrictEqual(names(), span(0, 99));
+assert.strictEqual(scrolledRow, 'v00025');
+heading.scrolled = scrolledRow = undefined;
+resize('quota', 25);
+assert.ok(heading.scrolled && scrolledRow === undefined, 'the first row of a page shows with its heading');
+`)
+}
+
+func TestASinglePageHasNoDeadButtons(t *testing.T) {
+	runPagingPage(t, `
+api['/api/quotas'] = volumes(40);
+await fetchQuotas();
+for (const id of ['quota', 'quota-top']) {
+  assert.ok(pager(id).includes('1–40 of 40') && pager(id).includes('<select'), pager(id));
+  assert.ok(!pager(id).includes('<button') && !pager(id).includes('Page 1 of 1'), pager(id));
+}
+document.getElementById('searchInput').value = 'v0000';
+applyQuotaView();
+assert.ok(pagerShown('quota') && pager('quota').includes('1–10 of 10; 30 hidden') && !pager('quota').includes('<button'), pager('quota'));
+document.getElementById('searchInput').value = 'nowhere';
+applyQuotaView();
+assert.ok(!pagerShown('quota') && !pagerShown('quota-top'));
+`)
+}
+
+func TestExpandingTheAttentionListShowsItsPagerAtOnce(t *testing.T) {
+	runPagingPage(t, `
+api['/api/quotas'] = volumes(30, () => ({ quotaStatus: 'failed' }));
+await fetchQuotas();
+assert.ok(!pagerShown('attention'));
+toggleAttention();
+assert.ok(pagerShown('attention') && pager('attention').includes('1–30 of 30'), pager('attention'));
+toggleAttention();
+assert.ok(!pagerShown('attention') && !pagerShown('attention-top'), pager('attention'));
+`)
+}
+
+func TestThePagerFitsNarrowScreensAndStaysWithAFileList(t *testing.T) {
+	runPagingPage(t, `
+api['/api/quotas'] = volumes(130);
+await fetchQuotas();
+assert.ok(/<span class="pager-buttons"><button[^>]*data-to="first"[\s\S]*data-to="last"[^>]*>[\s\S]*?<\/button><\/span>/.test(pager('quota')), pager('quota'));
+assert.ok(pager('quota').startsWith('<span class="pager-range">'), pager('quota'));
+`)
+	_, narrow, ok := strings.Cut(dashboardHTML, "@media (max-width: 480px) {")
+	narrow, _, _ = strings.Cut(narrow, "</style>")
+	for _, rule := range []string{`\.pager-range \{[^}]*flex-basis: 100%`, `\.pager-size-text \{[^}]*position: absolute`} {
+		if !ok || !regexp.MustCompile(rule).MatchString(narrow) {
+			t.Errorf("no narrow layout rule %s", rule)
+		}
+	}
+	for _, rule := range []string{`\.pager-buttons \{[^}]*flex-wrap: nowrap`, `\.file-list \.pager \{[^}]*position: sticky; top: 0;[^}]*background:`} {
+		if !regexp.MustCompile(rule).MatchString(dashboardHTML) {
+			t.Errorf("no rule %s", rule)
+		}
+	}
+}
+
+func TestAnExpandedRowKeepsItsFileListScrollAcrossPages(t *testing.T) {
+	runRefreshPage(t, pagingPage+tableNodes+`
+const find = nodes('quotaTable');
+api['/api/files?path=%2Fx%2Fv00010'] = files('kept-file');
+api['/api/quotas'] = volumes(130);
+await fetchQuotas();
+await toggleFileList(openRow('/x/v00010', 'pv00010', 10));
+find('scroll', '/x/v00010').scrollTop = 40;
+go('quota', 'next');
+go('quota', 'next');
+go('quota', 'first');
+assert.strictEqual(find('scroll', '/x/v00010').scrollTop, 40);
+`)
+}
+
+func TestAFocusedRowMovingToAnotherPageIsAnnouncedOnce(t *testing.T) {
+	runRefreshPage(t, pagingPage+tableNodes+`
+const find = nodes('quotaTable');
+const region = document.getElementById('pageAnnounce');
+let said = [], now = '';
+Object.defineProperty(region, 'textContent', { get: () => now, set: v => { now = v; said.push(v); } });
+api['/api/quotas'] = volumes(130);
+await fetchQuotas();
+find('focus', '/x/v00010"]').focus();
+const moved = i => volumes(130, j => ({ usedPct: j === i ? 99 : 1, status: j === i ? 'warning' : 'ok' }));
+api['/api/quotas'] = volumes(130, () => ({ usedStr: '9 B', usedPct: 1 }));
+await fetchQuotas();
+assert.deepStrictEqual(said, []);
+// Another row moves: nothing the operator focused did.
+api['/api/quotas'] = moved(100);
+await fetchQuotas();
+assert.deepStrictEqual(said, []);
+find('focus', '/x/v00001"]').focus();
+// 51 rows turn to warning and push the focused one to page 2.
+api['/api/quotas'] = volumes(130, j => ({ usedPct: 1, status: j >= 50 && j < 101 ? 'warning' : 'ok' }));
+await fetchQuotas();
+assert.ok(!names().includes('v00001'), 'the page does not follow the row');
+assert.strictEqual(said.length, 1, said.join('|'));
+assert.ok(said[0].includes('v00001') && said[0].includes('another page'), said[0]);
+await fetchQuotas();
+assert.strictEqual(said.length, 1);
+`)
+}
+
+func TestSelectionIsLockedWhileAConfirmationIsOpen(t *testing.T) {
+	runOrphanPage(t, manyOrphans+`
+await load(120);
+sortByPath();
+tick('o001');
+await deleteSelectedOrphans();
+const all = document.getElementById('selectAllOrphans');
+const notice = () => document.getElementById('orphanLockNotice').style.display;
+const locked = () => boxes.every(b => b.disabled) && all.disabled;
+assert.ok(locked() && notice() === '');
+assert.strictEqual(boxes.find(b => b.dataset.path === '/x/o001').checked, true);
+assert.ok(html('orphanTable').includes('aria-describedby="orphanLockNotice"'));
+go('orphan', 'next');
+assert.ok(locked(), 'locked on every page');
+assert.strictEqual(listed().length, 1);
+assert.strictEqual(text('selectedCount'), '1');
+// A directory that vanishes meanwhile does not change what the trigger says.
+orphans = orphans.filter(o => o.dirName !== 'o001');
+await fetchOrphans();
+assert.strictEqual(text('selectedCount'), '1');
+assert.strictEqual(document.getElementById('deleteSelectedBtn').style.display, '');
+hideCleanupConfirmPanel();
+assert.ok(boxes.every(b => !b.disabled) && !all.disabled && notice() === 'none');
+assert.strictEqual(text('selectedCount'), '0');
+tick('o060');
+await deleteSelectedOrphans();
+assert.ok(locked());
+await confirmDelete();
+assert.ok(boxes.every(b => !b.disabled) && !all.disabled && notice() === 'none');
+`)
+}
+
+func TestAVanishedSelectionOnAnotherPageIsDroppedAndReported(t *testing.T) {
+	runOrphanPage(t, manyOrphans+`
+await load(120);
+sortByPath();
+tick('o001', 'o002');
+go('orphan', 'next');
+orphans = orphans.filter(o => o.dirName !== 'o001');
+await fetchOrphans();
+assert.strictEqual(text('selectedCount'), '1');
+assert.ok(text('orphanSelectionNotice').includes('/x/o001'), text('orphanSelectionNotice'));
+`)
+}
+
+func TestTheHeaderBoxIsCheckedOnlyWhenThePageIs(t *testing.T) {
+	runOrphanPage(t, manyOrphans+`
+await load(120);
+sortByPath();
+const all = document.getElementById('selectAllOrphans');
+assert.ok(!all.checked && !all.indeterminate);
+tick('o001');
+assert.ok(!all.checked && all.indeterminate);
+all.checked = true;
+toggleSelectAll(all);
+assert.ok(all.checked && !all.indeterminate);
+go('orphan', 'next');
+assert.ok(!all.checked && !all.indeterminate, 'another page has nothing selected');
+`)
+}
+
+func TestAFileListPageSizeChangeKeepsTheFirstVisibleFileInView(t *testing.T) {
+	runRefreshPage(t, pagingPage+tableNodes+`
+const find = nodes('quotaTable');
+api['/api/files?path=%2Fx%2Fone'] = files(...Array.from({ length: 120 }, (_, i) => 'f' + pad(i)));
+await fetchQuotas();
+await toggleFileList(openRow('/x/one'));
+let brought;
+const table = document.getElementById('quotaTable'), query = table.querySelectorAll;
+// The sticky pager ends at 50px; the first 38 files are scrolled under it.
+table.querySelectorAll = sel => query(sel).map(node => Object.assign(node, {
+  querySelector: () => ({ getBoundingClientRect: () => ({ bottom: 50 }) }),
+  querySelectorAll: s => s !== '.file-item' ? [] : [...node.innerHTML.matchAll(/<span>(f\d+)<\/span>/g)].map((m, i) => ({
+    getBoundingClientRect: () => ({ bottom: 50 + (i - 37) * 20 }), scrollIntoView: o => { brought = [m[1], o.block]; } })) }));
+setPageSize({ value: '25', dataset: { list: 'files', kind: 'quota', key: JSON.stringify(['pv', '/x/one']) } });
+assert.deepStrictEqual(brought, ['f00038', 'nearest']);
 `)
 }
