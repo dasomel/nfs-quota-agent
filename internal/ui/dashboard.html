@@ -657,6 +657,10 @@
             margin-bottom: 16px;
         }
 
+        #orphanCard { overflow-x: visible; }
+        .orphan-scroll { overflow-x: auto; }
+        #cleanUpBtn:disabled, #deleteSelectedBtn:disabled, #cleanupConfirmBtn:disabled, #cleanupCancelBtn:disabled { opacity: 0.5; }
+
         @media (max-width: 768px) {
             header, header > div, .tabs { flex-wrap: wrap; }
             .container { padding: var(--spacing-md); }
@@ -814,31 +818,42 @@
                     <div class="card-value" id="orphanCount">0</div>
                 </div>
             </div>
-            <div class="table-container">
+            <div class="table-container" id="orphanCard">
                 <div class="table-header">
                     <span class="table-title" data-i18n="tableTitleOrphans">Orphaned Directories</span>
-                    <div style="display: flex; align-items: center; gap: 12px;">
+                    <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
                         <span id="orphanInfo" style="color: #64748b; font-size: 0.875rem;"></span>
                         <button onclick="scanOrphans()" class="theme-toggle" style="background: #3b82f6; color: white; border: none; padding: 6px 12px; border-radius: 8px; cursor: pointer; font-size: 0.875rem;" data-i18n="btnScanNow">🔍 Scan Now</button>
-                        <button onclick="showCleanupConfirmPanel()" class="theme-toggle" style="background: #eab308; color: black; border: none; padding: 6px 12px; border-radius: 8px; cursor: pointer; font-size: 0.875rem;" data-i18n="btnCleanUp">🧹 Clean Up</button>
-                        <button id="deleteSelectedBtn" onclick="deleteSelectedOrphans()" style="display:none; background:#ef4444; color:white; border:none; padding:8px 16px; border-radius:8px; cursor:pointer; font-size:0.875rem;"><span data-i18n="btnDeleteSelected">🗑️ Delete Selected</span> (<span id="selectedCount">0</span>)</button>
+                        <button id="cleanUpBtn" onclick="showCleanupConfirmPanel(event)" class="theme-toggle" style="background: #eab308; color: black; border: none; padding: 6px 12px; border-radius: 8px; cursor: pointer; font-size: 0.875rem;" data-i18n="btnCleanUp">🧹 Clean Up</button>
+                        <button id="deleteSelectedBtn" onclick="deleteSelectedOrphans(event)" style="display:none; background:#ef4444; color:white; border:none; padding:8px 16px; border-radius:8px; cursor:pointer; font-size:0.875rem;"><span data-i18n="btnDeleteSelected">🗑️ Delete Selected</span> (<span id="selectedCount">0</span>)</button>
                     </div>
                 </div>
-                <div id="cleanupConfirmPanel" style="display: none; padding: 16px; background: rgba(234, 179, 8, 0.1); border-bottom: 1px solid #eab308; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap;">
-                    <div>
+                <div id="cleanupConfirmPanel" tabindex="-1" role="alertdialog" aria-labelledby="cleanupConfirmMessage" aria-describedby="cleanupConfirmSummary" style="display: none; padding: 16px; background: rgba(234, 179, 8, 0.1); border-bottom: 1px solid #eab308; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap;">
+                    <div style="flex: 1 1 320px; min-width: 0;">
                         <span id="cleanupConfirmMessage" style="font-weight: 500;"></span>
+                        <ul id="cleanupConfirmList" tabindex="0" aria-label="Directories to be deleted" data-i18n-aria="confirmListLabel" style="max-height: 240px; overflow-y: auto; margin: 8px 0 0; padding-left: 20px; overflow-wrap: anywhere; font-size: 0.875rem;"></ul>
+                        <div id="cleanupConfirmSummary" hidden></div>
                     </div>
                     <div style="display: flex; gap: 8px;">
-                        <button id="cleanupConfirmBtn" onclick="executeCleanup()" style="background: #ef4444; color: white; border: none; padding: 8px 16px; border-radius: 8px; cursor: pointer; font-size: 0.875rem; font-weight: 500;" data-i18n="yesCleanUp">Yes, Clean Up</button>
-                        <button onclick="hideCleanupConfirmPanel()" style="background: #64748b; color: white; border: none; padding: 8px 16px; border-radius: 8px; cursor: pointer; font-size: 0.875rem;" data-i18n="cancel">Cancel</button>
+                        <button id="cleanupConfirmBtn" style="background: #ef4444; color: white; border: none; padding: 8px 16px; border-radius: 8px; cursor: pointer; font-size: 0.875rem; font-weight: 500;">Yes, Clean Up</button>
+                        <button id="cleanupCancelBtn" onclick="hideCleanupConfirmPanel()" style="background: #64748b; color: white; border: none; padding: 8px 16px; border-radius: 8px; cursor: pointer; font-size: 0.875rem;" data-i18n="cancel">Cancel</button>
                     </div>
                 </div>
+                <div role="status">
                 <div id="cleanupResultPanel" style="display: none; padding: 16px; background: rgba(34, 197, 94, 0.1); border-bottom: 1px solid #22c55e; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px;">
-                    <div>
-                        <span id="cleanupResultMessage" style="font-weight: 500; color: #22c55e;"></span>
+                    <div style="flex: 1; min-width: 0;">
+                        <span id="cleanupResultMessage" tabindex="-1" style="display: block; max-height: 240px; overflow-y: auto; white-space: pre-line; overflow-wrap: anywhere; font-weight: 500; color: #22c55e;"></span>
                     </div>
-                    <button onclick="hideCleanupResultPanel()" style="background: #64748b; color: white; border: none; padding: 4px 12px; border-radius: 6px; cursor: pointer; font-size: 0.875rem;" data-i18n="dismiss">Dismiss</button>
+                    <button id="cleanupDismissBtn" onclick="dismissResult()" style="background: #64748b; color: white; border: none; padding: 4px 12px; border-radius: 6px; cursor: pointer; font-size: 0.875rem;" data-i18n="dismiss">Dismiss</button>
                 </div>
+                </div>
+                <div role="status">
+                    <div id="orphanLoadError" style="display: none; padding: 12px 16px; overflow-wrap: anywhere; color: var(--color-status-critical);"></div>
+                </div>
+                <div role="status">
+                    <div id="orphanSelectionNotice" style="display: none; padding: 12px 16px; overflow-wrap: anywhere; color: var(--color-status-warning);"></div>
+                </div>
+                <div class="orphan-scroll">
                 <table>
                     <thead>
                         <tr>
@@ -855,6 +870,7 @@
                         <tr><td colspan="7" class="loading" data-i18n="loading">Loading...</td></tr>
                     </tbody>
                 </table>
+                </div>
             </div>
         </div>
 
@@ -1085,6 +1101,20 @@
         let currentTab = 'quotas';
         let currentLang = 'en';
         let orphanDeleteEnabled = false;
+        const selectedOrphans = new Set(); // paths; outlives the table rows
+        // One confirm flow at a time: a preview loading, a panel open, or a run.
+        let confirmState = null; // what the open panel names and will delete
+        let previewSeq = 0; // bumped to discard a preview that answers late
+        let previewLoading = false;
+        let busy = false;
+        const inFlight = new Set(); // paths of the run in progress
+        let droppedPaths = []; // named by the selection notice
+        let renderResultText = null; // rebuilds the result in the current language
+        let confirmTriggerId = '';
+        let orphansLoaded = false;
+        let orphanLoadError = ''; // why the last load of the list failed
+        let listTimeoutMs = 60000;
+        let deleteTimeoutMs = 11 * 60000; // longer than the server's 10 minute write deadline
 
         // D4: the API token lives in sessionStorage only (not localStorage, a
         // cookie or the URL), so it is gone when the tab closes.
@@ -1114,7 +1144,7 @@
         function notReplayed() {
             const message = translations[currentLang].authNotReplayed;
             if (authPending) document.getElementById('authNotice').style.display = '';
-            showCleanupResult(message, true); // still there after sign-in
+            showCleanupResult(() => translations[currentLang].authNotReplayed, true); // still there after sign-in
             const err = new Error(message);
             err.authRequired = true;
             return err;
@@ -1123,6 +1153,8 @@
         async function sendRequest(url, options, sentToken) {
             const headers = { ...options.headers };
             if (sentToken) headers['Authorization'] = 'Bearer ' + sentToken;
+            // The signal also covers reading the body.
+            if (options.timeoutMs) options = { ...options, signal: AbortSignal.timeout(options.timeoutMs) };
             return await fetch(url, { ...options, headers });
         }
 
@@ -1272,10 +1304,50 @@
                 btnScanNow: "🔍 Scan Now",
                 btnCleanUp: "🧹 Clean Up",
                 btnDeleteSelected: "🗑️ Delete Selected",
-                infoOrphansFound: " orphaned directories found",
+                infoOrphansFound: "{total} orphaned {total:directory|directories} found",
                 noOrphansFound: "No orphaned directories found",
                 statusCanDelete: "Can Delete",
                 statusGracePeriod: "In Grace Period",
+                selectionDropped: "Removed from your selection (no longer listed or not deletable): ",
+                confirmListLabel: "Directories to be deleted",
+                confirmDeleteSelected: "Delete {total:this|these} {total} orphaned {total:directory|directories}? This action cannot be undone!",
+                cleanupSummary: "Orphaned: {total}, Past grace period: {eligible}, In grace period (kept): {kept}.",
+                confirmCleanup: "Delete {total:this|these} {total} {total:directory|directories} past the grace period? This action cannot be undone!",
+                cleanupNotAllowed: "Nothing was deleted: cleanup is disabled or the agent is in dry-run mode.",
+                cleanupNothingEligible: "No orphaned directory is past its grace period yet.",
+                confirmDeleteSelectedBtn: "Delete {total} selected",
+                deleting: "Deleting {total}…",
+                deleteDone: "Successfully deleted {deleted} of {total} {total:directory|directories}.",
+                deletePartial: "Deleted {deleted} of {total} {total:directory|directories}.",
+                deleteAllFailed: "Nothing was deleted. The server refused {refused} of {total} {total:directory|directories}.",
+                deleteAllGone: "{gone} of {total} {total:directory is|directories are} no longer listed as orphaned here and may already have been deleted.",
+                deleteCountRefused: "Refused: {refused}.",
+                deleteFailed: "Deletion failed for {failed} of {total} {total:directory|directories}. A failed directory may be partly removed.",
+                deleteCountGone: "No longer listed: {gone}.",
+                deleteCountUnknown: "Outcome unknown: {unknown}.",
+                deleteUnexpected: "The answer also held {unexpected} unexpected {unexpected:result|results}, which {unexpected:was|were} ignored.",
+                noResult: "no result received; outcome unknown",
+                noResults: "the answer held no result for them",
+                notFromAgent: "the answer was not from the agent (not JSON)",
+                invalidName: "cannot be deleted from the dashboard — remove it on the host",
+                cleanupUnnamed: "{unnamed} cannot be deleted from the dashboard (name is not valid UTF-8 or contains the replacement character U+FFFD) — remove on the host.",
+                scanFailed: "Scan failed: {error}",
+                deleteUnsupported: "This agent does not support deleting listed directories, so nothing was sent to be deleted by it. An earlier attempt may already have deleted directories. Reload the page or upgrade the agent.",
+                deleteSummary: "This deletion already finished: {deleted} deleted, {left} not deleted (a failed one may be partly removed). The result is too large to show in full. Check the list before trying again.",
+                deleteRefused: "This agent refused the request and deleted nothing for it. An earlier attempt may already have deleted directories; the list has been refreshed — check it. Reason: {error}",
+                deleteRefusedStale: "This agent refused the request and deleted nothing for it. An earlier attempt may already have deleted directories; the list could not be refreshed — refresh it and check before trying again. Reason: {error}",
+                deleteUnknown: "Outcome unknown: the server may have deleted some or all of the {total} {total:directory|directories} ({error}).",
+                listRefreshed: "The list has been refreshed.",
+                listNotRefreshed: "The list could not be refreshed yet; refresh before trying again.",
+                deleteSignedOut: "Nothing was confirmed deleted. Your selection is kept; sign in again, then repeat the action.",
+                reasonNotFound: "no longer listed as an orphan here — it may already have been deleted",
+                loadingPreview: "Loading the list of directories to delete…",
+                orphanLoadFailed: "Could not load the orphan list ({error}).",
+                orphanListStale: "The rows shown may be out of date.",
+                scanDone: "Scan completed. Found {total} orphaned {total:directory|directories}.",
+                reasonGracePeriod: "back within its grace period",
+                scannedCount: "Scanned: {scanned} {scanned:directory|directories}.",
+                unknownError: "Unknown error",
                 
                 // Trends
                 cardHistoryEntries: "History Entries",
@@ -1464,10 +1536,50 @@
                 btnScanNow: "🔍 즉시 스캔",
                 btnCleanUp: "🧹 일괄 정리",
                 btnDeleteSelected: "🗑️ 선택 삭제",
-                infoOrphansFound: "개의 고아 디렉토리가 발견되었습니다",
+                infoOrphansFound: "{total}개의 고아 디렉토리가 발견되었습니다",
                 noOrphansFound: "발견된 고아 디렉토리가 없습니다",
                 statusCanDelete: "삭제 가능",
                 statusGracePeriod: "유예 기간 적용 중",
+                selectionDropped: "선택에서 제외했습니다(목록에 없거나 삭제할 수 없음): ",
+                confirmListLabel: "삭제할 디렉토리",
+                confirmDeleteSelected: "아래 고아 디렉토리 {total}개를 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다!",
+                cleanupSummary: "고아 디렉토리: {total}, 유예 기간 지남: {eligible}, 유예 기간 중(보존): {kept}.",
+                confirmCleanup: "유예 기간이 지난 아래 {total}개 디렉토리를 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다!",
+                cleanupNotAllowed: "정리가 꺼져 있거나 시뮬레이션 모드라서 아무것도 삭제하지 않았습니다.",
+                cleanupNothingEligible: "아직 유예 기간이 지난 고아 디렉토리가 없습니다.",
+                confirmDeleteSelectedBtn: "선택한 {total}개 삭제",
+                deleting: "{total}개 삭제 중…",
+                deleteDone: "디렉토리 {total}개 중 {deleted}개를 성공적으로 삭제했습니다.",
+                deletePartial: "디렉토리 {total}개 중 {deleted}개를 삭제했습니다.",
+                deleteAllFailed: "아무것도 삭제하지 않았습니다. 서버가 디렉토리 {total}개 중 {refused}개를 거부했습니다.",
+                deleteAllGone: "디렉토리 {total}개 중 {gone}개는 이제 여기의 고아 목록에 없습니다. 이미 삭제되었을 수 있습니다.",
+                deleteCountRefused: "거부: {refused}개.",
+                deleteFailed: "디렉토리 {total}개 중 {failed}개의 삭제에 실패했습니다. 실패한 디렉토리는 일부만 삭제되었을 수 있습니다.",
+                deleteCountGone: "목록에 없음: {gone}개.",
+                deleteCountUnknown: "결과를 알 수 없음: {unknown}개.",
+                deleteUnexpected: "응답에 예상하지 않은 결과 {unexpected}개가 있어 무시했습니다.",
+                noResult: "결과를 받지 못해 알 수 없습니다",
+                noResults: "응답에 해당 결과가 없습니다",
+                notFromAgent: "응답이 에이전트가 보낸 것이 아닙니다(JSON이 아닙니다)",
+                invalidName: "대시보드에서 삭제할 수 없습니다 — 호스트에서 제거하세요",
+                cleanupUnnamed: "{unnamed}개는 대시보드에서 삭제할 수 없습니다(이름이 올바른 UTF-8이 아니거나 대체 문자 U+FFFD 포함) — 호스트에서 제거하세요.",
+                scanFailed: "스캔에 실패했습니다: {error}",
+                deleteUnsupported: "이 에이전트는 나열한 디렉토리만 삭제하는 기능을 지원하지 않아, 이 에이전트에는 삭제 요청이 전달되지 않았습니다. 앞선 시도에서 디렉토리가 이미 삭제되었을 수 있습니다. 페이지를 새로 고치거나 에이전트를 업그레이드하세요.",
+                deleteSummary: "이 삭제 작업은 이미 끝났습니다. {deleted}개 삭제, {left}개는 삭제하지 못했습니다(실패한 항목은 일부만 삭제되었을 수 있습니다). 결과가 너무 커서 전부 표시할 수 없습니다. 다시 시도하기 전에 목록을 확인하세요.",
+                deleteRefused: "이 에이전트는 요청을 거부했으며 이 요청으로는 아무것도 지우지 않았습니다. 앞선 시도에서 디렉토리가 이미 삭제되었을 수 있습니다. 목록을 새로 고쳤으니 확인하세요. 사유: {error}",
+                deleteRefusedStale: "이 에이전트는 요청을 거부했으며 이 요청으로는 아무것도 지우지 않았습니다. 앞선 시도에서 디렉토리가 이미 삭제되었을 수 있습니다. 목록을 새로 고치지 못했으니 새로 고쳐 확인한 뒤 다시 시도하세요. 사유: {error}",
+                deleteUnknown: "결과를 알 수 없습니다. 서버가 디렉토리 {total}개 중 일부 또는 전부를 삭제했을 수 있습니다 ({error}).",
+                listRefreshed: "목록을 새로 고쳤습니다.",
+                listNotRefreshed: "아직 목록을 새로 고치지 못했습니다. 다시 시도하기 전에 새로 고치세요.",
+                deleteSignedOut: "삭제가 확인된 항목이 없습니다. 선택은 유지됩니다. 다시 로그인한 뒤 작업을 다시 실행하세요.",
+                reasonNotFound: "이제 여기의 고아 목록에 없습니다. 이미 삭제되었을 수 있습니다",
+                loadingPreview: "삭제할 디렉토리 목록을 불러오는 중…",
+                orphanLoadFailed: "고아 목록을 불러오지 못했습니다 ({error}).",
+                orphanListStale: "표시된 행은 최신이 아닐 수 있습니다.",
+                scanDone: "스캔 완료. 고아 디렉토리 {total}개를 발견했습니다.",
+                reasonGracePeriod: "다시 유예 기간 중",
+                scannedCount: "검사한 디렉토리: {scanned}개.",
+                unknownError: "알 수 없는 오류",
                 
                 // Trends
                 cardHistoryEntries: "이력 항목 수",
@@ -1607,10 +1719,18 @@
                 const key = el.dataset.i18nTitle;
                 if (dict[key]) el.title = dict[key];
             });
+            document.querySelectorAll('[data-i18n-aria]').forEach(el => {
+                const key = el.dataset.i18nAria;
+                if (dict[key]) el.setAttribute('aria-label', dict[key]);
+            });
             const langBtn = document.getElementById('langToggleBtn');
             if (langBtn) {
                 langBtn.textContent = currentLang === 'en' ? '🇰🇷 KO' : '🇺🇸 EN';
             }
+            renderConfirm();
+            renderResult();
+            renderSelectionNotice();
+            renderOrphanLoadError();
         }
 
         // helpers:start (no DOM; exercised by TestDashboardHelpers)
@@ -1818,6 +1938,9 @@
             // Browser shortcuts such as Cmd+R, Ctrl+R and Cmd+1 are not ours.
             if (hasModifier(e)) return;
             if (e.key === 'Escape') {
+                // In a field, Escape belongs to the field.
+                const field = (e.target && e.target.tagName) || document.activeElement.tagName;
+                if (field !== 'INPUT' && field !== 'SELECT' && field !== 'TEXTAREA') cancelConfirmFlow();
                 toggleShortcutHelp(false);
                 return;
             }
@@ -2608,15 +2731,10 @@
             }
         }
 
+        // Resolves to whether the table now shows the server's list.
         async function fetchOrphans() {
             try {
-                const response = await apiFetch('/api/orphans');
-                const data = await response.json();
-
-                if (data.error) {
-                    showError(data.error);
-                    return;
-                }
+                const data = await loadOrphans();
 
                 document.getElementById('cleanupEnabled').textContent = data.config.enabled
                     ? (currentLang === 'en' ? 'Enabled' : '활성화됨')
@@ -2626,18 +2744,46 @@
                     : (currentLang === 'en' ? 'Live' : '실제 적용');
                 document.getElementById('cleanupGrace').textContent = data.config.gracePeriod;
                 document.getElementById('orphanCount').textContent = data.count || 0;
-                document.getElementById('orphanInfo').textContent = (data.count || 0) + translations[currentLang].infoOrphansFound;
+                document.getElementById('orphanInfo').textContent = fillMessage('infoOrphansFound', { total: data.count || 0 });
 
                 orphanDeleteEnabled = data.config.enabled && !data.config.dryRun;
                 document.getElementById('orphanSelectHeader').style.display = orphanDeleteEnabled ? '' : 'none';
                 document.getElementById('deleteSelectedBtn').style.display = 'none';
 
                 allOrphans = data.orphans || [];
+                dropStaleSelection();
                 const sorted = [...allOrphans].sort((a, b) => sortCompare(a, b, orphanSort.field, orphanSort.order));
                 renderOrphans(sorted);
+                orphansLoaded = true;
+                showOrphanLoadError('');
+                return true;
             } catch (err) {
-                showError(translations[currentLang].errorPrefix + 'fetchOrphans: ' + err.message);
+                showOrphanLoadError(err.message);
+                return false;
             }
+        }
+
+        async function loadOrphans() {
+            const response = await apiFetch('/api/orphans', { timeoutMs: listTimeoutMs });
+            const data = await response.json();
+            if (!response.ok || data.error) throw new Error(data.error || 'HTTP ' + response.status);
+            return data;
+        }
+
+        // A failed load keeps the rows and the selection, marked as possibly old.
+        function showOrphanLoadError(error) {
+            orphanLoadError = error;
+            renderOrphanLoadError();
+            if (!error) return;
+            if (!orphansLoaded) document.getElementById('orphanTable').innerHTML = '';
+            showError(fillMessage('orphanLoadFailed', { error }));
+        }
+
+        function renderOrphanLoadError() {
+            const notice = document.getElementById('orphanLoadError');
+            notice.textContent = !orphanLoadError ? '' : fillMessage('orphanLoadFailed', { error: orphanLoadError }) +
+                (orphansLoaded ? ' ' + translations[currentLang].orphanListStale : '');
+            notice.style.display = orphanLoadError ? '' : 'none';
         }
 
         function renderOrphans(orphans) {
@@ -2668,8 +2814,10 @@
                 // The server refuses to delete an orphan still in its grace
                 // period, so don't offer a checkbox that can only fail.
                 const checkbox = orphanDeleteEnabled
-                    ? (o.canDelete
-                        ? '<td onclick="event.stopPropagation()"><input type="checkbox" class="orphan-checkbox" data-path="' + esc(o.path) + '" onchange="updateSelectedCount()"></td>'
+                    ? (o.invalidName
+                        ? '<td onclick="event.stopPropagation()"><input type="checkbox" class="orphan-checkbox" disabled title="' + esc(dict.invalidName) + '" aria-label="' + esc(dict.invalidName) + '"></td>'
+                        : o.canDelete
+                        ? '<td onclick="event.stopPropagation()"><input type="checkbox" class="orphan-checkbox" data-path="' + esc(o.path) + '" onchange="selectOrphan(this)"' + (selectedOrphans.has(o.path) ? ' checked' : '') + '></td>'
                         : '<td onclick="event.stopPropagation()"><input type="checkbox" class="orphan-checkbox" disabled title="' + esc(dict.statusGracePeriod) + '" aria-label="' + esc(dict.statusGracePeriod) + '"></td>')
                     : '';
 
@@ -2681,7 +2829,7 @@
                         <td>${esc(o.sizeStr)}</td>
                         <td>${firstSeen}</td>
                         <td>${esc(o.age)}</td>
-                        <td>${status}</td>
+                        <td>${status}${o.invalidName ? '<div>' + esc(dict.invalidName) + '</div>' : ''}</td>
                     </tr>
                     <tr class="file-list-row" id="${rowId}" style="display:none;">
                         <td colspan="${colCount}">
@@ -2692,13 +2840,47 @@
                     </tr>
                 `;
             }).join('');
+            updateSelectedCount();
+        }
+
+        function selectOrphan(checkbox) {
+            if (checkbox.checked) selectedOrphans.add(checkbox.dataset.path);
+            else selectedOrphans.delete(checkbox.dataset.path);
+            showSelectionNotice([]);
+            updateSelectedCount();
         }
 
         function toggleSelectAll(checkbox) {
             document.querySelectorAll('.orphan-checkbox:not(:disabled)').forEach(cb => {
                 cb.checked = checkbox.checked;
+                selectOrphan(cb);
             });
-            updateSelectedCount();
+        }
+
+        // An orphan whose name is not UTF-8 reaches the page altered (D37).
+        function deletablePaths() {
+            return new Set(orphanDeleteEnabled ? allOrphans.filter(o => o.canDelete && !o.invalidName).map(o => o.path) : []);
+        }
+
+        function dropStaleSelection() {
+            const deletable = deletablePaths();
+            const dropped = [...selectedOrphans].filter(path => !deletable.has(path));
+            dropped.forEach(path => selectedOrphans.delete(path));
+            // Paths being deleted vanish because of the run, which reports them.
+            const unexplained = dropped.filter(path => !inFlight.has(path));
+            if (unexplained.length > 0) showSelectionNotice(unexplained);
+        }
+
+        function showSelectionNotice(dropped) {
+            droppedPaths = dropped;
+            renderSelectionNotice();
+        }
+
+        function renderSelectionNotice() {
+            const notice = document.getElementById('orphanSelectionNotice');
+            notice.textContent = droppedPaths.length
+                ? translations[currentLang].selectionDropped + droppedPaths.join(', ') : '';
+            notice.style.display = droppedPaths.length ? '' : 'none';
         }
 
         function updateSelectedCount() {
@@ -2716,69 +2898,296 @@
             }
         }
 
-        async function deleteSelectedOrphans() {
-            const selectedPaths = Array.from(document.querySelectorAll('.orphan-checkbox:checked'))
-                .map(cb => cb.dataset.path);
+        function fillMessage(key, values) {
+            // {n} is the value; {n:one|many} picks a word by it.
+            return translations[currentLang][key].replace(/\{(\w+)(?::([^|}]*)\|([^}]*))?\}/g,
+                (_, name, one, many) => one === undefined ? values[name] : values[name] === 1 ? one : many);
+        }
 
-            if (selectedPaths.length === 0) {
-                return;
+        function flowActive() {
+            return busy || previewLoading || confirmState !== null;
+        }
+
+        // The second click of a double-click lands on whatever moved under it.
+        function repeatClick(event) {
+            return Boolean(event) && event.detail > 1;
+        }
+
+        function updateTriggers() {
+            for (const id of ['cleanUpBtn', 'deleteSelectedBtn']) {
+                const button = document.getElementById(id);
+                button.disabled = flowActive();
+                button.setAttribute('aria-busy', String(busy || previewLoading));
             }
+            document.getElementById('cleanupConfirmBtn').disabled = busy;
+            document.getElementById('cleanupCancelBtn').disabled = busy;
+            document.getElementById('cleanupConfirmPanel').setAttribute('aria-busy', String(busy));
+            // The progress of a sent request stays on screen.
+            document.getElementById('cleanupDismissBtn').style.display = busy ? 'none' : '';
+        }
 
-            const msg = currentLang === 'en'
-                ? `Are you sure you want to delete ${selectedPaths.length} orphaned directories? This action cannot be undone!`
-                : `선택한 고아 디렉토리 ${selectedPaths.length}개를 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다!`;
-                
-            document.getElementById('cleanupConfirmMessage').textContent = msg;
-            
-            const confirmBtn = document.getElementById('cleanupConfirmBtn');
-            confirmBtn.onclick = async () => {
-                hideCleanupConfirmPanel();
-                let deleted = 0;
-                let errors = [];
-                let signedOut = false;
+        // The panel keeps its own copy of the list: what it names is what gets
+        // deleted, however the table changes underneath.
+        function showDeleteConfirm(kind, orphans, counts) {
+            confirmState = { kind, orphans, counts };
+            confirmTriggerId = kind === 'cleanup' ? 'cleanUpBtn' : 'deleteSelectedBtn';
+            document.getElementById('cleanupConfirmList').innerHTML = orphans.map(o =>
+                `<li>${esc(o.path)} (${esc(o.sizeStr)}, ${esc(o.age)})</li>`).join('');
+            document.getElementById('cleanupConfirmSummary').textContent = orphans.map(o =>
+                `${o.path} (${o.sizeStr}, ${o.age})`).join('; ');
+            const state = confirmState;
+            document.getElementById('cleanupConfirmBtn').onclick = () => runDelete(state);
+            renderConfirm();
+            const panel = document.getElementById('cleanupConfirmPanel');
+            panel.style.display = 'flex';
+            updateTriggers();
+            hideCleanupResultPanel();
+            // On a small screen focusing Cancel would scroll the summary away.
+            document.getElementById('cleanupCancelBtn').focus({ preventScroll: true });
+            panel.scrollIntoView({ block: 'start' });
+        }
 
-                for (const path of selectedPaths) {
-                    try {
-                        const response = await apiFetch('/api/orphans/delete', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ path: path })
-                        });
+        function renderConfirm() {
+            if (!confirmState) return;
+            const { kind, orphans, counts } = confirmState;
+            const total = { total: orphans.length };
+            document.getElementById('cleanupConfirmMessage').textContent = kind === 'cleanup'
+                ? cleanupCounts(counts) + ' ' + fillMessage('confirmCleanup', total)
+                : fillMessage('confirmDeleteSelected', total);
+            document.getElementById('cleanupConfirmBtn').textContent = busy ? fillMessage('deleting', total)
+                : kind === 'cleanup' ? translations[currentLang].yesCleanUp
+                : fillMessage('confirmDeleteSelectedBtn', total);
+        }
 
-                        const data = await response.json();
-                        if (data.success) {
-                            deleted++;
+        function cleanupCounts(counts) {
+            return fillMessage('cleanupSummary', counts) +
+                (counts.unnamed ? ' ' + fillMessage('cleanupUnnamed', counts) : '');
+        }
+
+        function closeConfirmPanel() {
+            confirmState = null;
+            document.getElementById('cleanupConfirmPanel').style.display = 'none';
+            updateTriggers();
+        }
+
+        function hideCleanupConfirmPanel() {
+            if (busy) return; // a sent request cannot be cancelled
+            closeConfirmPanel();
+            focusConfirmTrigger();
+        }
+
+        function cancelConfirmFlow() {
+            if (previewLoading) {
+                previewSeq++;
+                previewLoading = false;
+                updateTriggers();
+                hideCleanupResultPanel();
+                focusConfirmTrigger();
+            }
+            if (confirmState) hideCleanupConfirmPanel();
+        }
+
+        // Dismissing the loading message gives up on the preview.
+        function dismissResult() {
+            if (busy) return;
+            if (previewLoading) cancelConfirmFlow();
+            else hideCleanupResultPanel();
+        }
+
+        function focusConfirmTrigger() {
+            // Focus that has moved into another dialog stays there.
+            const dialog = document.activeElement.closest && document.activeElement.closest('[role="dialog"], [role="alertdialog"]');
+            if (authPending || (dialog && dialog.id !== 'cleanupConfirmPanel')) return;
+            const trigger = document.getElementById(confirmTriggerId);
+            // Delete Selected is hidden once nothing is selected.
+            document.getElementById(trigger.style.display === 'none' ? 'cleanUpBtn' : confirmTriggerId).focus();
+        }
+
+        function deleteSelectedOrphans(event) {
+            if (repeatClick(event) || flowActive()) return;
+            const selected = allOrphans.filter(o => selectedOrphans.has(o.path) && !o.invalidName)
+                .sort((a, b) => sortCompare(a, b, orphanSort.field, orphanSort.order));
+            if (selected.length === 0) return;
+            showDeleteConfirm('selected', selected);
+        }
+
+        // Statuses with which the server answers only before deleting anything.
+        const REFUSAL_STATUSES = [400, 403, 409, 413];
+        const REFUSAL_CODES = ['scan_failed', 'too_many_runs', 'request_id_reused'];
+
+        // getRandomValues, unlike randomUUID, also works over plain HTTP.
+        function newRequestId() {
+            return Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+        }
+
+        // One request, naming exactly the listed paths. An answer that is lost or
+        // unreadable says nothing about what the server did. The request ID makes
+        // a repeat of it, such as the browser's own after a dropped connection,
+        // get the first answer.
+        async function requestDelete(paths) {
+            try {
+                const response = await apiFetch('/api/orphans/delete-listed', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ dryRun: false, requestId: newRequestId(), paths: paths }),
+                    timeoutMs: deleteTimeoutMs
+                });
+                // An agent without this route answers with its dashboard page.
+                const page = response.status === 200 && (response.headers.get('content-type') || '').includes('text/html');
+                if (page || response.status === 404 || response.status === 405) return { unsupported: true };
+                let data;
+                try {
+                    data = await response.json();
+                } catch (err) {
+                    if (!(err instanceof SyntaxError)) throw err;
+                    // The parser's text would only puzzle the reader.
+                    return { unknown: () => translations[currentLang].notFromAgent + ', HTTP ' + response.status };
+                }
+                if (response.ok && Array.isArray(data.results)) return { results: data.results, scanned: data.scanned };
+                // A repeat of a finished run whose answer was not kept in full.
+                if (response.ok && data.code === 'result_too_large') {
+                    return { summary: { deleted: data.cleaned, left: data.notDeleted } };
+                }
+                // The codes are the agent's own, so a proxy's 429 stays unknown. So
+                // do run_in_progress and too_many_requests (sent before the request
+                // ID is read): a run of this request may be deleting.
+                const refused = REFUSAL_STATUSES.includes(response.status) || REFUSAL_CODES.includes(data.code);
+                if (refused && data.error) return { refused: data.error };
+                return { unknown: 'HTTP ' + response.status };
+            } catch (err) {
+                return err.authRequired ? { signedOut: true } : { unknown: err.message };
+            }
+        }
+
+        // A result counts only for a path that was sent, once. A sent path
+        // without one has an unknown outcome.
+        function matchResults(paths, results) {
+            const sent = new Set(paths);
+            const byPath = new Map();
+            let unexpected = 0;
+            for (const r of results) {
+                if (r && sent.has(r.path) && !byPath.has(r.path)) byPath.set(r.path, r);
+                else unexpected++;
+            }
+            const items = paths.map(path => {
+                const r = byPath.get(path);
+                const code = r && r.code;
+                const kind = code === 'deleted' ? 'deleted' : code === 'not_found' ? 'gone'
+                    : code === 'grace_period' ? 'refused' : code === 'failed' ? 'failed' : 'unknown';
+                return { path, kind, code, error: r && r.error };
+            });
+            return { items, unexpected };
+        }
+
+        function deleteFailureText(item) {
+            const dict = translations[currentLang];
+            if (item.kind === 'gone') return dict.reasonNotFound;
+            if (item.code === 'grace_period') return dict.reasonGracePeriod;
+            if (!item.code) return dict.noResult;
+            return item.error || dict.unknownError + ' (' + item.code + ')';
+        }
+
+        function showDeleteResults(kind, paths, outcome) {
+            const { items, unexpected } = matchResults(paths, outcome.results);
+            const counts = { total: paths.length, deleted: 0, refused: 0, failed: 0, gone: 0, unknown: 0, unexpected };
+            items.forEach(item => counts[item.kind]++);
+            items.filter(item => item.kind !== 'unknown').forEach(item => selectedOrphans.delete(item.path));
+            const complete = counts.deleted === counts.total && !unexpected;
+            const none = counts.refused + counts.failed === counts.total && !unexpected;
+            showCleanupResult(() => {
+                const head = [];
+                if (counts.unknown === counts.total) {
+                    head.push(fillMessage('deleteUnknown', { total: counts.total, error: translations[currentLang].noResults }));
+                } else if (counts.deleted === counts.total) head.push(fillMessage('deleteDone', counts));
+                else if (counts.refused === counts.total) head.push(fillMessage('deleteAllFailed', counts));
+                else if (counts.gone === counts.total) head.push(fillMessage('deleteAllGone', counts));
+                else {
+                    // "Nothing was deleted" is never said once a removal has failed.
+                    if (counts.deleted || !counts.failed) head.push(fillMessage('deletePartial', counts));
+                    if (counts.failed) head.push(fillMessage('deleteFailed', counts));
+                    if (counts.refused) head.push(fillMessage('deleteCountRefused', counts));
+                    if (counts.gone) head.push(fillMessage('deleteCountGone', counts));
+                    if (counts.unknown) head.push(fillMessage('deleteCountUnknown', counts));
+                }
+                if (unexpected) head.push(fillMessage('deleteUnexpected', counts));
+                if (kind === 'cleanup' && typeof outcome.scanned === 'number') {
+                    head.push(fillMessage('scannedCount', { scanned: outcome.scanned }));
+                }
+                const lines = items.filter(item => item.kind !== 'deleted')
+                    .map(item => item.path + ': ' + deleteFailureText(item));
+                return [head.join(' '), ...lines].join('\n');
+            }, complete ? false : none ? 'error' : true);
+        }
+
+        async function runDelete(state) {
+            if (busy || confirmState !== state) return;
+            busy = true;
+            const paths = state.orphans.map(o => o.path);
+            const total = paths.length;
+            const picked = paths.filter(path => selectedOrphans.has(path));
+            // For an outcome without per-path results: the refresh says what is
+            // gone, and the selected ones among it are named. A timed refresh
+            // during the run may already have unselected them.
+            const refresh = async () => {
+                inFlight.clear();
+                const refreshed = await fetchOrphans();
+                const deletable = deletablePaths();
+                const gone = refreshed ? picked.filter(path => !deletable.has(path)) : [];
+                if (gone.length) showSelectionNotice([...new Set([...droppedPaths, ...gone])]);
+                return refreshed;
+            };
+            const showUnknown = async error => {
+                let refreshed = false;
+                showCleanupResult(() => fillMessage('deleteUnknown', {
+                    total, error: typeof error === 'function' ? error() : error
+                }) + ' ' + translations[currentLang][refreshed ? 'listRefreshed' : 'listNotRefreshed'], true);
+                refreshed = await refresh();
+                renderResult();
+            };
+            try {
+                paths.forEach(path => inFlight.add(path));
+                renderConfirm();
+                updateTriggers();
+                // The buttons are now disabled and would drop the focus.
+                document.getElementById('cleanupConfirmPanel').focus({ preventScroll: true });
+                showCleanupResult(() => fillMessage('deleting', { total }), 'info');
+
+                const outcome = await requestDelete(paths);
+                if (outcome.signedOut) {
+                    showCleanupResult(() => translations[currentLang].deleteSignedOut, true);
+                } else if (outcome.unknown) {
+                    await showUnknown(outcome.unknown);
+                } else {
+                    showSelectionNotice([]);
+                    if (outcome.unsupported) {
+                        showCleanupResult(() => translations[currentLang].deleteUnsupported, 'error');
+                        await refresh();
+                    } else if (outcome.refused) {
+                        // A re-send may have reached this agent after an earlier
+                        // attempt deleted: say only what this answer tells.
+                        let refreshed = false;
+                        showCleanupResult(() => fillMessage(refreshed ? 'deleteRefused' : 'deleteRefusedStale',
+                            { error: outcome.refused }), 'error');
+                        refreshed = await refresh();
+                        renderResult();
+                    } else {
+                        if (outcome.summary) {
+                            showCleanupResult(() => fillMessage('deleteSummary', outcome.summary), true);
                         } else {
-                            errors.push(path + ': ' + (data.error || 'Unknown error'));
+                            showDeleteResults(state.kind, paths, outcome);
                         }
-                    } catch (err) {
-                        if (err.authRequired) {
-                            signedOut = true;
-                            break; // do not send the remaining deletes
-                        }
-                        errors.push(path + ': ' + err.message);
+                        await fetchOrphans();
                     }
                 }
-
-                if (signedOut) {
-                    showCleanupResult((currentLang === 'en'
-                        ? `Deleted ${deleted} directories before signing out. `
-                        : `로그아웃되기 전에 ${deleted}개의 디렉토리를 삭제했습니다. `) + translations[currentLang].authNotReplayed, true);
-                } else if (errors.length > 0) {
-                    // The first reason, so a refusal (403, 409) is readable here.
-                    showCleanupResult((currentLang === 'en'
-                        ? `Deleted ${deleted} directories. Errors: ${errors.length} failed.`
-                        : `${deleted}개의 디렉토리를 삭제했습니다. 오류: ${errors.length}개 실패.`) + ' ' + errors[0], true);
-                } else {
-                    showCleanupResult(currentLang === 'en'
-                        ? `Successfully deleted ${deleted} directories.`
-                        : `디렉토리 ${deleted}개를 성공적으로 삭제했습니다.`);
-                }
-                fetchOrphans();
-            };
-
-            document.getElementById('cleanupConfirmPanel').style.display = 'flex';
-            document.getElementById('cleanupResultPanel').style.display = 'none';
+            } catch (err) {
+                console.error('Failed to report the deletion:', err);
+                await showUnknown(err.message);
+            } finally {
+                busy = false;
+                inFlight.clear();
+                closeConfirmPanel();
+                focusConfirmTrigger();
+            }
         }
 
         async function scanOrphans() {
@@ -2786,109 +3195,93 @@
                 const response = await apiFetch('/api/orphans/scan', { method: 'POST' });
                 const data = await response.json();
                 if (data.error) {
-                    showError(data.error);
+                    showScanFailure(data.error);
                     return;
                 }
                 fetchOrphans();
-                showCleanupResult(currentLang === 'en'
-                    ? `Scan completed. Found ${data.count || 0} orphaned directories.`
-                    : `스캔 완료. 고아 디렉토리 ${data.count || 0}개를 발견했습니다.`);
+                if (busy) return; // the run's progress and result stay
+                showSelectionNotice([]);
+                showCleanupResult(() => fillMessage('scanDone', { total: data.count || 0 }));
             } catch (err) {
-                showError(translations[currentLang].errorPrefix + 'scanOrphans: ' + err.message);
+                // The sign-in notice is already shown.
+                if (!err.authRequired) showScanFailure(err.message);
             }
         }
 
-        async function showCleanupConfirmPanel() {
+        // Replaces an earlier "Scan completed", which would read as this scan's.
+        function showScanFailure(error) {
+            showError(fillMessage('scanFailed', { error }));
+            if (!busy && !previewLoading) showCleanupResult(() => fillMessage('scanFailed', { error }), 'error');
+        }
+
+        async function showCleanupConfirmPanel(event) {
+            if (repeatClick(event) || flowActive()) return;
+            const seq = ++previewSeq;
+            previewLoading = true;
+            confirmTriggerId = 'cleanUpBtn';
+            updateTriggers();
+            showCleanupResult(() => translations[currentLang].loadingPreview, 'info');
+            const message = document.getElementById('cleanupResultMessage');
+            message.focus({ preventScroll: true }); // the disabled trigger drops it
             try {
-                const response = await apiFetch('/api/orphans/cleanup', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ dryRun: true })
-                });
-                const data = await response.json();
-                if (data.error) {
-                    showError(data.error);
-                    return;
-                }
-                
-                const eligible = data.eligible || 0;
-                const skipped = data.skipped || 0;
-                const summary = currentLang === 'en'
-                    ? `Dry-run scan complete. Scanned: ${data.scanned || 0}, Orphaned: ${data.orphaned || 0}, Past grace period: ${eligible}, In grace period (kept): ${skipped}.`
-                    : `시뮬레이션 스캔 완료. 검사 대상: ${data.scanned || 0}, 고아 디렉토리: ${data.orphaned || 0}, 유예 기간 지남: ${eligible}, 유예 기간 중(보존): ${skipped}.`;
+                const data = await loadOrphans();
+                if (seq !== previewSeq) return;
 
-                // The server refuses a real cleanup when cleanup is disabled or
-                // the agent runs in dry-run mode, and never deletes orphans still
-                // in their grace period. Don't offer a confirm that can't act.
-                if (!orphanDeleteEnabled) {
-                    showCleanupResult(summary + (currentLang === 'en'
-                        ? ' Nothing was deleted: cleanup is disabled or the agent is in dry-run mode.'
-                        : ' 정리가 꺼져 있거나 시뮬레이션 모드라서 아무것도 삭제하지 않았습니다.'), true);
+                const orphans = data.orphans || [];
+                const past = orphans.filter(o => o.canDelete);
+                const eligible = past.filter(o => !o.invalidName);
+                const counts = { total: orphans.length, eligible: past.length, kept: orphans.length - past.length,
+                    unnamed: past.length - eligible.length };
+                const refusal = key => () => cleanupCounts(counts) + (key ? ' ' + translations[currentLang][key] : '');
+
+                // The server refuses a delete when cleanup is disabled or the
+                // agent runs in dry-run mode, and never deletes orphans still in
+                // their grace period. Don't offer a confirm that can't act.
+                if (!data.config.enabled || data.config.dryRun) {
+                    showCleanupResult(refusal('cleanupNotAllowed'), true);
                     return;
                 }
-                if (eligible === 0) {
-                    showCleanupResult(summary + (currentLang === 'en'
-                        ? ' No orphaned directory is past its grace period yet.'
-                        : ' 아직 유예 기간이 지난 고아 디렉토리가 없습니다.'));
+                if (eligible.length === 0) {
+                    showCleanupResult(refusal(counts.unnamed ? '' : 'cleanupNothingEligible'), counts.unnamed > 0);
                     return;
                 }
 
-                const msg = summary + (currentLang === 'en'
-                    ? ` Delete the ${eligible} directories past their grace period?`
-                    : ` 유예 기간이 지난 ${eligible}개 디렉토리를 삭제하시겠습니까?`);
-                
-                document.getElementById('cleanupConfirmMessage').textContent = msg;
-                
-                const confirmBtn = document.getElementById('cleanupConfirmBtn');
-                confirmBtn.onclick = () => executeCleanup();
-
-                document.getElementById('cleanupConfirmPanel').style.display = 'flex';
-                document.getElementById('cleanupResultPanel').style.display = 'none';
+                showDeleteConfirm('cleanup', eligible, counts);
             } catch (err) {
-                showError(translations[currentLang].errorPrefix + 'showCleanupConfirmPanel: ' + err.message);
+                if (seq === previewSeq) {
+                    hideCleanupResultPanel();
+                    showOrphanLoadError(err.message);
+                }
+            } finally {
+                if (seq === previewSeq) {
+                    previewLoading = false;
+                    updateTriggers();
+                    if (!confirmState && document.activeElement === message) focusConfirmTrigger();
+                }
             }
         }
 
-        async function executeCleanup() {
-            hideCleanupConfirmPanel();
-            try {
-                const response = await apiFetch('/api/orphans/cleanup', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ dryRun: false })
-                });
-                const data = await response.json();
-                if (data.error) {
-                    showError(data.error);
-                    return;
-                }
-                
-                const msg = currentLang === 'en'
-                    ? `Cleanup complete. Cleaned ${data.cleaned || 0} of ${data.eligible || 0} directories past their grace period; kept ${data.skipped || 0} still in grace period.`
-                    : `정리 완료. 유예 기간이 지난 ${data.eligible || 0}개 중 ${data.cleaned || 0}개를 정리했고, 유예 기간 중인 ${data.skipped || 0}개는 보존했습니다.`;
-                
-                showCleanupResult(msg);
-                fetchOrphans();
-            } catch (err) {
-                showError(translations[currentLang].errorPrefix + 'executeCleanup: ' + err.message);
-            }
-        }
-
-        function hideCleanupConfirmPanel() {
-            document.getElementById('cleanupConfirmPanel').style.display = 'none';
-        }
-        // D15: an action that was refused or only partly done is not shown as success.
-        function showCleanupResult(msg, warning = false) {
+        // D15: an action that was refused or only partly done is not shown as
+        // success. msg is a string or a function that builds it, so that a
+        // language switch can rebuild it.
+        function showCleanupResult(msg, level = false) {
             const message = document.getElementById('cleanupResultMessage');
             const panel = document.getElementById('cleanupResultPanel');
-            const color = warning ? 'var(--color-status-warning)' : '#22c55e';
-            message.textContent = msg;
+            // level: false success, true warning, 'error' all refused or failed, 'info' progress.
+            const color = level === 'error' ? 'var(--color-status-critical)' : level === 'info' ? 'var(--color-ink-secondary)'
+                : level ? 'var(--color-status-warning)' : '#22c55e';
+            panel.style.display = 'flex'; // shown first, so the text change is announced
+            renderResultText = typeof msg === 'function' ? msg : () => msg;
+            renderResult();
             message.style.color = color;
-            panel.style.background = warning ? `color-mix(in srgb, ${color} 12%, transparent)` : 'rgba(34, 197, 94, 0.1)';
+            panel.style.background = level ? `color-mix(in srgb, ${color} 12%, transparent)` : 'rgba(34, 197, 94, 0.1)';
             panel.style.borderBottom = '1px solid ' + color;
-            panel.style.display = 'flex';
+        }
+        function renderResult() {
+            if (renderResultText) document.getElementById('cleanupResultMessage').textContent = renderResultText();
         }
         function hideCleanupResultPanel() {
+            renderResultText = null;
             document.getElementById('cleanupResultPanel').style.display = 'none';
         }
 

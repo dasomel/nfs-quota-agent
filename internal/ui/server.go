@@ -20,10 +20,13 @@ limitations under the License.
 package ui
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -58,6 +61,8 @@ type AgentInterface interface {
 	CleanupInterval() time.Duration
 	EnablePolicy() bool
 	GetOrphans(ctx context.Context) []OrphanInfo
+	// ListOrphans is GetOrphans that also reports a failed scan.
+	ListOrphans(ctx context.Context) ([]OrphanInfo, error)
 	RemoveOrphan(orphan OrphanInfo) error
 	AuditLogger() *audit.Logger
 	// ProjectsFile/ProjidFile return the agent's configured
@@ -83,6 +88,8 @@ type OrphanInfo struct {
 	FirstSeen time.Time `json:"firstSeen"`
 	Age       string    `json:"age"`
 	CanDelete bool      `json:"canDelete"`
+	// InvalidName marks a path the deletion routes cannot be sent (D37, D38).
+	InvalidName bool `json:"invalidName,omitempty"`
 }
 
 // PVInfo contains PV and PVC binding information
@@ -187,6 +194,11 @@ type Server struct {
 	pvCache   pvListing
 	pvPending *pvFlight
 	pvTimeout time.Duration // test override of pvListTimeout
+
+	cleanupRuns cleanupRuns // D33: results of recent listed deletions
+
+	decodeOnce  sync.Once
+	decodeSlots chan struct{} // D36: listed-deletion bodies being decoded
 }
 
 // D11: unauthenticated callers control how often a rejection happens and how
@@ -235,6 +247,7 @@ func (ui *Server) routes() http.Handler {
 	mux.HandleFunc("/api/config", ui.authMiddleware(ui.handleAPIConfig))
 	mux.HandleFunc("/api/orphans", ui.authMiddleware(ui.handleAPIOrphans))
 	mux.HandleFunc("/api/orphans/delete", ui.authMiddleware(ui.handleAPIOrphansDelete))
+	mux.HandleFunc("/api/orphans/delete-listed", ui.authMiddleware(ui.handleAPIOrphansDeleteListed))
 	mux.HandleFunc("/api/orphans/scan", ui.authMiddleware(ui.handleAPIOrphansScan))
 	mux.HandleFunc("/api/orphans/cleanup", ui.authMiddleware(ui.handleAPIOrphansCleanup))
 	mux.HandleFunc("/api/history", ui.authMiddleware(ui.handleAPIHistory))
@@ -733,8 +746,22 @@ func (ui *Server) handleAPIOrphans(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx := r.Context()
-	orphans := ui.agent.GetOrphans(ctx)
+	// A failed scan is not an empty list: after a lost deletion answer an empty
+	// one would read as "all deleted".
+	orphans, err := ui.agent.ListOrphans(r.Context())
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+
+	// D37: JSON replaces bytes that are not UTF-8, so the page could not send such
+	// a path back and, worse, might name a different directory with the
+	// replaced one; a name that really holds U+FFFD is that different one. It is marked and the page does not offer to delete it.
+	// Cost: removed on the host, or by the automatic cleanup.
+	for i := range orphans {
+		orphans[i].InvalidName = unnameablePath(orphans[i].Path)
+	}
 
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
 		"orphans": orphans,
@@ -803,8 +830,16 @@ func (ui *Server) handleAPIOrphansDelete(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	ctx := r.Context()
-	orphans := ui.agent.GetOrphans(ctx)
+	if unnameablePath(req.Path) {
+		writeError(w, http.StatusBadRequest, unnameablePathError)
+		return
+	}
+
+	orphans, err := ui.agent.ListOrphans(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 
 	var targetOrphan *OrphanInfo
 	for _, o := range orphans {
@@ -1229,14 +1264,23 @@ func (ui *Server) handleAPIOrphansScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx := r.Context()
-	orphans := ui.agent.GetOrphans(ctx)
+	orphans, err := ui.agent.ListOrphans(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
 		"orphans": orphans,
 		"count":   len(orphans),
 	})
 }
+
+// D35: /api/orphans/cleanup reads two booleans, so its body is bounded. It is
+// read whole, so that padding after the value counts too; any other read error
+// is left to the decoder, as before. Cost: a larger body is refused. Escape
+// hatch: none needed, send only the two fields.
+const maxCleanupBody = 64 << 10
 
 func (ui *Server) handleAPIOrphansCleanup(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
@@ -1257,7 +1301,13 @@ func (ui *Server) handleAPIOrphansCleanup(w http.ResponseWriter, r *http.Request
 		DryRun  *bool `json:"dryRun"`
 		DryRun2 *bool `json:"dry_run"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxCleanupBody))
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		refuseBody(w, err, "invalid request body")
+		return
+	}
+	if err := json.NewDecoder(bytes.NewReader(data)).Decode(&req); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid request body"})
 		return

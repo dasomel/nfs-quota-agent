@@ -69,6 +69,7 @@ type fakeAgent struct {
 	enablePolicy      bool
 	orphans           []OrphanInfo
 	removeErr         error
+	listErr           error
 	removedPaths      []string
 	logger            *audit.Logger
 
@@ -79,12 +80,13 @@ type fakeAgent struct {
 	haActive *bool
 }
 
-func (f *fakeAgent) EnableAutoCleanup() bool                     { return f.enableAutoCleanup }
-func (f *fakeAgent) CleanupDryRun() bool                         { return f.cleanupDryRun }
-func (f *fakeAgent) OrphanGracePeriod() time.Duration            { return f.orphanGrace }
-func (f *fakeAgent) CleanupInterval() time.Duration              { return f.cleanupInterval }
-func (f *fakeAgent) EnablePolicy() bool                          { return f.enablePolicy }
-func (f *fakeAgent) GetOrphans(ctx context.Context) []OrphanInfo { return f.orphans }
+func (f *fakeAgent) EnableAutoCleanup() bool                           { return f.enableAutoCleanup }
+func (f *fakeAgent) CleanupDryRun() bool                               { return f.cleanupDryRun }
+func (f *fakeAgent) OrphanGracePeriod() time.Duration                  { return f.orphanGrace }
+func (f *fakeAgent) CleanupInterval() time.Duration                    { return f.cleanupInterval }
+func (f *fakeAgent) EnablePolicy() bool                                { return f.enablePolicy }
+func (f *fakeAgent) GetOrphans(ctx context.Context) []OrphanInfo       { return f.orphans }
+func (f *fakeAgent) ListOrphans(context.Context) ([]OrphanInfo, error) { return f.orphans, f.listErr }
 func (f *fakeAgent) RemoveOrphan(o OrphanInfo) error {
 	if f.removeErr != nil {
 		return f.removeErr

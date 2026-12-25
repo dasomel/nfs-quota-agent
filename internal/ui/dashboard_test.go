@@ -34,7 +34,10 @@ function element() {
   const el = { innerHTML: '', textContent: '', value: '', title: '', style: {}, dataset: {}, listeners: {},
     classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
     addEventListener(t, f) { el.listeners[t] = f; }, setAttribute() {}, querySelector: () => element(),
-    querySelectorAll: () => [], closest: () => element(), dispatchEvent() {}, focus() {}, appendChild() {} };
+    querySelectorAll: () => [],
+    closest: sel => (sel.includes('dialog') ? null : element()), dispatchEvent() {},
+    focus(o) { document.activeElement = el; el.focusOptions = o; }, appendChild() {},
+    scrollIntoView(o) { el.scrolled = o; } };
   const child = { scrollTop: 0, children: [] };
   Object.defineProperty(el, 'firstElementChild', { get: () => (el.innerHTML ? child : null) });
   return el;
@@ -58,7 +61,19 @@ const api = { '/api/quotas': [], '/api/config': {}, '/api/quota-reasons': {
     StorageClassBindingPathFallbackRejected: { limitInForce: 'previous', en: { explanation: 'w', nextStep: 'n' } } },
   '/api/status': { disk: { usedPct: 1 }, summary: {}, pvStatusAvailable: true } };
 const requests = [];
-globalThis.fetch = async (url) => { requests.push(url); return { status: 200, ok: true, json: async () => structuredClone(api[url]) }; };
+const posts = [];
+// An api entry may be a function, answering [status, body, content type] for the
+// request, or a promise of it. Throwing makes fetch reject; an Error body is not
+// JSON. An aborted signal rejects, as fetch does.
+globalThis.fetch = async (url, options = {}) => {
+  requests.push(url);
+  if (options.method === 'POST') posts.push({ url, body: JSON.parse(options.body || '{}') });
+  const aborted = new Promise((_, reject) => options.signal &&
+    options.signal.addEventListener('abort', () => reject(options.signal.reason)));
+  const answer = typeof api[url] === 'function' ? api[url](options) : [200, api[url]];
+  const [status, body, type = 'application/json'] = await Promise.race([answer, aborted]);
+  return { status, ok: status < 300, headers: { get: () => type }, json: async () => { if (body instanceof Error) throw body; return structuredClone(body); } };
+};
 const settle = () => new Promise(r => setTimeout(r, 10));
 const html = id => document.getElementById(id).innerHTML;
 const text = id => String(document.getElementById(id).textContent);
@@ -78,8 +93,10 @@ func runPage(t *testing.T, body string) {
 	if !ok || !ok2 {
 		t.Fatal("script not found in dashboard.html")
 	}
-	// The script's top-level let/function names must be visible to body.
-	src := pageHarness + script + "\n;(async () => {\nawait settle();\n" + body +
+	// The script's top-level let/function names must be visible to body. The exit
+	// code is preset because node exits quietly when body waits on a promise
+	// that nothing will settle.
+	src := pageHarness + script + "\n;process.exitCode = 1;\n(async () => {\nawait settle();\n" + body +
 		"\nprocess.exit(0);\n})().catch(e => { console.error(e); process.exit(1); });\n"
 	file := filepath.Join(t.TempDir(), "page.js")
 	if err := os.WriteFile(file, []byte(src), 0o600); err != nil {

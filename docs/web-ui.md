@@ -145,9 +145,9 @@ Manage orphaned directories (requires `--enable-auto-cleanup`).
 
 **Features:**
 - **Scan Now**: Trigger an immediate orphan directory scan.
-- **Clean Up**: Opens an inline confirmation panel that runs a dry-run check, displays the results, and requests final approval before triggering bulk cleanup.
-- **Checkbox selection**: Select individual orphans for target removal. Orphans still in their grace period show a disabled checkbox and cannot be selected.
-- **Delete Selected**: Immediately delete selected orphans (Live mode only, with confirmation).
+- **Clean Up**: Opens an inline confirmation panel that lists every orphan past its grace period (path, size, age) and, once confirmed, deletes exactly those paths in one request. A directory that becomes eligible while the panel is open is not deleted.
+- **Checkbox selection**: Select individual orphans for target removal. Orphans still in their grace period show a disabled checkbox and cannot be selected. The selection survives refreshes; a selected directory that is no longer listed or deletable is removed from it, with a notice.
+- **Delete Selected**: Delete the selected orphans (Live mode only), after a confirmation panel that lists them.
 - **Btrfs notice**: When running on a Btrfs filesystem, project/projid-based orphan cleanup is disabled since Btrfs enforces quotas via qgroups.
 
 **Columns:**
@@ -166,8 +166,8 @@ Manage orphaned directories (requires `--enable-auto-cleanup`).
 In **Live mode** (cleanup.dryRun=false):
 1. Select orphans using checkboxes.
 2. Click the **Delete Selected** button.
-3. Confirm deletion in the inline approval panel.
-4. Orphans are immediately removed. An orphan still in its grace period is refused by the server (`403`) and never deleted.
+3. Check the listed paths in the confirmation panel and confirm. **Cancel** (focused when the panel opens) or `Escape` closes it without deleting.
+4. The listed orphans are removed in one request. While it runs, the delete buttons are disabled. An orphan still in its grace period is never deleted. Anything other than "all deleted" is shown as a warning (or as an error when the server refused or failed every path) and names each such path with the reason. When the whole request is refused, the page says only that this agent deleted nothing for it and that an earlier attempt may already have deleted directories, so it reloads the list and names the selected directories that are gone; after a failed removal the page says that the directory may be partly removed; a path no longer listed as an orphan is reported as possibly already deleted. A directory whose name is not valid UTF-8, or contains the replacement character U+FFFD, cannot be selected or cleaned up from the dashboard (remove it on the host). Dismissing the loading message, or `Escape`, cancels the preview; the progress of a deletion cannot be dismissed. If the answer is lost (network error, timeout, proxy error page), the outcome is reported as unknown and the list is reloaded: the server may have deleted some or all of the paths. A `429` with `too_many_requests` or `run_in_progress` is reported the same way, because a deletion may be in progress. If the list cannot be loaded, the error is shown and the old rows and the selection are kept.
 
 ---
 
@@ -231,12 +231,54 @@ The Web UI uses the following REST APIs:
 | `/api/orphans/scan` | POST | Scan for orphaned directories |
 | `/api/orphans/cleanup`| POST | Perform orphaned cleanup |
 | `/api/orphans/delete` | POST | Delete orphan |
+| `/api/orphans/delete-listed` | POST | Delete only the listed orphans |
 | `/api/files` | GET | Directory contents |
 | `/api/history` | GET | Usage history for a path (`path` required) |
 | `/api/history/stats` | GET | History store statistics |
 | `/api/trends` | GET | Usage trends |
 | `/api/policies` | GET | Namespace policies |
 | `/api/violations` | GET | Policy violations |
+
+### `POST /api/orphans/cleanup`
+
+Removes **every** orphan past its grace period. The body is JSON with `dryRun` (or `dry_run`), which defaults to `true`; the reply holds the counts `scanned`, `orphaned`, `eligible`, `skipped` and `cleaned`. A request without a body gets `400`, and a body larger than 64 KiB gets `413`. Unknown fields are ignored: a `paths` field here does not limit what is removed. To delete only named directories, use the route below.
+
+### `POST /api/orphans/delete-listed`
+
+Removes only the listed paths. The dashboard uses it for both **Delete Selected** and **Clean Up**.
+
+```json
+{"dryRun": false, "requestId": "9f2c1b7a4d8e4f0a9c3b5d6e7f801234", "paths": ["/export/team-a/old-claim"]}
+```
+
+- `requestId` (required): 16 to 64 characters of `A-Z`, `a-z`, `0-9`, `_` or `-`, new for each deletion.
+- `paths` (required): an array of at most 10000 strings of at most 4096 bytes each. An empty array removes nothing.
+- `dryRun`: defaults to `true`.
+
+The server scans once and removes a listed path only if that scan reports it as an orphan past its grace period. `results` has one entry per distinct requested path, in the order first listed; a repeated path is handled and reported once:
+
+```json
+{"scanned": 12, "orphaned": 2, "eligible": 1, "skipped": 1, "cleaned": 1,
+ "results": [{"path": "/export/team-a/old-claim", "code": "deleted"}]}
+```
+
+| `code` | Meaning |
+|--------|---------|
+| `deleted` | Removed |
+| `would_delete` | Would be removed (`dryRun` true) |
+| `not_found` | Not in the server's orphan scan; it may already have been deleted |
+| `grace_period` | Still within the grace period |
+| `failed` | Removal failed; `error` holds the reason. The directory may be partly removed |
+
+**Repeats.** A request with a `requestId` seen before gets the first request's answer and deletes nothing more; if the first is still running, the repeat waits for it. Browsers may re-send a POST by themselves when a connection drops, which this covers. A repeat whose `paths`, their order or `dryRun` differ from the first gets `422` with `"code": "request_id_reused"` and deletes nothing. At most 4 repeats wait on a running request; a further one gets `429` with `"code": "run_in_progress"` (the run may still be deleting). At most 2 request bodies are read at once; a further one waits up to 5 seconds, then gets `429` with `"code": "too_many_requests"`. The record is in memory: it holds the last 32 runs, those in progress included, and at most 16 MiB of answers for up to 5 minutes, and is not shared between replicas or kept across restarts. While 32 runs are in progress a new `requestId` gets `429` with `"code": "too_many_runs"` and nothing is removed. An answer above 16 MiB is sent in full once; a repeat gets `200` with `"code": "result_too_large"`, `cleaned` and `notDeleted` instead of `results`, and deletes nothing.
+
+**Errors.** A missing or malformed `requestId` or `paths`, malformed JSON, and a body that is not valid UTF-8, get `400`, as does a path containing the replacement character U+FFFD (also on `/api/orphans/delete`), which cannot identify a directory unambiguously; a path longer than 4096 bytes gets `400`; more than 10000 paths (the message says how many were sent and the limit), or a body larger than 4 MiB, gets `413`. If the scan fails (for example the PVs cannot be listed), the reply is `500` with `"code": "scan_failed"` and nothing is removed. The checks for cleanup being enabled, dry-run mode, HA standby, authentication and cross-origin requests are those of `/api/orphans/cleanup`.
+
+**Limits.** Grace periods are judged by the one scan at the start of the run. A directory that is removed and created again while a long run is in progress can be deleted without a new grace period.
+
+**Older agents.** An agent without this route answers it with the dashboard page (`200`, `text/html`) and deletes nothing. The dashboard reports that listed deletion is not supported and that an earlier attempt may already have deleted directories; reload the page or upgrade the agent.
+
+`GET /api/orphans`, `POST /api/orphans/scan` and `POST /api/orphans/delete` answer `500` with `{"error": ...}` when the scan fails, instead of an empty list or `orphan not found`.
 
 ---
 
