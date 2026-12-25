@@ -51,6 +51,34 @@
       ]
     },
     {
+      "id": "e4a",
+      "type": "reproduction",
+      "summary": "An independent QA lane ran head 800bba6 in headless Chromium against the real UI server with the real agent orphan logic and a fake Kubernetes client (PV list error, timeout and Forbidden; LimitRange, ResourceQuota and Namespace errors). Healthy state identical to main; no row became 'No PV' or orphaned; orphan list, scan, delete, delete-listed and cleanup all answered 500 and nothing was removed on disk; policy endpoints answered 500 with previous rows kept, Namespace NotFound 200; axe 0 violations. It and an independent code review both found that fresh usage was hidden during a PV outage, plus smaller inconsistencies (CSV, card vs rows, request ordering, Retry, orphan triggers, identity after a first load). No real cluster.",
+      "evidence": [
+        "artifact:internal/ui/dashboard.html"
+      ]
+    },
+    {
+      "id": "e4b",
+      "type": "bug_fix",
+      "summary": "Fix round: the page applies each quotas answer and carries only PV-derived fields over by directory path, marked as of their time; directory rows are identified by path; an X-NFS-Quota-PV-Known header lets an empty answer say PV data is unknown; the CSV gains a PV Data column during an outage; orphan selection and delete triggers are off while the list cannot be refreshed; a scan_failed refusal says nothing was deleted. New tests failed on 800bba6 first; the two mutants that survived review were run and killed.",
+      "evidence": [
+        "artifact:internal/ui/dashboard.html",
+        "artifact:internal/ui/server.go",
+        "artifact:internal/ui/pv_unknown_test.go"
+      ]
+    },
+    {
+      "id": "e4c",
+      "type": "regression_verification",
+      "summary": "go test -race over ./internal/... and ./cmd/... passes on the fix round.",
+      "status": "passed",
+      "scope": "Fake Kubernetes client, stubbed command runner and a stub DOM in Node. The commits of this fix round were NOT run in a browser by the author; no real cluster.",
+      "evidence": [
+        "test:go-test-race-internal-cmd"
+      ]
+    },
+    {
       "id": "e5",
       "type": "completion_claim",
       "summary": "Items (a) and (c) of #334 are implemented and tested against fakes; behaviour on a real cluster and in a browser is unverified.",

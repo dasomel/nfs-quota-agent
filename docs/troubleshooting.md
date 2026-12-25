@@ -92,7 +92,7 @@ The chart has no alert for this state yet. Until it does, add this rule (the sec
 
 ## PV information could not be read
 
-The dashboard shows **PV unknown**, or keeps the rows it had and marks them not current; `/api/quotas` rows and `status --format=json` rows carry `pvKnown: false`, and `status` prints `cannot list PersistentVolumes`. This is not "no PV" and not "nothing failed": apply status is unknown, failed volumes without a directory are not listed, and the Orphans tab reports the failed scan instead of a list.
+The dashboard says that PV information could not be read. Directories, usage and limits stay current; PV, claim, namespace and apply status are the earlier ones, marked **as of** their time, or **PV unknown** where there are none; `/api/quotas` rows and `status --format=json` rows carry `pvKnown: false`, and `status` prints `cannot list PersistentVolumes`. This is not "no PV" and not "nothing failed": apply status is unknown, failed volumes without a directory are not listed, and the Orphans tab reports the failed scan: a list it already shows stays, marked not current, with selection, **Delete Selected** and **Clean Up** off until it can be refreshed. A deletion refused with `scan_failed` removed nothing.
 
 Causes:
 
