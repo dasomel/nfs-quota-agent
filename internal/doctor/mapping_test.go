@@ -40,7 +40,7 @@ func TestMappingFilesMissingUnreadableAndReplaced(t *testing.T) {
 	}
 
 	f = newFixture(t, "xfs")
-	f.opts.ProjidFile = filepath.Join(f.root, "export") // reading a directory fails
+	f.opts.ProjidFile = filepath.Join(f.root, "etc/projects/below") // stat fails
 	want(t, f.run(), "mapping-files", Warn, "cannot read")
 
 	f = newFixture(t, "xfs")

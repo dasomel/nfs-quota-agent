@@ -27,7 +27,7 @@ func TestJSONIsValidForAnyBytes(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
 		t.Fatal(err, out.String())
 	}
-	if doc.Timestamp != "2026-12-25T00:00:00Z" || doc.Host["mount"] == nil || len(doc.Checks) != 10 {
+	if doc.Timestamp != "2026-12-25T00:00:00Z" || doc.Host["mount"] == nil || len(doc.Checks) != 11 {
 		t.Error(out.String())
 	}
 	for _, c := range doc.Checks {

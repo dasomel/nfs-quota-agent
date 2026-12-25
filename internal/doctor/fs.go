@@ -17,6 +17,9 @@ func (r *run) basePath() Check {
 	base := r.opts.NFSBasePath
 	fix := "Point --nfs-base-path at the export directory as the agent sees it: the chart value " +
 		"config.nfsBasePath, where nfsExport.hostPath is mounted."
+	if !filepath.IsAbs(base) {
+		return result(Fail, fmt.Sprintf("--nfs-base-path %q is not an absolute path", base)).with(fix, docNoStatus)
+	}
 	info, err := os.Stat(base)
 	if err != nil {
 		return result(Fail, fmt.Sprintf("cannot read %s: %v", base, err)).with(fix, docNoStatus)

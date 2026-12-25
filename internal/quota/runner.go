@@ -30,6 +30,9 @@ type CommandRunner interface {
 // execCommandRunner is the default CommandRunner backed by os/exec.
 type execCommandRunner struct{}
 
+// LookPath finds a tool on PATH as Run would. It runs nothing.
+func LookPath(name string) (string, error) { return exec.LookPath(name) }
+
 func (execCommandRunner) Run(name string, args ...string) ([]byte, error) {
 	return exec.Command(name, args...).CombinedOutput()
 }

@@ -39,28 +39,97 @@ func (r *run) exportSources() []exportSource {
 	}
 }
 
+// exportLine splits a line into its path and clients: '#' starts a comment and
+// blanks separate, except inside double quotes or an option list.
+func exportLine(line string) []string {
+	var fields []string
+	var field strings.Builder
+	quoted, depth := false, 0
+	flush := func() {
+		if field.Len() > 0 {
+			fields = append(fields, field.String())
+			field.Reset()
+		}
+	}
+	for _, c := range line {
+		switch {
+		case c == '"':
+			quoted = !quoted
+			continue
+		case quoted:
+		case c == '#':
+			flush()
+			return fields
+		case c == '(':
+			depth++
+		case c == ')':
+			depth--
+		case (c == ' ' || c == '\t') && depth <= 0:
+			flush()
+			continue
+		}
+		field.WriteRune(c)
+	}
+	flush()
+	return fields
+}
+
+// rootWrites names the option that lets a client of an export with these
+// options write as root, or "". As parseopts in nfs-utils 2.8.3
+// support/nfs/exports.c, options apply in order and each later one wins.
+func rootWrites(options []string) string {
+	rootSquash, allSquash, anonRoot := true, false, false
+	for _, option := range options {
+		switch option = strings.TrimSpace(option); option {
+		case "root_squash":
+			rootSquash = true
+		case "no_root_squash":
+			rootSquash = false
+		case "all_squash":
+			allSquash = true
+		case "no_all_squash":
+			allSquash = false
+		}
+		if uid, ok := strings.CutPrefix(option, "anonuid="); ok {
+			anonRoot = uid == "0"
+		}
+	}
+	switch {
+	case !rootSquash && !allSquash:
+		return "no_root_squash"
+	case anonRoot:
+		return "anonuid=0"
+	}
+	return ""
+}
+
 func parseExports(data []byte) []export {
 	var out []export
 	text := strings.ReplaceAll(string(data), "\\\n", " ")
 	for _, line := range strings.Split(text, "\n") {
-		line, _, _ = strings.Cut(line, "#")
-		fields := strings.Fields(line)
+		fields := exportLine(line)
 		if len(fields) == 0 {
 			continue
 		}
-		e := export{path: unescape(strings.Trim(fields[0], `"`))}
-		options := strings.FieldsFunc(strings.Join(fields[1:], " "), func(c rune) bool {
-			return strings.ContainsRune("(), \t", c)
-		})
-		// "-rw,no_root_squash" sets the defaults of the line.
-		has := func(option string) bool {
-			return slices.ContainsFunc(options, func(o string) bool { return strings.TrimPrefix(o, "-") == option })
+		e := export{path: unescape(fields[0])}
+		clients := fields[1:]
+		// "-rw,no_root_squash" sets the defaults of the line's clients.
+		var defaults []string
+		if len(clients) > 0 {
+			if list, ok := strings.CutPrefix(clients[0], "-"); ok {
+				defaults, clients = strings.Split(list, ","), clients[1:]
+			}
 		}
-		switch {
-		case has("no_root_squash"):
-			e.risk = "no_root_squash"
-		case has("anonuid=0"):
-			e.risk = "anonuid=0"
+		if len(clients) == 0 {
+			clients = []string{""}
+		}
+		for _, client := range clients {
+			_, list, _ := strings.Cut(client, "(")
+			options := append(slices.Clone(defaults), strings.Split(strings.TrimSuffix(list, ")"), ",")...)
+			if risk := rootWrites(options); risk != "" {
+				e.risk = risk
+				break
+			}
 		}
 		out = append(out, e)
 	}

@@ -2,19 +2,30 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
-	"os/exec"
+	"strings"
 	"time"
 
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/dasomel/nfs-quota-agent/internal/cleanup"
 	"github.com/dasomel/nfs-quota-agent/internal/doctor"
+	"github.com/dasomel/nfs-quota-agent/internal/quota"
 )
 
 const doctorIgnored = "Accepted so the DaemonSet's arguments can be passed; not used"
+
+// runFlagsError applies run's own validation to the values parsed into fs.
+func runFlagsError(fs *flag.FlagSet) error {
+	get := func(name string) any { return fs.Lookup(name).Value.(flag.Getter).Get() }
+	api := kubeAPIOptions{qps: get("kube-api-qps").(float64), burst: get("kube-api-burst").(int)}
+	return errors.Join(api.validate(), validateIntervals(get("sync-interval").(time.Duration),
+		get("enable-auto-cleanup").(bool), get("cleanup-interval").(time.Duration),
+		get("enable-history").(bool), get("history-interval").(time.Duration)))
+}
 
 func doctorCmd(parse parseFunc) {
 	fs := flag.NewFlagSet("doctor", flag.ExitOnError)
@@ -37,7 +48,7 @@ func doctorCmd(parse parseFunc) {
 	own := map[string]bool{}
 	fs.VisitAll(func(f *flag.Flag) { own[f.Name] = true })
 
-	// D1: every other flag of run is accepted and ignored, taken from run's own
+	// D1: every other flag of run is accepted and not used, taken from run's own
 	// definitions. Reason: the DaemonSet's arguments work unchanged. Cost: help
 	// and completion carry flags that do nothing. Escape hatch: none needed.
 	runAgent(func(agentFlags *flag.FlagSet) bool {
@@ -65,16 +76,28 @@ func doctorCmd(parse parseFunc) {
 			}
 		})
 		shown.PrintDefaults()
-		fmt.Println("\nEvery other flag of 'run' is accepted and ignored.")
+		fmt.Println("\nEvery other flag of 'run' is accepted and not used; those given are listed on stderr.")
+		fmt.Println("The API limit and interval values are validated as 'run' validates them.")
 	}
 
 	if !parse(fs) {
 		return
 	}
 
+	var unused []string
+	fs.Visit(func(f *flag.Flag) {
+		if !own[f.Name] {
+			unused = append(unused, "--"+f.Name)
+		}
+	})
+	if len(unused) > 0 {
+		fmt.Fprintf(os.Stderr, "doctor does not use: %s\n", strings.Join(unused, ", "))
+	}
+	opts.FlagsError = runFlagsError(fs)
+
 	report := doctor.Run(context.Background(), opts, doctor.Env{
 		Root:     "/",
-		LookPath: exec.LookPath,
+		LookPath: quota.LookPath,
 		FileID:   doctor.FileID,
 		Client:   func() (kubernetes.Interface, error) { return newStatusClient(kubeconfig) },
 		Hostname: os.Hostname,

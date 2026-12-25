@@ -166,7 +166,7 @@ func TestChecksAreOrdered(t *testing.T) {
 		ids = append(ids, c.ID)
 	}
 	got := strings.Join(ids, " ")
-	if got != "base-path filesystem tools enforcement kernel-modules btrfs-subvolumes export-options server-path mapping-files node-label" {
+	if got != "flags base-path filesystem tools enforcement kernel-modules btrfs-subvolumes export-options server-path mapping-files node-label" {
 		t.Error(got)
 	}
 	if r.Failed() {

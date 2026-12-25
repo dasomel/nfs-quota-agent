@@ -10,6 +10,52 @@ import (
 	"github.com/dasomel/nfs-quota-agent/internal/quota"
 )
 
+// D5: a mapping file is read only if it is a regular file of at most 16 MiB.
+// Reason: the path is the operator's; /dev/zero or a FIFO would exhaust the
+// container's memory or hang. A link is followed, as the agent's readers do,
+// and its target is what is checked. The agent has no maximum project count;
+// 16 MiB is its probe bound of 4096 IDs times a 4096-byte line (PATH_MAX).
+// Cost: a larger file is not examined. Escape hatch: check it by hand.
+const maxMappingFileSize = 16 << 20
+
+type mappingEntry struct {
+	line       int
+	key, value string
+}
+
+// mappingEntries splits data with the agent's own line parser and returns the
+// entries and the numbers of the lines that are unfinished.
+func mappingEntries(data []byte) (entries []mappingEntry, unfinished []int) {
+	for i, text := range strings.Split(string(data), "\n") {
+		if !quota.WellFormedProjectFile([]byte(text)) {
+			unfinished = append(unfinished, i+1)
+		}
+		quota.ForEachMappingLine([]byte(text), func(key, value string) bool {
+			entries = append(entries, mappingEntry{i + 1, key, value})
+			return true
+		})
+	}
+	return entries, unfinished
+}
+
+// repeats describes the lines whose field same repeats an earlier line's while
+// the field other differs. The agent's parser silently keeps one of them.
+func repeats(file, what string, entries []mappingEntry, same, other func(mappingEntry) string) []string {
+	first := map[string]mappingEntry{}
+	var found []string
+	for _, e := range entries {
+		old, ok := first[same(e)]
+		if !ok {
+			first[same(e)] = e
+		} else if other(old) != other(e) {
+			found = append(found, fmt.Sprintf("%s line %d repeats the %s of line %d", file, e.line, what, old.line))
+		}
+	}
+	return found
+}
+
+// mappingFiles reports line numbers and counts only: the flags may name any
+// file, and its content must not reach the output.
 func (r *run) mappingFiles() Check {
 	if r.fsType == quota.FSTypeBtrfs {
 		return result(Skipped, "btrfs does not use the projects/projid files")
@@ -27,8 +73,11 @@ func (r *run) mappingFiles() Check {
 		}
 	}
 	const edit = "Edit the files in place (cp over them, not sed -i or mv) after checking whose each line is."
+	const regular = "Point --projects-file and --projid-file at the mapping files."
 	var absent []string
-	for _, file := range []string{projects, projid} {
+	var entries [2][]mappingEntry
+	complete := true // both files were read or do not exist
+	for i, file := range []string{projects, projid} {
 		info, err := os.Stat(file)
 		if os.IsNotExist(err) {
 			absent = append(absent, file)
@@ -36,44 +85,81 @@ func (r *run) mappingFiles() Check {
 		}
 		var data []byte
 		if err == nil {
+			// A file replaced on the host leaves its single-file mount on the
+			// unlinked old inode.
+			if _, links, ok := r.env.FileID(info); ok && links == 0 {
+				add(Fail, file+" was replaced on the host; the pod still uses the deleted file",
+					"Restart the agent pod, then edit the file in place only.")
+			}
+			switch {
+			case !info.Mode().IsRegular():
+				add(Fail, file+" is not a regular file; not read", regular)
+				complete = false
+				continue
+			case info.Size() > maxMappingFileSize:
+				add(Fail, fmt.Sprintf("%s is %d bytes, over %d; not read", file, info.Size(), maxMappingFileSize), regular)
+				complete = false
+				continue
+			}
 			data, err = os.ReadFile(file) // #nosec G304 -- the operator's mapping file, read only
 		}
 		if err != nil {
 			add(Warn, fmt.Sprintf("cannot read %s: %v", file, err), "Run doctor as root.")
+			complete = false
 			continue
 		}
-		// A file replaced on the host leaves its single-file mount on the
-		// unlinked old inode.
-		if _, links, ok := r.env.FileID(info); ok && links == 0 {
-			add(Fail, file+" was replaced on the host; the pod still uses the deleted file",
-				"Restart the agent pod, then edit the file in place only.")
-		}
-		if !quota.WellFormedProjectFile(data) {
-			add(Warn, file+" has an unfinished entry (a line without ':')", edit)
+		var unfinished []int
+		entries[i], unfinished = mappingEntries(data)
+		if len(unfinished) > 0 {
+			add(Warn, fmt.Sprintf("%s has %d unfinished entries (a line without ':'), first at line %d",
+				file, len(unfinished), unfinished[0]), edit)
 		}
 	}
 
-	mismatches, err := quota.CheckProjectFileConsistency(projects, projid)
-	var paths map[string]string
-	if err == nil {
-		paths, err = quota.ReadProjectsFile(projects)
+	key := func(e mappingEntry) string { return e.key }
+	value := func(e mappingEntry) string { return e.value }
+	// projects lines are "id:path", projid lines "name:id".
+	duplicates := slices.Concat(
+		repeats(projects, "project ID", entries[0], key, value),
+		repeats(projid, "name", entries[1], key, value),
+		repeats(projid, "project ID", entries[1], value, key))
+	if len(duplicates) > 0 {
+		add(Warn, fmt.Sprintf("%d repeated entries, first: %s", len(duplicates), duplicates[0]), edit)
 	}
-	// An unreadable file is already reported above.
-	if err != nil && len(problems) == 0 {
-		add(Warn, fmt.Sprintf("cannot read the mapping files: %v", err), "Run doctor as root.")
+
+	ids, named := map[string]bool{}, map[string]bool{}
+	for _, e := range entries[0] {
+		ids[e.key] = true
 	}
-	if len(mismatches) > 0 {
-		add(Warn, fmt.Sprintf("%d inconsistencies, first: %s", len(mismatches), mismatches[0]), edit)
+	for _, e := range entries[1] {
+		named[e.value] = true
 	}
-	var outside []string
-	for _, p := range paths {
-		if !pvpath.Contains(r.opts.NFSBasePath, p) {
-			outside = append(outside, p)
+	if complete {
+		var mismatches []string
+		for _, e := range entries[0] {
+			if !named[e.key] {
+				mismatches = append(mismatches, fmt.Sprintf("%s line %d has no matching name in %s", projects, e.line, projid))
+			}
+		}
+		for _, e := range entries[1] {
+			if !ids[e.value] {
+				mismatches = append(mismatches, fmt.Sprintf("%s line %d has no matching path in %s", projid, e.line, projects))
+			}
+		}
+		if len(mismatches) > 0 {
+			add(Warn, fmt.Sprintf("%d inconsistencies, first: %s", len(mismatches), mismatches[0]), edit)
+		}
+	}
+
+	var outside []int
+	for _, e := range entries[0] {
+		if r.baseOK && !pvpath.Contains(r.opts.NFSBasePath, e.value) {
+			outside = append(outside, e.line)
 		}
 	}
 	if len(outside) > 0 {
-		slices.Sort(outside)
-		add(Warn, fmt.Sprintf("%d entries have a path outside %s, first %s", len(outside), r.opts.NFSBasePath, outside[0]),
+		add(Warn, fmt.Sprintf("%d entries of %s have a path outside %s, first at line %d",
+			len(outside), projects, r.opts.NFSBasePath, outside[0]),
 			"In a chart install the paths are the pod's (config.nfsBasePath); other entries may be an administrator's.")
 	}
 
@@ -83,5 +169,5 @@ func (r *run) mappingFiles() Check {
 	if len(absent) > 0 {
 		return result(OK, strings.Join(absent, " and ")+" not present yet; the agent creates what it needs")
 	}
-	return result(OK, fmt.Sprintf("%s and %s are consistent, %d project(s)", projects, projid, len(paths)))
+	return result(OK, fmt.Sprintf("%s and %s are consistent, %d project(s)", projects, projid, len(ids)))
 }

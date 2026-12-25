@@ -3,6 +3,7 @@ package doctor
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"strings"
 
@@ -110,6 +111,9 @@ func (r *run) btrfsSubvolumes() Check {
 	var plain []string
 	for _, v := range c.volumes {
 		info, err := os.Stat(v.local.Path)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return statSkipped(v.name, err).with(manual, "")
+		}
 		if err != nil || !info.IsDir() {
 			continue
 		}

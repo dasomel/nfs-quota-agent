@@ -1,6 +1,7 @@
 package doctor
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -8,17 +9,44 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 // matrix runs doctor over fixtures that reach every command it can issue, and
-// returns the argv with the base path written as $B.
+// returns the argv with the base path written as $B. The variants cover limits
+// not enforced, HA standby and active, tools missing and failing, and an API
+// that is unreachable or forbids.
 func matrix(t *testing.T, visit func(*fixture)) []string {
 	t.Helper()
 	seen := map[string]bool{}
 	for _, fsType := range []string{"xfs", "ext4", "btrfs", "nfs4"} {
-		for _, fail := range []map[string]string{nil, {"findmnt": ""}, {"xfs_quota": "", "setquota": "", "btrfs": ""}} {
+		for variant, setup := range map[string]func(*fixture){
+			"healthy":    func(*fixture) {},
+			"no findmnt": func(f *fixture) { f.runner.fail = map[string]string{"findmnt": ""} },
+			"tools fail": func(f *fixture) { f.runner.fail = map[string]string{"xfs_quota": "", "setquota": "", "btrfs": ""} },
+			"no state":   func(f *fixture) { f.runner.state = "" },
+			"state off":  func(f *fixture) { f.runner.state = "Project quota state on /x\n Enforcement: OFF\n" },
+			"quotas off": func(f *fixture) { f.runner.fail = map[string]string{"btrfs qgroup show": "quotas not enabled"} },
+			"standby":    func(f *fixture) { f.opts.HAActiveFile = f.base + "/none" },
+			"ha active":  func(f *fixture) { f.opts.HAActiveFile, f.runner.state = f.opts.ProjidFile, "" },
+			"no tools":   func(f *fixture) { f.missing = map[string]bool{"xfs_quota": true, "setquota": true, "btrfs": true} },
+			"unreachable": func(f *fixture) {
+				f.env.Client = func() (kubernetes.Interface, error) { return nil, errors.New("unreachable") }
+			},
+			"forbidden": func(f *fixture) {
+				f.client = fake.NewClientset()
+				f.client.PrependReactor("*", "*", func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "x"}, "", errors.New("denied"))
+				})
+			},
+		} {
 			f := newFixture(t, fsType)
-			f.runner.fail = fail
 			f.mkdir("export/a")
 			f.mkdir("state")
 			f.write("export/a/data", "x")
@@ -26,20 +54,23 @@ func matrix(t *testing.T, visit func(*fixture)) []string {
 			f.write("etc/projid", "pv_a:7\n")
 			f.write("etc/exports", "/data *(no_root_squash)\n")
 			f.objects = append(f.objects, pv("a", "/data/a"), pv("b", "/data/b"))
+			setup(f)
 			if visit != nil {
 				visit(f)
 			}
 			before := listing(t, f.root)
 			f.run()
 			if after := listing(t, f.root); before != after {
-				t.Errorf("%s: files changed:\n%s\n---\n%s", fsType, before, after)
+				t.Errorf("%s %s: files changed:\n%s\n---\n%s", fsType, variant, before, after)
 			}
 			for _, c := range f.runner.calls {
 				seen[strings.ReplaceAll(c, f.base, "$B")] = true
 			}
-			for _, a := range f.client.Actions() {
-				if a.GetVerb() != "get" && a.GetVerb() != "list" {
-					t.Error("API write", a.GetVerb(), a.GetResource())
+			if f.client != nil {
+				for _, a := range f.client.Actions() {
+					if a.GetVerb() != "get" && a.GetVerb() != "list" {
+						t.Error("API write", a.GetVerb(), a.GetResource())
+					}
 				}
 			}
 		}

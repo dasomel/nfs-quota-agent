@@ -13,6 +13,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"k8s.io/client-go/kubernetes"
@@ -87,6 +88,8 @@ type Options struct {
 	ProvisionerName            string
 	ProcessAllNFS              bool
 	HAActiveFile               string
+	// FlagsError is what run's own flag validation says about the flags given.
+	FlagsError error
 }
 
 // Env is everything doctor reads from, so tests can replace it.
@@ -99,8 +102,8 @@ type Env struct {
 	Now      func() time.Time
 }
 
-// apiTimeout bounds each API request.
-const apiTimeout = 5 * time.Second
+// apiTimeout bounds each API request; a variable so tests can shorten it.
+var apiTimeout = 5 * time.Second
 
 type run struct {
 	ctx  context.Context
@@ -148,6 +151,7 @@ func Run(ctx context.Context, opts Options, env Env) Report {
 		id    string
 		check func() Check
 	}{
+		{"flags", r.flags},
 		{"base-path", r.basePath},
 		{"filesystem", r.filesystem},
 		{"tools", r.tools},
@@ -165,4 +169,12 @@ func Run(ctx context.Context, opts Options, env Env) Report {
 	}
 	report.Host = r.host
 	return report
+}
+
+func (r *run) flags() Check {
+	if err := r.opts.FlagsError; err != nil {
+		return result(Fail, "the agent would not start: "+strings.ReplaceAll(err.Error(), "\n", "; ")).
+			with("Correct the flag in the agent's arguments.", docNoStatus)
+	}
+	return result(OK, "the values of run's validated flags are accepted")
 }

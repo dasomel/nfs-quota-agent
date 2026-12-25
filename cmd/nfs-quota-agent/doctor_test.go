@@ -57,7 +57,26 @@ func TestDoctorExitCodes(t *testing.T) {
 	var doc struct {
 		Checks []struct{ ID, Status string } `json:"checks"`
 	}
-	if err := json.Unmarshal([]byte(stdout), &doc); err != nil || code != 1 || len(doc.Checks) == 0 || doc.Checks[0].Status != "fail" {
+	if err := json.Unmarshal([]byte(stdout), &doc); err != nil || code != 1 || len(doc.Checks) == 0 || doc.Checks[1].Status != "fail" {
 		t.Error(code, err, stdout, stderr)
+	}
+}
+
+func TestDoctorListsUnusedFlagsAndValidatesThemAsRun(t *testing.T) {
+	base := t.TempDir()
+	for _, bad := range []string{"--sync-interval=-1s", "--kube-api-qps=0", "--kube-api-burst=0"} {
+		stdout, stderr, code := runCLI(t, "doctor", "--nfs-base-path="+base, bad, "--metrics-addr=:9090")
+		name, _, _ := strings.Cut(bad, "=")
+		if code != 1 || !strings.Contains(stdout, "fail    flags") || !strings.Contains(stdout, name+" must") {
+			t.Error(bad, code, stdout)
+		}
+		if strings.Count(stderr, "doctor does not use:") != 1 || !strings.Contains(stderr, name) ||
+			!strings.Contains(stderr, "--metrics-addr") || strings.Contains(stderr, "--nfs-base-path") {
+			t.Error(bad, stderr)
+		}
+	}
+	stdout, stderr, _ := runCLI(t, "doctor", "--nfs-base-path="+base)
+	if !strings.Contains(stdout, "ok      flags") || strings.Contains(stderr, "does not use") {
+		t.Error(stdout, stderr)
 	}
 }

@@ -19,6 +19,7 @@
       "docs/cncf-readiness-draft.md",
       "docs/troubleshooting.md",
       "docs/troubleshooting_ko.md",
+      "internal/agent/dash_path_test.go",
       "internal/agent/manages.go",
       "internal/agent/manages_test.go",
       "internal/doctor/cluster.go",
@@ -38,10 +39,15 @@
       "internal/doctor/quota.go",
       "internal/doctor/quota_test.go",
       "internal/doctor/readonly_test.go",
+      "internal/doctor/review_test.go",
+      "internal/doctor/source_test.go",
       "internal/doctor/stat_other.go",
       "internal/doctor/stat_test.go",
       "internal/doctor/stat_unix.go",
       "internal/quota/project.go",
+      "internal/quota/runner.go",
+      "internal/quota/validate.go",
+      "internal/quota/validate_dash_test.go",
       "internal/status/json.go"
     ]
   },
@@ -49,23 +55,23 @@
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "New doctor subcommand and internal/doctor, two exported wrappers (agent.ManagesPV, quota.WellFormedProjectFile), status.WriteJSON, completion goldens, tests and docs. No new command line, validateQuotaArg, RBAC, chart, image or workflow change."
+      "summary": "New doctor subcommand and internal/doctor, exported wrappers (agent.ManagesPV, quota.WellFormedProjectFile, quota.LookPath), status.WriteJSON, completion goldens, tests and docs. No new command line, RBAC, chart, image or workflow change. After review: validateQuotaArg, shared by the agent, now also refuses a value beginning with '-'."
     },
     {
       "id": "e2",
       "type": "reproduction",
-      "summary": "On b87d4fa nothing checked the host: 'nfs-quota-agent doctor' printed 'Unknown command: doctor'. The internal/doctor tests failed to build before the implementation."
+      "summary": "On b87d4fa nothing checked the host: 'nfs-quota-agent doctor' printed 'Unknown command: doctor'. The internal/doctor tests failed to build before the implementation. An independent review of 78c7cf5 then found that a base path beginning with '-' reached argv as options, that server-path failed a host with PVs on several NFS servers, that mapping files were read without a type or size check, and gaps in the safety tests; tests written for them failed on 78c7cf5."
     },
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "doctor runs ten ordered read-only checks, reusing the agent's detection, start-up and enforcement functions; table and JSON output; exit 0, 1 or 2."
+      "summary": "doctor runs ten ordered read-only checks, reusing the agent's detection, start-up and enforcement functions; table and JSON output; exit 0, 1 or 2. Review fixes: leading '-' refused in validateQuotaArg and doctor requires an absolute base path; several servers only warn and a single stray never fails; mapping files must be regular and at most 16 MiB; export options apply in order; mapping findings report line numbers, not content."
     },
     {
       "id": "e4",
       "type": "regression_verification",
       "status": "passed",
-      "summary": "Go tests with race, gofmt, vet, Linux vet and lint, CI self-tests and the citation check passed; a test pins the commands doctor can issue and another that it changes no file; hand-made mutants each failed a test.",
+      "summary": "After the review fixes, Go tests with race, gofmt, vet, Linux vet and lint, CI self-tests and the citation check passed; tests pin the commands doctor can issue, the identifiers its source may use and that it changes no file; hand-made mutants each failed a test.",
       "scope": "macOS arm64 with stubbed quota commands, temp-dir fixtures for /proc, /sys, modules and exports, and a fake Kubernetes client. No cluster, Linux host or quota filesystem.",
       "evidence": [
         "test:go-test-race-all-ok",
@@ -83,7 +89,7 @@
       "id": "e6",
       "type": "task_outcome",
       "state": "A",
-      "summary": "Implementation, tests and documentation in place; not run on a Linux NFS server or cluster, and the separate review of this high-risk path is pending."
+      "summary": "Implementation, tests, documentation and fixes for the first review in place; not run on a Linux NFS server or cluster after the fixes, and the review of the fixes, including validateQuotaArg, is pending."
     }
   ]
 }
