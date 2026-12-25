@@ -9,8 +9,10 @@
             --color-surface: #fcfcfb;
             --color-surface-card: #ffffff;
             --color-border: #e7e6e1;
-            --color-border-strong: #999580;
+            --color-border-strong: #949079;
             --color-track: #999580;
+            /* Track of a usage bar, 3:1 under every fill; its border marks the bar. */
+            --color-bar-track: #e7e6e1;
             --color-ink-primary: #0b0b0b;
             --color-ink-secondary: #52514e;
             --color-ink-muted: #6c6b67;
@@ -21,9 +23,26 @@
             /* Status colors (per-theme; meaning fixed, value tuned per theme for 4.5:1 on its 12% tint) */
             --color-status-good: #097c09;
             --color-status-warning: #8f6203;
-            --color-status-serious: #ba4415;
+            --color-status-serious: #b34213;
             --color-status-critical: #c63030;
             --color-status-info: #256bc0;
+
+            /* Solid buttons (same in both themes) and disabled controls */
+            --color-btn-accent-bg: #256bc0;
+            --color-btn-danger-bg: #c63030;
+            --color-btn-warn-bg: #eab308;
+            --color-btn-neutral-bg: #64748b;
+            --color-on-solid: #ffffff;
+            --color-on-warn: #000000;
+            --color-disabled-bg: #e7e6e1;
+            --color-disabled-text: #52514e;
+
+            /* Chart lines, 3:1 on the card */
+            --color-series-1: #2a78d6;
+            --color-series-2: #008300;
+            --color-series-3: #c2507d;
+            --color-series-4: #a87200;
+            --color-series-5: #8a8983;
 
             /* Focus ring (aliases accent, per DESIGN.md) */
             --color-focus-ring: #256bc0;
@@ -52,6 +71,7 @@
             --color-border: #383835;
             --color-border-strong: #6d6d67;
             --color-track: #6d6d67;
+            --color-bar-track: #383835;
             --color-ink-primary: #ffffff;
             --color-ink-secondary: #c3c2b7;
             --color-ink-muted: #999892;
@@ -69,6 +89,11 @@
             --color-status-critical: #df7a7a;
             --color-status-info: #589ae9;
             --color-focus-ring: #589ae9;
+            --color-disabled-bg: #383835;
+            --color-disabled-text: #c3c2b7;
+            --color-series-1: #3987e5;
+            --color-series-3: #d55181;
+            --color-series-4: #c98500;
         }
 
         * {
@@ -125,28 +150,13 @@
             font-weight: 600;
             text-transform: uppercase;
             letter-spacing: 0.06em;
-            transition: all 0.2s;
+            /* Never "all": an animated visibility would refuse focus after sign-in. */
+            transition: color 0.2s, border-color 0.2s, background-color 0.2s;
         }
         .theme-toggle:hover, .btn-ghost:hover {
             border-color: var(--color-accent);
             color: var(--color-accent);
             background: var(--color-row-hover);
-        }
-        .btn-primary {
-            background: var(--color-accent);
-            border: 1px solid var(--color-accent);
-            color: #ffffff;
-            padding: 8px 16px;
-            border-radius: var(--rounding-md);
-            cursor: pointer;
-            font-size: 11px;
-            font-weight: 600;
-            text-transform: uppercase;
-            letter-spacing: 0.06em;
-            transition: all 0.2s;
-        }
-        .btn-primary:hover {
-            opacity: 0.9;
         }
         .tabs {
             display: flex;
@@ -165,7 +175,7 @@
             font-weight: 600;
             text-transform: uppercase;
             letter-spacing: 0.06em;
-            transition: all 0.2s;
+            transition: color 0.2s, border-color 0.2s;
             border-bottom: 2px solid transparent;
             margin-bottom: -1px;
         }
@@ -299,6 +309,8 @@
             overflow-wrap: anywhere;
         }
         .attention-list li[hidden] { display: none; }
+        /* 24px to click or tap without making the row taller than its text. */
+        .attention-list .copy-btn { margin-block: -3px; }
         .reason-code { overflow-wrap: normal; word-break: normal; }
         .attention-list li:first-child { border-top: none; }
         .att-line { display: flex; flex-wrap: wrap; gap: 2px var(--spacing-sm); align-items: center; min-width: 0; }
@@ -341,8 +353,9 @@
             margin-bottom: var(--spacing-md);
         }
         .ns-bar-bg {
-            height: 8px;
-            background: var(--color-track);
+            height: 10px;
+            background: var(--color-bar-track);
+            border: 1px solid var(--color-border-strong);
             border-radius: var(--rounding-pill);
             overflow: hidden;
         }
@@ -429,8 +442,9 @@
         }
         .usage-bar {
             width: 120px;
-            height: 8px;
-            background: var(--color-track);
+            height: 10px;
+            background: var(--color-bar-track);
+            border: 1px solid var(--color-border-strong);
             border-radius: var(--rounding-pill);
             overflow: hidden;
         }
@@ -518,7 +532,7 @@
         .loading-line { width: 280px; max-width: 100%; height: 2.8em; line-height: 1.4; overflow: hidden; font-size: 0.75rem; }
 
         .error {
-            background: rgba(208, 59, 59, 0.1);
+            background: color-mix(in srgb, var(--color-status-critical) 10%, transparent);
             border: 1px solid var(--color-status-critical);
             color: var(--color-status-critical);
             padding: 16px;
@@ -581,6 +595,67 @@
             outline: 2px solid var(--color-focus-ring);
             outline-offset: 2px;
         }
+        /* A ring outside a full-width row or header is cut off by the scroll box. */
+        th.sortable:focus-visible, .file-list:focus-visible { outline-offset: -2px; }
+        button, select, summary, input:not([type="checkbox"]):not([type="radio"]) {
+            min-width: 24px;
+            min-height: 24px;
+        }
+        input[type="checkbox"] { width: 24px; height: 24px; flex: none; }
+        ::placeholder { color: var(--color-ink-muted); opacity: 1; }
+        .sr-only {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            overflow: hidden;
+            clip: rect(0 0 0 0);
+            clip-path: inset(50%);
+            white-space: nowrap;
+        }
+        .skip-link { position: absolute; left: -9999px; color: var(--color-accent); }
+        .skip-link:focus { position: static; display: inline-block; padding: 4px 0; }
+        .table-container { position: relative; }
+        h2.table-title { line-height: 1.5; }
+        h2.card-title { line-height: 1.5; }
+        .btn-solid { border: none; border-radius: var(--rounding-md); cursor: pointer; font-size: 0.875rem; padding: 6px 12px; }
+        .btn-caps { font-size: 0.875rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; }
+        .row-toggle { flex: none; background: transparent; border: none; padding: 0; margin-right: 4px; cursor: pointer; }
+        .btn-accent { background: var(--color-btn-accent-bg); color: var(--color-on-solid); }
+        .btn-danger { background: var(--color-btn-danger-bg); color: var(--color-on-solid); }
+        .btn-neutral { background: var(--color-btn-neutral-bg); color: var(--color-on-solid); }
+        .btn-warn { background: var(--color-btn-warn-bg); color: var(--color-on-warn); }
+        /* Rows or a chart that answer the previous filter or range. */
+        [data-superseded="true"] { outline: 2px dashed var(--color-status-warning); outline-offset: -2px; }
+        .dir-bar {
+            display: flex;
+            align-items: center;
+            width: 100%;
+            padding: 4px 0;
+            background: transparent;
+            border: none;
+            cursor: pointer;
+            text-align: left;
+        }
+        .dir-bar-track {
+            flex-grow: 1;
+            height: 14px;
+            background: var(--color-bar-track);
+            border: 1px solid var(--color-border-strong);
+            border-radius: 0 4px 4px 0;
+            overflow: hidden;
+        }
+        .dir-bar-name {
+            width: min(180px, 35%);
+            flex: none;
+            padding-right: 8px;
+            font: 12px var(--font-mono);
+            color: var(--color-ink-primary);
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .shortcut-help { max-width: calc(100vw - 2 * var(--spacing-lg)); }
+        .auth-panel input { max-width: 100%; min-width: 0; }
         .filter-checkbox {
             display: flex;
             align-items: center;
@@ -686,7 +761,12 @@
 
         #orphanCard { overflow-x: visible; }
         .orphan-scroll { overflow-x: auto; }
-        #cleanUpBtn:disabled, #deleteSelectedBtn:disabled, #cleanupConfirmBtn:disabled, #cleanupCancelBtn:disabled { opacity: 0.5; }
+        /* !important: these buttons set their own colors. A busy one still says what it does. */
+        #cleanUpBtn:disabled, #deleteSelectedBtn:disabled, #cleanupConfirmBtn:disabled, #cleanupCancelBtn:disabled {
+            background: var(--color-disabled-bg) !important;
+            color: var(--color-disabled-text) !important;
+            cursor: not-allowed;
+        }
 
         @media (max-width: 768px) {
             header, header > div, .tabs { flex-wrap: wrap; }
@@ -705,45 +785,69 @@
                 align-items: flex-start;
             }
         }
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after {
+                transition: none !important;
+                animation: none !important;
+                scroll-behavior: auto !important;
+            }
+        }
     </style>
 </head>
 <body>
     <div class="container">
+        <a class="skip-link" href="#main" onclick="skipToMain(event)" data-i18n="skipLink">Skip to main content</a>
         <header>
             <div>
-                <h1 id="main-title" data-i18n="title">📊 NFS Quota Dashboard</h1>
+                <h1 id="main-title"><span aria-hidden="true">📊 </span><span data-i18n="title">NFS Quota Dashboard</span></h1>
                 <span class="version" data-i18n="version">nfs-quota-agent</span>
-                <span id="haStandbyBadge" class="badge warning" style="display:none; margin-left: 8px;" data-i18n="haStandbyBadge">⏸️ HA Standby — quota mutations refused</span>
+                <span id="haStandbyBadge" class="badge warning" style="display:none; margin-left: 8px;"><span aria-hidden="true">⏸️ </span><span data-i18n="haStandbyBadge">HA Standby — quota mutations refused</span></span>
             </div>
             <div style="display: flex; align-items: center; gap: 16px;">
-                <button id="langToggleBtn" class="theme-toggle" onclick="toggleLanguage()" title="Toggle Language">🇰🇷 KO</button>
-                <button id="refreshBtn" class="theme-toggle" onclick="refreshData()" title="Refresh now">🔄</button>
-                <button id="themeToggleBtn" class="theme-toggle" onclick="toggleTheme()" title="Toggle theme">🌙</button>
-                <button id="shortcutBtn" class="theme-toggle" onclick="toggleShortcutHelp()" title="Keyboard shortcuts (?)" data-i18n-title="shortcutTitle" aria-expanded="false">?</button>
+                <button id="langToggleBtn" class="theme-toggle" onclick="toggleLanguage()" title="KO: switch to Korean" data-i18n-title="langSwitch" aria-label="KO: switch to Korean" data-i18n-aria="langSwitch">🇰🇷 KO</button>
+                <button id="refreshBtn" class="theme-toggle" onclick="refreshData()" title="Refresh now" data-i18n-title="refreshNow" aria-label="Refresh now" data-i18n-aria="refreshNow">🔄</button>
+                <button id="themeToggleBtn" class="theme-toggle" onclick="toggleTheme()" title="Switch to dark theme" aria-label="Switch to dark theme" data-i18n-aria="themeDark">🌙</button>
+                <button id="shortcutBtn" class="theme-toggle" onclick="toggleShortcutHelp()" title="Keyboard shortcuts" data-i18n-title="shortcutName" aria-label="Keyboard shortcuts" data-i18n-aria="shortcutName" aria-expanded="false" aria-controls="shortcutHelp">?</button>
                 <div class="refresh-info">
                     <span data-i18n="lastUpdated">Last updated</span>: <span id="lastUpdate">-</span>
                     <div id="loadingLine" class="loading-line" role="status"></div>
-                    <div style="display: flex; align-items: center; gap: 6px; margin-top: 4px;">
+                    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px;">
                         <span data-i18n="autoRefresh">Auto-refresh</span>:
-                        <button id="autoRefreshToggleBtn" class="theme-toggle" style="padding: 2px 6px; font-size: 0.75rem;" onclick="toggleAutoRefresh()" title="Pause/Resume Auto-refresh">⏸️</button>
-                        <select id="autoRefreshIntervalSelect" class="filter-select" style="padding: 2px 4px; font-size: 0.75rem; border-radius: 4px;" onchange="changeAutoRefreshInterval()">
+                        <button id="autoRefreshToggleBtn" class="theme-toggle" style="padding: 2px 6px; font-size: 0.75rem;" onclick="toggleAutoRefresh()" title="Pause auto-refresh" aria-label="Pause auto-refresh" data-i18n-aria="autoPause">⏸️</button>
+                        <select id="autoRefreshIntervalSelect" aria-label="Auto-refresh interval" data-i18n-aria="intervalLabel" class="filter-select" style="padding: 2px 4px; font-size: 0.75rem; border-radius: 4px;" onchange="changeAutoRefreshInterval()">
                             <option value="5">5s</option>
                             <option value="10" selected>10s</option>
                             <option value="30">30s</option>
                             <option value="60">60s</option>
                         </select>
+                        <label style="display: flex; align-items: center; gap: 4px;"><input type="checkbox" id="singleKeysToggle" checked onchange="setShortcutKeys(this.checked)"><span data-i18n="singleKeys">Single-key shortcuts</span></label>
                     </div>
                 </div>
             </div>
+            <div id="shortcutHelp" class="shortcut-help" style="display: none;">
+                <div id="singleKeyHelp">
+                    <div><kbd>R</kbd><span data-i18n="keyRefresh">Refresh data</span></div>
+                    <div><kbd>/</kbd><span data-i18n="keySearch">Focus the search (Quotas) or action filter (Audit Logs)</span></div>
+                    <div><kbd id="tabKeys">1-6</kbd><span data-i18n="keyTabs">Switch tabs</span>: <span id="tabKeyNames"></span></div>
+                    <div><kbd>?</kbd><span data-i18n="keyHelp">Show or hide this list (Esc closes)</span></div>
+                </div>
+                <div id="singleKeysOffNote" style="display: none;" data-i18n="singleKeysOff">Single-key shortcuts are off. Esc closes this list.</div>
+                <div><kbd>← →</kbd><span data-i18n="keyArrows">On the tab bar: previous or next tab (Home, End: first, last)</span></div>
+            </div>
         </header>
 
-        <div id="shortcutHelp" class="shortcut-help" style="display: none;">
-            <div><kbd>R</kbd><span data-i18n="keyRefresh">Refresh data</span></div>
-            <div><kbd>/</kbd><span data-i18n="keySearch">Focus search</span></div>
-            <div><kbd>1-5</kbd><span data-i18n="keyTabs">Switch tabs</span></div>
-            <div><kbd>?</kbd><span data-i18n="keyHelp">Show or hide this list (Esc closes)</span></div>
-        </div>
+        <nav aria-label="Dashboard views" data-i18n-aria="navLabel">
+            <div class="tabs" role="tablist" aria-label="Dashboard views" data-i18n-aria="navLabel">
+                <button type="button" class="tab active" role="tab" aria-selected="true" aria-controls="tab-quotas" tabindex="0" onclick="switchTab('quotas')" id="tab-btn-quotas"><span aria-hidden="true">📊 </span><span data-i18n="tabQuotas">Quotas</span></button>
+                <button type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-orphans" tabindex="-1" onclick="switchTab('orphans')" id="tab-btn-orphans" style="display:none;"><span aria-hidden="true">🗑️ </span><span data-i18n="tabOrphans">Orphans</span></button>
+                <button type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-trends" tabindex="-1" onclick="switchTab('trends')" id="tab-btn-trends" style="display:none;"><span aria-hidden="true">📈 </span><span data-i18n="tabTrends">Trends</span></button>
+                <button type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-policies" tabindex="-1" onclick="switchTab('policies')" id="tab-btn-policies" style="display:none;"><span aria-hidden="true">📋 </span><span data-i18n="tabPolicies">Policies</span></button>
+                <button type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-quotapolicies" tabindex="-1" onclick="switchTab('quotapolicies')" id="tab-btn-quotapolicies" style="display:none;"><span aria-hidden="true">📐 </span><span data-i18n="tabQuotaPolicies">Quota Policies</span></button>
+                <button type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-audit" tabindex="-1" onclick="switchTab('audit')" id="tab-btn-audit"><span aria-hidden="true">📋 </span><span data-i18n="tabAudit">Audit Logs</span></button>
+            </div>
+        </nav>
 
+        <main id="main" tabindex="-1">
         <div id="error" class="error" role="alert" style="display: none;"></div>
         <div role="status">
             <div id="statusErrorBox" class="source-error" style="display:none">
@@ -764,16 +868,10 @@
             </div>
         </div>
 
-        <div class="tabs">
-            <button class="tab active" onclick="switchTab('quotas')" id="tab-btn-quotas" data-i18n="tabQuotas">📊 Quotas</button>
-            <button class="tab" onclick="switchTab('orphans')" id="tab-btn-orphans" style="display:none;" data-i18n="tabOrphans">🗑️ Orphans</button>
-            <button class="tab" onclick="switchTab('trends')" id="tab-btn-trends" style="display:none;" data-i18n="tabTrends">📈 Trends</button>
-            <button class="tab" onclick="switchTab('policies')" id="tab-btn-policies" style="display:none;" data-i18n="tabPolicies">📋 Policies</button>
-            <button class="tab" onclick="switchTab('quotapolicies')" id="tab-btn-quotapolicies" style="display:none;" data-i18n="tabQuotaPolicies">📐 Quota Policies</button>
-            <button class="tab" onclick="switchTab('audit')" id="tab-btn-audit" data-i18n="tabAudit">📋 Audit Logs</button>
-        </div>
+        <div id="fileAnnounce" class="sr-only" role="status"></div>
+        <div id="recoveryAnnounce" class="sr-only" role="status"></div>
 
-        <div id="tab-quotas" class="tab-content active">
+        <div id="tab-quotas" class="tab-content active" role="tabpanel" aria-labelledby="tab-btn-quotas" tabindex="0">
         <div role="status">
             <div id="quotasErrorBox" class="source-error" style="display:none">
                 <span id="quotasError"></span>
@@ -788,7 +886,7 @@
             <span class="card-mono-val" id="diskPath">-</span>
         </div>
 
-        <div class="chips" role="group">
+        <div class="chips" role="group" aria-label="Filter by state" data-i18n-aria="chipsLabel">
             <button type="button" class="chip failed" id="failedChip" data-state="failed" aria-pressed="false" onclick="toggleStateFilter('failed')"><span class="chip-count" id="failedCount">-</span><span data-i18n="stateFailed">Failed</span></button>
             <button type="button" class="chip exceeded" data-state="exceeded" aria-pressed="false" onclick="toggleStateFilter('exceeded')"><span class="chip-count" id="exceededCount">-</span><span data-i18n="statusExceeded">Exceeded (≥100%)</span></button>
             <button type="button" class="chip warning" data-state="warning" aria-pressed="false" onclick="toggleStateFilter('warning')"><span class="chip-count" id="warningCount">-</span><span data-i18n="statusWarning">Warning (≥90%)</span></button>
@@ -798,7 +896,7 @@
 
         <section class="attention" aria-labelledby="attentionTitle">
             <div class="attention-head">
-                <h2 id="attentionTitle"><span data-i18n="attentionTitle">Needs attention</span><span id="attentionCounts"></span></h2>
+                <h2 id="attentionTitle" tabindex="-1"><span data-i18n="attentionTitle">Needs attention</span><span id="attentionCounts"></span></h2>
                 <button type="button" class="btn-ghost" id="attentionMore" style="display:none;" onclick="toggleAttention()"></button>
             </div>
             <div class="attention-note" id="attentionNote" style="display:none;" data-i18n="pvStatusUnavailable">Volume apply status is unavailable, so failed volumes cannot be listed here.</div>
@@ -807,23 +905,23 @@
 
         <div class="table-container files-scroll">
             <div class="table-header">
-                <span class="table-title" data-i18n="tableTitleQuotas">Directory Quotas</span>
+                <h2 class="table-title" id="quotasTitle" tabindex="-1" data-i18n="tableTitleQuotas">Directory Quotas</h2>
                 <div style="display: flex; gap: 8px; align-items: center;">
-                    <button onclick="exportQuotasCSV()" class="theme-toggle" style="font-size: 0.875rem; padding: 6px 12px;" data-i18n="btnExportCSV">📥 Export CSV</button>
-                    <input type="text" class="search-input" id="searchInput" placeholder="Search directories..." data-i18n-placeholder="searchPlaceholder">
+                    <button onclick="exportQuotasCSV()" class="theme-toggle" style="font-size: 0.875rem; padding: 6px 12px;"><span aria-hidden="true">📥 </span><span data-i18n="btnExportCSV">Export CSV</span></button>
+                    <input type="text" class="search-input" id="searchInput" placeholder="Search directories..." data-i18n-placeholder="searchPlaceholder" aria-label="Search volumes" data-i18n-aria="searchLabel">
                 </div>
             </div>
             <table id="quotaTableEl">
                 <thead>
                     <tr>
-                        <th class="sortable" style="width:16%" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('status')" data-i18n="thStatus">Status <span class="sort-icon">↕</span></th>
-                        <th class="sortable" style="width:17%" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('directory')" data-i18n="thDirectory">Directory <span class="sort-icon">↕</span></th>
-                        <th class="sortable" style="width:14%" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('pvcName')" data-i18n="thPVC">PVC <span class="sort-icon">↕</span></th>
-                        <th class="sortable" style="width:15%" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('pvName')" data-i18n="thPV">PV <span class="sort-icon">↕</span></th>
-                        <th class="sortable" style="width:8%" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('used')" data-i18n="thUsed">Used <span class="sort-icon">↕</span></th>
-                        <th class="sortable" style="width:8%" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('quota')" data-i18n="thQuota">Quota <span class="sort-icon">↕</span></th>
-                        <th class="sortable" style="width:10%" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('remaining')" data-i18n="Remaining">Remaining <span class="sort-icon">↕</span></th>
-                        <th class="sortable" style="width:12%" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('usedPct')" data-i18n="thUsage">Usage <span class="sort-icon">↕</span></th>
+                        <th class="sortable" style="width:16%" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('status')" data-i18n="thStatus">Status <span class="sort-icon" aria-hidden="true">↕</span></th>
+                        <th class="sortable" style="width:17%" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('directory')" data-i18n="thDirectory">Directory <span class="sort-icon" aria-hidden="true">↕</span></th>
+                        <th class="sortable" style="width:14%" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('pvcName')" data-i18n="thPVC">PVC <span class="sort-icon" aria-hidden="true">↕</span></th>
+                        <th class="sortable" style="width:15%" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('pvName')" data-i18n="thPV">PV <span class="sort-icon" aria-hidden="true">↕</span></th>
+                        <th class="sortable" style="width:8%" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('used')" data-i18n="thUsed">Used <span class="sort-icon" aria-hidden="true">↕</span></th>
+                        <th class="sortable" style="width:8%" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('quota')" data-i18n="thQuota">Quota <span class="sort-icon" aria-hidden="true">↕</span></th>
+                        <th class="sortable" style="width:10%" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('remaining')" data-i18n="Remaining">Remaining <span class="sort-icon" aria-hidden="true">↕</span></th>
+                        <th class="sortable" style="width:12%" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('usedPct')" data-i18n="thUsage">Usage <span class="sort-icon" aria-hidden="true">↕</span></th>
                     </tr>
                 </thead>
                 <tbody id="quotaTable">
@@ -835,23 +933,23 @@
         <details id="chartsPanel">
             <summary data-i18n="chartsTitle">Charts</summary>
             <div class="card" style="align-items: center; margin-bottom: var(--spacing-lg);">
-                <div class="card-title" style="align-self: flex-start;" data-i18n="donutChartTitle">Disk Usage Overview</div>
+                <h2 class="card-title" style="align-self: flex-start;" data-i18n="donutChartTitle">Disk Usage Overview</h2>
                 <div id="donut-chart-wrapper" style="width: 100%; height: 160px; position: relative; display: flex; align-items: center; justify-content: center; margin-top: 10px;">
                     <!-- Inline SVG Donut Chart -->
                 </div>
             </div>
             <div id="namespace-summary-container" class="card" style="margin-bottom: 30px; display: none;">
-                <div class="card-title" data-i18n="usageByNamespace">Usage by Namespace</div>
+                <h2 class="card-title" data-i18n="usageByNamespace">Usage by Namespace</h2>
                 <div id="namespace-summary-bars" style="display: flex; flex-direction: column; gap: 12px; margin-top: 16px;"></div>
             </div>
             <div id="dir-bar-chart-container" class="card" style="margin-bottom: 30px; display: none;">
-                <div class="card-title" data-i18n="dirUsageChartTitle">Top Directory Usage</div>
+                <h2 class="card-title" data-i18n="dirUsageChartTitle">Top Directory Usage</h2>
                 <div id="dir-bar-chart-wrapper" style="width: 100%; height: auto; position: relative; margin-top: 16px;"></div>
             </div>
         </details>
         </div>
 
-        <div id="tab-orphans" class="tab-content">
+        <div id="tab-orphans" class="tab-content" role="tabpanel" aria-labelledby="tab-btn-orphans" tabindex="0">
             <div class="cards" style="grid-template-columns: repeat(4, 1fr);">
                 <div class="card">
                     <div class="card-title" data-i18n="cardAutoCleanup">Auto-Cleanup</div>
@@ -872,31 +970,31 @@
             </div>
             <div class="table-container" id="orphanCard">
                 <div class="table-header">
-                    <span class="table-title" data-i18n="tableTitleOrphans">Orphaned Directories</span>
+                    <h2 class="table-title" id="orphansTitle" tabindex="-1" data-i18n="tableTitleOrphans">Orphaned Directories</h2>
                     <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
-                        <span id="orphanInfo" style="color: #64748b; font-size: 0.875rem;"></span>
-                        <button onclick="scanOrphans()" class="theme-toggle" style="background: #3b82f6; color: white; border: none; padding: 6px 12px; border-radius: 8px; cursor: pointer; font-size: 0.875rem;" data-i18n="btnScanNow">🔍 Scan Now</button>
-                        <button id="cleanUpBtn" onclick="showCleanupConfirmPanel(event)" class="theme-toggle" style="background: #eab308; color: black; border: none; padding: 6px 12px; border-radius: 8px; cursor: pointer; font-size: 0.875rem;" data-i18n="btnCleanUp">🧹 Clean Up</button>
-                        <button id="deleteSelectedBtn" onclick="deleteSelectedOrphans(event)" style="display:none; background:#ef4444; color:white; border:none; padding:8px 16px; border-radius:8px; cursor:pointer; font-size:0.875rem;"><span data-i18n="btnDeleteSelected">🗑️ Delete Selected</span> (<span id="selectedCount">0</span>)</button>
+                        <span id="orphanInfo" style="color: var(--color-ink-muted); font-size: 0.875rem;"></span>
+                        <button id="scanBtn" onclick="scanOrphans()" class="btn-solid btn-accent btn-caps"><span aria-hidden="true">🔍 </span><span data-i18n="btnScanNow">Scan Now</span></button>
+                        <button id="cleanUpBtn" onclick="showCleanupConfirmPanel(event)" class="btn-solid btn-warn btn-caps"><span aria-hidden="true">🧹 </span><span data-i18n="btnCleanUp">Clean Up</span></button>
+                        <button id="deleteSelectedBtn" onclick="deleteSelectedOrphans(event)" class="btn-solid btn-danger" style="display:none; padding:8px 16px;"><span aria-hidden="true">🗑️ </span><span data-i18n="btnDeleteSelected">Delete Selected</span> (<span id="selectedCount">0</span>)</button>
                     </div>
                 </div>
-                <div id="cleanupConfirmPanel" tabindex="-1" role="alertdialog" aria-labelledby="cleanupConfirmMessage" aria-describedby="cleanupConfirmSummary" style="display: none; padding: 16px; background: rgba(234, 179, 8, 0.1); border-bottom: 1px solid #eab308; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap;">
+                <div id="cleanupConfirmPanel" tabindex="-1" role="alertdialog" aria-labelledby="cleanupConfirmMessage" aria-describedby="cleanupConfirmSummary" style="display: none; padding: 16px; background: color-mix(in srgb, var(--color-status-warning) 10%, transparent); border-bottom: 1px solid var(--color-status-warning); gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap;">
                     <div style="flex: 1 1 320px; min-width: 0;">
                         <span id="cleanupConfirmMessage" style="font-weight: 500;"></span>
                         <ul id="cleanupConfirmList" tabindex="0" aria-label="Directories to be deleted" data-i18n-aria="confirmListLabel" style="max-height: 240px; overflow-y: auto; margin: 8px 0 0; padding-left: 20px; overflow-wrap: anywhere; font-size: 0.875rem;"></ul>
                         <div id="cleanupConfirmSummary" hidden></div>
                     </div>
                     <div style="display: flex; gap: 8px;">
-                        <button id="cleanupConfirmBtn" style="background: #ef4444; color: white; border: none; padding: 8px 16px; border-radius: 8px; cursor: pointer; font-size: 0.875rem; font-weight: 500;">Yes, Clean Up</button>
-                        <button id="cleanupCancelBtn" onclick="hideCleanupConfirmPanel()" style="background: #64748b; color: white; border: none; padding: 8px 16px; border-radius: 8px; cursor: pointer; font-size: 0.875rem;" data-i18n="cancel">Cancel</button>
+                        <button id="cleanupConfirmBtn" data-destructive class="btn-solid btn-danger" style="padding: 8px 16px; font-weight: 500;">Yes, Clean Up</button>
+                        <button id="cleanupCancelBtn" onclick="hideCleanupConfirmPanel()" class="btn-solid btn-neutral" style="padding: 8px 16px;" data-i18n="cancel">Cancel</button>
                     </div>
                 </div>
                 <div role="status">
-                <div id="cleanupResultPanel" style="display: none; padding: 16px; background: rgba(34, 197, 94, 0.1); border-bottom: 1px solid #22c55e; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px;">
+                <div id="cleanupResultPanel" style="display: none; padding: 16px; background: color-mix(in srgb, var(--color-status-good) 12%, transparent); border-bottom: 1px solid var(--color-status-good); justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px;">
                     <div style="flex: 1; min-width: 0;">
-                        <span id="cleanupResultMessage" tabindex="-1" style="display: block; max-height: 240px; overflow-y: auto; white-space: pre-line; overflow-wrap: anywhere; font-weight: 500; color: #22c55e;"></span>
+                        <span id="cleanupResultMessage" tabindex="-1" style="display: block; max-height: 240px; overflow-y: auto; white-space: pre-line; overflow-wrap: anywhere; font-weight: 500; color: var(--color-status-good);"></span>
                     </div>
-                    <button id="cleanupDismissBtn" onclick="dismissResult()" style="background: #64748b; color: white; border: none; padding: 4px 12px; border-radius: 6px; cursor: pointer; font-size: 0.875rem;" data-i18n="dismiss">Dismiss</button>
+                    <button id="cleanupDismissBtn" onclick="dismissResult()" class="btn-solid btn-neutral" style="padding: 4px 12px;" data-i18n="dismiss">Dismiss</button>
                 </div>
                 </div>
                 <div role="status">
@@ -912,13 +1010,13 @@
                 <table>
                     <thead>
                         <tr>
-                            <th id="orphanSelectHeader" style="display:none; width:40px;"><input type="checkbox" id="selectAllOrphans" onchange="toggleSelectAll(this)"></th>
-                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortOrphans('dirName')" data-i18n="thDirectory">Directory <span class="sort-icon">↕</span></th>
-                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortOrphans('path')" data-i18n="thPath">Path <span class="sort-icon">↕</span></th>
-                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortOrphans('size')" data-i18n="thSize">Size <span class="sort-icon">↕</span></th>
-                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortOrphans('firstSeen')" data-i18n="thFirstSeen">First Seen <span class="sort-icon">↕</span></th>
-                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortOrphans('age')" data-i18n="thAge">Age <span class="sort-icon">↕</span></th>
-                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortOrphans('canDelete')" data-i18n="thStatus">Status <span class="sort-icon">↕</span></th>
+                            <th id="orphanSelectHeader" scope="col" style="display:none; width:40px;"><input type="checkbox" id="selectAllOrphans" aria-label="Select all deletable directories" data-i18n-aria="selectAllLabel" onchange="toggleSelectAll(this)"></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortOrphans('dirName')" data-i18n="thDirectory">Directory <span class="sort-icon" aria-hidden="true">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortOrphans('path')" data-i18n="thPath">Path <span class="sort-icon" aria-hidden="true">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortOrphans('size')" data-i18n="thSize">Size <span class="sort-icon" aria-hidden="true">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortOrphans('firstSeen')" data-i18n="thFirstSeen">First Seen <span class="sort-icon" aria-hidden="true">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortOrphans('age')" data-i18n="thAge">Age <span class="sort-icon" aria-hidden="true">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortOrphans('canDelete')" data-i18n="thStatus">Status <span class="sort-icon" aria-hidden="true">↕</span></th>
                         </tr>
                     </thead>
                     <tbody id="orphanTable">
@@ -929,7 +1027,7 @@
             </div>
         </div>
 
-        <div id="tab-trends" class="tab-content">
+        <div id="tab-trends" class="tab-content" role="tabpanel" aria-labelledby="tab-btn-trends" tabindex="0">
             <div role="status">
                 <div id="trendsErrorBox" class="source-error" style="display:none">
                     <span id="trendsError"></span>
@@ -985,27 +1083,27 @@
             </div>
 
             <div id="trends-chart-container" class="card" style="margin-bottom: 24px; display: none;">
-                <div class="card-title" data-i18n="trendsChartTitle">Usage Trends Over Time</div>
+                <h2 class="card-title" data-i18n="trendsChartTitle">Usage Trends Over Time</h2>
                 <div id="trendsCoverageFrom" class="secondary" style="display: none; margin-top: 4px;"></div>
                 <div id="trends-chart-wrapper" style="width: 100%; height: 300px; position: relative; margin-top: 16px;"></div>
             </div>
 
             <div class="table-container">
                 <div class="table-header">
-                    <span class="table-title" data-i18n="tableTitleTrends">Usage Trends</span>
-                    <span id="trendInfo" style="color: #64748b; font-size: 0.875rem;"></span>
+                    <h2 class="table-title" id="trendsTitle" tabindex="-1" data-i18n="tableTitleTrends">Usage Trends</h2>
+                    <span id="trendInfo" style="color: var(--color-ink-muted); font-size: 0.875rem;"></span>
                 </div>
                 <div id="trendCoverageNote" class="attention-note" style="display: none;"></div>
                 <table>
                     <thead>
                         <tr>
-                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortTrends('dirName')" data-i18n="thDirectory">Directory <span class="sort-icon">↕</span></th>
-                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortTrends('current')" data-i18n="thCurrent">Current <span class="sort-icon">↕</span></th>
-                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortTrends('quota')" data-i18n="thQuota">Quota <span class="sort-icon">↕</span></th>
-                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortTrends('change24h')" data-i18n="thChange24h">24h Change <span class="sort-icon">↕</span></th>
-                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortTrends('change7d')" data-i18n="thChange7d">7d Change <span class="sort-icon">↕</span></th>
-                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortTrends('change30d')" data-i18n="thChange30d">30d Change <span class="sort-icon">↕</span></th>
-                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortTrends('trend')" data-i18n="thTrend">Trend <span class="sort-icon">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortTrends('dirName')" data-i18n="thDirectory">Directory <span class="sort-icon" aria-hidden="true">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortTrends('current')" data-i18n="thCurrent">Current <span class="sort-icon" aria-hidden="true">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortTrends('quota')" data-i18n="thQuota">Quota <span class="sort-icon" aria-hidden="true">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortTrends('change24h')" data-i18n="thChange24h">24h Change <span class="sort-icon" aria-hidden="true">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortTrends('change7d')" data-i18n="thChange7d">7d Change <span class="sort-icon" aria-hidden="true">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortTrends('change30d')" data-i18n="thChange30d">30d Change <span class="sort-icon" aria-hidden="true">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortTrends('trend')" data-i18n="thTrend">Trend <span class="sort-icon" aria-hidden="true">↕</span></th>
                         </tr>
                     </thead>
                     <tbody id="trendTable">
@@ -1015,7 +1113,7 @@
             </div>
         </div>
 
-        <div id="tab-policies" class="tab-content">
+        <div id="tab-policies" class="tab-content" role="tabpanel" aria-labelledby="tab-btn-policies" tabindex="0">
             <div role="status">
                 <div id="policiesErrorBox" class="source-error" style="display:none">
                     <span id="policiesError"></span>
@@ -1030,18 +1128,18 @@
             </div>
             <div class="table-container" style="margin-bottom: 24px;">
                 <div class="table-header">
-                    <span class="table-title" data-i18n="tableTitlePolicies">Namespace Policies</span>
-                    <span id="policyCount" style="color: #64748b; font-size: 0.875rem;"></span>
+                    <h2 class="table-title" id="policiesTitle" tabindex="-1" data-i18n="tableTitlePolicies">Namespace Policies</h2>
+                    <span id="policyCount" style="color: var(--color-ink-muted); font-size: 0.875rem;"></span>
                 </div>
                 <table>
                     <thead>
                         <tr>
-                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortPolicies('namespace')" data-i18n="thNamespace">Namespace <span class="sort-icon">↕</span></th>
-                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortPolicies('source')" data-i18n="thSource">Source <span class="sort-icon">↕</span></th>
-                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortPolicies('min')" data-i18n="thMin">Min <span class="sort-icon">↕</span></th>
-                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortPolicies('default')" data-i18n="thDefault">Default <span class="sort-icon">↕</span></th>
-                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortPolicies('max')" data-i18n="thMax">Max <span class="sort-icon">↕</span></th>
-                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortPolicies('resourceQuotaHard')" data-i18n="thResourceQuota">ResourceQuota <span class="sort-icon">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortPolicies('namespace')" data-i18n="thNamespace">Namespace <span class="sort-icon" aria-hidden="true">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortPolicies('source')" data-i18n="thSource">Source <span class="sort-icon" aria-hidden="true">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortPolicies('min')" data-i18n="thMin">Min <span class="sort-icon" aria-hidden="true">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortPolicies('default')" data-i18n="thDefault">Default <span class="sort-icon" aria-hidden="true">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortPolicies('max')" data-i18n="thMax">Max <span class="sort-icon" aria-hidden="true">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortPolicies('resourceQuotaHard')" data-i18n="thResourceQuota">ResourceQuota <span class="sort-icon" aria-hidden="true">↕</span></th>
                         </tr>
                     </thead>
                     <tbody id="policyTable">
@@ -1051,18 +1149,18 @@
             </div>
             <div class="table-container">
                 <div class="table-header">
-                    <span class="table-title" data-i18n="tableTitleViolations">Policy Violations</span>
-                    <span id="violationCount" style="color: #64748b; font-size: 0.875rem;"></span>
+                    <h2 class="table-title" id="violationsTitle" tabindex="-1" data-i18n="tableTitleViolations">Policy Violations</h2>
+                    <span id="violationCount" style="color: var(--color-ink-muted); font-size: 0.875rem;"></span>
                 </div>
                 <table>
                     <thead>
                         <tr>
-                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortViolations('namespace')" data-i18n="thNamespace">Namespace <span class="sort-icon">↕</span></th>
-                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortViolations('pvcName')" data-i18n="thPVC">PVC Name <span class="sort-icon">↕</span></th>
-                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortViolations('pvName')" data-i18n="thPV">PV Name <span class="sort-icon">↕</span></th>
-                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortViolations('requested')" data-i18n="thRequested">Requested <span class="sort-icon">↕</span></th>
-                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortViolations('maxQuota')" data-i18n="thMaxAllowed">Max Allowed <span class="sort-icon">↕</span></th>
-                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortViolations('violationType')" data-i18n="thViolation">Violation <span class="sort-icon">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortViolations('namespace')" data-i18n="thNamespace">Namespace <span class="sort-icon" aria-hidden="true">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortViolations('pvcName')" data-i18n="thPVC">PVC Name <span class="sort-icon" aria-hidden="true">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortViolations('pvName')" data-i18n="thPV">PV Name <span class="sort-icon" aria-hidden="true">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortViolations('requested')" data-i18n="thRequested">Requested <span class="sort-icon" aria-hidden="true">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortViolations('maxQuota')" data-i18n="thMaxAllowed">Max Allowed <span class="sort-icon" aria-hidden="true">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortViolations('violationType')" data-i18n="thViolation">Violation <span class="sort-icon" aria-hidden="true">↕</span></th>
                         </tr>
                     </thead>
                     <tbody id="violationTable">
@@ -1072,7 +1170,7 @@
             </div>
         </div>
 
-        <div id="tab-quotapolicies" class="tab-content">
+        <div id="tab-quotapolicies" class="tab-content" role="tabpanel" aria-labelledby="tab-btn-quotapolicies" tabindex="0">
             <div role="status">
                 <div id="quotaPoliciesErrorBox" class="source-error" style="display:none">
                     <span id="quotaPoliciesError"></span>
@@ -1081,23 +1179,23 @@
             </div>
             <div class="table-container">
                 <div class="table-header">
-                    <span class="table-title" data-i18n="tableTitleQuotaPolicies">Quota Policies</span>
+                    <h2 class="table-title" id="quotaPoliciesTitle" tabindex="-1" data-i18n="tableTitleQuotaPolicies">Quota Policies</h2>
                     <span id="quotaPolicyCount" style="color: var(--color-ink-muted); font-size: 0.875rem;"></span>
                 </div>
                 <table>
                     <thead>
                         <tr>
-                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortQuotaPolicies('name')" data-i18n="thPolicy">Policy <span class="sort-icon">↕</span></th>
-                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortQuotaPolicies('priority')" data-i18n="thPriority">Priority <span class="sort-icon">↕</span></th>
-                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortQuotaPolicies('defaultQuota')" data-i18n="thDefault">Default <span class="sort-icon">↕</span></th>
-                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortQuotaPolicies('minQuota')" data-i18n="thMin">Min <span class="sort-icon">↕</span></th>
-                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortQuotaPolicies('maxQuota')" data-i18n="thMax">Max <span class="sort-icon">↕</span></th>
-                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortQuotaPolicies('enforceMax')" data-i18n="thEnforceMax">Enforce Max <span class="sort-icon">↕</span></th>
-                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortQuotaPolicies('matchedClaims')" data-i18n="thMatched">Matched <span class="sort-icon">↕</span></th>
-                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortQuotaPolicies('appliedClaims')" data-i18n="thApplied">Applied <span class="sort-icon">↕</span></th>
-                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortQuotaPolicies('shadowedClaims')" data-i18n="thShadowed">Shadowed <span class="sort-icon">↕</span></th>
-                            <th data-i18n="thConditions">Conditions</th>
-                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortQuotaPolicies('stale')" data-i18n="thStale">Staleness <span class="sort-icon">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortQuotaPolicies('name')" data-i18n="thPolicy">Policy <span class="sort-icon" aria-hidden="true">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortQuotaPolicies('priority')" data-i18n="thPriority">Priority <span class="sort-icon" aria-hidden="true">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortQuotaPolicies('defaultQuota')" data-i18n="thDefault">Default <span class="sort-icon" aria-hidden="true">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortQuotaPolicies('minQuota')" data-i18n="thMin">Min <span class="sort-icon" aria-hidden="true">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortQuotaPolicies('maxQuota')" data-i18n="thMax">Max <span class="sort-icon" aria-hidden="true">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortQuotaPolicies('enforceMax')" data-i18n="thEnforceMax">Enforce Max <span class="sort-icon" aria-hidden="true">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortQuotaPolicies('matchedClaims')" data-i18n="thMatched">Matched <span class="sort-icon" aria-hidden="true">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortQuotaPolicies('appliedClaims')" data-i18n="thApplied">Applied <span class="sort-icon" aria-hidden="true">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortQuotaPolicies('shadowedClaims')" data-i18n="thShadowed">Shadowed <span class="sort-icon" aria-hidden="true">↕</span></th>
+                            <th scope="col" data-i18n="thConditions">Conditions</th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortQuotaPolicies('stale')" data-i18n="thStale">Staleness <span class="sort-icon" aria-hidden="true">↕</span></th>
                         </tr>
                     </thead>
                     <tbody id="quotaPolicyTable">
@@ -1107,7 +1205,7 @@
             </div>
         </div>
 
-        <div id="tab-audit" class="tab-content">
+        <div id="tab-audit" class="tab-content" role="tabpanel" aria-labelledby="tab-btn-audit" tabindex="0">
             <div role="status">
                 <div id="auditErrorBox" class="source-error" style="display:none">
                     <span id="auditError"></span>
@@ -1115,14 +1213,14 @@
                 </div>
             </div>
             <div class="audit-filters">
-                <select class="filter-select" id="auditActionFilter" onchange="fetchAuditLogs()">
+                <select class="filter-select" aria-label="Filter by action" data-i18n-aria="auditActionLabel" id="auditActionFilter" onchange="fetchAuditLogs()">
                     <option value="" data-i18n="optAllActions">All Actions</option>
                     <option value="CREATE">CREATE</option>
                     <option value="UPDATE">UPDATE</option>
                     <option value="DELETE">DELETE</option>
                     <option value="CLEANUP">CLEANUP</option>
                 </select>
-                <select class="filter-select" id="auditLimitFilter" onchange="fetchAuditLogs()">
+                <select class="filter-select" aria-label="Number of entries" data-i18n-aria="auditLimitLabel" id="auditLimitFilter" onchange="fetchAuditLogs()">
                     <option value="50">Last 50</option>
                     <option value="100" selected>Last 100</option>
                     <option value="200">Last 200</option>
@@ -1133,24 +1231,24 @@
                     <span data-i18n="chkFailsOnly">Show failures only</span>
                 </label>
             </div>
-            <div class="table-container">
+            <div class="table-container" role="region" tabindex="0" aria-labelledby="auditTitle">
                 <div class="table-header">
-                    <span class="table-title" data-i18n="tableTitleAudit">Audit Logs</span>
+                    <h2 class="table-title" id="auditTitle" tabindex="-1" data-i18n="tableTitleAudit">Audit Logs</h2>
                     <div style="display: flex; gap: 8px; align-items: center;">
-                        <button onclick="exportAuditCSV()" class="theme-toggle" style="font-size: 0.875rem; padding: 6px 12px;" data-i18n="btnExportCSV">📥 Export CSV</button>
-                        <span id="auditCount" style="color: #64748b; font-size: 0.875rem;">-</span>
+                        <button onclick="exportAuditCSV()" class="theme-toggle" style="font-size: 0.875rem; padding: 6px 12px;"><span aria-hidden="true">📥 </span><span data-i18n="btnExportCSV">Export CSV</span></button>
+                        <span id="auditCount" style="color: var(--color-ink-muted); font-size: 0.875rem;">-</span>
                     </div>
                 </div>
                 <table>
                     <thead>
                         <tr>
-                            <th data-i18n="thTimestamp">Timestamp</th>
-                            <th data-i18n="thAction">Action</th>
-                            <th data-i18n="thPV">PV Name</th>
-                            <th data-i18n="thNamespace">Namespace</th>
-                            <th data-i18n="thPath">Path</th>
-                            <th data-i18n="thQuota">Quota</th>
-                            <th data-i18n="thStatus">Status</th>
+                            <th scope="col" data-i18n="thTimestamp">Timestamp</th>
+                            <th scope="col" data-i18n="thAction">Action</th>
+                            <th scope="col" data-i18n="thPV">PV Name</th>
+                            <th scope="col" data-i18n="thNamespace">Namespace</th>
+                            <th scope="col" data-i18n="thPath">Path</th>
+                            <th scope="col" data-i18n="thQuota">Quota</th>
+                            <th scope="col" data-i18n="thStatus">Status</th>
                         </tr>
                     </thead>
                     <tbody id="auditTable">
@@ -1159,13 +1257,14 @@
                 </table>
             </div>
         </div>
+        </main>
     </div>
 
     <div id="authOverlay" class="auth-overlay" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="authTokenLabel">
         <form id="authPanel" class="auth-panel" onsubmit="submitAuthToken(event)">
             <label class="filter-label" id="authTokenLabel" for="authTokenInput" data-i18n="authTokenLabel">API token</label>
             <input type="password" class="filter-select" id="authTokenInput" autocomplete="off" required>
-            <button type="submit" class="theme-toggle" data-i18n="authSubmit">Sign in</button>
+            <button type="submit" id="authSubmitBtn" class="theme-toggle" data-i18n="authSubmit">Sign in</button>
             <span id="authError" class="audit-error" role="alert" style="display: none;" data-i18n="authRejected">Token rejected. Try again.</span>
             <span id="authUnverified" class="audit-error" role="alert" style="display: none;" data-i18n="authUnverified">Could not check the token. Try again.</span>
             <span id="authNotice" class="audit-error" role="alert" style="display: none;" data-i18n="authNotReplayed">The action was not performed. Sign in, then repeat it.</span>
@@ -1223,6 +1322,7 @@
         let authPending = null; // shared by every request waiting on the form
         let authResolve = null;
         let authChecking = false;
+        let authOpener = null; // focused when the form opened
         let authStatusWaiting = false; // a whole refresh is queued behind the form
 
         // D8: only a GET is repeated after sign-in. Replaying a delete or cleanup
@@ -1287,6 +1387,7 @@
         function requestAuthToken(rejected) {
             if (!authPending) {
                 sessionStorage.removeItem(AUTH_TOKEN_KEY);
+                authOpener = document.activeElement;
                 authPending = new Promise(resolve => { authResolve = resolve; });
                 document.getElementById('authError').style.display = rejected ? '' : 'none';
                 document.getElementById('authUnverified').style.display = 'none';
@@ -1340,6 +1441,10 @@
             document.body.classList.remove('auth-locked');
             const resolve = authResolve;
             authPending = authResolve = null;
+            // Back to where the keyboard was. A run or preview that was signed
+            // out has closed what it was on: then to what started it.
+            const closed = ['cleanupConfirmPanel', 'cleanupResultMessage'].some(id => document.getElementById(id) === authOpener);
+            moveFocus(authOpener, ...(closed ? [confirmTriggerId, 'cleanUpBtn'].map(id => document.getElementById(id)) : []));
             resolve();
             // Queued reads reload themselves. Unless they were a whole refresh,
             // the rest of the page still shows what it loaded before.
@@ -1352,7 +1457,7 @@
 
         const translations = {
             en: {
-                title: "📊 NFS Quota Dashboard",
+                title: "NFS Quota Dashboard",
                 version: "nfs-quota-agent",
                 srcStatus: "the disk status", srcQuotas: "the volume list", srcOrphans: "the orphan list", srcTrends: "the usage trends",
                 srcHistoryStats: "the history statistics", srcRange: "the custom range", srcPolicies: "the namespace policies",
@@ -1374,11 +1479,11 @@
                 retry: "Retry",
                 lastUpdated: "Last updated",
                 autoRefresh: "Auto-refresh",
-                tabQuotas: "📊 Quotas",
-                tabOrphans: "🗑️ Orphans",
-                tabTrends: "📈 Trends",
-                tabPolicies: "📋 Policies",
-                tabAudit: "📋 Audit Logs",
+                tabQuotas: "Quotas",
+                tabOrphans: "Orphans",
+                tabTrends: "Trends",
+                tabPolicies: "Policies",
+                tabAudit: "Audit Logs",
                 cardDiskTotal: "Disk Total",
                 cardDiskUsed: "Disk Used",
                 cardDiskAvailable: "Disk Available",
@@ -1400,7 +1505,6 @@
                 sharedPath: "Shares its directory with another PV",
                 noMatch: "No volume matches the filter.",
                 clearFilter: "Clear filter",
-                shortcutTitle: "Keyboard shortcuts (?)",
                 syncPending: "Apply pending",
                 syncUnknown: "Apply status unknown",
                 noPV: "No PV",
@@ -1408,9 +1512,11 @@
                 copied: "Copied",
                 chartsTitle: "Charts",
                 keyRefresh: "Refresh data",
-                keySearch: "Focus search",
+                keySearch: "Focus the search (Quotas) or action filter (Audit Logs)",
                 keyTabs: "Switch tabs",
                 keyHelp: "Show or hide this list (Esc closes)",
+                singleKeys: "Single-key shortcuts",
+                singleKeysOff: "Single-key shortcuts are off. Esc closes this list.",
                 statusOk: "OK (<90%)",
                 statusWarning: "Warning (≥90%)",
                 statusExceeded: "Exceeded (≥100%)",
@@ -1445,9 +1551,9 @@
                 thSize: "Size",
                 thFirstSeen: "First Seen",
                 thAge: "Age",
-                btnScanNow: "🔍 Scan Now",
-                btnCleanUp: "🧹 Clean Up",
-                btnDeleteSelected: "🗑️ Delete Selected",
+                btnScanNow: "Scan Now",
+                btnCleanUp: "Clean Up",
+                btnDeleteSelected: "Delete Selected",
                 infoOrphansFound: "{total} orphaned {total:directory|directories} found",
                 noOrphansFound: "No orphaned directories found",
                 statusCanDelete: "Can Delete",
@@ -1544,7 +1650,7 @@
                 noViolations: "No policy violations",
 
                 // QuotaPolicy
-                tabQuotaPolicies: "📐 Quota Policies",
+                tabQuotaPolicies: "Quota Policies",
                 tableTitleQuotaPolicies: "Quota Policies",
                 thPolicy: "Policy",
                 thPriority: "Priority",
@@ -1578,7 +1684,7 @@
                 authRejected: "Token rejected. Try again.",
                 authNotReplayed: "The action was not performed. Sign in, then repeat it.",
                 authUnverified: "Could not check the token. Try again.",
-                haStandbyBadge: "⏸️ HA Standby — quota mutations refused",
+                haStandbyBadge: "HA Standby — quota mutations refused",
 
                 // Audit Logs
                 tableTitleAudit: "Audit Logs",
@@ -1589,7 +1695,7 @@
                 noAuditLogs: "No audit logs found",
                 
                 // Common Buttons / Labels
-                btnExportCSV: "📥 Export CSV",
+                btnExportCSV: "Export CSV",
                 enabled: "Enabled",
                 disabled: "Disabled",
                 live: "Live",
@@ -1597,10 +1703,45 @@
                 errorPrefix: "Error: ",
                 dismiss: "Dismiss",
                 yesCleanUp: "Yes, Clean Up",
-                cancel: "Cancel"
+                cancel: "Cancel",
+
+                // Accessible names and text alternatives
+                skipLink: "Skip to main content",
+                navLabel: "Dashboard views",
+                langSwitch: "KO: switch to Korean",
+                refreshNow: "Refresh now",
+                themeDark: "Switch to dark theme",
+                themeLight: "Switch to light theme",
+                shortcutName: "Keyboard shortcuts",
+                autoPause: "Pause auto-refresh",
+                autoResume: "Resume auto-refresh",
+                intervalLabel: "Auto-refresh interval",
+                keyArrows: "On the tab bar: previous or next tab (Home, End: first, last)",
+                searchLabel: "Search volumes",
+                chipsLabel: "Filter by state",
+                selectAllLabel: "Select all deletable directories",
+                selectOrphan: "Select {name}",
+                auditActionLabel: "Filter by action",
+                auditLimitLabel: "Number of entries",
+                filesLabel: "Files in {name}",
+                claimsLabel: "Claim problems of policy {name}",
+                donutLabel: "Disk Usage Overview: {pct}% used. Total {total}, used {used}, free {free}.",
+                trendsChartLabel: "Usage over time, {count} series. The table that follows gives the first and latest value of each.",
+                thFirstValue: "First value",
+                thLatestValue: "Latest value",
+                filterBar: "{name} {size}, filter the table by this directory",
+                clearBar: "{name} {size}, clear the table search",
+                sourceRecovered: "Loaded again: {what}.",
+                successText: "Success",
+                failText: "Failed",
+                trendUp: "Increasing",
+                trendDown: "Decreasing",
+                trendFlat: "Unchanged",
+                folderText: "Folder",
+                fileText: "File"
             },
             ko: {
-                title: "📊 NFS 쿼터 대시보드",
+                title: "NFS 쿼터 대시보드",
                 version: "nfs-quota-agent",
                 srcStatus: "디스크 상태", srcQuotas: "볼륨 목록", srcOrphans: "고아 목록", srcTrends: "사용량 추세",
                 srcHistoryStats: "이력 통계", srcRange: "사용자 지정 범위", srcPolicies: "네임스페이스 정책",
@@ -1622,11 +1763,11 @@
                 retry: "다시 시도",
                 lastUpdated: "마지막 업데이트",
                 autoRefresh: "자동 새로고침",
-                tabQuotas: "📊 쿼터",
-                tabOrphans: "🗑️ 고아 디렉토리",
-                tabTrends: "📈 트렌드",
-                tabPolicies: "📋 정책",
-                tabAudit: "📋 감사 로그",
+                tabQuotas: "쿼터",
+                tabOrphans: "고아 디렉토리",
+                tabTrends: "트렌드",
+                tabPolicies: "정책",
+                tabAudit: "감사 로그",
                 cardDiskTotal: "디스크 총 용량",
                 cardDiskUsed: "디스크 사용량",
                 cardDiskAvailable: "디스크 여유 공간",
@@ -1648,7 +1789,6 @@
                 sharedPath: "다른 PV와 같은 디렉토리를 씁니다",
                 noMatch: "필터와 일치하는 볼륨이 없습니다.",
                 clearFilter: "필터 지우기",
-                shortcutTitle: "키보드 단축키 (?)",
                 syncPending: "적용 대기 중",
                 syncUnknown: "적용 상태 알 수 없음",
                 noPV: "PV 없음",
@@ -1656,9 +1796,11 @@
                 copied: "복사됨",
                 chartsTitle: "차트",
                 keyRefresh: "데이터 새로고침",
-                keySearch: "검색창 포커스",
+                keySearch: "검색창(쿼터) 또는 작업 필터(감사 로그)로 이동",
                 keyTabs: "탭 전환",
                 keyHelp: "이 목록 열기/닫기 (Esc로 닫기)",
+                singleKeys: "단일 키 단축키",
+                singleKeysOff: "단일 키 단축키가 꺼져 있습니다. Esc로 이 목록을 닫습니다.",
                 statusOk: "정상 (<90%)",
                 statusWarning: "경고 (≥90%)",
                 statusExceeded: "초과 (≥100%)",
@@ -1693,9 +1835,9 @@
                 thSize: "크기",
                 thFirstSeen: "최초 감지",
                 thAge: "경과 시간",
-                btnScanNow: "🔍 즉시 스캔",
-                btnCleanUp: "🧹 일괄 정리",
-                btnDeleteSelected: "🗑️ 선택 삭제",
+                btnScanNow: "즉시 스캔",
+                btnCleanUp: "일괄 정리",
+                btnDeleteSelected: "선택 삭제",
                 infoOrphansFound: "{total}개의 고아 디렉토리가 발견되었습니다",
                 noOrphansFound: "발견된 고아 디렉토리가 없습니다",
                 statusCanDelete: "삭제 가능",
@@ -1792,7 +1934,7 @@
                 noViolations: "정책 위반 사항이 없습니다",
 
                 // QuotaPolicy
-                tabQuotaPolicies: "📐 쿼터 정책",
+                tabQuotaPolicies: "쿼터 정책",
                 tableTitleQuotaPolicies: "쿼터 정책",
                 thPolicy: "정책",
                 thPriority: "우선순위",
@@ -1826,7 +1968,7 @@
                 authRejected: "토큰이 거부되었습니다. 다시 입력하세요.",
                 authNotReplayed: "작업이 실행되지 않았습니다. 로그인한 뒤 다시 실행하세요.",
                 authUnverified: "토큰을 확인하지 못했습니다. 다시 시도하세요.",
-                haStandbyBadge: "⏸️ HA 대기 상태 — 쿼터 변경이 거부됩니다",
+                haStandbyBadge: "HA 대기 상태 — 쿼터 변경이 거부됩니다",
 
                 // Audit Logs
                 tableTitleAudit: "감사 로그",
@@ -1837,7 +1979,7 @@
                 noAuditLogs: "감사 로그가 없습니다",
                 
                 // Common Buttons / Labels
-                btnExportCSV: "📥 CSV 내보내기",
+                btnExportCSV: "CSV 내보내기",
                 enabled: "활성화됨",
                 disabled: "비활성화됨",
                 live: "실제 적용",
@@ -1845,7 +1987,42 @@
                 errorPrefix: "오류: ",
                 dismiss: "닫기",
                 yesCleanUp: "예, 정리합니다",
-                cancel: "취소"
+                cancel: "취소",
+
+                // Accessible names and text alternatives
+                skipLink: "본문으로 건너뛰기",
+                navLabel: "대시보드 화면",
+                langSwitch: "EN: 영어로 전환",
+                refreshNow: "지금 새로고침",
+                themeDark: "어두운 테마로 전환",
+                themeLight: "밝은 테마로 전환",
+                shortcutName: "키보드 단축키",
+                autoPause: "자동 새로고침 일시 중지",
+                autoResume: "자동 새로고침 다시 시작",
+                intervalLabel: "자동 새로고침 간격",
+                keyArrows: "탭 목록에서: 이전/다음 탭 (Home, End: 처음/마지막)",
+                searchLabel: "볼륨 검색",
+                chipsLabel: "상태로 거르기",
+                selectAllLabel: "삭제 가능한 디렉토리 모두 선택",
+                selectOrphan: "{name} 선택",
+                auditActionLabel: "작업으로 거르기",
+                auditLimitLabel: "항목 수",
+                filesLabel: "{name} 파일 목록",
+                claimsLabel: "{name} 정책의 클레임 문제",
+                donutLabel: "디스크 사용량 개요: {pct}% 사용. 전체 {total}, 사용 {used}, 여유 {free}.",
+                trendsChartLabel: "시간에 따른 사용량, {count}개 계열. 이어지는 표에 각 계열의 처음 값과 최신 값이 있습니다.",
+                thFirstValue: "처음 값",
+                thLatestValue: "최신 값",
+                filterBar: "{name} {size}, 이 디렉터리로 표 거르기",
+                clearBar: "{name} {size}, 표 검색 지우기",
+                sourceRecovered: "{what}: 다시 불러왔습니다.",
+                successText: "성공",
+                failText: "실패",
+                trendUp: "증가",
+                trendDown: "감소",
+                trendFlat: "변화 없음",
+                folderText: "폴더",
+                fileText: "파일"
             }
         };
 
@@ -1885,10 +2062,39 @@
             if (langBtn) {
                 langBtn.textContent = currentLang === 'en' ? '🇰🇷 KO' : '🇺🇸 EN';
             }
+            document.documentElement.lang = currentLang;
+            updateControlLabels();
+            updateTitle();
+            renderShortcutHelp();
             renderConfirm();
             renderResult();
             renderSelectionNotice();
             renderSources();
+        }
+
+        // Names that depend on what a button would do next.
+        function updateControlLabels() {
+            const dict = translations[currentLang];
+            // The hover hint is the name, which a screen reader then says once.
+            const name = (id, text) => {
+                const button = document.getElementById(id);
+                button.title = text;
+                button.setAttribute('aria-label', text);
+            };
+            name('themeToggleBtn', dict[document.body.classList.contains('dark') ? 'themeLight' : 'themeDark']);
+            name('autoRefreshToggleBtn', dict[autoRefreshEnabled ? 'autoPause' : 'autoResume']);
+        }
+
+        const TAB_TITLES = { quotas: 'tabQuotas', orphans: 'tabOrphans', trends: 'tabTrends', policies: 'tabPolicies',
+            quotapolicies: 'tabQuotaPolicies', audit: 'tabAudit' };
+
+        function updateTitle() {
+            document.title = translations[currentLang][TAB_TITLES[currentTab]] + ' - NFS Quota Agent';
+        }
+
+        // Writing the same text again would make a live region say it again.
+        function setText(el, text) {
+            if (el.textContent !== text) el.textContent = text;
         }
 
         // Each source of data loads on its own: its failure is shown next to what
@@ -1899,16 +2105,16 @@
             status: { what: 'srcStatus', load: again => fetchStatus(again) },
             config: { what: 'srcConfig', head: 'loadFailedConfig', load: again => fetchConfig(again) },
             reasons: { what: 'srcReasons', head: 'loadFailedReasons', load: again => fetchReasons(again) },
-            quotas: { what: 'srcQuotas', load: again => fetchQuotas(again), tables: [['quotaTable', 8]] },
-            orphans: { what: 'srcOrphans', load: again => fetchOrphans(again), notice: 'orphanLoadError', tables: [['orphanTable', 7]] },
-            trends: { what: 'srcTrends', load: again => loadTrends(again), tables: [['trendTable', 7]] },
-            historyStats: { what: 'srcHistoryStats', load: again => loadHistoryStats(again) },
-            range: { what: 'srcRange', load: again => applyTrendsCustomRange(again),
+            quotas: { what: 'srcQuotas', content: 'quotasTitle', load: again => fetchQuotas(again), tables: [['quotaTable', 8]] },
+            orphans: { what: 'srcOrphans', content: 'orphansTitle', load: again => fetchOrphans(again), notice: 'orphanLoadError', tables: [['orphanTable', 7]] },
+            trends: { what: 'srcTrends', content: 'trendsTitle', load: again => loadTrends(again), tables: [['trendTable', 7]] },
+            historyStats: { what: 'srcHistoryStats', content: 'trendsTitle', load: again => loadHistoryStats(again) },
+            range: { what: 'srcRange', content: 'trendsTitle', load: again => applyTrendsCustomRange(again),
                 previous: 'shownPreviousRange', dim: 'trends-chart-wrapper', onScreen: () => sourceState('trends').okAt },
-            policies: { what: 'srcPolicies', load: again => loadPolicies(again), tables: [['policyTable', 6]] },
-            violations: { what: 'srcViolations', load: again => loadViolations(again), tables: [['violationTable', 6]] },
-            quotaPolicies: { what: 'srcQuotaPolicies', load: again => fetchQuotaPolicies(again), tables: [['quotaPolicyTable', 11]] },
-            audit: { what: 'srcAudit', load: again => fetchAuditLogs(again), tables: [['auditTable', 7]],
+            policies: { what: 'srcPolicies', content: 'policiesTitle', load: again => loadPolicies(again), tables: [['policyTable', 6]] },
+            violations: { what: 'srcViolations', content: 'violationsTitle', load: again => loadViolations(again), tables: [['violationTable', 6]] },
+            quotaPolicies: { what: 'srcQuotaPolicies', content: 'quotaPoliciesTitle', load: again => fetchQuotaPolicies(again), tables: [['quotaPolicyTable', 11]] },
+            audit: { what: 'srcAudit', content: 'auditTitle', load: again => fetchAuditLogs(again), tables: [['auditTable', 7]],
                 previous: 'shownPreviousFilter', dim: 'auditTable', onScreen: () => sourceState('audit').okAt },
         };
         const TAB_SOURCES = { quotas: ['status', 'quotas'], orphans: ['orphans'], trends: ['trends', 'historyStats'],
@@ -1976,7 +2182,7 @@
                 const source = sourceStates[name];
                 const { what, previous, dim } = SOURCES[name];
                 const other = superseded(name);
-                if (dim) document.getElementById(dim).style.opacity = other ? '0.45' : '';
+                if (dim) document.getElementById(dim).dataset.superseded = other ? 'true' : '';
                 if (other) parts.push(fillMessage(previous, { time: source.okAt && source.okAt.toLocaleTimeString() }));
                 if (source.flight && source.flight.slow) parts.push(fillMessage('stillLoading', { what: dict[what] }));
             });
@@ -1984,7 +2190,9 @@
                 parts.push(fillMessage('stillLoading', { what: dict.srcFiles }));
             }
             const line = document.getElementById('loadingLine');
-            line.textContent = line.title = parts.join(' ');
+            const said = parts.join(' ');
+            setText(line, said);
+            line.title = said;
         }
 
         // Rejects with the HTTP status, or without one when nothing answered.
@@ -2029,6 +2237,7 @@
         function settleSource(name, data, failure, apply, key = '') {
             const source = sourceState(name);
             const before = source.okAt;
+            const failed = Boolean(source.error);
             if (!failure) {
                 source.error = null;
                 source.okAt = new Date();
@@ -2051,6 +2260,9 @@
             }
             renderSource(name);
             renderUpdated();
+            // Said once: when the notice of a failure goes away.
+            if (failure || failed) setText(document.getElementById('recoveryAnnounce'), failure ? ''
+                : fillMessage('sourceRecovered', { what: translations[currentLang][SOURCES[name].what] }));
         }
 
         function errorText(err) {
@@ -2063,7 +2275,7 @@
         }
 
         function renderSource(name) {
-            const { what, head, previous, onScreen, tables = [], notice = name + 'Error' } = SOURCES[name];
+            const { what, head, previous, onScreen, content, tables = [], notice = name + 'Error' } = SOURCES[name];
             const source = sourceState(name);
             const dict = translations[currentLang];
             const parts = [];
@@ -2076,8 +2288,10 @@
                 else if (!head) parts.push(dict.loadNever);
             }
             // textContent: the detail is text from the server or the browser.
-            document.getElementById(notice).textContent = parts.join(' ');
+            setText(document.getElementById(notice), parts.join(' '));
             const box = document.getElementById(notice + 'Box');
+            // Retry goes away with the notice; what it loaded takes the keyboard.
+            if (!parts.length) rescueFocus(box, content && document.getElementById(content));
             box.style.display = parts.length ? '' : 'none';
             if (!source.error || source.okAt) return;
             // An empty table or a spinner would read as "none" or "still coming".
@@ -2098,21 +2312,53 @@
                 ? new Date(Math.min(...times)).toLocaleTimeString() : '-';
         }
 
+        // D43: the one place that finds the keyboard a new home when the element
+        // holding it is removed, hidden or refuses it: the first candidate that
+        // takes it, else the open tab's panel, else main. Never body. Cost: a
+        // focus that a browser rejects is only seen by asking activeElement.
+        function moveFocus(...candidates) {
+            for (let el of [...candidates, document.getElementById('tab-' + currentTab), document.getElementById('main')]) {
+                // D44: an automatic move never lands on a control that deletes
+                // (data-destructive), where the next Enter would press it. The
+                // open panel's Cancel stands in. Cost: after signing in, the way
+                // back to the button is one key press.
+                if (el && el.dataset && el.dataset.destructive !== undefined) {
+                    el = confirmState ? document.getElementById('cleanupCancelBtn') : null;
+                }
+                if (!el || el === document.body || el.isConnected === false || el.disabled ||
+                    (el.style && el.style.display === 'none') || (el.getClientRects && !el.getClientRects().length)) continue;
+                el.focus({ preventScroll: true });
+                if (document.activeElement === el) return;
+            }
+        }
+
+        function holdsFocus(el) {
+            const active = document.activeElement;
+            return active === el || Boolean(el.contains && active && el.contains(active));
+        }
+
+        // Call before hiding gone, while it still holds the keyboard.
+        function rescueFocus(gone, ...fallbacks) {
+            if (holdsFocus(gone)) moveFocus(...fallbacks);
+        }
+
         // Replaces a table's content only when it changes, and then puts the
         // keyboard and the scroll positions of inner lists back where they were.
         const renderedHTML = new WeakMap();
         function setHTML(el, html) {
             if (renderedHTML.get(el) === html) return;
-            const active = document.activeElement;
-            const focused = active && active.dataset && el.contains && el.contains(active) ? active.dataset.focus : undefined;
+            const held = holdsFocus(el);
+            let holder = held ? document.activeElement : null;
+            // A control without an identity, such as Retry in a file list,
+            // hands the keyboard to the nearest thing around it that has one.
+            if (holder && holder.closest) holder = holder.closest('[data-focus]');
+            const focused = holder && holder.dataset ? holder.dataset.focus : undefined;
             const scrolls = new Map(Array.from(el.querySelectorAll('[data-scroll]'), n => [n.dataset.scroll, n.scrollTop]));
             el.innerHTML = html;
             renderedHTML.set(el, html);
             if (scrolls.size) el.querySelectorAll('[data-scroll]').forEach(n => { n.scrollTop = scrolls.get(n.dataset.scroll) || 0; });
-            if (focused !== undefined) {
-                const same = Array.from(el.querySelectorAll('[data-focus]')).find(n => n.dataset.focus === focused);
-                if (same) same.focus({ preventScroll: true });
-            }
+            if (held) moveFocus(focused === undefined ? null
+                : Array.from(el.querySelectorAll('[data-focus]')).find(n => n.dataset.focus === focused));
         }
 
         // helpers:start (no DOM; exercised by TestDashboardHelpers)
@@ -2255,6 +2501,7 @@
             localStorage.setItem('theme', isDark ? 'dark' : 'light');
             const btn = document.getElementById('themeToggleBtn');
             if (btn) btn.textContent = isDark ? '☀️' : '🌙';
+            updateControlLabels();
         }
 
         let autoRefreshEnabled = true;
@@ -2312,6 +2559,7 @@
             if (toggleBtn) {
                 toggleBtn.textContent = autoRefreshEnabled ? '⏸️' : '▶️';
             }
+            updateControlLabels();
             startAutoRefreshTimer();
         }
 
@@ -2324,6 +2572,25 @@
             startAutoRefreshTimer();
         }
 
+        // WCAG 2.1.4: single-character shortcuts can be turned off; kept like the
+        // theme and language.
+        let singleKeys = true;
+
+        function setShortcutKeys(on) {
+            singleKeys = on;
+            localStorage.setItem('singleKeys', on ? 'on' : 'off');
+            renderShortcutHelp();
+        }
+
+        // The number keys are those of the tabs on screen, in their order.
+        function renderShortcutHelp() {
+            const shown = TABS.filter(tabShown);
+            setText(document.getElementById('tabKeys'), shown.length > 1 ? '1-' + shown.length : '1');
+            setText(document.getElementById('tabKeyNames'), shown.map(tab => translations[currentLang][TAB_TITLES[tab]]).join(', '));
+            document.getElementById('singleKeyHelp').style.display = singleKeys ? '' : 'none';
+            document.getElementById('singleKeysOffNote').style.display = singleKeys ? 'none' : '';
+        }
+
         function toggleShortcutHelp(show) {
             const panel = document.getElementById('shortcutHelp');
             const open = show === undefined ? panel.style.display === 'none' : show;
@@ -2331,8 +2598,39 @@
             document.getElementById('shortcutBtn').setAttribute('aria-expanded', String(open));
         }
 
+        // In tab bar order: the number keys follow it.
+        const TABS = ['quotas', 'orphans', 'trends', 'policies', 'quotapolicies', 'audit'];
+        const tabShown = tab => document.getElementById('tab-btn-' + tab).style.display !== 'none';
+
+        // Arrows, Home and End move along the tab bar and open the tab.
+        function moveTab(from, key) {
+            const shown = TABS.filter(tabShown);
+            const at = shown.indexOf(from);
+            const to = key === 'Home' ? 0 : key === 'End' ? shown.length - 1
+                : (at + (key === 'ArrowRight' ? 1 : -1) + shown.length) % shown.length;
+            switchTab(shown[to]);
+            document.getElementById('tab-btn-' + shown[to]).focus();
+        }
+
+        // The sign-in form is modal: Tab stays inside it. There is nothing to
+        // close it to, so Escape does not.
+        function trapAuthFocus(e) {
+            e.preventDefault();
+            const order = [document.getElementById('authTokenInput'), document.getElementById('authSubmitBtn')];
+            const at = order.indexOf(document.activeElement);
+            const step = e.shiftKey ? -1 : 1;
+            order[at < 0 ? 0 : (at + step + order.length) % order.length].focus();
+        }
+
+        // What "/" goes to on each tab. Elsewhere the key stays the browser's.
+        const TAB_FILTER = { quotas: 'searchInput', audit: 'auditActionFilter' };
+
         document.addEventListener('keydown', (e) => {
-            if (authPending) return; // signed out: no refresh or tab switching
+            if (e.isComposing || e.keyCode === 229) return; // an input method is typing
+            if (authPending) { // signed out: no refresh or tab switching
+                if (e.key === 'Tab') trapAuthFocus(e);
+                return;
+            }
             // Browser shortcuts such as Cmd+R, Ctrl+R and Cmd+1 are not ours.
             if (hasModifier(e)) return;
             if (e.key === 'Escape') {
@@ -2342,11 +2640,21 @@
                 toggleShortcutHelp(false);
                 return;
             }
-            const tag = document.activeElement.tagName;
-            if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') {
+            const active = document.activeElement;
+            const tag = active.tagName;
+            if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || active.isContentEditable) {
+                return;
+            }
+            const onTab = String((e.target && e.target.id) || '').replace(/^tab-btn-/, '');
+            if (TABS.includes(onTab) && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
+                e.preventDefault();
+                moveTab(onTab, e.key);
                 return;
             }
 
+            // No single-character shortcut while one is turned off, or while a
+            // deletion waits for confirmation or runs.
+            if (!singleKeys || confirmState || busy) return;
             const key = e.key.toLowerCase();
             if (key === '?') {
                 e.preventDefault();
@@ -2355,37 +2663,29 @@
                 e.preventDefault();
                 refreshData();
             } else if (key === '/') {
-                e.preventDefault();
-                const searchInput = document.getElementById('searchInput');
-                if (searchInput) {
-                    searchInput.focus();
-                    searchInput.select();
+                const control = TAB_FILTER[currentTab] && document.getElementById(TAB_FILTER[currentTab]);
+                if (control) {
+                    e.preventDefault();
+                    control.focus();
+                    if (control.select) control.select();
                 }
-            } else if (['1', '2', '3', '4', '5'].includes(key)) {
-                e.preventDefault();
-                const tabs = ['quotas', 'orphans', 'trends', 'policies', 'audit'];
-                const targetTab = tabs[parseInt(key) - 1];
-                const tabBtnId = targetTab === 'quotas' ? null : (targetTab === 'audit' ? null : `tab-btn-${targetTab}`);
-                let canSwitch = true;
-                if (tabBtnId) {
-                    const btn = document.getElementById(tabBtnId);
-                    if (btn && btn.style.display === 'none') {
-                        canSwitch = false;
-                    }
-                } else if (targetTab === 'audit') {
-                    const auditTab = document.querySelector('.tab[onclick="switchTab(\'audit\')"]');
-                    if (auditTab && auditTab.style.display === 'none') {
-                        canSwitch = false;
-                    }
-                }
-                if (canSwitch) {
-                    switchTab(targetTab);
+            } else if (/^[1-9]$/.test(key)) {
+                const target = TABS.filter(tabShown)[Number(key) - 1];
+                if (target) {
+                    e.preventDefault();
+                    switchTab(target);
                 }
             }
         });
 
+        function skipToMain(event) {
+            // Following the link would put #main where the tab is kept.
+            event.preventDefault();
+            document.getElementById('main').focus();
+        }
+
         document.addEventListener('keydown', (e) => {
-            if (e.target.classList && (e.target.classList.contains('sortable') || e.target.classList.contains('expandable-row')) && (e.key === 'Enter' || e.key === ' ')) {
+            if (e.target.classList && e.target.classList.contains('sortable') && (e.key === 'Enter' || e.key === ' ')) {
                 e.preventDefault();
                 e.target.click();
             }
@@ -2461,6 +2761,8 @@
                 const btn = document.getElementById('themeToggleBtn');
                 if (btn) btn.textContent = '☀️';
             }
+            singleKeys = localStorage.getItem('singleKeys') !== 'off';
+            document.getElementById('singleKeysToggle').checked = singleKeys;
             const savedLang = localStorage.getItem('lang');
             if (savedLang) {
                 currentLang = savedLang;
@@ -2471,6 +2773,11 @@
             charts.open = sessionStorage.getItem('chartsOpen') === 'true';
             charts.addEventListener('toggle', () => sessionStorage.setItem('chartsOpen', String(charts.open)));
             initAutoRefresh();
+            updateControlLabels();
+            // The other tables are ordered from the start too, and say so.
+            [['orphanTable', orphanSort], ['trendTable', trendSort], ['policyTable', policySort],
+                ['violationTable', violationSort], ['quotaPolicyTable', quotaPolicySort]]
+                .forEach(([id, sort]) => updateSortIcons(id, sort.field, sort.order));
             applyHash();
         });
 
@@ -2670,6 +2977,8 @@
 
         let attentionExpanded = false;
 
+        const attentionTitle = () => document.getElementById('attentionTitle');
+
         function toggleAttention() {
             attentionExpanded = !attentionExpanded;
             fitAttention();
@@ -2683,9 +2992,13 @@
             const items = list && list.children ? Array.from(list.children) : [];
             items.forEach(li => { li.hidden = false; });
             const cut = items.findIndex((li, i) => i >= 1 && li.getBoundingClientRect().bottom + window.scrollY > window.innerHeight);
-            if (cut >= 0 && !attentionExpanded) items.slice(cut).forEach(li => { li.hidden = true; });
-            const dict = translations[currentLang];
+            if (cut < 0) rescueFocus(button, attentionTitle());
             button.style.display = cut >= 0 ? '' : 'none';
+            if (cut >= 0 && !attentionExpanded) items.slice(cut).forEach(li => {
+                rescueFocus(li, button);
+                li.hidden = true;
+            });
+            const dict = translations[currentLang];
             button.textContent = attentionExpanded ? dict.showFewer : dict.showAll.replace('{n}', items.length);
             button.setAttribute('aria-expanded', String(attentionExpanded));
         }
@@ -2707,9 +3020,10 @@
                 .replace('{exceeded}', count('exceeded'))
                 .replace('{warning}', count('warning'));
             // A refresh replaces the buttons; put the keyboard back on the same one.
-            const active = document.activeElement;
-            const focused = active && active.dataset && body.contains && body.contains(active) ? active.dataset.copy : undefined;
+            const held = holdsFocus(body);
+            const focused = held && document.activeElement.dataset ? document.activeElement.dataset.copy : undefined;
             if (items.length === 0) {
+                if (held) moveFocus(attentionTitle());
                 // Without apply status an empty list is not "all clear".
                 body.innerHTML = pvStatusAvailable && !neverLoaded('status') ? '<div class="attention-empty">' + esc(dict.attentionEmpty) + '</div>' : '';
                 fitAttention();
@@ -2739,10 +3053,8 @@
                     action + '</li>';
             }).join('') + '</ul>';
             fitAttention();
-            if (focused !== undefined) {
-                const same = Array.from(body.querySelectorAll('.copy-btn')).find(b => b.dataset.copy === focused);
-                if (same) same.focus();
-            }
+            if (held) moveFocus(focused !== undefined &&
+                Array.from(body.querySelectorAll('.copy-btn')).find(b => b.dataset.copy === focused), attentionTitle());
         }
 
         function renderNamespaceSummary(quotas) {
@@ -2785,8 +3097,8 @@
                 return `
                     <div style="margin-bottom: 8px;">
                         <div style="display: flex; justify-content: space-between; font-size: 0.875rem; margin-bottom: 4px;">
-                            <span><strong>${esc(ns.namespace)}</strong> <span style="color: #64748b; margin-left: 8px;">${usedStr} / ${quotaStr}</span></span>
-                            <span>${pctStr}</span>
+                            <span><strong>${esc(ns.namespace)}</strong> <span style="color: var(--color-ink-muted); margin-left: 8px;">${usedStr} / ${quotaStr}</span></span>
+                            <span>${pctStr}${status === 'ok' ? '' : ' ' + stateBadge(status)}</span>
                         </div>
                         <div class="ns-bar-bg">
                             <div style="width: ${barWidth}%; height: 100%; background: ${barColor}; border-radius: 8px; transition: width 0.3s ease;"></div>
@@ -2851,13 +3163,13 @@
                 if (q.sharedPath) noteHtml += (noteHtml ? ' · ' : '') + esc(dict.sharedPath);
                 const limitTip = q.enforcedLimitBytes > 0 ? dict.lastLimit + ': ' + q.enforcedLimitStr : '';
                 const expand = hasFiles
-                    ? `class="expandable-row" tabindex="0" aria-expanded="${Boolean(open)}" onclick="toggleFileList(this)" data-kind="quota" data-row-id="${rowId}" data-path="${esc(q.path)}" data-key="${esc(key)}" data-focus="${esc('row:' + key)}"`
+                    ? `class="expandable-row" onclick="toggleFileList(this)" data-kind="quota" data-row-id="${rowId}" data-path="${esc(q.path)}" data-key="${esc(key)}"`
                     : '';
 
                 return `
                     <tr ${expand}>
-                        <td title="${esc(tip)}">${stateBadge(state)}<div class="secondary">${noteHtml}</div></td>
-                        <td><div class="name-line"><span class="expand-icon${open ? ' expanded' : ''}" id="icon-${rowId}" aria-hidden="true">${hasFiles ? '▶' : ''}</span><span class="dir-name truncate" title="${esc(q.path)}">${esc(q.directory || '-')}</span>${q.directory ? copyButton(q.directory, key) : ''}</div></td>
+                        <td>${hasFiles ? rowToggle(rowId, open, fillMessage('filesLabel', { name: q.directory || q.path }), key) : ''}<span title="${esc(tip)}">${stateBadge(state)}</span><div class="secondary" title="${esc(tip)}">${noteHtml}</div></td>
+                        <td><div class="name-line"><span class="dir-name truncate" title="${esc(q.path)}">${esc(q.directory || '-')}</span>${q.directory ? copyButton(q.directory, key) : ''}</div></td>
                         <td>${pvcDisplay}</td>
                         <td>${pvDisplay}</td>
                         <td>${esc(q.usedStr)}</td>
@@ -2872,7 +3184,7 @@
                             </div>
                         </td>
                     </tr>
-                    ${fileListRow(rowId, 8, hasFiles ? key : '', open)}
+                    ${fileListRow(rowId, 8, hasFiles ? key : '', open, q.path)}
                 `;
             }).join(''));
             due.forEach(key => loadFiles('quota', key));
@@ -2882,10 +3194,19 @@
         // that the search or filter hides stays expanded and is not loaded.
         const openRows = { quota: new Map(), orphan: new Map() };
 
-        function fileListRow(rowId, columns, key, open) {
+        // The keyboard and screen reader control of a row; its click reaches the
+        // row, which mouse users click anywhere.
+        function rowToggle(rowId, open, name, key) {
+            return '<button type="button" class="row-toggle" aria-expanded="' + Boolean(open) + '" aria-controls="' + rowId +
+                '" aria-label="' + esc(name) + '" data-focus="' + esc('row:' + key) + '"><span class="expand-icon' + (open ? ' expanded' : '') +
+                '" id="icon-' + rowId + '" aria-hidden="true">▶</span></button>';
+        }
+
+        // data-scroll stays the last attribute.
+        function fileListRow(rowId, columns, key, open, name) {
             return `<tr class="file-list-row" id="${rowId}"${open ? '' : ' style="display:none;"'}>
                         <td colspan="${columns}">
-                            <div class="file-list" data-scroll="${esc(key)}">${fileListHTML(open)}</div>
+                            <div class="file-list" role="group" tabindex="0" aria-label="${esc(fillMessage('filesLabel', { name }))}" data-focus="${esc('list:' + key)}" data-scroll="${esc(key)}">${fileListHTML(open)}</div>
                         </td>
                     </tr>`;
         }
@@ -2910,7 +3231,8 @@
             return head + files.map(f => `
                 <div class="file-item">
                     <span class="file-item-name">
-                        <span class="file-icon">${f.isDir ? '📁' : '📄'}</span>
+                        <span class="file-icon" aria-hidden="true">${f.isDir ? '📁' : '📄'}</span>
+                        <span class="sr-only">${f.isDir ? dict.folderText : dict.fileText}</span>
                         <span>${esc(f.name)}</span>
                     </span>
                     <span class="file-size">${esc(f.sizeStr)}</span>
@@ -2924,6 +3246,7 @@
             if (!list) return;
             const content = fileListHTML(open);
             if (list.shown === content) return;
+            rescueFocus(list, list); // from its Retry, which is about to go
             const top = list.scrollTop;
             list.innerHTML = list.shown = content;
             list.scrollTop = top;
@@ -2941,6 +3264,13 @@
                     error = err;
                 }
                 if (!finish()) return;
+                if (error && !open.error) {
+                    setText(document.getElementById('fileAnnounce'),
+                        fillMessage('loadFailed', { what: translations[currentLang].srcFiles, error: errorText(error) }) + ' ' + open.path);
+                } else if (!error && open.error) {
+                    setText(document.getElementById('fileAnnounce'),
+                        fillMessage('sourceRecovered', { what: translations[currentLang].srcFiles }) + ' ' + open.path);
+                }
                 open.error = error;
                 if (!error) { open.data = data; open.okAt = new Date(); }
                 paintFiles(open);
@@ -2961,7 +3291,7 @@
             const expand = row.style.display === 'none';
             row.style.display = expand ? '' : 'none';
             icon.classList[expand ? 'add' : 'remove']('expanded');
-            rowEl.setAttribute('aria-expanded', String(expand));
+            rowEl.querySelector('.row-toggle').setAttribute('aria-expanded', String(expand));
             if (!expand) {
                 closeFiles(kind, key);
                 return;
@@ -3023,11 +3353,25 @@
         document.getElementById('searchInput').addEventListener('input', applyQuotaView);
 
         function switchTab(tabName) {
+            // A confirmation is not left open on a hidden tab. A run goes on,
+            // and its result is there on return.
+            if (tabName !== 'orphans' && !busy) cancelConfirmFlow(false);
+            // The panel about to be hidden must not take the keyboard with it.
+            const left = currentTab;
             currentTab = tabName;
+            if (tabName !== left) {
+                rescueFocus(document.getElementById('tab-' + left), document.getElementById('tab-btn-' + tabName));
+            }
             // D41: the tab lives in the URL fragment, so a reload keeps it and it
             // can be linked to. replaceState adds no history entry.
             history.replaceState(null, '', '#' + tabName);
             renderUpdated();
+            updateTitle();
+            TABS.forEach(tab => {
+                const button = document.getElementById('tab-btn-' + tab);
+                button.setAttribute('aria-selected', String(tab === tabName));
+                button.setAttribute('tabindex', tab === tabName ? '0' : '-1');
+            });
             document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
             document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
 
@@ -3062,8 +3406,11 @@
 
         function applyHash() {
             const tab = location.hash.slice(1);
+            // Back and Forward do not leave the keyboard on an unselected tab.
+            const onTab = TABS.some(t => document.activeElement === document.getElementById('tab-btn-' + t));
             if (Object.hasOwn(TAB_SOURCES, tab) && tabEnabled(tab)) switchTab(tab);
             else if (location.hash) switchTab('quotas');
+            if (onTab) moveFocus(document.getElementById('tab-btn-' + currentTab));
         }
 
         window.addEventListener('hashchange', applyHash);
@@ -3113,7 +3460,7 @@
                         <td title="${esc(e.path || '')}">${esc(path)}</td>
                         <td>${quotaStr}</td>
                         <td>
-                            <span class="${statusClass}">${statusIcon}</span>
+                            <span class="${statusClass}" aria-hidden="true">${statusIcon}</span><span class="sr-only">${translations[currentLang][e.success ? 'successText' : 'failText']}</span>
                             ${e.error ? '<div class="audit-error">' + esc(e.error) + '</div>' : ''}
                         </td>
                     </tr>
@@ -3127,7 +3474,7 @@
                 <tr>
                     <td colspan="7">
                         <div class="empty-state">
-                            <div class="empty-state-icon">📋</div>
+                            <div class="empty-state-icon" aria-hidden="true">📋</div>
                             <div>${esc(message)}</div>
                         </div>
                     </td>
@@ -3160,12 +3507,17 @@
                 tabConfig = config;
                 for (const tab of Object.keys(TAB_SOURCES).filter(tab => tab !== 'quotas')) {
                     const button = document.getElementById('tab-btn-' + tab);
+                    if (!tabEnabled(tab)) rescueFocus(button, document.getElementById('tab-btn-quotas'));
                     button.style.display = tabEnabled(tab) ? '' : 'none';
                 }
                 if (!tabEnabled(currentTab)) switchTab('quotas');
+                renderShortcutHelp();
             }, restart);
             // Without the config, a linked tab still shows where one is.
-            if (sourceState('config').error) document.getElementById('tab-btn-' + currentTab).style.display = '';
+            if (sourceState('config').error) {
+                document.getElementById('tab-btn-' + currentTab).style.display = '';
+                renderShortcutHelp();
+            }
         }
 
         // Resolves to whether the table now shows the server's list.
@@ -3193,7 +3545,7 @@
                 if (currentTab === 'orphans') openRows.orphan.forEach((_, path) => loadFiles('orphan', path));
             }, restart).then(current => {
                 // A "Scan completed" whose count the list could not follow.
-                if (!current && scanDoneShown) hideCleanupResultPanel();
+                if (!current && scanDoneShown) dropResult();
                 return current;
             });
         }
@@ -3225,45 +3577,48 @@
             };
 
             if (globalFsType === 'btrfs') {
-                show(`<tr><td colspan="${colCount}"><div class="empty-state"><div class="empty-state-icon">ℹ️</div><div style="font-weight: 500; margin-bottom: 8px;">Btrfs uses qgroup quotas; projects/projid-based orphan cleanup is not applicable</div></div></td></tr>`);
+                show(`<tr><td colspan="${colCount}"><div class="empty-state"><div class="empty-state-icon" aria-hidden="true">ℹ️</div><div style="font-weight: 500; margin-bottom: 8px;">Btrfs uses qgroup quotas; projects/projid-based orphan cleanup is not applicable</div></div></td></tr>`);
                 return;
             }
 
             if (!orphans || orphans.length === 0) {
-                show('<tr><td colspan="' + colCount + '"><div class="empty-state"><div class="empty-state-icon">✓</div><div>' + dict.noOrphansFound + '</div></div></td></tr>');
+                show('<tr><td colspan="' + colCount + '"><div class="empty-state"><div class="empty-state-icon" aria-hidden="true">✓</div><div>' + dict.noOrphansFound + '</div></div></td></tr>');
                 return;
             }
 
             show(orphans.map((o, idx) => {
-                const status = o.canDelete
-                    ? `<span class="badge exceeded">${dict.statusCanDelete}</span>`
-                    : `<span class="badge warning">${dict.statusGracePeriod}</span>`;
                 const firstSeen = new Date(o.firstSeen).toLocaleString();
                 const rowId = 'orphan-row-' + idx;
                 const open = openRows.orphan.get(o.path);
                 // The server refuses to delete an orphan still in its grace
                 // period, so don't offer a checkbox that can only fail.
+                // Why a box is off is text in the row, which the box points to.
+                const whyId = 'orphan-why-' + idx;
+                const why = o.invalidName ? dict.invalidName : unconfirmed.has(o.path) ? dict.awaitingList
+                    : o.canDelete ? '' : dict.statusGracePeriod;
+                const named = ' aria-label="' + esc(fillMessage('selectOrphan', { name: o.dirName })) + '"';
                 const checkbox = orphanDeleteEnabled
-                    ? (o.invalidName
-                        ? '<td onclick="event.stopPropagation()"><input type="checkbox" class="orphan-checkbox" disabled title="' + esc(dict.invalidName) + '" aria-label="' + esc(dict.invalidName) + '"></td>'
-                        : unconfirmed.has(o.path)
-                        ? '<td onclick="event.stopPropagation()"><input type="checkbox" class="orphan-checkbox" disabled title="' + esc(dict.awaitingList) + '" aria-label="' + esc(dict.awaitingList) + '"></td>'
-                        : o.canDelete
-                        ? '<td onclick="event.stopPropagation()"><input type="checkbox" class="orphan-checkbox" data-path="' + esc(o.path) + '" data-focus="' + esc('check:' + o.path) + '" onchange="selectOrphan(this)"' + (selectedOrphans.has(o.path) ? ' checked' : '') + '></td>'
-                        : '<td onclick="event.stopPropagation()"><input type="checkbox" class="orphan-checkbox" disabled title="' + esc(dict.statusGracePeriod) + '" aria-label="' + esc(dict.statusGracePeriod) + '"></td>')
+                    ? '<td onclick="event.stopPropagation()"><input type="checkbox" class="orphan-checkbox"' + named + (why
+                        ? ' disabled title="' + esc(why) + '" aria-describedby="' + whyId + '">'
+                        : ' data-path="' + esc(o.path) + '" data-focus="' + esc('check:' + o.path) + '" onchange="selectOrphan(this)"' + (selectedOrphans.has(o.path) ? ' checked' : '') + '>') + '</td>'
                     : '';
+                const reason = o.invalidName ? '<div id="' + whyId + '">' + esc(dict.invalidName) + '</div>'
+                    : unconfirmed.has(o.path) ? '<div class="secondary" id="' + whyId + '">' + esc(dict.awaitingList) + '</div>' : '';
+                const status = o.canDelete
+                    ? `<span class="badge exceeded">${dict.statusCanDelete}</span>`
+                    : `<span class="badge warning"${why === dict.statusGracePeriod ? ' id="' + whyId + '"' : ''}>${dict.statusGracePeriod}</span>`;
 
                 return `
-                    <tr class="expandable-row" tabindex="0" aria-expanded="${Boolean(open)}" onclick="toggleFileList(this)" data-kind="orphan" data-row-id="${rowId}" data-path="${esc(o.path)}" data-key="${esc(o.path)}" data-focus="${esc('row:' + o.path)}">
+                    <tr class="expandable-row" onclick="toggleFileList(this)" data-kind="orphan" data-row-id="${rowId}" data-path="${esc(o.path)}" data-key="${esc(o.path)}">
                         ${checkbox}
-                        <td><span class="expand-icon${open ? ' expanded' : ''}" id="icon-${rowId}" aria-hidden="true">▶</span><span class="dir-name">${esc(o.dirName)}</span></td>
+                        <td>${rowToggle(rowId, open, fillMessage('filesLabel', { name: o.dirName }), o.path)}<span class="dir-name">${esc(o.dirName)}</span></td>
                         <td title="${esc(o.path)}">${esc(truncate(o.path, 40))}</td>
                         <td>${esc(o.sizeStr)}</td>
                         <td>${firstSeen}</td>
                         <td>${esc(o.age)}</td>
-                        <td>${status}${o.invalidName ? '<div>' + esc(dict.invalidName) + '</div>' : ''}</td>
+                        <td>${status}${reason}</td>
                     </tr>
-                    ${fileListRow(rowId, colCount, o.path, open)}
+                    ${fileListRow(rowId, colCount, o.path, open, o.path)}
                 `;
             }).join(''));
         }
@@ -3303,8 +3658,8 @@
 
         function renderSelectionNotice() {
             const notice = document.getElementById('orphanSelectionNotice');
-            notice.textContent = droppedPaths.length
-                ? translations[currentLang].selectionDropped + droppedPaths.join(', ') : '';
+            setText(notice, droppedPaths.length
+                ? translations[currentLang].selectionDropped + droppedPaths.join(', ') : '');
             notice.style.display = droppedPaths.length ? '' : 'none';
         }
 
@@ -3314,7 +3669,9 @@
             const selected = selectedCheckboxes.length;
 
             document.getElementById('selectedCount').textContent = selected;
-            document.getElementById('deleteSelectedBtn').style.display = selected > 0 ? '' : 'none';
+            const deleteButton = document.getElementById('deleteSelectedBtn');
+            if (selected === 0) rescueFocus(deleteButton, document.getElementById('cleanUpBtn'));
+            deleteButton.style.display = selected > 0 ? '' : 'none';
 
             const selectAllCheckbox = document.getElementById('selectAllOrphans');
             if (selectAllCheckbox) {
@@ -3395,37 +3752,44 @@
             updateTriggers();
         }
 
-        function hideCleanupConfirmPanel() {
+        // refocus is false when the whole tab is being left.
+        function hideCleanupConfirmPanel(refocus = true) {
             if (busy) return; // a sent request cannot be cancelled
             closeConfirmPanel();
-            focusConfirmTrigger();
+            if (refocus) focusConfirmTrigger();
         }
 
-        function cancelConfirmFlow() {
+        function cancelConfirmFlow(refocus = true) {
             if (previewLoading) {
                 previewSeq++;
                 previewLoading = false;
                 updateTriggers();
                 hideCleanupResultPanel();
-                focusConfirmTrigger();
+                if (refocus) focusConfirmTrigger();
             }
-            if (confirmState) hideCleanupConfirmPanel();
+            if (confirmState) hideCleanupConfirmPanel(refocus);
         }
 
         // Dismissing the loading message gives up on the preview.
         function dismissResult() {
             if (busy) return;
             if (previewLoading) cancelConfirmFlow();
-            else hideCleanupResultPanel();
+            else dropResult();
+        }
+
+        // Closes the result notice; the keyboard goes back to what produced it.
+        let resultTrigger = 'cleanUpBtn';
+        function dropResult() {
+            rescueFocus(document.getElementById('cleanupResultPanel'), document.getElementById(resultTrigger));
+            hideCleanupResultPanel();
         }
 
         function focusConfirmTrigger() {
             // Focus that has moved into another dialog stays there.
             const dialog = document.activeElement.closest && document.activeElement.closest('[role="dialog"], [role="alertdialog"]');
             if (authPending || (dialog && dialog.id !== 'cleanupConfirmPanel')) return;
-            const trigger = document.getElementById(confirmTriggerId);
             // Delete Selected is hidden once nothing is selected.
-            document.getElementById(trigger.style.display === 'none' ? 'cleanUpBtn' : confirmTriggerId).focus();
+            moveFocus(document.getElementById(confirmTriggerId), document.getElementById('cleanUpBtn'));
         }
 
         function deleteSelectedOrphans(event) {
@@ -3554,6 +3918,8 @@
         async function runDelete(state) {
             if (busy || confirmState !== state) return;
             busy = true;
+            const startTab = currentTab;
+            resultTrigger = confirmTriggerId;
             const paths = state.orphans.map(o => o.path);
             const total = paths.length;
             const picked = paths.filter(path => selectedOrphans.has(path));
@@ -3623,7 +3989,8 @@
                 busy = false;
                 inFlight.clear();
                 closeConfirmPanel();
-                focusConfirmTrigger();
+                // Someone who has moved to another tab stays where they are.
+                if (currentTab === startTab) focusConfirmTrigger();
             }
         }
 
@@ -3639,6 +4006,7 @@
                 fetchOrphans(true);
                 if (busy) return; // the run's progress and result stay
                 showSelectionNotice([]);
+                resultTrigger = 'scanBtn';
                 showCleanupResult(() => fillMessage('scanDone', { total: data.count || 0 }));
                 scanDoneShown = true;
             } catch (err) {
@@ -3650,14 +4018,16 @@
         // Replaces an earlier "Scan completed", which would read as this scan's.
         function showScanFailure(error) {
             showError(fillMessage('scanFailed', { error }), 'scan');
-            if (!busy && !previewLoading) showCleanupResult(() => fillMessage('scanFailed', { error }), 'error');
+            if (busy || previewLoading) return;
+            resultTrigger = 'scanBtn';
+            showCleanupResult(() => fillMessage('scanFailed', { error }), 'error');
         }
 
         async function showCleanupConfirmPanel(event) {
             if (repeatClick(event) || flowActive()) return;
             const seq = ++previewSeq;
             previewLoading = true;
-            confirmTriggerId = 'cleanUpBtn';
+            confirmTriggerId = resultTrigger = 'cleanUpBtn';
             updateTriggers();
             showCleanupResult(() => translations[currentLang].loadingPreview, 'info');
             const message = document.getElementById('cleanupResultMessage');
@@ -3715,12 +4085,12 @@
             // level: false success, true warning, 'error' all refused or failed, 'info' progress.
             scanDoneShown = false;
             const color = level === 'error' ? 'var(--color-status-critical)' : level === 'info' ? 'var(--color-ink-secondary)'
-                : level ? 'var(--color-status-warning)' : '#22c55e';
+                : level ? 'var(--color-status-warning)' : 'var(--color-status-good)';
             panel.style.display = 'flex'; // shown first, so the text change is announced
             renderResultText = typeof msg === 'function' ? msg : () => msg;
             renderResult();
             message.style.color = color;
-            panel.style.background = level ? `color-mix(in srgb, ${color} 12%, transparent)` : 'rgba(34, 197, 94, 0.1)';
+            panel.style.background = `color-mix(in srgb, ${color} 12%, transparent)`;
             panel.style.borderBottom = '1px solid ' + color;
         }
         function renderResult() {
@@ -3739,7 +4109,7 @@
         function loadTrends(restart) {
             return loadSource('trends', signal => getJSON('/api/trends', signal), data => {
                 if (!data.enabled) {
-                    setHTML(document.getElementById('trendTable'), '<tr><td colspan="7"><div class="empty-state"><div class="empty-state-icon">📈</div><div>' + translations[currentLang].historyNotEnabled + '</div></div></td></tr>');
+                    setHTML(document.getElementById('trendTable'), '<tr><td colspan="7"><div class="empty-state"><div class="empty-state-icon" aria-hidden="true">📈</div><div>' + translations[currentLang].historyNotEnabled + '</div></div></td></tr>');
                     document.getElementById('trends-chart-container').style.display = 'none';
                     document.getElementById('trends-range-controls').style.display = 'none';
                     renderTrendCoverageNote([]);
@@ -3879,7 +4249,7 @@
             const validTrends = (trends || []).filter(t => t.history && t.history.length > 1);
             if (validTrends.length === 0) {
                 container.style.display = 'block';
-                wrapper.innerHTML = '<div class="empty-state"><div class="empty-state-icon">📈</div><div>' + translations[currentLang].noTrendDataForRange + '</div></div>';
+                wrapper.innerHTML = '<div class="empty-state"><div class="empty-state-icon" aria-hidden="true">📈</div><div>' + translations[currentLang].noTrendDataForRange + '</div></div>';
                 return;
             }
 
@@ -3985,10 +4355,7 @@
             });
 
             // Colors for categorical data series
-            const isDark = document.body.classList.contains('dark');
-            const palette = isDark 
-                ? ["#3987e5", "#008300", "#d55181", "#c98500", "#8a8983"]
-                : ["#2a78d6", "#008300", "#e87ba4", "#eda100", "#8a8983"];
+            const palette = [1, 2, 3, 4, 5].map(n => 'var(--color-series-' + n + ')');
 
             let pathsHtml = '';
             let endLabelsHtml = '';
@@ -4041,7 +4408,7 @@
             });
 
             const svgHtml = `
-                <svg viewBox="0 0 ${width} ${height}" width="100%" height="100%" style="overflow: visible;" id="trends-svg">
+                <svg viewBox="0 0 ${width} ${height}" width="100%" height="100%" style="overflow: visible;" id="trends-svg" role="img" aria-label="${esc(fillMessage('trendsChartLabel', { count: series.length }))}">
                     ${yGridHtml}
                     ${xGridHtml}
                     <line x1="${paddingLeft}" y1="${height - paddingBottom}" x2="${width - paddingRight}" y2="${height - paddingBottom}" stroke="var(--color-border)" stroke-width="1" />
@@ -4054,7 +4421,15 @@
                 </svg>
             `;
 
-            wrapper.innerHTML = svgHtml;
+            // The same series as text: the lines and the pointer tooltip are not.
+            const dict = translations[currentLang];
+            const point = h => esc(formatSize(h.used) + ' (' + new Date(h.timestamp).toLocaleString() + ')');
+            const tableHtml = '<div class="sr-only"><table><caption>' + esc(dict.trendsChartTitle) + '</caption><thead><tr>' +
+                [dict.thDirectory, dict.thFirstValue, dict.thLatestValue].map(label => '<th scope="col">' + esc(label) + '</th>').join('') +
+                '</tr></thead><tbody>' + series.map(s => '<tr><th scope="row">' + esc(s.name) + '</th><td>' + point(s.history[0]) +
+                    '</td><td>' + point(s.history[s.history.length - 1]) + '</td></tr>').join('') + '</tbody></table></div>';
+
+            wrapper.innerHTML = svgHtml + tableHtml;
 
             // Setup crosshair hover tooltip
             const overlay = document.getElementById('trends-overlay');
@@ -4120,7 +4495,7 @@
                     if (point) {
                         tooltipContent += `
                             <div style="display: flex; justify-content: space-between; gap: 16px; margin-bottom: 2px; font-family: var(--font-mono);">
-                                <span style="color: ${color}; font-weight: 600;">${esc(truncate(s.name, 15))}</span>
+                                <span style="font-weight: 600;"><span aria-hidden="true" style="color: ${color};">■ </span>${esc(truncate(s.name, 15))}</span>
                                 <span style="font-weight: 600;">${formatSize(point.used)}</span>
                             </div>
                         `;
@@ -4178,7 +4553,7 @@
             const tbody = document.getElementById('trendTable');
 
             if (!trends || trends.length === 0) {
-                setHTML(tbody, '<tr><td colspan="7"><div class="empty-state"><div class="empty-state-icon">📈</div><div>' + translations[currentLang].noTrendData + '</div></div></td></tr>');
+                setHTML(tbody, '<tr><td colspan="7"><div class="empty-state"><div class="empty-state-icon" aria-hidden="true">📈</div><div>' + translations[currentLang].noTrendData + '</div></div></td></tr>');
                 return;
             }
 
@@ -4194,7 +4569,7 @@
                         ${changeCell(t, '24h', t.change24h)}
                         ${changeCell(t, '7d', t.change7d)}
                         ${changeCell(t, '30d', t.change30d)}
-                        <td><span class="${trendClass}">${trendIcon}</span></td>
+                        <td><span class="${trendClass}" aria-hidden="true">${trendIcon}</span><span class="sr-only">${translations[currentLang][t.trend === 'up' ? 'trendUp' : t.trend === 'down' ? 'trendDown' : 'trendFlat']}</span></td>
                     </tr>
                 `;
             }).join(''));
@@ -4395,7 +4770,7 @@
             const dict = translations[currentLang];
 
             if (!items || items.length === 0) {
-                setHTML(tbody, '<tr><td colspan="11"><div class="empty-state"><div class="empty-state-icon">📐</div><div>' + dict.noQuotaPolicies + '</div></div></td></tr>');
+                setHTML(tbody, '<tr><td colspan="11"><div class="empty-state"><div class="empty-state-icon" aria-hidden="true">📐</div><div>' + dict.noQuotaPolicies + '</div></div></td></tr>');
                 return;
             }
 
@@ -4409,8 +4784,8 @@
                     : `<span class="badge ok">${dict.qpCurrent}</span>`;
 
                 return `
-                    <tr class="expandable-row" tabindex="0" aria-expanded="${open}" onclick="toggleQuotaPolicyDetail(this)" data-row-id="${rowId}" data-key="${esc(key)}" data-focus="${esc('row:' + key)}">
-                        <td><span class="expand-icon${open ? ' expanded' : ''}" id="icon-${rowId}" aria-hidden="true">▶</span><strong>${esc(p.name)}</strong><div class="pvc-ns">${esc(p.namespace)}</div></td>
+                    <tr class="expandable-row" onclick="toggleQuotaPolicyDetail(this)" data-row-id="${rowId}" data-key="${esc(key)}">
+                        <td>${rowToggle(rowId, open, fillMessage('claimsLabel', { name: key }), key)}<strong>${esc(p.name)}</strong><div class="pvc-ns">${esc(p.namespace)}</div></td>
                         <td>${esc(p.priority)}</td>
                         <td>${esc(p.defaultQuota || '-')}</td>
                         <td>${esc(p.minQuota || '-')}</td>
@@ -4424,7 +4799,7 @@
                     </tr>
                     <tr class="file-list-row" id="${rowId}"${open ? '' : ' style="display:none;"'}>
                         <td colspan="11">
-                            <div class="file-list" data-scroll="${esc(key)}">${renderQuotaPolicyDetail(p, dict)}</div>
+                            <div class="file-list" role="group" tabindex="0" aria-label="${esc(fillMessage('claimsLabel', { name: key }))}" data-focus="${esc('list:' + key)}" data-scroll="${esc(key)}">${renderQuotaPolicyDetail(p, dict)}</div>
                         </td>
                     </tr>
                 `;
@@ -4441,12 +4816,12 @@
                 openPolicies.add(rowEl.dataset.key);
                 row.style.display = '';
                 if (icon) icon.classList.add('expanded');
-                rowEl.setAttribute('aria-expanded', 'true');
+                rowEl.querySelector('.row-toggle').setAttribute('aria-expanded', 'true');
             } else {
                 openPolicies.delete(rowEl.dataset.key);
                 row.style.display = 'none';
                 if (icon) icon.classList.remove('expanded');
-                rowEl.setAttribute('aria-expanded', 'false');
+                rowEl.querySelector('.row-toggle').setAttribute('aria-expanded', 'false');
             }
         }
 
@@ -4475,7 +4850,7 @@
             const dict = translations[currentLang];
 
             if (!policies || policies.length === 0) {
-                setHTML(tbody, '<tr><td colspan="6"><div class="empty-state"><div class="empty-state-icon">📋</div><div>' + dict.noPoliciesDefined + '</div><div style="font-size:0.875rem;color:#64748b;margin-top:8px;">' + dict.createPolicyTip + '</div></div></td></tr>');
+                setHTML(tbody, '<tr><td colspan="6"><div class="empty-state"><div class="empty-state-icon" aria-hidden="true">📋</div><div>' + dict.noPoliciesDefined + '</div><div style="font-size:0.875rem;color:var(--color-ink-muted);margin-top:8px;">' + dict.createPolicyTip + '</div></div></td></tr>');
                 return;
             }
 
@@ -4484,7 +4859,7 @@
                 if (p.source === 'LimitRange') {
                     sourceBadge = '<span class="badge bound">LimitRange</span>';
                     if (p.limitRangeName) {
-                        sourceBadge += `<div style="font-size: 0.75rem; color: #64748b; margin-top: 4px;" title="${esc(p.limitRangeName)}">${esc(truncate(p.limitRangeName, 20))}</div>`;
+                        sourceBadge += `<div style="font-size: 0.75rem; color: var(--color-ink-muted); margin-top: 4px;" title="${esc(p.limitRangeName)}">${esc(truncate(p.limitRangeName, 20))}</div>`;
                     }
                 } else if (p.source === 'Annotation') {
                     sourceBadge = '<span class="badge warning">Annotation</span>';
@@ -4497,7 +4872,7 @@
                     const usedPct = p.resourceQuotaHard > 0 ? Math.round(p.resourceQuotaUsed / p.resourceQuotaHard * 100) : 0;
                     rqInfo = `<div style="font-weight: 500;">${esc(p.resourceQuotaUsedStr)} / ${esc(p.resourceQuotaHardStr)} (${usedPct}%)</div>`;
                     if (p.resourceQuotaName) {
-                        rqInfo += `<div style="font-size: 0.75rem; color: #64748b; margin-top: 4px;" title="${esc(p.resourceQuotaName)}">${esc(truncate(p.resourceQuotaName, 20))}</div>`;
+                        rqInfo += `<div style="font-size: 0.75rem; color: var(--color-ink-muted); margin-top: 4px;" title="${esc(p.resourceQuotaName)}">${esc(truncate(p.resourceQuotaName, 20))}</div>`;
                     }
                 }
 
@@ -4519,7 +4894,7 @@
             const dict = translations[currentLang];
 
             if (!violations || violations.length === 0) {
-                setHTML(tbody, '<tr><td colspan="6"><div class="empty-state"><div class="empty-state-icon">✓</div><div>' + dict.noViolations + '</div></div></td></tr>');
+                setHTML(tbody, '<tr><td colspan="6"><div class="empty-state"><div class="empty-state-icon" aria-hidden="true">✓</div><div>' + dict.noViolations + '</div></div></td></tr>');
                 return;
             }
 
@@ -4591,7 +4966,7 @@
             const freeColor = 'var(--color-track)';
             
             const svg = `
-                <svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" style="transform: rotate(-90deg); cursor: pointer;">
+                <svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" style="transform: rotate(-90deg); cursor: pointer;" aria-hidden="true" focusable="false">
                     ${showFreeArc ? `<circle cx="${size/2}" cy="${size/2}" r="${radius}" fill="transparent" stroke="${freeColor}" stroke-width="${strokeWidth}" stroke-dasharray="${freeDashArray}" stroke-dashoffset="${freeDashOffset}" stroke-linecap="butt" />` : ''}
                     ${showUsedArc ? `<circle cx="${size/2}" cy="${size/2}" r="${radius}" fill="transparent" stroke="${usedColor}" stroke-width="${strokeWidth}" stroke-dasharray="${usedDashArray}" stroke-dashoffset="${usedDashOffset}" stroke-linecap="butt" />` : ''}
                 </svg>
@@ -4602,6 +4977,9 @@
             `;
             
             wrapper.innerHTML = svg;
+            wrapper.setAttribute('role', 'img');
+            wrapper.setAttribute('aria-label', fillMessage('donutLabel', {
+                pct: usedPct.toFixed(0), total: disk.totalStr, used: disk.usedStr, free: disk.availableStr }));
             
             let tooltipEl = document.getElementById('donut-tooltip');
             if (!tooltipEl) {
@@ -4646,6 +5024,7 @@
             const wrapper = document.getElementById('dir-bar-chart-wrapper');
             
             if (!quotas || quotas.length === 0) {
+                rescueFocus(container);
                 container.style.display = 'none';
                 return;
             }
@@ -4656,11 +5035,12 @@
             
             let chartData = [];
             if (sorted.length <= 8) {
-                chartData = sorted.map(q => ({ name: q.directory, used: q.used, usedStr: q.usedStr }));
+                chartData = sorted.map(q => ({ key: rowKey(q), name: q.directory, used: q.used, usedStr: q.usedStr }));
             } else {
-                chartData = sorted.slice(0, 8).map(q => ({ name: q.directory, used: q.used, usedStr: q.usedStr }));
+                chartData = sorted.slice(0, 8).map(q => ({ key: rowKey(q), name: q.directory, used: q.used, usedStr: q.usedStr }));
                 const otherUsed = sorted.slice(8).reduce((acc, q) => acc + q.used, 0);
                 chartData.push({
+                    key: 'other', action: 'clearBar',
                     name: currentLang === 'en' ? 'Other' : '기타',
                     used: otherUsed,
                     usedStr: formatSize(otherUsed)
@@ -4668,27 +5048,25 @@
             }
             
             const maxUsed = Math.max(...chartData.map(d => d.used)) || 1;
-            const barColor = '#3987e5';
+            const barColor = 'var(--color-series-1)';
             
             let html = '<div style="display: flex; flex-direction: column; gap: 4px;">';
             chartData.forEach(d => {
                 const pct = (d.used / maxUsed) * 100;
                 html += `
-                    <div style="display: flex; align-items: center; cursor: pointer; padding: 4px 0;" onclick="filterByDirectory(this)" data-name="${esc(d.name)}">
-                        <div style="width: 180px; font-size: 12px; font-family: var(--font-mono); color: var(--color-ink-primary); text-overflow: ellipsis; overflow: hidden; white-space: nowrap; padding-right: 8px;" title="${esc(d.name)}">
-                            ${esc(d.name)}
-                        </div>
-                        <div style="flex-grow: 1; display: flex; align-items: center; gap: 8px;">
-                            <div style="flex-grow: 1; background: var(--color-track); height: 12px; border-radius: 0 4px 4px 0; overflow: hidden; position: relative;">
-                                <div style="width: ${pct}%; background: ${barColor}; height: 100%; border-radius: 0 4px 4px 0; transition: width 0.3s ease;"></div>
-                            </div>
-                            <span style="font-size: 11px; font-weight: 600; font-family: var(--font-mono); color: var(--color-ink-secondary); min-width: 60px; text-align: left;">${esc(d.usedStr)}</span>
-                        </div>
-                    </div>
+                    <button type="button" class="dir-bar" onclick="filterByDirectory(this)" data-name="${esc(d.name)}" data-focus="${esc('bar:' + d.key)}" aria-label="${esc(fillMessage(d.action || 'filterBar', { name: d.name, size: d.usedStr }))}">
+                        <span class="dir-bar-name" title="${esc(d.name)}">${esc(d.name)}</span>
+                        <span style="flex-grow: 1; display: flex; align-items: center; gap: 8px;">
+                            <span class="dir-bar-track">
+                                <span style="display: block; width: ${pct}%; background: ${barColor}; height: 100%; border-radius: 0 4px 4px 0; transition: width 0.3s ease;"></span>
+                            </span>
+                            <span style="font-size: 11px; font-weight: 600; font-family: var(--font-mono); color: var(--color-ink-secondary); min-width: 60px;">${esc(d.usedStr)}</span>
+                        </span>
+                    </button>
                 `;
             });
             html += '</div>';
-            wrapper.innerHTML = html;
+            setHTML(wrapper, html);
         }
 
         function filterByDirectory(dirNameOrElement) {

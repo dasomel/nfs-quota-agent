@@ -110,7 +110,7 @@ tick('c', 'd');
 assert.deepStrictEqual(listed(), before);
 await confirmDelete();
 assert.deepStrictEqual(removed.sort(), paths('a', 'b'));
-assert.strictEqual(result().color, '#22c55e');
+assert.strictEqual(result().color, 'var(--color-status-good)');
 `)
 }
 
@@ -488,7 +488,7 @@ r = await run([done('a'), done('b'), { path: '/x/c', code: 'would_delete' }]);
 assert.strictEqual(r.color, warning, r.text);
 assert.ok(r.text.includes('Outcome unknown: 1.'), r.text);
 r = await run([done('a'), done('b'), done('c')]);
-assert.strictEqual(r.color, '#22c55e', r.text);
+assert.strictEqual(r.color, 'var(--color-status-good)', r.text);
 `)
 }
 

@@ -1816,7 +1816,7 @@ func TestDashboardTranslationKeepsChildElements(t *testing.T) {
 			t.Errorf("data-i18n=%q on <%s> has a child <%s%s> that translation would damage", key, tag, child, attrs)
 		}
 	}
-	if !strings.Contains(dashboardHTML, `<span data-i18n="btnDeleteSelected">🗑️ Delete Selected</span> (<span id="selectedCount">0</span>)`) {
+	if !strings.Contains(dashboardHTML, `<span data-i18n="btnDeleteSelected">Delete Selected</span> (<span id="selectedCount">0</span>)`) {
 		t.Error("the selected count must sit outside the translated label")
 	}
 	if !strings.Contains(dashboardHTML, "if (el.firstElementChild) el.firstChild.nodeValue") {

@@ -1,0 +1,116 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-dashboard-accessibility",
+  "task": "Part 3 of issue #305: the dashboard is usable with a keyboard, a screen reader and a phone.",
+  "changeContext": {
+    "paths": [
+      "internal/ui/**",
+      "docs/**"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Page only: tab semantics with arrow keys and number keys for the shown tabs in tab bar order (5 opens Quota Policies and 6 Audit Logs when all are shown), translated accessible names, document language and title, decorative pictographs hidden, text alternatives for charts, theme colors meeting WCAG 2.1 AA ratios, sort and expand state, status as text, live regions written only on change, focus trap and return for the sign-in dialog, skip link, landmarks and headings, reduced motion, 24px targets, narrow-screen rules. The superseded-rows marker changed from 45% opacity to a dashed outline because the faded text failed contrast. No server, API, deletion logic, CSP, chart, RBAC or quota code changed; no dependency added. Wide tables keep horizontal scroll; no pinned column. Fix round after review and browser QA: focus moves through one helper when its element is removed, hidden or rebuilt; single-key shortcuts can be turned off and are suppressed during confirmation, deletion and IME composition; leaving the Orphans tab cancels a confirmation; rows open through a button; chart names, header tooltips, button capitals, attention row height and usage-bar contrast."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "The 18 new tests all failed on the page at 3b04563 before the change. The final test files run against that page fail 23 tests: the 18 new ones and 5 existing ones updated here for the button markup, the success text color and the superseded marker.",
+      "evidence": [
+        "artifact:internal/ui/dashboard_a11y_test.go",
+        "artifact:internal/ui/dashboard_contrast_test.go",
+        "artifact:internal/ui/dashboard_keyboard_test.go"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Markup, CSS and script of the single dashboard page were changed to fix the findings.",
+      "evidence": [
+        "artifact:internal/ui/dashboard.html"
+      ]
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "go test ./internal/ui/ passes.",
+      "scope": "Text checks of the embedded markup and CSS, contrast ratios computed from the CSS theme variables (not measured on screen), and the page script against a stub DOM in Node, which has no layout, focus order or accessibility tree. The page was NOT run in a real browser or with a screen reader by the author.",
+      "evidence": [
+        "test:go-test-internal-ui"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "An independent QA lane ran commit fc0f317 in headless Chromium over CDP against the real UI server: keyboard-only traversal of all six tabs with no invisible stop; axe-core reported violations for 2 rules against 7 on main; measured text contrast had no failing pair against 4 light and 9 dark groups on main; no page-level horizontal scroll at 320 px and 200 % zoom; all targets at least 24 px except the skip link; no live-region change over routine refreshes; reduced motion honoured. It found the focus defects fixed in this round.",
+      "scope": "Commit fc0f317 only, as reported to the author by the lead. No real screen reader was used.",
+      "evidence": [
+        "artifact:internal/ui/dashboard.html"
+      ]
+    },
+    {
+      "id": "e6",
+      "type": "bug_fix",
+      "summary": "The findings of the review and the browser QA were fixed, with a test for each written first and seen failing (the superseded-rows rule test guards an existing rule and was checked by removing the rule).",
+      "evidence": [
+        "artifact:internal/ui/dashboard_focus_test.go",
+        "artifact:internal/ui/dashboard.html"
+      ]
+    },
+    {
+      "id": "e7",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "go test ./internal/ui/ passes with this round's changes.",
+      "scope": "Static checks and the page script against a stub DOM in Node. The commits of this round were NOT re-run in a browser by the author; no screen reader was used.",
+      "evidence": [
+        "test:go-test-internal-ui"
+      ]
+    },
+    {
+      "id": "e8",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "An independent QA lane ran head 843bca9 in headless Chromium over CDP: the sign-in, Dismiss, Retry and chart-bar focus cases left no focus on BODY; a 255 s soak took 1020 samples, none on BODY, with no unrequested focus move or scroll; rows toggle once per input; shortcuts are ignored in fields, with modifiers and during IME composition, and the off switch persists; axe reports 1 rule (region) against 2 before and 7 on main; no failing text contrast pair; usage-bar fill against track 3.53 light and 3.23 dark; no page-level horizontal scroll at 320 px and 200 % zoom. It and the review found that focus returns to the delete confirm button after sign-in, so one more Enter sends the delete request; that is fixed in the next commit.",
+      "scope": "Commit 843bca9 only, as reported to the author by the lead. No screen reader was used.",
+      "evidence": [
+        "artifact:internal/ui/dashboard.html"
+      ]
+    },
+    {
+      "id": "e9",
+      "type": "bug_fix",
+      "summary": "Second fix round: automatic focus moves skip controls marked data-destructive (the delete confirm button); a hash change moves focus from tab button to tab button; the shortcut list is inside the banner landmark and is re-rendered when a deep-linked tab is shown without a config; the Korean search help uses the Korean tab name; a recovered file list is announced. A test for each was written first and seen failing; the no-scroll test guards existing behaviour and was checked by removing preventScroll.",
+      "evidence": [
+        "artifact:internal/ui/dashboard_signin_test.go",
+        "artifact:internal/ui/dashboard.html"
+      ]
+    },
+    {
+      "id": "e10",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "go test ./internal/ui/ passes with the second fix round.",
+      "scope": "Static checks and the page script against a stub DOM in Node. The second fix round was NOT re-run in a browser by the author; no screen reader was used.",
+      "evidence": [
+        "test:go-test-internal-ui"
+      ]
+    },
+    {
+      "id": "e11",
+      "type": "completion_claim",
+      "summary": "The listed findings are addressed and checked by static and stub-DOM tests; the second fix round's rendering and focus behaviour in a real browser, and screen reader behaviour, are not verified."
+    },
+    {
+      "id": "e12",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Implemented and verified by tests; the second fix round not verified in a browser, and no screen reader used"
+    }
+  ]
+}

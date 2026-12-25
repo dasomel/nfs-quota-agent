@@ -64,7 +64,7 @@ The disk donut, **Usage by Namespace** (PVCs only) and the top-directory chart a
 - **Language Toggle**: Switch between English (`🇺🇸 EN`) and Korean (`🇰🇷 KO`) using the button in the header. The setting is saved in `localStorage`.
 - **Auto-Refresh**: Configure automatic dashboard updates using the play/pause button and the interval select box (5s, 10s, 30s, or 60s). Each round loads the status, the volume list and the open tab (every tab, Quota Policies included). It pauses while the page is hidden and, unless auto-refresh is off, loads at once when the page is shown again. **Last updated** in the header is the time of the open tab's oldest data.
 - **What a refresh keeps**: expanded rows, scroll positions inside file lists, keyboard focus, typed text, selections, search, filter and sort. A table whose content did not change is not rebuilt. An open file list is loaded again with each refresh; a row hidden by the search or filter stays expanded and is loaded again when it is shown. Rows with equal usage keep the same order.
-- **Load errors**: each source (disk status, volume list, each tab's data, configuration, failure explanations, file list) reports its own failure where it is shown: what failed, the HTTP status or `no answer`, and the time of the data still on screen, with **Retry**. Only that source's next success clears it. Data that was never loaded reads as a dash or **Not loaded**, never as `0` or as an empty list. An answer older than one already shown is ignored. Each source and each open file list has at most one load out at a time (the orphan delete preview asks for the orphan list separately): a refresh or a tab switch does not start another, while **Retry** or a changed audit filter or custom range abandons it and asks again. After 5 seconds a load says it is still loading, in a line of fixed height under **Last updated** so that the page does not move; after 35 seconds (the server cannot answer later than 30) it is abandoned and reported as `no answer in 35 s`. While a changed audit filter or custom range is loading, the rows or chart on screen are dimmed and named as the previous ones; if it fails, the notice says so. A list the server cannot produce within its 30-second write timeout cannot be shown here, and **Retry** will not help. The volume list and disk usage of such an export can be read on a host or pod that mounts it with `nfs-quota-agent status --all` or `top`, which have no such timeout; neither lists orphans or the files inside a directory.
+- **Load errors**: each source (disk status, volume list, each tab's data, configuration, failure explanations, file list) reports its own failure where it is shown: what failed, the HTTP status or `no answer`, and the time of the data still on screen, with **Retry**. Only that source's next success clears it. Data that was never loaded reads as a dash or **Not loaded**, never as `0` or as an empty list. An answer older than one already shown is ignored. Each source and each open file list has at most one load out at a time (the orphan delete preview asks for the orphan list separately): a refresh or a tab switch does not start another, while **Retry** or a changed audit filter or custom range abandons it and asks again. After 5 seconds a load says it is still loading, in a line of fixed height under **Last updated** so that the page does not move; after 35 seconds (the server cannot answer later than 30) it is abandoned and reported as `no answer in 35 s`. While a changed audit filter or custom range is loading, the rows or chart on screen are outlined with a dashed line and named as the previous ones; if it fails, the notice says so. A list the server cannot produce within its 30-second write timeout cannot be shown here, and **Retry** will not help. The volume list and disk usage of such an export can be read on a host or pod that mounts it with `nfs-quota-agent status --all` or `top`, which have no such timeout; neither lists orphans or the files inside a directory.
 - **Links**: the open tab is kept in the URL fragment (`#orphans`, `#trends`, `#policies`, `#quotapolicies`, `#audit`), so a reload or a shared link opens it. An unknown or disabled tab opens Quotas. Sort and filter are not kept across a reload.
 
 ### The `status` command
@@ -292,11 +292,38 @@ The server scans once and removes a listed path only if that scan reports it as 
 | Key | Action |
 |-----|--------|
 | `R` | Refresh data |
-| `1-5` | Switch tabs |
-| `/` | Focus search |
-| `?` | Show or hide the shortcut list (`Esc` closes) |
+| `1` … `6` | Switch to the tabs that are shown, in tab bar order. With every feature on: `1` Quotas, `2` Orphans, `3` Trends, `4` Policies, `5` Quota Policies, `6` Audit Logs. A tab that is not served takes no number, so the later ones move up |
+| `/` | Focus the search on Quotas and the action filter on Audit Logs; on other tabs the key is left to the browser |
+| `?` | Show or hide the shortcut list |
+| `Esc` | Close the shortcut list; cancel a delete confirmation or preview |
+| `←` `→`, `Home`, `End` | On the tab bar: previous, next, first, last tab |
+| `Tab`, `Enter`, `Space` | Move between controls; sort a column, or open a row with its ▶ button |
 
-*Note: Key presses with Cmd, Ctrl or Alt are left to the browser. Keyboard shortcuts are automatically disabled when typing in inputs, textareas, or select elements.*
+`R`, `/`, `?` and the number keys are single-key shortcuts. Clear **Single-key shortcuts** in the header to turn all of them off; the choice is saved in `localStorage` and the `?` button still shows the list. They also do nothing while you type in a field, while an input method is composing, while the sign-in dialog or a delete confirmation is open, and while a deletion runs. Key presses with Cmd, Ctrl or Alt are left to the browser.
+
+Opening another tab in any way (click, keys, link, back or forward) cancels an open delete confirmation or preview: nothing is sent. A deletion that is already running goes on, and its result is there when you come back.
+
+Earlier versions had number keys for five tabs, with `5` for Audit Logs and none for Quota Policies.
+
+---
+
+## Accessibility
+
+Supported in the page:
+
+- **Keyboard**: a **Skip to main content** link, tabs with arrow-key movement, sortable headers, a button in each expandable row, and focusable file lists (they scroll with the arrow keys). In the sign-in dialog `Tab` stays inside; it cannot be closed without signing in.
+- **Focus**: a refresh keeps it on the same control. After sign-in it returns to where it was, or to the button that started a delete whose confirmation has closed. The page never moves focus onto the button that confirms a delete: it goes to **Cancel** instead. **Dismiss** returns it to the button that produced the notice. When a **Retry** notice goes away after a success, it moves to the heading of what was loaded, and the recovery is announced. Where no such control is shown, it goes to the open tab's panel. A failed file list that loads again is announced too. Back, forward or a link that changes the tab while a tab button has focus moves it to the selected tab. Focus moved by the page does not scroll it, so the focused control can be off screen.
+- **Screen readers**: controls are named in the UI language and the page language follows the switch; tab, sort, expand and filter states are exposed; the page title names the open tab. The disk chart has a text description, the trend chart a table of first and latest values per series, and the top-directory bars are buttons. Load errors, recoveries, stale-data notices and deletion results are announced; a routine refresh is not.
+- **Color**: status is also written as text. Text colors meet 4.5:1, and control boundaries, focus rings, chart lines and usage-bar fills 3:1 in both themes, computed from the CSS by `TestContrast`.
+- **Motion and size**: transitions are off with `prefers-reduced-motion`; controls are at least 24×24 CSS px, except the skip link.
+
+Known limits (no conformance claim is made):
+
+- Not tried with a screen reader.
+- On narrow screens wide tables scroll sideways inside their box; the name column is not pinned.
+- Single-key shortcuts can be turned off but not remapped.
+- Some information is only in tooltips, which the keyboard cannot open: chart values under the pointer, the reason behind a Quota Policy condition badge, a failed volume's explanation in the table (the **Needs attention** list shows it), and the full text of names shortened in the Orphans, Policies and Audit tables.
+- The confirmation of a copy (✓) is not reliably announced.
 
 ---
 
