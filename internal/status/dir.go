@@ -46,6 +46,8 @@ const (
 	CauseDenied     = "report_denied" // the tool exited 0 and reported an error
 	CauseMapping    = "mapping_unreadable"
 	CauseFilesystem = "filesystem_unknown"
+	// The report has no rows and the kernel enforces no project quota.
+	CauseNotEnforced = "not_enforced"
 )
 
 // LimitsError says why no limit could be read.
@@ -87,6 +89,8 @@ func (e *LimitsError) Error() string {
 		what = "quota mapping file unreadable"
 	case CauseFilesystem:
 		what = "filesystem not detected or unsupported"
+	case CauseNotEnforced:
+		what = "the filesystem does not enforce project quotas"
 	}
 	return what + ", limits are missing: " + e.Detail()
 }
@@ -140,6 +144,17 @@ func ReadDirUsages(basePath, fsType, projectsFile, projidFile string) (usages []
 	case projidErr != nil:
 		// Rows printed as "#<id>" were placed through the projects file.
 		unknown = &LimitsError{Cause: CauseMapping, Err: projidErr, Partial: len(quotaMap) > 0}
+	case (fsType == "xfs" || fsType == "ext4") && len(quotaMap) == 0 && len(usageMap) == 0:
+		// D1 (#340): without project quota the report tool can print nothing
+		// and exit 0, which reads as "no limits", so ask the kernel. Only its
+		// "not enforced" answer counts: an enforced export with no project yet
+		// has an empty report too, and a probe that could not decide must not
+		// alert. Cost: one more command per read while no row is placed.
+		// Escape hatch: drop this case; the agent's LimitsNotEnforced reason
+		// and limits_enforced metric do not depend on it.
+		if err := quota.CheckEnforcement(fsType, basePath); errors.Is(err, quota.ErrNotEnforced) {
+			unknown = &LimitsError{Cause: CauseNotEnforced, Err: err}
+		}
 	}
 	if unknown != nil && !unknown.Partial {
 		// Continue without quota info
