@@ -60,7 +60,8 @@ The dashboard shows **Limit unknown**, `status` / `top` / `report` print `unknow
 Causes and what to check:
 
 - **The report command failed**: quota accounting is off (mount options `prjquota`; `btrfs quota enable`), the tool is missing or lacks privilege, or the export is unavailable.
-- **The quota tool reported an error** (`report_denied`): it exited successfully without the limits, as `xfs_quota` (`XFS_GETQUOTA: Operation not permitted`) and `repquota` do without the privilege to query quotas, for example `status` run on the host as a normal user. Run it as root. The agent and CLI run the quota tools in the C locale (`LC_ALL=C`), so the host's language settings do not change what is recognised, and tool messages are in English. An XFS export mounted without `prjquota` may print no error and is not covered here; see [LimitsNotEnforced](#limitsnotenforced).
+- **The quota tool reported an error** (`report_denied`): it exited successfully without the limits, as `xfs_quota` (`XFS_GETQUOTA: Operation not permitted`) and `repquota` do without the privilege to query quotas, for example `status` run on the host as a normal user. Run it as root. The agent and CLI run the quota tools in the C locale (`LC_ALL=C`), so the host's language settings do not change what is recognised, and tool messages are in English. An XFS export mounted without `prjquota` may print no error; that is the next cause.
+- **Project quotas are not enforced** (`not_enforced`, XFS and ext4): the report lists no project and `xfs_quota -x -f -c 'state -p'` says enforcement is off or reports no project quota state, as on an export mounted without `prjquota`. An enforced export with no project yet reads **No quota**, and so does one where the check itself fails. See [LimitsNotEnforced](#limitsnotenforced) for the fix.
 - **The projects or projid file cannot be read**: wrong permissions, a directory or broken mount in place of the file. A missing file is not this: it means no project yet. If only projid is unreadable, limits the report lists by project ID are still shown.
 - **The filesystem is not detected or not supported**: the path is not an XFS, ext4 or btrfs mount, or `df -T` failed.
 
@@ -561,7 +562,7 @@ PVs are `failed` for longer than two sync intervals (at least 300s). The `reason
 
 ### NFSQuotaLimitsNotEnforced
 
-The export has had project quota enforcement off for 5 minutes. See [`LimitsNotEnforced`](#limitsnotenforced).
+The export has had project quota enforcement off for 5 minutes. See [`LimitsNotEnforced`](#limitsnotenforced). On an XFS or ext4 export whose report also lists no project, [`NFSQuotaLimitsUnknown`](#nfsquotalimitsunknown) fires as well after 15 minutes.
 
 ### NFSQuotaEnforcementUnknown
 

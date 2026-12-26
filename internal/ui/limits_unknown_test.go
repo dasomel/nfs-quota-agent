@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"k8s.io/client-go/kubernetes/fake"
@@ -16,8 +17,10 @@ import (
 
 type uiReport struct{ fail bool }
 
-func (r uiReport) Run(name string, _ ...string) ([]byte, error) {
+func (r uiReport) Run(name string, args ...string) ([]byte, error) {
 	switch {
+	case !r.fail && strings.Contains(strings.Join(args, " "), "state -p"):
+		return []byte("Project quota state on /x (/dev/x)\n  Enforcement: ON\n"), nil
 	case name == "df":
 		return []byte("Filesystem Type\n/dev/x xfs\n"), nil
 	case r.fail:
@@ -194,6 +197,18 @@ assert.ok(rowState(broken) === 'failed' && compareSeverity(broken, lost) < 0);
 `)
 }
 
+func TestPageSaysWhenLimitsAreNotEnforced(t *testing.T) {
+	runRefreshPage(t, unknownRows+`
+down();
+api['/api/status'] = { disk: { usedPct: 1 }, summary: { totalDirectories: 1, quotaDirectories: null }, pvStatusAvailable: true,
+  quotaReportAvailable: false, quotaReportCause: 'not_enforced' };
+await load();
+assert.ok(text('limitsNotice').includes('does not enforce project quotas'), text('limitsNotice'));
+toggleLanguage(); await settle(); await load();
+assert.ok(text('limitsNotice').includes('프로젝트 쿼터를 강제하지 않습니다'), text('limitsNotice'));
+`)
+}
+
 // Rows alone are enough: the status answer may be missing or older.
 func TestUnknownRowsAreEnoughForTheNotice(t *testing.T) {
 	runRefreshPage(t, unknownRows+`
@@ -230,6 +245,24 @@ func TestAPIsOnADeniedReport(t *testing.T) {
 	apiGet(t, ui.handleAPIStatus, &st)
 	if st["quotaReportAvailable"] != false || st["quotaReportCause"] != "report_denied" ||
 		st["quotaReportError"] != "XFS_GETQUOTA: Operation not permitted" {
+		t.Errorf("status = %v", st)
+	}
+}
+
+type unenforcedUIReport struct{}
+
+func (unenforcedUIReport) Run(name string, _ ...string) ([]byte, error) {
+	if name == "df" {
+		return []byte("Filesystem Type\n/dev/x xfs\n"), nil
+	}
+	return nil, nil // no report rows and no project quota state
+}
+
+func TestAPIStatusOnAnExportWithoutEnforcement(t *testing.T) {
+	defer quota.SetCommandRunnerForTesting(unenforcedUIReport{})()
+	var st map[string]any
+	apiGet(t, (&Server{basePath: t.TempDir()}).handleAPIStatus, &st)
+	if st["quotaReportAvailable"] != false || st["quotaReportCause"] != "not_enforced" {
 		t.Errorf("status = %v", st)
 	}
 }

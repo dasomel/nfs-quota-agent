@@ -1,0 +1,67 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-no-prjquota-reads-unknown",
+  "task": "Issue #340: an XFS or ext4 export that does not enforce project quotas, with an empty report, must not read as no quota.",
+  "changeContext": {
+    "paths": [
+      "internal/status/**",
+      "internal/ui/**",
+      "docs/**",
+      "README.md",
+      "README-ko.md"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Reporting side only: ReadDirUsages asks quota.CheckEnforcement when an XFS or ext4 report succeeded, placed no row and no other cause is set, and gives the new cause not_enforced only on ErrNotEnforced. internal/quota, argv construction, charts and CI are unchanged. Not covered: btrfs, and a report that does place rows while enforcement is off."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "The new tests, run against the dir.go and dashboard.html of 5a13faf in a scratch copy, failed: no probe, limits read as known, CLI printed no quota, /api/status reported the report available. The issue records the same behaviour measured on a real host; this change did not repeat that measurement.",
+      "evidence": [
+        "artifact:internal/status/report_denied_test.go",
+        "artifact:internal/ui/limits_unknown_test.go"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "An empty report on a non-enforcing export is unknown with cause not_enforced; an enforced export and an undecided probe keep reading no quota. Existing test stubs that model a healthy export now answer the probe with enforcement ON; no existing assertion changed.",
+      "evidence": [
+        "artifact:internal/status/dir.go",
+        "artifact:internal/ui/dashboard.html"
+      ]
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "make fmt-check vet, GOOS=linux go vet, and go test -race over ./internal/... and ./cmd/... pass.",
+      "scope": "Stubbed command runner and fake files; the page runs against a stub DOM in Node. Nothing ran on a real quota-mounted host or a standby replica, and ext4 without prjquota was not observed.",
+      "evidence": [
+        "test:go-test-race-internal-cmd"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The item is implemented and tested against stubs; behaviour on a real host and in a browser is unverified.",
+      "evidence": [
+        "test:go-test-race-internal-cmd"
+      ]
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "The change is complete on branch fix/no-prjquota-reads-unknown within the stated verification scope.",
+      "evidence": [
+        "artifact:internal/status/dir.go"
+      ]
+    }
+  ]
+}

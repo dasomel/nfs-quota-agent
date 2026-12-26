@@ -17,7 +17,10 @@ type brokenReport struct {
 	ok     bool
 }
 
-func (b brokenReport) Run(name string, _ ...string) ([]byte, error) {
+func (b brokenReport) Run(name string, args ...string) ([]byte, error) {
+	if b.ok && isEnforcementProbe(name, args) {
+		return []byte(enforcedState), nil
+	}
 	if name == "df" {
 		return []byte("Filesystem Type\n/dev/x " + b.fsType + "\n"), nil
 	}

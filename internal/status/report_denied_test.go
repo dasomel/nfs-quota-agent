@@ -11,10 +11,17 @@ import (
 	"github.com/dasomel/nfs-quota-agent/internal/quota"
 )
 
-// toolOutput detects fsType and answers the report with output and exit 0.
+// enforcedState is what `xfs_quota -c "state -p"` prints where limits hold.
+const enforcedState = "Project quota state on /data (/dev/loop0)\n  Accounting: ON\n  Enforcement: ON\n"
+
+// toolOutput detects fsType, answers the report with output and exit 0, and
+// says limits are enforced.
 type toolOutput struct{ fsType, output string }
 
-func (o toolOutput) Run(name string, _ ...string) ([]byte, error) {
+func (o toolOutput) Run(name string, args ...string) ([]byte, error) {
+	if isEnforcementProbe(name, args) {
+		return []byte(enforcedState), nil
+	}
 	if name == "df" {
 		if o.fsType == "" {
 			return nil, errors.New("df-broke\nsecond line " + strings.Repeat("x", 500))
@@ -22,6 +29,27 @@ func (o toolOutput) Run(name string, _ ...string) ([]byte, error) {
 		return []byte("Filesystem Type\n/dev/x " + o.fsType + "\n"), nil
 	}
 	return []byte(o.output), nil
+}
+
+func isEnforcementProbe(name string, args []string) bool {
+	return name == "xfs_quota" && strings.Contains(strings.Join(args, " "), "state -p")
+}
+
+// probedOutput is toolOutput with its own answer to the enforcement probe,
+// which it counts.
+type probedOutput struct {
+	toolOutput
+	state    string
+	stateErr error
+	probes   *int
+}
+
+func (o probedOutput) Run(name string, args ...string) ([]byte, error) {
+	if isEnforcementProbe(name, args) {
+		*o.probes++
+		return []byte(o.state), o.stateErr
+	}
+	return o.toolOutput.Run(name, args...)
 }
 
 const denied = "XFS_GETQUOTA: Operation not permitted\n"
@@ -147,5 +175,64 @@ func TestCauseDetailIsOneBoundedLine(t *testing.T) {
 	long := &LimitsError{Cause: CauseReport, Err: errors.New("exit 1, output: ERROR: " + strings.Repeat("é", 500) + "\nmore")}
 	if d := long.Detail(); len([]rune(d)) != maxDetail+3 || strings.Contains(d, "more") {
 		t.Errorf("detail = %d characters", len([]rune(d)))
+	}
+}
+
+// An export mounted without project quota reports no rows and exits 0: its
+// limits are unknown, not absent. Only an empty report is probed.
+func TestEmptyReportIsUnknownOnlyWhereNotEnforced(t *testing.T) {
+	const (
+		noRows = "*** Report for project quotas on device /dev/loop0\n----------------------------------------\n\n\n"
+		off    = "Project quota state on /data (/dev/loop0)\n  Accounting: ON\n  Enforcement: OFF\n"
+	)
+	for _, c := range []struct {
+		name, fsType, report, state string
+		stateErr                    error
+		unknown                     bool
+		probes                      int
+	}{
+		{name: "xfs not enforced", fsType: "xfs", unknown: true, probes: 1},
+		{name: "xfs root row only, off", fsType: "xfs", report: "#0 4 0 0 00\n", state: off, unknown: true, probes: 1},
+		{name: "xfs enforced", fsType: "xfs", state: enforcedState, probes: 1},
+		{name: "xfs probe fails", fsType: "xfs", stateErr: errors.New("exit status 1"), probes: 1},
+		{name: "xfs probe unrecognized", fsType: "xfs", state: "foreign filesystem\n", probes: 1},
+		{name: "xfs rows", fsType: "xfs", report: "#7 4 0 1024 00\n"},
+		{name: "ext4 not enforced", fsType: "ext4", report: noRows, state: off, unknown: true, probes: 1},
+		{name: "ext4 enforced", fsType: "ext4", report: noRows, state: enforcedState, probes: 1},
+		{name: "ext4 probe fails", fsType: "ext4", report: noRows, stateErr: errors.New("exit status 1"), probes: 1},
+		{name: "ext4 rows", fsType: "ext4", report: "#7 -- 4 0 1024 1 0 0\n\n\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			probes := 0
+			base := exportWith(t, probedOutput{toolOutput{c.fsType, c.report}, c.state, c.stateErr, &probes})
+			projects := filepath.Join(t.TempDir(), "projects")
+			if err := os.WriteFile(projects, []byte("7:"+filepath.Join(base, "pvc-a")+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			sample := CollectUsage(base, projects, "/none/projid")
+			if probes != c.probes {
+				t.Errorf("probes = %d, want %d", probes, c.probes)
+			}
+			if sample.ReportFailed != c.unknown || len(sample.Dirs) != 1 || sample.Dirs[0].LimitUnknown != c.unknown {
+				t.Fatalf("sample = %+v %+v", sample.ReportError, sample.Dirs)
+			}
+			if !c.unknown {
+				return
+			}
+			var unknown *LimitsError
+			if !errors.As(sample.ReportError, &unknown) || unknown.Cause != "not_enforced" || !errors.Is(unknown.Err, quota.ErrNotEnforced) {
+				t.Errorf("unknown = %v", sample.ReportError)
+			}
+		})
+	}
+}
+
+func TestStatusWarnsWhenLimitsAreNotEnforced(t *testing.T) {
+	probes := 0
+	base := exportWith(t, probedOutput{toolOutput: toolOutput{"xfs", ""}, probes: &probes})
+	out := quiet(t, func() error { return ShowStatus(base, false, nil) })
+	if !strings.Contains(out, "Warning: the filesystem does not enforce project quotas, limits are missing:") ||
+		!strings.Contains(out, "Exceeded:          unknown") || strings.Contains(out, "no quota") {
+		t.Errorf("status:\n%s", out)
 	}
 }
