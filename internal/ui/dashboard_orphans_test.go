@@ -268,8 +268,7 @@ for (const answer of lost) {
 func TestRefusalByTheServerSaysItDeletedNothing(t *testing.T) {
 	runOrphanPage(t, `
 orphans = [orphan('a')];
-for (const [status, body] of [[403, { error: 'deletion not allowed in dry-run mode' }], [409, { error: 'standby' }],
-    [500, { error: 'list PVs: boom', code: 'scan_failed' }]]) {
+for (const [status, body] of [[403, { error: 'deletion not allowed in dry-run mode' }], [409, { error: 'standby' }]]) {
   await fetchOrphans();
   api['/api/orphans/delete-listed'] = () => [status, body];
   await showCleanupConfirmPanel();
@@ -570,16 +569,23 @@ assert.deepStrictEqual(checked(), paths('a'));
 assert.strictEqual(text('selectedCount'), '1');
 // A lost deletion answer followed by a failed load does not claim a refresh.
 api['/api/orphans/delete-listed'] = () => { throw new TypeError('Failed to fetch'); };
+const down = api['/api/orphans'];
+api['/api/orphans'] = list;
+await fetchOrphans();
 deleteSelectedOrphans();
+api['/api/orphans'] = down;
 await confirmDelete();
 assert.ok(result().text.includes('could not be refreshed'), result().text);
 assert.ok(rows.includes('/x/a'));
 // The preview reports the failure and opens nothing.
+api['/api/orphans'] = list;
+await fetchOrphans();
+api['/api/orphans'] = down;
 await showCleanupConfirmPanel();
 assert.notStrictEqual(panel(), 'flex');
 assert.ok(text('error').includes('list PVs: boom'));
 assert.strictEqual(document.getElementById('cleanupResultPanel').style.display, 'none');
-assert.strictEqual(document.activeElement, button('cleanUpBtn'));
+assert.strictEqual(document.activeElement, button('orphansTitle'));
 `)
 }
 

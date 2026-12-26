@@ -595,6 +595,10 @@ func (c *quotaPolicyCycle) limitRangeInfo(ctx context.Context, ns string) quotap
 		pol, err := policy.GetNamespacePolicy(ctx, c.client, ns)
 		if err != nil {
 			slog.Warn("Failed to get namespace policy for LimitRangeConflict check", "namespace", ns, "error", err)
+		}
+		// pol is nil only when the LimitRanges themselves were not read.
+		if pol == nil {
+			lr.Unread = true
 		} else if pol.LimitRangeName != "" {
 			lr = quotapolicy.LimitRangeInfo{
 				Present:  true,

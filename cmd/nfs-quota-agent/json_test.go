@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -62,7 +63,7 @@ func TestStatusJSON(t *testing.T) {
 		t.Errorf("header: %+v", doc)
 	}
 	want := status.SummaryJSON{TotalDirectories: 3, TotalUsed: 966656 + 4096 + 100,
-		TotalQuota: new(uint64(1048576 + 1073741824)), WarningCount: new(1), ExceededCount: new(0), FailedCount: 1}
+		TotalQuota: new(uint64(1048576 + 1073741824)), WarningCount: new(1), ExceededCount: new(0), FailedCount: new(1)}
 	if !reflect.DeepEqual(doc.Summary, want) {
 		t.Errorf("summary = %+v, want %+v", doc.Summary, want)
 	}
@@ -126,6 +127,32 @@ func TestStatusJSONShowsPartialFailure(t *testing.T) {
 	}
 	if doc.PVStatusAvailable || len(doc.Quotas) != 3 {
 		t.Errorf("doc = %+v", doc)
+	}
+}
+
+func TestStatusJSONSaysPVsAreUnknown(t *testing.T) {
+	for _, cause := range []error{errors.New("forbidden"), context.DeadlineExceeded} {
+		client := fake.NewSimpleClientset()
+		client.PrependReactor("list", "persistentvolumes", func(ktesting.Action) (bool, runtime.Object, error) {
+			return true, nil, cause
+		})
+		useStatusClient(t, client)
+		base := statusFixture(t, fakeBtrfs{})
+		var out string
+		capture(t, &os.Stderr, func() {
+			out = capture(t, &os.Stdout, func() { runStatus([]string{"--path", base, "--format=json"}) })
+		})
+		var doc map[string]any
+		if err := json.Unmarshal([]byte(out), &doc); err != nil {
+			t.Fatal(err)
+		}
+		row := doc["quotas"].([]any)[0].(map[string]any)
+		if row["pvKnown"] != false || row["pvName"] != nil {
+			t.Errorf("%v: row = %v", cause, row)
+		}
+		if v, ok := doc["summary"].(map[string]any)["failedCount"]; !ok || v != nil {
+			t.Errorf("%v: failedCount = %v, want null", cause, v)
+		}
 	}
 }
 

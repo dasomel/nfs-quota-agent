@@ -954,6 +954,8 @@ nfs-quota-agent ui --path=/data --addr=:8080
 
 **한도를 읽지 못하면**(보고 명령 실패 또는 도구의 오류 보고, projects 또는 projid 파일을 읽을 수 없음, 파일 시스템 미확인) `status`와 `top` 문서에 `"quotaReportAvailable": false`가 붙고, 각 행은 `"status": "unknown"`, `"limitKnown": false`, `quota`와 `usedPct`는 `null`입니다. 이때 `used`는 파일 크기 합계입니다. `summary.totalQuota`, `warningCount`, `exceededCount`는 `0`이 아니라 `null`이며 이유는 `warnings[]`에 있습니다. 이 두 필드는 "항상 존재"의 예외로, `false`일 때만 출력됩니다. `report`도 `quota_report_available`, `limit_known`, `quota_bytes`, `used_pct`, `total_quota_bytes`, `warning_count`, `exceeded_count`로 같게 표시하고(CSV에서는 빈 칸) `warnings[]`를 더합니다. 종료 코드는 `0`입니다.
 
+**PV 목록을 읽지 못하면**(클러스터는 있으나 목록 조회가 실패하거나 시간 초과) `status` 문서에 `"pvStatusAvailable": false`가 붙고, 각 행은 `"pvKnown": false`이며 PV 필드는 `null`, `summary.failedCount`는 `0`이 아니라 `null`이고 이유는 `warnings[]`에 있습니다. `pvKnown`은 `false`일 때만 출력됩니다. 클러스터가 없을 때는 달라지지 않습니다. 종료 코드는 `0`입니다.
+
 ```bash
 # 쿼터의 90% 이상을 쓴 디렉토리
 nfs-quota-agent status --path=/data --format=json | jq -r '.quotas[] | select(.status == "warning" or .status == "exceeded") | .path'

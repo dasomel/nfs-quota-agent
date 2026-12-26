@@ -969,6 +969,8 @@ nfs-quota-agent ui --path=/data --addr=:8080
 
 **When the limits cannot be read** (the report command failed or reported an error, the projects or projid file is unreadable, or the filesystem is not detected), the `status` and `top` documents carry `"quotaReportAvailable": false`, and each row `"status": "unknown"`, `"limitKnown": false` and `null` for `quota` and `usedPct`; `used` is then the apparent file size. `summary.totalQuota`, `warningCount` and `exceededCount` are `null`, not `0`, and `warnings[]` says why. These two fields are the exception to "always present": they are written only as `false`. `report` does the same with `quota_report_available`, `limit_known`, `quota_bytes`, `used_pct`, `total_quota_bytes`, `warning_count` and `exceeded_count` (empty cells in CSV), and adds `warnings[]`. The exit code stays `0`.
 
+**When the PVs cannot be listed** (there is a cluster, but the list failed or timed out), the `status` document carries `"pvStatusAvailable": false`, each row `"pvKnown": false` with `null` for the PV fields, `summary.failedCount` is `null`, not `0`, and `warnings[]` says why. `pvKnown` is written only as `false`. Without a cluster nothing changes. The exit code stays `0`.
+
 ```bash
 # directories at 90% or more of their quota
 nfs-quota-agent status --path=/data --format=json | jq -r '.quotas[] | select(.status == "warning" or .status == "exceeded") | .path'

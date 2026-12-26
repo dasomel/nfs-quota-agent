@@ -197,7 +197,7 @@ for (const [url, before] of [['/api/quotas', ''], ['/api/quotas', 'refresh faile
   const d = later(), f = later();
   api[url] = () => d.wait.then(() => [200, []]);
   api[filesURL('/x/one')] = () => f.wait.then(() => [200, files('kept-file')]);
-  const list = before ? null : loadFiles('quota', JSON.stringify(['pv', '/x/one']));
+  const list = before ? null : loadFiles('quota', rowKey({ pvName: 'pv', path: '/x/one' }));
   const load = fetchQuotas();
   await sleep(50);
   assert.strictEqual(text('quotasError'), notice);

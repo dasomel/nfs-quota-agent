@@ -87,7 +87,10 @@ type LimitRangeInfo struct {
 	// LimitRange without a PersistentVolumeClaim limit type entry,
 	// counts as not present here — there is nothing to conflict with either
 	// way, so both report ReasonNoLimitRange.
-	Present  bool
+	Present bool
+	// Unread means the LimitRanges could not be read: the previous
+	// LimitRangeConflict condition is kept, and none is added if there is none.
+	Unread   bool
 	MaxBytes int64
 	MinBytes int64
 }
@@ -299,6 +302,9 @@ func setDrifted(conditions *[]metav1.Condition, policy *v1alpha1.QuotaPolicy, ou
 //  3. minQuota < min (policy.Spec.MinQuota < lr.MinBytes): policy floor sits
 //     below the LimitRange minimum, making the policy floor unreachable (advisory).
 func setLimitRangeConflict(conditions *[]metav1.Condition, policy *v1alpha1.QuotaPolicy, lr LimitRangeInfo, now metav1.Time) {
+	if lr.Unread {
+		return
+	}
 	cond := metav1.Condition{
 		Type:               v1alpha1.ConditionLimitRangeConflict,
 		ObservedGeneration: policy.Generation,

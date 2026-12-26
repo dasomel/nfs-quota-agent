@@ -46,7 +46,7 @@ api[filesURL('/x/one')] = never;
 api['/api/audit?limit=100'] = never;
 sourceState('audit').okAt = null;
 setInterval(() => {}, 1000); // AbortSignal.timeout alone does not keep node running
-const quotas = fetchQuotas(), audit = fetchAuditLogs(), list = loadFiles('quota', JSON.stringify(['pv', '/x/one']));
+const quotas = fetchQuotas(), audit = fetchAuditLogs(), list = loadFiles('quota', rowKey({ pvName: 'pv', path: '/x/one' }));
 await sleep(50);
 for (const what of ['the volume list', 'Audit', 'the file list']) assert.ok(text('loadingLine').toLowerCase().includes(what.toLowerCase()), text('loadingLine'));
 assert.ok(find.list('/x/one').includes('kept-file'), find.list('/x/one'));
