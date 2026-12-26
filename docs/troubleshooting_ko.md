@@ -60,7 +60,7 @@ kubectl get events -n default --field-selector involvedObject.name=$PV
 원인과 확인할 것:
 
 - **보고 명령 실패**: 쿼터 집계가 꺼져 있거나(마운트 옵션 `prjquota`, `btrfs quota enable`), 도구가 없거나 권한이 부족하거나, export를 사용할 수 없습니다.
-- **쿼터 도구가 오류를 보고함**(`report_denied`): 도구가 성공으로 종료했지만 한도를 읽지 못했습니다. 쿼터 조회 권한이 없을 때의 `xfs_quota`(`XFS_GETQUOTA: Operation not permitted`)와 `repquota`가 그렇습니다. 예를 들어 호스트에서 일반 사용자로 `status`를 실행한 경우이며, root로 실행하세요. `prjquota` 없이 마운트한 XFS export는 오류를 출력하지 않을 수 있어 여기에 해당하지 않습니다. [LimitsNotEnforced](#limitsnotenforced)를 보세요.
+- **쿼터 도구가 오류를 보고함**(`report_denied`): 도구가 성공으로 종료했지만 한도를 읽지 못했습니다. 쿼터 조회 권한이 없을 때의 `xfs_quota`(`XFS_GETQUOTA: Operation not permitted`)와 `repquota`가 그렇습니다. 예를 들어 호스트에서 일반 사용자로 `status`를 실행한 경우이며, root로 실행하세요. 에이전트와 CLI는 쿼터 도구를 C 로캘(`LC_ALL=C`)로 실행하므로 호스트의 언어 설정은 오류 인식에 영향을 주지 않으며, 도구 메시지는 영어로 나옵니다. `prjquota` 없이 마운트한 XFS export는 오류를 출력하지 않을 수 있어 여기에 해당하지 않습니다. [LimitsNotEnforced](#limitsnotenforced)를 보세요.
 - **projects 또는 projid 파일을 읽을 수 없음**: 권한이 잘못되었거나, 파일 자리에 디렉토리나 깨진 마운트가 있습니다. 파일이 없는 것은 해당하지 않으며 아직 프로젝트가 없다는 뜻입니다. projid만 읽을 수 없으면 보고에 프로젝트 ID로 나온 한도는 계속 표시합니다.
 - **파일 시스템 미확인 또는 미지원**: 경로가 XFS, ext4, btrfs 마운트가 아니거나 `df -T`가 실패했습니다.
 
