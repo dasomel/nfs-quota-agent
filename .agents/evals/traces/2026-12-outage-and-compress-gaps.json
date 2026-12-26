@@ -1,0 +1,66 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-outage-and-compress-gaps",
+  "task": "Review follow-ups of #338 and #342: test gaps of the PV-outage page and of answer compression, and three small defects in the dashboard and compressor.",
+  "changeContext": {
+    "paths": [
+      "internal/ui/**",
+      "docs/**"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "The embedded page, the compressor, their tests and the web UI guide only. internal/status, internal/quota, internal/agent, server row building, charts and CI are unchanged. The carried sharedPath of a lost directory row is left as is: the server sends sharedPath false on every directory row, so the row it is carried from never says otherwise."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "With the sources of 39f15f9, the new tests for a q=0 after another parameter, tied namespace bars and translated audit limit options failed. Mutations of the usage reset, of which carried rows limitsUnknown skips, of the list-note filter and of the Content-Type guard left the suite of 39f15f9 green and fail the new tests. Forcing the lost row's unread flag off changes nothing shown and survives, because the carried limitKnown drives the display; dropping limitKnown from that row is caught.",
+      "evidence": [
+        "artifact:internal/ui/pv_unknown_test.go",
+        "artifact:internal/ui/dashboard_paging_test.go",
+        "artifact:internal/ui/compress_test.go"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "The compressor reads q from any Accept-Encoding parameter, namespace bars with equal usage are ordered by name, and the audit limit options follow the page language.",
+      "evidence": [
+        "artifact:internal/ui/compress.go",
+        "artifact:internal/ui/dashboard.html",
+        "artifact:docs/web-ui.md"
+      ]
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "make fmt-check vet, GOOS=linux go vet, go test -race -count=1 over ./internal/... and ./cmd/..., golangci-lint for linux and the doc citation check pass.",
+      "scope": "Stubbed command runner and a fake PV list; the page runs against a stub DOM in Node. Nothing ran on a real quota-mounted host or in a browser.",
+      "evidence": [
+        "test:go-test-race-internal-cmd"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The test gaps are closed and three defects are fixed against a stub DOM and an HTTP recorder; behaviour in a browser is unverified.",
+      "evidence": [
+        "test:go-test-race-internal-cmd"
+      ]
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "The change is complete on branch test/outage-and-compress-gaps within the stated verification scope.",
+      "evidence": [
+        "artifact:internal/ui/dashboard.html"
+      ]
+    }
+  ]
+}

@@ -62,6 +62,7 @@ func TestAnswersAreCompressedOnlyWhenAccepted(t *testing.T) {
 		"gzip": true, "GZIP": true, "br, gzip;q=0.5, identity": true, "deflate,gzip": true, "gzip; q=1.0": true,
 		"": false, "identity": false, "br": false, "gzip;q=0": false, "gzip; q=0.000": false, "br, gzip;q=0": false,
 		"*": false, "x-gzip-not": false, "gzip;q=nonsense": false,
+		"gzip;level=1;q=0": false, "gzip; level=1; Q=0.0": false, "gzip;level=1;q=0.5": true, "gzip;level=1": true,
 	} {
 		w := serve(h, http.MethodGet, "/api/x", accept)
 		if got := w.Header().Get("Content-Encoding") == "gzip"; got != want {
@@ -120,6 +121,17 @@ func TestSomeAnswersAreNotCompressed(t *testing.T) {
 		if w.Code != c.status || w.Body.String() != c.body || w.Header().Get("Content-Encoding") == "gzip" {
 			t.Errorf("%s: code %d, header %v, %d bytes", name, w.Code, w.Header(), w.Body.Len())
 		}
+	}
+}
+
+// net/http would name the type of an untyped answer from its compressed bytes.
+func TestAnswersWithoutAContentTypeAreNotCompressed(t *testing.T) {
+	h := compressAnswers(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, large)
+	}))
+	w := serve(h, http.MethodGet, "/api/x", "gzip")
+	if w.Code != http.StatusOK || w.Header().Get("Content-Encoding") != "" || w.Body.String() != large {
+		t.Errorf("code %d, header %v, %d bytes", w.Code, w.Header(), w.Body.Len())
 	}
 }
 
