@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"bytes"
 	"errors"
+	"log"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -19,9 +21,33 @@ import (
 // long: go test -v printed 138 MB of them, and the CI runner stopped answering.
 func quietLogs(t *testing.T) {
 	t.Helper()
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.DiscardHandler))
-	t.Cleanup(func() { slog.SetDefault(previous) })
+	setLogger(t, slog.New(slog.DiscardHandler))
+}
+
+// setLogger makes logger the default for the test. That also redirects the log
+// package, which restoring the slog default does not undo.
+func setLogger(t *testing.T, logger *slog.Logger) {
+	t.Helper()
+	previous, writer, flags, prefix := slog.Default(), log.Writer(), log.Flags(), log.Prefix()
+	slog.SetDefault(logger)
+	t.Cleanup(func() {
+		slog.SetDefault(previous)
+		log.SetOutput(writer)
+		log.SetFlags(flags)
+		log.SetPrefix(prefix)
+	})
+}
+
+func TestQuietLogsGivesTheLogPackageItsOutputBack(t *testing.T) {
+	var logs bytes.Buffer
+	writer := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(writer) })
+	t.Run("quiet", quietLogs)
+	log.Print("still heard")
+	if !strings.Contains(logs.String(), "still heard") {
+		t.Fatalf("log output after quietLogs: %q", logs.String())
+	}
 }
 
 func manyPaths(n int) string {
