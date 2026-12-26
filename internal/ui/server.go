@@ -272,7 +272,7 @@ func (ui *Server) routes() http.Handler {
 		w.WriteHeader(http.StatusForbidden)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": "cross-origin request refused"})
 	}))
-	return protection.Handler(mux)
+	return protection.Handler(compressAnswers(mux))
 }
 
 func (ui *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
@@ -705,6 +705,10 @@ func addPVFields(entry map[string]interface{}, pvInfo *PVInfo) {
 	}
 }
 
+// maxAuditEntries is the most /api/audit answers with. The page's largest
+// choice is the same number (TestAuditViewOffersWhatTheServerAnswers).
+const maxAuditEntries = 1000
+
 func (ui *Server) handleAPIAudit(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
@@ -715,8 +719,8 @@ func (ui *Server) handleAPIAudit(w http.ResponseWriter, r *http.Request) {
 	if limitStr != "" {
 		if l, err := strconv.Atoi(limitStr); err == nil && l > 0 {
 			limit = l
-			if limit > 1000 {
-				limit = 1000
+			if limit > maxAuditEntries {
+				limit = maxAuditEntries
 			}
 		}
 	}

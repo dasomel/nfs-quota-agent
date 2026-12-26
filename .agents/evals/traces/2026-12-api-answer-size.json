@@ -1,0 +1,66 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-api-answer-size",
+  "task": "Issue #338, first group: the size of the API answers, the unpaged lists and the audit view's limit.",
+  "changeContext": {
+    "paths": [
+      "internal/ui/**",
+      "docs/**"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "internal/ui and docs only. GET answers are gzipped on request with the JSON unchanged; server-side paging rejected. The namespace bars use the existing pager. The Quota Policy claim lists are not paged: the CRD limits each to 20 items, below the smallest page. internal/quota, agent apply paths, charts and CI are unchanged."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "On an export of a6f0127, with a pass-through stub for the new middleware function, the new tests for compression, namespace paging and the audit limit failed. The guard tests (answers left uncompressed, the CRD claim bound) passed there, as expected.",
+      "evidence": [
+        "artifact:internal/ui/compress_test.go",
+        "artifact:internal/ui/dashboard_paging_test.go",
+        "artifact:internal/ui/server_test.go"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Measured with ANSWER_BENCH=1 on an Apple M4 Pro (darwin/arm64, go1.27.5), 20000 volumes, stubbed quota commands, five runs: /api/quotas 10672538 bytes plain and 876896 bytes gzipped; building and encoding took 1002, 1012, 1106, 1022, 1190 ms; compressing alone 10, 10, 10, 10, 11 ms. Build time, not transfer, dominates on a fast link and is not changed. The page offers 1000 audit entries, the server's bound.",
+      "evidence": [
+        "artifact:internal/ui/compress.go",
+        "artifact:internal/ui/dashboard.html",
+        "artifact:internal/ui/compress_bench_test.go"
+      ]
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "make fmt-check vet, GOOS=linux go vet, and go test -race -count=1 over ./internal/... and ./cmd/... pass.",
+      "scope": "Stubbed command runner and a fake PV list; the page runs against a stub DOM in Node. Nothing ran on a real quota-mounted host, over a real network or in a browser. golangci-lint was not installed.",
+      "evidence": [
+        "test:go-test-race-internal-cmd"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The group is implemented and tested against stubs; behaviour in a browser and on a real host is unverified.",
+      "evidence": [
+        "test:go-test-race-internal-cmd"
+      ]
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "The change is complete on branch perf/api-answer-size within the stated verification scope.",
+      "evidence": [
+        "artifact:internal/ui/compress.go"
+      ]
+    }
+  ]
+}

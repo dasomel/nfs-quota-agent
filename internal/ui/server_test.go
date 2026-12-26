@@ -1960,3 +1960,30 @@ func TestHandleAPIStatus_UnreadableBasePathIsAnError(t *testing.T) {
 		t.Fatalf("status = %d, body = %v, want 500 with an error", w.Code, resp)
 	}
 }
+
+// The audit view offers as many entries as /api/audit answers at most (#338).
+func TestAuditViewOffersWhatTheServerAnswers(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "audit.log")
+	line := `{"timestamp":"2026-01-01T00:00:00Z","action":"CREATE","success":true}` + "\n"
+	if err := os.WriteFile(logPath, []byte(strings.Repeat(line, 1500)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var got struct{ Total int }
+	w := httptest.NewRecorder()
+	(&Server{auditLogPath: logPath}).handleAPIAudit(w, httptest.NewRequest(http.MethodGet, "/api/audit?limit=100000", nil))
+	decodeJSON(t, w.Body, &got)
+
+	_, rest, ok := strings.Cut(dashboardHTML, `id="auditLimitFilter"`)
+	options, _, ok2 := strings.Cut(rest, "</select>")
+	if !ok || !ok2 {
+		t.Fatal("audit limit not found in the page")
+	}
+	largest := 0
+	for _, m := range regexp.MustCompile(`<option value="(\d+)"`).FindAllStringSubmatch(options, -1) {
+		n, _ := strconv.Atoi(m[1])
+		largest = max(largest, n)
+	}
+	if got.Total != 1000 || largest != got.Total {
+		t.Errorf("the server answers at most %d, the page asks for at most %d; want 1000 and 1000", got.Total, largest)
+	}
+}

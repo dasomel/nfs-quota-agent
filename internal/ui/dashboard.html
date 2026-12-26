@@ -986,8 +986,10 @@
                 </div>
             </div>
             <div id="namespace-summary-container" class="card" style="margin-bottom: 30px; display: none;">
-                <h2 class="card-title" data-i18n="usageByNamespace">Usage by Namespace</h2>
+                <h2 class="card-title" id="namespaceTitle" tabindex="-1" data-i18n="usageByNamespace">Usage by Namespace</h2>
+                <nav class="pager inset" id="pager-namespace-top" style="display:none"></nav>
                 <div id="namespace-summary-bars" style="display: flex; flex-direction: column; gap: 12px; margin-top: 16px;"></div>
+                <nav class="pager inset" id="pager-namespace" style="display:none"></nav>
             </div>
             <div id="dir-bar-chart-container" class="card" style="margin-bottom: 30px; display: none;">
                 <h2 class="card-title" data-i18n="dirUsageChartTitle">Top Directory Usage</h2>
@@ -1285,6 +1287,7 @@
                     <option value="100" selected>Last 100</option>
                     <option value="200">Last 200</option>
                     <option value="500">Last 500</option>
+                    <option value="1000">Last 1000</option>
                 </select>
                 <label class="filter-checkbox">
                     <input type="checkbox" id="auditFailsOnly" onchange="fetchAuditLogs()">
@@ -2550,6 +2553,8 @@
         const LISTS = {
             attention: { label: 'attentionTitle', heading: 'attentionTitle', redraw: () => renderAttention(),
                 body: 'attentionBody', id: q => q.pvName, name: q => q.pvcName ? q.namespace + '/' + q.pvcName : q.directory || q.pvName },
+            namespace: { label: 'usageByNamespace', heading: 'namespaceTitle', redraw: () => renderNamespaceSummary(measuredQuotas()),
+                body: 'namespace-summary-bars' },
             quota: { label: 'tableTitleQuotas', heading: 'quotasTitle', redraw: () => applyQuotaView(),
                 body: 'quotaTable', id: q => rowKey(q), name: q => q.directory || q.pvName },
             orphan: { label: 'tableTitleOrphans', heading: 'orphansTitle', redraw: () => showOrphans(),
@@ -2724,7 +2729,7 @@
             }
             const body = document.getElementById(LISTS[list].body);
             const box = list === 'attention' ? body.firstElementChild : body;
-            return Array.from((box && box.children) || []).filter(n => !(n.classList && n.classList.contains('file-list-row')));
+            return Array.from((box && box.children) || []).filter(n => !(n.classList && (n.classList.contains('file-list-row') || n.classList.contains('list-note'))));
         }
 
         // The index of the first of nodes below edge, the top of what is in view;
@@ -3358,10 +3363,15 @@
                 });
 
                 renderQuotaViews();
-                const measured = allQuotas.filter(q => q.usageKnown !== false);
+                const measured = measuredQuotas();
                 renderNamespaceSummary(measured);
                 drawDirBarChart(measured);
             }, restart);
+        }
+
+        // The volumes the charts add up.
+        function measuredQuotas() {
+            return allQuotas.filter(q => q.usageKnown !== false);
         }
 
         // Either source saying so is enough: they load on their own.
@@ -3634,14 +3644,21 @@
         function renderNamespaceSummary(quotas) {
             const container = document.getElementById('namespace-summary-container');
             const listDiv = document.getElementById('namespace-summary-bars');
-            if (!quotas || quotas.length === 0) {
+            // The pagers and the heading go with the card.
+            const hide = () => {
+                rescueFocus(container, document.getElementById('quotasTitle'));
+                pageRows('namespace', [], '');
                 container.style.display = 'none';
+            };
+            if (!quotas || quotas.length === 0) {
+                hide();
                 return;
             }
 
             if (quotas.some(noPVData) && !quotas.some(q => q.pvAsOf)) {
                 container.style.display = 'block';
-                listDiv.innerHTML = '<div class="secondary">' + esc(translations[currentLang].namespacePVUnknown) + '</div>';
+                pageRows('namespace', [], '');
+                setHTML(listDiv, '<div class="secondary">' + esc(translations[currentLang].namespacePVUnknown) + '</div>');
                 return;
             }
 
@@ -3659,15 +3676,15 @@
             }).sort((a, b) => b.used - a.used);
 
             if (nsList.length === 0) {
-                container.style.display = 'none';
+                hide();
                 return;
             }
 
             container.style.display = 'block';
 
             const at = carriedPV();
-            const note = at ? '<div class="secondary">' + esc(fillMessage('namespaceAsOf', { time: at.toLocaleTimeString() })) + '</div>' : '';
-            listDiv.innerHTML = note + nsList.map(ns => {
+            const note = at ? '<div class="secondary list-note">' + esc(fillMessage('namespaceAsOf', { time: at.toLocaleTimeString() })) + '</div>' : '';
+            setHTML(listDiv, note + pageRows('namespace', nsList, '').map(ns => {
                 const dict = translations[currentLang];
                 const known = !ns.unknown;
                 const usedStr = formatSize(ns.used) + (known ? '' : ' (' + esc(dict.apparentSize) + ')');
@@ -3690,7 +3707,7 @@
                         </div>
                     </div>
                 `;
-            }).join('');
+            }).join(''));
         }
 
         function renderQuotas(quotas) {
