@@ -1,0 +1,63 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-pv-outage-followups",
+  "task": "Issue #342: follow-ups to the dashboard's behaviour while PVs cannot be listed.",
+  "changeContext": {
+    "paths": [
+      "internal/ui/**",
+      "docs/**"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "The embedded page, its tests and the web UI guide only. Server Go code, internal/quota, internal/agent, charts and CI are unchanged. Path reuse during an outage, a proxy that starts stripping the header mid-session, Retry reloading quotas only and the stand-alone No PV wording are left in the issue."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "With the page of 8efe8c7, the new tests for a lost directory, the carried CSV row, an appearing directory and the dated time failed. The two tests for the empty-answer check passed there because the behaviour existed; each failed under a mutation of that behaviour. On 8efe8c7 an existing test already failed under the header mutation.",
+      "evidence": [
+        "artifact:internal/ui/pv_unknown_test.go"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "The page carries failed volumes whose directory has gone, keeps the status and unread limit of carried rows without counting them as current limits, shows an appearing directory as one row, and dates PV data from another day. Three existing tests that expected a failed volume's directory row to vanish in an outage were changed.",
+      "evidence": [
+        "artifact:internal/ui/dashboard.html",
+        "artifact:docs/web-ui.md"
+      ]
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "make fmt-check vet, GOOS=linux go vet, and go test -race -count=1 over ./internal/... and ./cmd/... pass.",
+      "scope": "Stubbed command runner and a fake PV list; the page runs against a stub DOM in Node. Nothing ran on a real quota-mounted host or in a browser.",
+      "evidence": [
+        "test:go-test-race-internal-cmd"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The five items are implemented and tested against a stub DOM; behaviour in a browser is unverified.",
+      "evidence": [
+        "test:go-test-race-internal-cmd"
+      ]
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "The change is complete on branch fix/pv-outage-followups within the stated verification scope.",
+      "evidence": [
+        "artifact:internal/ui/dashboard.html"
+      ]
+    }
+  ]
+}
