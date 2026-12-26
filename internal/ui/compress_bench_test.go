@@ -41,23 +41,19 @@ type mappedFiles struct {
 func (m mappedFiles) ProjectsFile() string { return m.projects }
 func (m mappedFiles) ProjidFile() string   { return m.projid }
 
-// TestAnswerSizeCost prints what /api/quotas costs with 20,000 volumes: the
-// real handler over that many directories, limits and PVs, with stubbed quota
-// commands and a fake PV list. It does not measure a filesystem or a network.
-//
-//	ANSWER_BENCH=1 go test -count=1 -v -run TestAnswerSizeCost ./internal/ui/
-func TestAnswerSizeCost(t *testing.T) {
-	if os.Getenv("ANSWER_BENCH") == "" {
-		t.Skip("set ANSWER_BENCH=1 to measure")
-	}
-	const n = 20000
-	base := t.TempDir()
+// answerVolumes is the number of volumes the measurements are made with.
+const answerVolumes = 20000
+
+// answerHandler is the real handler over n directories, limits and PVs.
+func answerHandler(tb testing.TB, n int) http.Handler {
+	tb.Helper()
+	base := tb.TempDir()
 	var report, projects, projid bytes.Buffer
 	list := &v1.PersistentVolumeList{}
 	for i := range n {
 		dir := fmt.Sprintf("ns%d-claim-%d", i%20, i)
 		if err := os.Mkdir(filepath.Join(base, dir), 0o750); err != nil {
-			t.Fatal(err)
+			tb.Fatal(err)
 		}
 		fmt.Fprintf(&report, "#%d %d 0 1048576 00\n", i+1, i*7%1048576)
 		fmt.Fprintf(&projects, "%d:%s\n", i+1, filepath.Join(base, dir))
@@ -73,16 +69,29 @@ func TestAnswerSizeCost(t *testing.T) {
 			Status: v1.PersistentVolumeStatus{Phase: v1.VolumeBound},
 		})
 	}
-	mapped := mappedFiles{&fakeAgent{}, filepath.Join(t.TempDir(), "projects"), filepath.Join(t.TempDir(), "projid")}
+	mapped := mappedFiles{&fakeAgent{}, filepath.Join(tb.TempDir(), "projects"), filepath.Join(tb.TempDir(), "projid")}
 	for path, data := range map[string][]byte{mapped.projects: projects.Bytes(), mapped.projid: projid.Bytes()} {
 		if err := os.WriteFile(path, data, 0o600); err != nil {
-			t.Fatal(err)
+			tb.Fatal(err)
 		}
 	}
-	t.Cleanup(quota.SetCommandRunnerForTesting(xfsVolumes{report.Bytes()}))
+	tb.Cleanup(quota.SetCommandRunnerForTesting(xfsVolumes{report.Bytes()}))
 	srv := hooked(func(context.Context) (*v1.PersistentVolumeList, error) { return list, nil })
 	srv.basePath, srv.agent = base, mapped
-	h := srv.routes()
+	return srv.routes()
+}
+
+// TestAnswerSizeCost prints what /api/quotas costs with 20,000 volumes: the
+// real handler over that many directories, limits and PVs, with stubbed quota
+// commands and a fake PV list. It does not measure a filesystem or a network.
+//
+//	ANSWER_BENCH=1 go test -count=1 -v -run TestAnswerSizeCost ./internal/ui/
+func TestAnswerSizeCost(t *testing.T) {
+	if os.Getenv("ANSWER_BENCH") == "" {
+		t.Skip("set ANSWER_BENCH=1 to measure")
+	}
+	const n = answerVolumes
+	h := answerHandler(t, n)
 
 	ms := func(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }
 	get := func(accept string) ([]byte, time.Duration) {
@@ -118,5 +127,23 @@ func TestAnswerSizeCost(t *testing.T) {
 			line += fmt.Sprintf(" | %s alone %.0f ms, %d bytes", level.name, ms(time.Since(start)), out.Len())
 		}
 		t.Log(line)
+	}
+}
+
+// BenchmarkQuotasAnswer is the same request without the client's encoding, for
+// profiles and allocations per request.
+//
+//	ANSWER_BENCH=1 go test -run '^$' -bench QuotasAnswer -benchmem ./internal/ui/
+func BenchmarkQuotasAnswer(b *testing.B) {
+	if os.Getenv("ANSWER_BENCH") == "" {
+		b.Skip("set ANSWER_BENCH=1 to measure")
+	}
+	h := answerHandler(b, answerVolumes)
+	serve(h, http.MethodGet, "/api/quotas", "") // lists the PVs and warms the caches
+	b.ReportAllocs()
+	for b.Loop() {
+		if w := serve(h, http.MethodGet, "/api/quotas", ""); w.Code != http.StatusOK {
+			b.Fatalf("status %d: %s", w.Code, w.Body)
+		}
 	}
 }
