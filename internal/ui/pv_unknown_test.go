@@ -185,6 +185,7 @@ assert.ok(html('namespace-summary-bars').includes('team-a'));
 // An empty list is not "no volumes".
 document.getElementById('quotaTable').innerHTML = '';
 sourceState('quotas').okAt = null; allQuotas = [];
+lastPV = { at: null, byPath: new Map(), noDirectory: [] };
 api['/api/quotas'] = emptyUnread; api['/api/status'] = status(false);
 await load();
 assert.ok(!html('quotaTable').includes('No quotas found') && html('quotaTable').includes('PV information could not be read'), html('quotaTable'));
@@ -292,10 +293,10 @@ assert.ok(visible('limitsNoticeBox') && visible('pvNoticeBox'));
 
 func TestPageFollowsRemovalOfEveryDirectoryWhilePVsCannotBeListed(t *testing.T) {
 	runRefreshPage(t, pvRows+`
-up(); await load();
+up(); api['/api/quotas'] = [listed[1]]; await load();
 api['/api/quotas'] = emptyUnread; api['/api/status'] = status(false);
 await load();
-assert.ok(!html('quotaTable').includes('pv-one') && html('quotaTable').includes('PV information could not be read'), html('quotaTable'));
+assert.ok(!html('quotaTable').includes('pv-two') && html('quotaTable').includes('PV information could not be read'), html('quotaTable'));
 assert.strictEqual(text('okCount'), '0');
 assert.strictEqual(text('failedCount'), '-');
 assert.ok(visible('pvNoticeBox') && !/as of/.test(text('pvNotice')), text('pvNotice'));
@@ -501,9 +502,9 @@ const loading = load();
 await settle();
 slow.release();
 await loading;
-assert.ok(!html('quotaTable').includes('No quotas found') && html('quotaTable').includes('PV information could not be read'), html('quotaTable'));
+assert.ok(!html('quotaTable').includes('No quotas found') && html('quotaTable').includes('pv-one') && !html('quotaTable').includes('pv-two'), html('quotaTable'));
 assert.ok(visible('pvNoticeBox') && !html('attentionBody').includes('Nothing needs attention'), html('attentionBody'));
-assert.strictEqual(text('failedCount'), '-');
+assert.ok(/^1 \(as of/.test(text('failedCount')), text('failedCount'));
 // What was last known is still there for rows that come back.
 down(); await load();
 assert.ok(html('quotaTable').includes('pv-one') && /^1 \(as of/.test(text('failedCount')), html('quotaTable'));
@@ -522,5 +523,154 @@ document.getElementById('selectAllOrphans').focus();
 api['/api/orphans'] = () => [500, { error: 'boom' }];
 await fetchOrphans();
 assert.strictEqual(document.activeElement, document.getElementById('orphansTitle'));
+`)
+}
+
+// A failed volume that had a directory row loses the directory during an
+// outage. The server then has no row for it, which must not read as resolved.
+func TestPageKeepsAFailedVolumeWhoseDirectoryGoesWhilePVsCannotBeListed(t *testing.T) {
+	runRefreshPage(t, tableNodes+pvRows+`
+const find = nodes('quotaTable');
+let csv = '';
+downloadCSV = c => { csv = c; };
+up(); await load();
+find('focus', 'row:' + rowKey(listed[0])).focus();
+
+api['/api/quotas'] = [unread[1]]; api['/api/status'] = status(false);
+for (let i = 0; i < 2; i++) { // a later refresh neither loses nor doubles it
+  await load();
+  assert.ok(/^1 \(as of .*\d.*\)$/.test(text('failedCount')), text('failedCount'));
+  assert.ok(/1 \(as of .*\) failed/i.test(text('attentionCounts')), text('attentionCounts'));
+  toggleStateFilter('failed');
+  const table = html('quotaTable');
+  assert.ok(table.split('>pv-one</span>').length === 2 && table.includes('as of') && !table.includes('pv-two') && !table.includes('expandable-row'), table);
+  clearFilters();
+}
+assert.ok(document.activeElement && document.activeElement !== document.body);
+exportQuotasCSV();
+assert.ok(/\none,\/x\/one,pv-one,claim-one,team-a,-,-,-,No quota,failed,as of /.test(csv), csv);
+
+// A directory that goes with a volume that had not failed stays gone.
+api['/api/quotas'] = emptyUnread;
+await load();
+assert.ok(html('quotaTable').includes('pv-one') && !html('quotaTable').includes('pv-two'), html('quotaTable'));
+
+api['/api/quotas'] = [listed[1]]; api['/api/status'] = status(true);
+await load();
+assert.ok(!html('quotaTable').includes('pv-one') && text('failedCount') === '0', html('quotaTable'));
+`)
+}
+
+// What a carried row says is what the healthy answer said about that volume.
+func TestPageCSVOfCarriedRowsMatchesTheHealthyOne(t *testing.T) {
+	runRefreshPage(t, pvRows+`
+const noLimit = { limitKnown: false, status: 'unknown', quota: null, quotaStr: '-', usedPct: null };
+const lost = row(Object.assign({ pvName: 'pv-lost', pvcName: 'claim-lost', namespace: 'team-a', directory: 'lost', path: '/x/lost',
+  usageKnown: false, sharedPath: false, used: 0, usedStr: '-', quotaStatus: 'failed', quotaStatusReason: 'EnforcementFailed' }, noLimit));
+const one = Object.assign({}, listed[0], noLimit);
+let csv = '';
+downloadCSV = c => { csv = c; };
+const line = name => csv.split('\n').find(l => l.startsWith(name + ','));
+api['/api/quotas'] = [one, lost]; api['/api/status'] = status(true);
+await load();
+exportQuotasCSV();
+const healthy = line('lost');
+assert.ok(healthy.endsWith(',-,unknown,unknown,Failed,failed'), healthy);
+
+// The limits of the outage answer are readable; the carried ones were not.
+api['/api/quotas'] = [unread[1]]; api['/api/status'] = status(false);
+await load();
+exportQuotasCSV();
+assert.strictEqual(line('lost').replace(/,as of [^,]*$/, ''), healthy);
+assert.ok(line('one').includes(',-,unknown,unknown,Failed,failed,as of '), line('one'));
+assert.ok(!visible('limitsNoticeBox') && text('okCount') === '1', text('okCount'));
+`)
+}
+
+// A directory that turns up where a carried volume has none is that volume's.
+func TestPageShowsOneRowWhenACarriedVolumesDirectoryAppears(t *testing.T) {
+	runRefreshPage(t, tableNodes+pvRows+`
+const find = nodes('quotaTable');
+const noDir = pv => row({ pvName: pv, pvcName: 'claim-' + pv, namespace: 'team-a', directory: 'lost', path: '/x/lost',
+  usageKnown: false, sharedPath: true, used: 0, usedStr: '-', quota: 0, quotaStr: '-', usedPct: 0, status: 'no_quota',
+  quotaStatus: 'failed', quotaStatusReason: 'EnforcementFailed' });
+api['/api/quotas'] = [listed[1], noDir('pv-first'), noDir('pv-second')]; api['/api/status'] = status(true);
+await load();
+const fresh = Object.assign(row({ directory: 'lost', path: '/x/lost', used: 7, usedStr: '7 B' }), noPV);
+// The keyboard is on the carried row, which is about to become the other one.
+find('focus', 'copy:' + rowKey(noDir('pv-first'))).focus();
+api['/api/quotas'] = [unread[1], fresh]; api['/api/status'] = status(false);
+await load();
+assert.strictEqual(document.activeElement, document.getElementById('tab-quotas'));
+const rows = () => html('quotaTable').split('<tr ').filter(r => r.includes('>lost</span>'));
+const merged = () => rows().filter(r => r.includes('7 B'));
+assert.strictEqual(rows().length, 2, html('quotaTable')); // the directory, and the other PV on it
+assert.ok(merged().length === 1 && merged()[0].includes('pv-first') && merged()[0].includes('as of') && merged()[0].replace(/<wbr>/g, '').includes('EnforcementFailed')
+  && !html('quotaTable').includes('PV unknown'), html('quotaTable'));
+assert.ok(/^2 \(as of/.test(text('failedCount')), text('failedCount'));
+
+// The row is keyed by its path, so it stays the same across refreshes.
+const key = rowKey({ path: '/x/lost' });
+api[filesURL('/x/lost')] = files('kept-file');
+await toggleFileList(openRow('/x/lost', '', 0));
+find('focus', 'row:' + key).focus();
+await load(); await settle();
+assert.ok(openRows.quota.has(key) && document.activeElement.dataset.focus === 'row:' + key);
+api['/api/quotas'] = [listed[1], Object.assign({}, noDir('pv-first'), { usageKnown: true, used: 7, usedStr: '7 B' }), noDir('pv-second')];
+api['/api/status'] = status(true);
+await load(); await settle();
+assert.ok(openRows.quota.has(key) && document.activeElement.dataset.focus === 'row:' + key);
+assert.strictEqual(rows().length, 2, html('quotaTable'));
+`)
+}
+
+// Once the header has arrived, its absence is the answer.
+func TestPageTakesAMissingHeaderAsKnownOnceItHasArrived(t *testing.T) {
+	runRefreshPage(t, pvRows+`
+api['/api/quotas'] = emptyUnread;
+await fetchQuotas();
+assert.ok(visible('pvNoticeBox'));
+const before = count('/api/status');
+api['/api/quotas'] = [];
+await fetchQuotas();
+assert.strictEqual(count('/api/status'), before);
+assert.ok(html('quotaTable').includes('No quotas found') && !visible('pvNoticeBox'), html('quotaTable'));
+`)
+}
+
+func TestPageKeepsRowsWhenTheStatusCheckOfAnEmptyAnswerFails(t *testing.T) {
+	runRefreshPage(t, pvRows+`
+up(); await load();
+const table = html('quotaTable');
+api['/api/quotas'] = [];
+fail('/api/status', 'status-broke');
+await fetchQuotas();
+assert.strictEqual(html('quotaTable'), table);
+assert.ok(shown('quotasError') && text('quotasError').includes('status-broke'), text('quotasError'));
+`)
+}
+
+// A time of day alone would pass yesterday's data off as today's.
+func TestPageDatesPVDataFromAnotherDay(t *testing.T) {
+	runRefreshPage(t, pvRows+`
+const RealDate = Date;
+let now = new RealDate(2026, 0, 2, 23, 50).getTime();
+globalThis.Date = class extends RealDate { constructor(...a) { super(...(a.length ? a : [now])); } };
+const at = new RealDate(now);
+let csv = '';
+downloadCSV = c => { csv = c; };
+up(); await load();
+down(); await load();
+const day = at.toLocaleDateString();
+assert.ok(text('failedCount') === '1 (as of ' + at.toLocaleTimeString() + ')', text('failedCount'));
+now += 20 * 60 * 1000;
+await load();
+for (const got of [text('failedCount'), text('pvNotice'), html('quotaTable'), html('attentionBody'), html('namespace-summary-bars')]) {
+  assert.ok(got.includes(day) && got.includes(at.toLocaleTimeString()), got);
+}
+exportQuotasCSV();
+assert.ok(csv.includes(day), csv);
+toggleLanguage(); await settle();
+assert.ok(text('failedCount').includes(day) && text('failedCount').includes('기준'), text('failedCount'));
 `)
 }

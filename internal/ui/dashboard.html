@@ -3301,8 +3301,10 @@
         // which hid fresh usage and limits; showing the answer as it is, which
         // drops the names an operator needs during an outage. Cost: a PV changed
         // during the outage shows its old data, so marked. A failed volume with
-        // no directory has no row in such an answer, so its last row is carried
-        // over whole: dropping it would read as a failure that was resolved.
+        // no directory has no row in such an answer, whether it had none before
+        // or lost it since, so its last row is carried over: dropping it would
+        // read as a failure that was resolved. A directory that appears at its
+        // path takes those PV fields instead of standing beside it.
         const PV_FIELDS = ['pvStatus', 'pvName', 'pvPhase', 'pvcName', 'namespace', 'isBound', 'quotaStatus',
             'quotaStatusReason', 'enforcedLimitBytes', 'enforcedLimitStr'];
         let pvUnread = false;
@@ -3313,21 +3315,36 @@
                     noDirectory: rows.filter(q => q.usageKnown === false) };
                 return rows;
             }
+            // Of several volumes without a directory on one path, the first by
+            // name gets the directory, as in the server's answer.
+            const without = new Map([...lastPV.noDirectory].reverse().map(q => [q.path, q]));
+            const taken = new Set();
+            const paths = new Set();
             // The rows are this answer's own, so they are filled in place.
             for (const q of rows) {
-                const last = lastPV.byPath.get(q.path);
+                paths.add(q.path);
+                const last = lastPV.byPath.get(q.path) || without.get(q.path);
                 if (!last) continue;
+                taken.add(last);
                 q.pvAsOf = lastPV.at;
                 for (const field of PV_FIELDS) q[field] = last[field];
             }
-            // Without limitKnown: an old unread limit says nothing about this answer's.
-            return rows.concat(lastPV.noDirectory.map(q =>
-                ({ ...q, status: 'no_quota', limitKnown: undefined, pvAsOf: lastPV.at })));
+            // A failed volume whose directory has gone since, in the shape the
+            // server gives a volume without one.
+            const gone = [...lastPV.byPath.values()].filter(q => q.quotaStatus === 'failed' && !paths.has(q.path)).map(q => {
+                const unread = q.limitKnown === false;
+                return { ...q, usageKnown: false, sharedPath: false, used: 0, usedStr: '-', quota: unread ? null : 0,
+                    quotaStr: '-', usedPct: unread ? null : 0, status: unread ? 'unknown' : 'no_quota' };
+            });
+            return rows.concat(lastPV.noDirectory.filter(q => !taken.has(q)).concat(gone)
+                .map(q => ({ ...q, pvAsOf: lastPV.at })));
         }
 
         // Neither said by the answer nor remembered.
         const noPVData = q => q.pvKnown === false && !q.pvAsOf;
-        const asOf = time => fillMessage('pvAsOf', { time: time.toLocaleTimeString() });
+        // With the date once it is not today's.
+        const pvTime = time => time.toDateString() === new Date().toDateString() ? time.toLocaleTimeString() : time.toLocaleString();
+        const asOf = time => fillMessage('pvAsOf', { time: pvTime(time) });
         // The time of the PV data carried over, if any of it is on screen.
         const carriedPV = () => (allQuotas.some(q => q.pvAsOf) ? lastPV.at : null);
         // The mark beside a figure that counts carried-over data.
@@ -3376,7 +3393,10 @@
 
         // Either source saying so is enough: they load on their own.
         function limitsUnknown() {
-            return !quotaReport.available || allQuotas.some(q => q.limitKnown === false);
+            // A carried row without a directory keeps what was unread then,
+            // which says nothing about this answer's limits.
+            return !quotaReport.available ||
+                allQuotas.some(q => q.limitKnown === false && !(q.pvAsOf && q.usageKnown === false));
         }
 
         function usedText(q) {
@@ -3413,7 +3433,7 @@
             const dict = translations[currentLang];
             const at = carriedPV();
             setText(document.getElementById('pvNotice'), !pvUnread ? ''
-                : at ? fillMessage('pvStale', { time: at.toLocaleTimeString() }) : dict.pvUnreadable);
+                : at ? fillMessage('pvStale', { time: pvTime(at) }) : dict.pvUnreadable);
             const box = document.getElementById('pvNoticeBox');
             if (!pvUnread) rescueFocus(box, document.getElementById('quotasTitle'));
             box.style.display = pvUnread ? '' : 'none';
@@ -3683,7 +3703,7 @@
             container.style.display = 'block';
 
             const at = carriedPV();
-            const note = at ? '<div class="secondary list-note">' + esc(fillMessage('namespaceAsOf', { time: at.toLocaleTimeString() })) + '</div>' : '';
+            const note = at ? '<div class="secondary list-note">' + esc(fillMessage('namespaceAsOf', { time: pvTime(at) })) + '</div>' : '';
             setHTML(listDiv, note + pageRows('namespace', nsList, '').map(ns => {
                 const dict = translations[currentLang];
                 const known = !ns.unknown;
