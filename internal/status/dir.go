@@ -19,6 +19,7 @@ package status
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -146,6 +147,64 @@ func recordedRoot(basePath string, limits map[string]uint64) (string, bool) {
 	return slices.Min(roots), true
 }
 
+// volumeDirs is the directories the report, or the projects file in mapped,
+// shows to be volumes, whose contents are their data and are not listed.
+//
+// D3 (#338): listing every directory to look for subdirectories cost time by
+// the file, and showed a volume's own subdirectories as volumes. A directory
+// with such a path directly below it is left out, since it holds volumes. So
+// is a btrfs subvolume without a limit: the report has every subvolume. Cost:
+// under a directory that has a limit and no volume below it in the report, a
+// directory without a limit of its own gets no row. Escape hatch: remove the
+// parent's limit, or give the directory below one.
+func volumeDirs(fsType string, quotaMap, usageMap, mapped map[string]uint64) map[string]bool {
+	named := []map[string]uint64{quotaMap, usageMap, mapped}
+	if fsType == "btrfs" {
+		named = []map[string]uint64{quotaMap}
+	}
+	volumes := make(map[string]bool, len(quotaMap))
+	for _, paths := range named {
+		for path := range paths {
+			volumes[path] = true
+		}
+	}
+	for _, paths := range []map[string]uint64{quotaMap, usageMap, mapped} {
+		for path := range paths {
+			delete(volumes, filepath.Dir(path))
+		}
+	}
+	return volumes
+}
+
+// dirBatch is how many directory entries subDirectories holds at a time.
+const dirBatch = 256
+
+// subDirectories returns dir's subdirectories that are not hidden. It reads in
+// batches and does not sort, so memory does not grow with the files in dir.
+func subDirectories(dir string) ([]string, error) {
+	f, err := os.Open(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+
+	var subDirs []string
+	for {
+		entries, err := f.ReadDir(dirBatch)
+		for _, entry := range entries {
+			if entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") {
+				subDirs = append(subDirs, filepath.Join(dir, entry.Name()))
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return subDirs, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+}
+
 // ReadDirUsages is GetDirUsages that also says why the limits could not be
 // read, nil when they were. A directory whose limit is not known is then marked
 // LimitUnknown: all of them, unless the error is Partial.
@@ -205,6 +264,18 @@ func ReadDirUsages(basePath, fsType, projectsFile, projidFile string) (usages []
 				root, basePath)}
 		}
 	}
+	// Which directories are volumes is kept when their limits are not: the
+	// report names them before it is dropped below, and without a report the
+	// projects file still does.
+	mapped := make(map[string]uint64)
+	if unknown != nil && (fsType == "xfs" || fsType == "ext4") {
+		// An unreadable file names none.
+		projects, _ := quota.ReadProjectsFile(projectsFile)
+		for _, path := range projects {
+			mapped[path] = 0
+		}
+	}
+	volumes := volumeDirs(fsType, quotaMap, usageMap, mapped)
 	if unknown != nil && !unknown.Partial {
 		// Continue without quota info
 		quotaMap = make(map[string]uint64)
@@ -235,25 +306,20 @@ func ReadDirUsages(basePath, fsType, projectsFile, projidFile string) (usages []
 		}
 
 		dirPath := filepath.Join(basePath, name)
-
-		// Check if this is a namespace directory (contains subdirectories)
-		subEntries, err := os.ReadDir(dirPath)
-		if err == nil {
-			hasSubDirs := false
-			for _, subEntry := range subEntries {
-				if subEntry.IsDir() && !strings.HasPrefix(subEntry.Name(), ".") {
-					hasSubDirs = true
-					// Add nested directory
-					subDirPath := filepath.Join(dirPath, subEntry.Name())
-					quotaDirs[subDirPath] = true
-				}
-			}
-			// If no subdirs, this might be a flat PVC directory
-			if !hasSubDirs {
-				quotaDirs[dirPath] = true
-			}
-		} else {
+		if volumes[dirPath] {
 			quotaDirs[dirPath] = true
+			continue
+		}
+
+		// A namespace directory's subdirectories are the rows; a directory
+		// without any might be a flat PVC directory and is the row itself.
+		subDirs, err := subDirectories(dirPath)
+		if err != nil || len(subDirs) == 0 {
+			quotaDirs[dirPath] = true
+			continue
+		}
+		for _, subDirPath := range subDirs {
+			quotaDirs[subDirPath] = true
 		}
 	}
 
@@ -324,8 +390,9 @@ func GetReportedUsage(basePath, fsType, projectsFile, projidFile string) (map[st
 
 // GetDirUsagesStrict is GetDirUsages' sibling for the shrink guard's
 // brownfield snapshot ONLY (internal/agent's
-// primeAppliedQuotasFromDiskOnce) -- no other caller should use it. Same
-// directory-discovery walk as GetDirUsages, but "strict" in two ways:
+// primeAppliedQuotasFromDiskOnce) -- no other caller should use it. Its
+// discovery lists every directory, volumes too (no D3), and it is "strict" in
+// two ways:
 //
 //  1. A quota-report failure is returned to the caller instead of being
 //     swallowed into an empty quotaMap/usageMap -- see GetReportedUsage's
