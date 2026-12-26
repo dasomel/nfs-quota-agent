@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -497,7 +499,7 @@ assert.deepStrictEqual(heading.scrolled, { block: 'start', behavior: 'instant' }
 assert.strictEqual(document.activeElement, above('next'), 'the same control of the same pager');
 assert.deepStrictEqual(above('next').scrolled, { block: 'nearest', behavior: 'instant' });
 goToPage(above('first'));
-assert.ok(below('next'));
+assert.strictEqual(document.activeElement, above('next'), 'first is disabled on page 1');
 above('last').focus();
 goToPage(above('last'));
 assert.strictEqual(document.activeElement, above('prev'), 'last is disabled on the last page');
@@ -840,6 +842,85 @@ for (const lang of ['en', 'ko']) {
 	for _, rule := range []string{`\.pager-page-short \{[^}]*display: inline`, `\.pager-page-full, \.pager-size-text \{[^}]*position: absolute`} {
 		if !regexp.MustCompile(rule).MatchString(narrow) {
 			t.Errorf("no narrow layout rule %s", rule)
+		}
+	}
+}
+
+const namespacePage = `
+const namespaces = n => volumes(n, i => ({ namespace: 'ns' + pad(i), used: n - i, quota: 2 * n }));
+const bars = () => [...html('namespace-summary-bars').matchAll(/<strong>(ns\d+)<\/strong>/g)].map(m => m[1]);
+const ns = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => 'ns' + pad(from + i));
+`
+
+// #338: the namespace bars are a page of the list, still largest first.
+func TestNamespaceBarsArePaged(t *testing.T) {
+	runPagingPage(t, namespacePage+`
+api['/api/quotas'] = namespaces(60);
+await fetchQuotas();
+assert.deepStrictEqual(bars(), ns(0, 49));
+for (const end of ['namespace-top', 'namespace']) assert.ok(pagerShown(end) && pager(end).includes('1–50 of 60'), end + pager(end));
+go('namespace', 'next');
+assert.deepStrictEqual(bars(), ns(50, 59));
+assert.strictEqual(text('okCount'), '60');
+assert.ok(text('pageAnnounce').includes('Usage by Namespace') && text('pageAnnounce').includes('2 of 2'), text('pageAnnounce'));
+// A refresh keeps the page.
+await fetchQuotas();
+assert.deepStrictEqual(bars(), ns(50, 59));
+resize('namespace', 25);
+assert.deepStrictEqual(bars(), ns(50, 59));
+assert.ok(pager('namespace').includes('Page 3 of 3'), pager('namespace'));
+api['/api/quotas'] = namespaces(3);
+await fetchQuotas();
+assert.ok(!pagerShown('namespace') && !pagerShown('namespace-top'));
+assert.deepStrictEqual(bars(), ns(0, 2));
+`)
+}
+
+func TestNamespacePagerNeverDropsTheKeyboard(t *testing.T) {
+	runPagingPage(t, namespacePage+`
+const button = controls('namespace-top', 'namespace');
+const box = document.getElementById('namespace-summary-container');
+box.contains = n => document.getElementById('pager-namespace-top').contains(n);
+api['/api/quotas'] = namespaces(60);
+await fetchQuotas();
+const press = to => { button(to).focus(); goToPage(button(to)); return document.activeElement; };
+assert.strictEqual(press('next'), button('prev'), 'next is disabled on the last page');
+assert.strictEqual(press('first'), button('next'));
+api['/api/quotas'] = namespaces(3);
+await fetchQuotas();
+assert.strictEqual(document.activeElement, document.getElementById('namespaceTitle'));
+api['/api/quotas'] = namespaces(60);
+await fetchQuotas();
+button('next').focus();
+// The whole card goes with the last volume.
+api['/api/quotas'] = [];
+await fetchQuotas();
+assert.strictEqual(box.style.display, 'none');
+assert.strictEqual(document.activeElement, document.getElementById('quotasTitle'));
+`)
+	if !strings.Contains(dashboardHTML, `id="namespaceTitle" tabindex="-1"`) {
+		t.Error("the namespace heading cannot take the keyboard")
+	}
+}
+
+// Why the claim lists of a Quota Policy have no pager: the CRD bounds each
+// below the smallest page. Raising that bound has to bring paging with it.
+func TestClaimListsAreBoundedBelowThePageSize(t *testing.T) {
+	crd, err := os.ReadFile("../../charts/nfs-quota-agent/crds/quota.nfs.io_quotapolicies.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"failingClaims", "driftedClaims"} {
+		block := regexp.MustCompile(`(?s)\n              ` + field + `:\n(.*?)\n                type: array`).FindSubmatch(crd)
+		if block == nil {
+			t.Fatalf("%s not found in the CRD", field)
+		}
+		limit := regexp.MustCompile(`maxItems: (\d+)`).FindSubmatch(block[1])
+		if limit == nil {
+			t.Fatalf("%s is unbounded", field)
+		}
+		if n, _ := strconv.Atoi(string(limit[1])); n > 25 {
+			t.Errorf("%s holds up to %d, more than the smallest page", field, n)
 		}
 	}
 }
