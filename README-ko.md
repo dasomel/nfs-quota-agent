@@ -1230,6 +1230,7 @@ PV(share가 없는 CSI PV)는 모든 노드가 `failed`(`EnforcementFailed`)로 
 | `NFSQuotaSyncStale` | `syncStaleSeconds`(기본값: 동기화 주기 10회) 동안 성공한 전체 동기화가 없거나 아직 한 번도 없음(HA standby 제외) | 5m | warning |
 | `NFSQuotaVerificationFailing` | 최근 15분 내 read-back 불일치 | 1m | warning |
 | `NFSQuotaUsageSampleStale` | `syncStaleSeconds` 동안 완료된 사용량 샘플이 없거나 아직 한 번도 없음(HA standby 제외) | 5m | warning |
+| `NFSQuotaLimitsUnknown` | 한도를 읽지 못함(HA standby 제외) | 15m | warning |
 
 유지 시간은 `syncStaleSeconds` 설정 여부와 관계없이 300초와 동기화 주기 2회 중 큰
 값입니다. `config.syncInterval`을 정수 h/m/s로 쓰지 않았다면 300초와

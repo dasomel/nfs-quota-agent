@@ -130,10 +130,49 @@ tests:
         values: '1x30'
       - series: 'nfs_quota_agent_verification_failures_total'
         values: '0x30'
+      - series: 'nfs_quota_report_available'
+        values: '0x30'
     promql_expr_test:
       - expr: ALERTS{alertstate="firing"}
         eval_time: 20m
         exp_samples: []
+
+  - name: unread limits fire after 15m, read ones and a standby do not
+    interval: 1m
+    input_series:
+      - series: 'nfs_quota_report_available{instance="unread"}'
+        values: '0x30'
+      - series: 'nfs_quota_agent_ha_active{instance="unread"}'
+        values: '1x30'
+      - series: 'nfs_quota_report_available{instance="read"}'
+        values: '1x30'
+      - series: 'nfs_quota_agent_ha_active{instance="read"}'
+        values: '1x30'
+      - series: 'nfs_quota_report_available{instance="standby"}'
+        values: '0x30'
+      - series: 'nfs_quota_agent_ha_active{instance="standby"}'
+        values: '0x30'
+      # Unread from 0m to 19m, read again from 20m.
+      - series: 'nfs_quota_report_available{instance="recovered"}'
+        values: '0x19 1x10'
+      - series: 'nfs_quota_agent_ha_active{instance="recovered"}'
+        values: '1x30'
+    promql_expr_test:
+      - expr: ALERTS{alertname="NFSQuotaLimitsUnknown",alertstate="firing"}
+        eval_time: 14m
+        exp_samples: []
+      - expr: ALERTS{alertname="NFSQuotaLimitsUnknown",alertstate="firing"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="NFSQuotaLimitsUnknown",alertstate="firing",instance="recovered",severity="warning"}'
+            value: 1
+          - labels: 'ALERTS{alertname="NFSQuotaLimitsUnknown",alertstate="firing",instance="unread",severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="NFSQuotaLimitsUnknown",alertstate="firing"}
+        eval_time: 20m
+        exp_samples:
+          - labels: 'ALERTS{alertname="NFSQuotaLimitsUnknown",alertstate="firing",instance="unread",severity="warning"}'
+            value: 1
 
   - name: a read-back verification failure fires
     interval: 1m

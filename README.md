@@ -1249,6 +1249,7 @@ With `metrics.prometheusRule.enabled=true` the chart defines these alerts:
 | `NFSQuotaSyncStale` | no full sync succeeded for `syncStaleSeconds` (default 10 sync intervals), or none yet (not on an HA standby) | 5m | warning |
 | `NFSQuotaVerificationFailing` | a read-back did not match in the last 15m | 1m | warning |
 | `NFSQuotaUsageSampleStale` | no usage sample completed for `syncStaleSeconds`, or none yet (not on an HA standby) | 5m | warning |
+| `NFSQuotaLimitsUnknown` | the limits could not be read (not on an HA standby) | 15m | warning |
 
 The hold time is the larger of 300s and 2 sync intervals, whether or not
 `syncStaleSeconds` is set. If `config.syncInterval` is not written in whole

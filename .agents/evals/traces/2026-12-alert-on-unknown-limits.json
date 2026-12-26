@@ -1,0 +1,65 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-alert-on-unknown-limits",
+  "task": "Issue #340, Alerting item: ship a chart alert for limits that cannot be read (nfs_quota_report_available == 0 for 15m on the active replica), with a promtool case.",
+  "changeContext": {
+    "paths": [
+      "charts/**",
+      "hack/**",
+      "docs/**",
+      "README.md",
+      "README-ko.md"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "One PrometheusRule alert, its promtool case and docs. No Go code, RBAC, privileged setting, DaemonSet, values key or chart version change. Not done: the other items of issue #340."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "With the NFSQuotaLimitsUnknown rule removed from a scratch copy of the rendered rules (the chart as on 8467b65), promtool failed the new case: no alert at 15m or 20m. The rule was written before the case; this run was made afterwards.",
+      "evidence": [
+        "artifact:hack/prometheusrule_test.yaml"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "The chart ships NFSQuotaLimitsUnknown: nfs_quota_report_available == 0 and nfs_quota_agent_ha_active == 1, for 15m, severity warning. Both gauges are exported without metric labels, so the and matches per target.",
+      "evidence": [
+        "artifact:charts/nfs-quota-agent/templates/prometheusrule.yaml"
+      ]
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "make helm-lint helm-rbac-check helm-auth-check helm-alerts-check helm-schema-test (456 passed), helm-rules-test REQUIRE_PROMTOOL=1 (promtool 3.17.0, SUCCESS), ci-selftest (90 tests), fmt-check and vet passed; 235 doc citations valid. Scratch mutants (rule removed, for 10m, for 20m, standby condition dropped) each failed promtool.",
+      "scope": "Rendered chart and promtool synthetic series. Not loaded into a real Prometheus or cluster.",
+      "evidence": [
+        "test:helm-rules-test"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The alert item is implemented and unit-tested with promtool; firing on a real cluster is unverified.",
+      "evidence": [
+        "test:helm-rules-test"
+      ]
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "The alert, its promtool case and the docs are on branch fix/alert-on-unknown-limits; the lead re-ran the checks and committed them after the author's commit command was denied.",
+      "evidence": [
+        "artifact:charts/nfs-quota-agent/templates/prometheusrule.yaml"
+      ]
+    }
+  ]
+}

@@ -78,17 +78,7 @@ ls -l /etc/projects /etc/projid
 
 The notice clears by itself at the next refresh after the report can be read. The log lines come from the usage sampler, which runs while the metrics endpoint is on.
 
-The chart has no alert for this state yet. Until it does, add this rule (the second condition keeps it to the active replica):
-
-```yaml
-- alert: NFSQuotaLimitsUnknown
-  expr: nfs_quota_report_available == 0 and nfs_quota_agent_ha_active == 1
-  for: 15m
-  labels:
-    severity: warning
-  annotations:
-    summary: "NFS Quota limits cannot be read on {{ $labels.instance }}"
-```
+With `metrics.prometheusRule.enabled` the chart alerts on this state: [`NFSQuotaLimitsUnknown`](#nfsquotalimitsunknown).
 
 ## PV information could not be read
 
@@ -588,6 +578,10 @@ No usage sample has completed for the same time (the alert also waits 5 minutes)
 ### NFSQuotaVerificationFailing
 
 A quota command succeeded but the filesystem did not report the requested limit. The PV is `failed` with [`EnforcementFailed`](#enforcementfailed). Look for `read-back verification failed` in the log, or `audit --action=VERIFY_FAILED` with `audit.enabled`.
+
+### NFSQuotaLimitsUnknown
+
+The active agent has been unable to read the limits for 15 minutes. See [Limits could not be read](#limits-could-not-be-read).
 
 ## Events
 
