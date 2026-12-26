@@ -23,10 +23,19 @@ func TestHelperMain(t *testing.T) {
 	os.Exit(0)
 }
 
+// cliTimeout only stops a command that starts working instead of refusing, and
+// so would never return. It is far above what a loaded machine needs to start
+// the race-built binary.
+const cliTimeout = time.Minute
+
 func runCLI(t *testing.T, args ...string) (stdout, stderr string, code int) {
 	t.Helper()
-	// A command that starts working instead of refusing would never return.
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	timeout := cliTimeout
+	if deadline, ok := t.Deadline(); ok {
+		// Fail here, naming the command, before go test panics.
+		timeout = min(timeout, time.Until(deadline)*9/10)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	// #nosec G204 G702 -- re-runs this test binary
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestHelperMain$")
@@ -34,6 +43,11 @@ func runCLI(t *testing.T, args ...string) (stdout, stderr string, code int) {
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	err := cmd.Run()
+	// A killed command has exit code -1, which would read as a wrong answer.
+	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		t.Fatalf("%q: timed out after %s; stdout %q, stderr %q",
+			args, timeout.Round(time.Millisecond), out.String(), errOut.String())
+	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		code = exit.ExitCode()
