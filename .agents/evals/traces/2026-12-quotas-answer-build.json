@@ -27,7 +27,7 @@
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "A directory the report (or, while limits are unknown, the XFS and ext4 projects file) shows to be a volume is one row and is not listed; other directories are read in unsorted batches. Measured with ANSWER_BENCH=1 on darwin/arm64 (14 CPUs, go1.27.5), stubbed quota commands, warm, five runs, not representative of an NFS server. 20000 empty volumes, build and encode: before 1071, 1051, 1027, 977, 1034 ms; after 169, 168, 166, 171, 173 ms. 2000 volumes of 2000 files and one subdirectory of 100 files: before 3100, 2693, 2601, 2771, 2623 ms and about 622 MB allocated per request; after 18, 17, 16, 17, 16 ms and 11 to 16 MB. The fixed code has not been measured on Linux.",
+      "summary": "A directory the report (or, while limits are unknown, the XFS and ext4 projects file) shows to be a volume, with no such path anywhere below it, is one row and is not listed; other directories are read in unsorted batches. Measured with ANSWER_BENCH=1 on darwin/arm64 (14 CPUs, go1.27.5), stubbed quota commands, warm, five runs, not representative of an NFS server, and taken before the ancestor rule added after review. 20000 empty volumes, build and encode: before 1071, 1051, 1027, 977, 1034 ms; after 169, 168, 166, 171, 173 ms. 2000 volumes of 2000 files and one subdirectory of 100 files: before 3100, 2693, 2601, 2771, 2623 ms and about 622 MB allocated per request; after 18, 17, 16, 17, 16 ms and 11 to 16 MB. The fixed code has not been measured on Linux.",
       "evidence": [
         "artifact:internal/status/dir.go",
         "artifact:internal/ui/compress_bench_test.go"
