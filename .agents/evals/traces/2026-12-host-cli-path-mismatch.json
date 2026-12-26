@@ -1,0 +1,67 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-host-cli-path-mismatch",
+  "task": "Issue #340: a command run against the host path, while the mapping files record the in-pod path, must not read as no quota.",
+  "changeContext": {
+    "paths": [
+      "internal/status/**",
+      "internal/ui/**",
+      "docs/**",
+      "README.md",
+      "README-ko.md"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Reporting side only. internal/quota returns rows outside the base path, so ReadDirUsages decides from the map it already gets: no placed limit under the base path (pvpath.Contains), and one outside it whose last one or two components name a directory under the base path, gives the new cause path_mismatch. No path translation. internal/quota, argv construction, charts and CI are unchanged."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "The new tests, run against an export of 9847358 in a temporary directory, failed: limits outside the base path read as known, no CLI warning, /api/status and the page had no path_mismatch. The subtests for unchanged behaviour passed there, as expected. The issue records the behaviour measured on a real host; this change did not repeat that measurement.",
+      "evidence": [
+        "artifact:internal/status/report_denied_test.go",
+        "artifact:internal/ui/limits_unknown_test.go"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Such a read is unknown with cause path_mismatch and names the path the limits were recorded under. One limit under the base path, limits of directories that are not under the base path by name, and zero limits leave the behaviour unchanged.",
+      "evidence": [
+        "artifact:internal/status/dir.go",
+        "artifact:internal/ui/dashboard.html"
+      ]
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "make fmt-check vet, GOOS=linux go vet, and go test -race over ./internal/... and ./cmd/... pass.",
+      "scope": "Stubbed command runner and temporary mapping files; the page runs against a stub DOM in Node. Nothing ran on a real quota-mounted host or in a browser.",
+      "evidence": [
+        "test:go-test-race-internal-cmd"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The item is implemented and tested against stubs; behaviour on a real host and in a browser is unverified.",
+      "evidence": [
+        "test:go-test-race-internal-cmd"
+      ]
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "The change is complete on branch fix/host-cli-path-mismatch within the stated verification scope.",
+      "evidence": [
+        "artifact:internal/status/dir.go"
+      ]
+    }
+  ]
+}

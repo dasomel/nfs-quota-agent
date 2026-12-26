@@ -236,3 +236,88 @@ func TestStatusWarnsWhenLimitsAreNotEnforced(t *testing.T) {
 		t.Errorf("status:\n%s", out)
 	}
 }
+
+// The pod writes its own paths into the mapping files: a command run on the
+// host against the host path places no limit under it.
+func TestLimitsRecordedUnderAnotherPathAreUnknown(t *testing.T) {
+	for _, fsType := range []string{"xfs", "ext4"} {
+		row := func(id, hard string) string {
+			if fsType == "xfs" {
+				return "#" + id + " 4 0 " + hard + " 00\n"
+			}
+			return "#" + id + " -- 4 0 " + hard + " 1 0 0\n"
+		}
+		for _, c := range []struct {
+			name     string
+			projects string // "BASE" stands for the export
+			report   string
+			root     string // where the limits were seen, "" when not unknown
+			limit    uint64 // of pvc-a
+		}{
+			{name: "flat", projects: "7:/export/pvc-a\n", report: row("7", "1024"), root: "/export"},
+			{name: "nested", projects: "7:/export/ns/pvc-b\n", report: row("7", "1024"), root: "/export"},
+			{name: "sibling sharing a prefix", projects: "7:BASE2/pvc-a\n", report: row("7", "1024"), root: "BASE2"},
+			{name: "mixed", projects: "7:BASE/pvc-a\n8:/export/pvc-a\n", report: row("7", "1024") + row("8", "1024"), limit: 1024 * 1024},
+			{name: "inside", projects: "7:BASE/pvc-a\n", report: row("7", "1024"), limit: 1024 * 1024},
+			{name: "empty mapping", projects: "", report: row("7", "1024")},
+			{name: "stale, no directory of that name", projects: "7:/old/export/gone\n", report: row("7", "1024")},
+			{name: "stale, no limit set", projects: "7:/old/export/pvc-a\n", report: row("7", "0")},
+		} {
+			t.Run(fsType+" "+c.name, func(t *testing.T) {
+				base := exportWith(t, toolOutput{fsType, c.report + "\n\n"})
+				if err := os.MkdirAll(filepath.Join(base, "ns", "pvc-b"), 0o750); err != nil {
+					t.Fatal(err)
+				}
+				projects := filepath.Join(t.TempDir(), "projects")
+				if err := os.WriteFile(projects, []byte(strings.ReplaceAll(c.projects, "BASE", base)), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				sample := CollectUsage(base, projects, "/none/projid")
+				if len(sample.Dirs) != 2 {
+					t.Fatalf("dirs = %+v", sample.Dirs)
+				}
+				for _, du := range sample.Dirs {
+					want := uint64(0)
+					if du.Path == filepath.Join(base, "pvc-a") {
+						want = c.limit
+					}
+					if du.Quota != want || du.LimitUnknown != (c.root != "") {
+						t.Errorf("row = %+v", du)
+					}
+				}
+				if c.root == "" {
+					if sample.ReportFailed {
+						t.Errorf("unknown: %v", sample.ReportError)
+					}
+					return
+				}
+				var unknown *LimitsError
+				if !sample.ReportFailed || !errors.As(sample.ReportError, &unknown) || unknown.Cause != "path_mismatch" || unknown.Partial {
+					t.Fatalf("unknown = %+v", sample.ReportError)
+				}
+				want := "under " + strings.ReplaceAll(c.root, "BASE", base) + ", not under " + base + ";"
+				if msg := unknown.Err.Error(); !strings.Contains(msg, want) {
+					t.Errorf("message = %q, want %q", msg, want)
+				}
+			})
+		}
+	}
+}
+
+func TestStatusWarnsWhenLimitsAreRecordedUnderAnotherPath(t *testing.T) {
+	base := exportWith(t, toolOutput{"xfs", "#7 4 0 1024 00\n"})
+	projects := filepath.Join(t.TempDir(), "projects")
+	if err := os.WriteFile(projects, []byte("7:/export/pvc-a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// ShowStatus reads the standard mapping files, so go through its parts.
+	_, unknown, err := ReadDirUsages(base, "xfs", projects, "/none/projid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	warnLimits(&out, unknown)
+	if !strings.Contains(out.String(), "Warning: the quota limits are recorded for another path, limits are missing: the mapping files place them under /export, not under ") {
+		t.Errorf("warning = %q", out.String())
+	}
+}
