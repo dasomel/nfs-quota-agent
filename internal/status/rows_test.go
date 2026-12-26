@@ -324,6 +324,26 @@ func TestProjectsFileNamesVolumesWhileLimitsAreUnknown(t *testing.T) {
 	}
 }
 
+// A directory above a path the projects file names holds volumes while limits
+// are unknown, even if the file names that directory too.
+func TestProjectsFileAncestorIsExpandedWhileLimitsAreUnknown(t *testing.T) {
+	for _, fsType := range []string{"xfs", "ext4"} {
+		t.Run(fsType, func(t *testing.T) {
+			base, projects, projid := rowsExport(t, fsType, "ns", "ns/pvc")
+			writeSized(t, filepath.Join(base, "ns", "pvc", "f"), 100)
+			writeSized(t, filepath.Join(base, "ns", "pending", "f"), 200)
+			t.Cleanup(quota.SetCommandRunnerForTesting(fakeReportRunner{
+				run: func(string, ...string) ([]byte, error) { return nil, errors.New("boom") },
+			}))
+
+			assertRows(t, base, fsType, projects, projid, map[string]DirUsage{
+				"ns/pvc":     {Used: 100, LimitUnknown: true},
+				"ns/pending": {Used: 200, LimitUnknown: true},
+			})
+		})
+	}
+}
+
 // A directory that cannot be listed is still a row.
 func TestUnreadableDirectoryIsARow(t *testing.T) {
 	if os.Geteuid() == 0 {
