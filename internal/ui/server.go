@@ -272,7 +272,7 @@ func (ui *Server) routes() http.Handler {
 		w.WriteHeader(http.StatusForbidden)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": "cross-origin request refused"})
 	}))
-	return protection.Handler(mux)
+	return protection.Handler(compressAnswers(mux))
 }
 
 func (ui *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
