@@ -1586,7 +1586,7 @@
                 noPV: "No PV",
                 pvUnknown: "PV unknown",
                 pvUnreadable: "PV information could not be read from Kubernetes, so PV, claim, namespace and apply status are unknown, and volumes without a directory cannot be listed right now.",
-                pvStale: "PV information could not be read from Kubernetes. Directories and usage are current; PV, claim, namespace and apply status are as of {time}, and volumes without a directory cannot be listed right now.",
+                pvStale: "PV information could not be read from Kubernetes. Directories and usage are current; PV, claim, namespace and apply status, including volumes without a directory, are as of {time}.",
                 pvAsOf: "as of {time}",
                 namespaceAsOf: "Namespaces as of {time}; directories with unknown PV are not counted.",
                 orphansStale: "Selecting and deleting are off: the orphan list could not be refreshed.",
@@ -1915,7 +1915,7 @@
                 noPV: "PV 없음",
                 pvUnknown: "PV 알 수 없음",
                 pvUnreadable: "Kubernetes에서 PV 정보를 읽지 못했습니다. PV, 클레임, 네임스페이스, 적용 상태를 알 수 없으며, 디렉터리가 없는 볼륨은 지금 표시할 수 없습니다.",
-                pvStale: "Kubernetes에서 PV 정보를 읽지 못했습니다. 디렉터리와 사용량은 현재 값이고, PV, 클레임, 네임스페이스, 적용 상태는 {time} 기준이며, 디렉터리가 없는 볼륨은 지금 표시할 수 없습니다.",
+                pvStale: "Kubernetes에서 PV 정보를 읽지 못했습니다. 디렉터리와 사용량은 현재 값이고, 디렉터리가 없는 볼륨을 포함한 PV, 클레임, 네임스페이스, 적용 상태는 {time} 기준입니다.",
                 pvAsOf: "{time} 기준",
                 namespaceAsOf: "네임스페이스는 {time} 기준입니다. PV를 알 수 없는 디렉터리는 포함되지 않습니다.",
                 orphansStale: "고아 디렉토리 목록을 새로 고치지 못해 선택과 삭제를 사용할 수 없습니다.",
@@ -3291,14 +3291,17 @@
         // directory path, marked as of then. Rejected: keeping the previous rows,
         // which hid fresh usage and limits; showing the answer as it is, which
         // drops the names an operator needs during an outage. Cost: a PV changed
-        // during the outage shows its old data, so marked.
+        // during the outage shows its old data, so marked. A failed volume with
+        // no directory has no row in such an answer, so its last row is carried
+        // over whole: dropping it would read as a failure that was resolved.
         const PV_FIELDS = ['pvStatus', 'pvName', 'pvPhase', 'pvcName', 'namespace', 'isBound', 'quotaStatus',
             'quotaStatusReason', 'enforcedLimitBytes', 'enforcedLimitStr'];
         let pvUnread = false;
-        let lastPV = { at: null, byPath: new Map() };
+        let lastPV = { at: null, byPath: new Map(), noDirectory: [] };
         function withLastPV(rows) {
             if (!pvUnread) {
-                lastPV = { at: new Date(), byPath: new Map(rows.filter(q => q.usageKnown !== false).map(q => [q.path, q])) };
+                lastPV = { at: new Date(), byPath: new Map(rows.filter(q => q.usageKnown !== false).map(q => [q.path, q])),
+                    noDirectory: rows.filter(q => q.usageKnown === false) };
                 return rows;
             }
             // The rows are this answer's own, so they are filled in place.
@@ -3308,7 +3311,9 @@
                 q.pvAsOf = lastPV.at;
                 for (const field of PV_FIELDS) q[field] = last[field];
             }
-            return rows;
+            // Without limitKnown: an old unread limit says nothing about this answer's.
+            return rows.concat(lastPV.noDirectory.map(q =>
+                ({ ...q, status: 'no_quota', limitKnown: undefined, pvAsOf: lastPV.at })));
         }
 
         // Neither said by the answer nor remembered.
@@ -3319,6 +3324,13 @@
         // The mark beside a figure that counts carried-over data.
         const carriedMark = () => (carriedPV() ? ' (' + asOf(carriedPV()) + ')' : '');
 
+        // D49: an empty answer can say "PVs unread" only in its header, which a
+        // proxy may drop, so for one the status answer is asked, within this
+        // load so that neither arrival order matters. A path that has delivered
+        // the header once keeps it, and then its absence is the answer. Cost:
+        // one more request per empty answer; if it fails, so does this load,
+        // and the rows on screen stay.
+        let pvHeaderDelivered = false;
         function fetchQuotas(restart) {
             return loadSource('quotas', async signal => {
                 // The header speaks for an empty answer, which has no row to.
@@ -3327,7 +3339,10 @@
                 // Not awaited: a catalogue that does not answer must not hold the list.
                 if (!reasonCatalogue) fetchReasons();
                 const rows = Array.isArray(data) ? data : [];
-                return { rows, unread: header === 'false' || rows.some(q => q.pvKnown === false) };
+                if (header === 'false') pvHeaderDelivered = true;
+                let unread = header === 'false' || rows.some(q => q.pvKnown === false);
+                if (!rows.length && !pvHeaderDelivered) unread = (await getJSON('/api/status', signal)).pvKnown === false;
+                return { rows, unread };
             }, data => {
                 pvUnread = data.unread;
                 allQuotas = withLastPV(data.rows);
@@ -4153,7 +4168,7 @@
 
         function renderOrphanFreshness() {
             document.getElementById('orphanStaleNote').style.display = orphansStale() ? '' : 'none';
-            for (const id of ['cleanUpBtn', 'deleteSelectedBtn']) {
+            for (const id of ['cleanUpBtn', 'deleteSelectedBtn', 'selectAllOrphans']) {
                 if (orphansStale()) rescueFocus(document.getElementById(id), document.getElementById('orphansTitle'));
             }
             if (orphansStale()) rescueFocus(document.getElementById('cleanupConfirmBtn'), document.getElementById('cleanupCancelBtn'));

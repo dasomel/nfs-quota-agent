@@ -448,3 +448,79 @@ toggleLanguage(); await settle();
 assert.ok(result().text.includes('아무것도 삭제하지 않았습니다') && !result().text.includes('앞선 시도'), result().text);
 `)
 }
+
+// A failed volume without a directory has no row in an outage answer. Dropping
+// it would read as a failure that was resolved.
+func TestPageKeepsFailedVolumesWithoutADirectoryWhilePVsCannotBeListed(t *testing.T) {
+	runRefreshPage(t, pvRows+`
+const noDir = (pv, path, sharedPath) => row({ pvName: pv, pvcName: 'claim-' + pv, namespace: 'team-a', directory: path.split('/').pop(), path,
+  usageKnown: false, sharedPath, used: 0, usedStr: '-', quota: null, quotaStr: '-', usedPct: null, status: 'unknown', limitKnown: false,
+  quotaStatus: 'failed', quotaStatusReason: 'EnforcementFailed' });
+const lost = noDir('pv-lost', '/x/lost', false), shared = noDir('pv-shared', '/x/two', true);
+const healthy = [...listed, lost, shared];
+let csv = '';
+downloadCSV = c => { csv = c; };
+api['/api/quotas'] = healthy; api['/api/status'] = status(true);
+await load();
+assert.strictEqual(text('failedCount'), '3');
+
+down(); await load();
+for (let i = 0; i < 2; i++) { // a later refresh neither loses nor doubles them
+  assert.ok(/^3 \(as of .*\d.*\)$/.test(text('failedCount')), text('failedCount'));
+  assert.ok(/3 \(as of .*\) failed/i.test(text('attentionCounts')), text('attentionCounts'));
+  toggleStateFilter('failed');
+  const table = html('quotaTable');
+  assert.ok(['pv-one', 'pv-lost', 'pv-shared'].every(n => table.split('>' + n + '</span>').length === 2) && !table.includes('pv-two') && table.includes('as of'), table);
+  clearFilters();
+  await load();
+}
+// Their limits are not the ones this answer could not read.
+assert.ok(!visible('limitsNoticeBox') && text('okCount') === '1', text('okCount'));
+exportQuotasCSV();
+assert.ok(/pv-lost,.*,as of /.test(csv), csv);
+
+// The fresh answer wins on recovery.
+api['/api/quotas'] = listed; api['/api/status'] = status(true);
+await load();
+assert.ok(!html('quotaTable').includes('pv-lost') && !html('quotaTable').includes('pv-shared'), html('quotaTable'));
+assert.strictEqual(text('failedCount'), '1');
+down(); await load();
+assert.ok(!html('quotaTable').includes('pv-lost') && /^1 \(as of/.test(text('failedCount')), text('failedCount'));
+`)
+}
+
+// A proxy may drop the header, and an empty answer has no row to say it instead.
+func TestPageAsksStatusAboutAnEmptyAnswerWithoutTheHeader(t *testing.T) {
+	runRefreshPage(t, pvRows+`
+up(); await load();
+// The quotas answer is in before the status one says anything.
+const slow = later();
+api['/api/quotas'] = [];
+api['/api/status'] = () => slow.wait.then(() => [200, status(false)]);
+const loading = load();
+await settle();
+slow.release();
+await loading;
+assert.ok(!html('quotaTable').includes('No quotas found') && html('quotaTable').includes('PV information could not be read'), html('quotaTable'));
+assert.ok(visible('pvNoticeBox') && !html('attentionBody').includes('Nothing needs attention'), html('attentionBody'));
+assert.strictEqual(text('failedCount'), '-');
+// What was last known is still there for rows that come back.
+down(); await load();
+assert.ok(html('quotaTable').includes('pv-one') && /^1 \(as of/.test(text('failedCount')), html('quotaTable'));
+
+api['/api/quotas'] = []; api['/api/status'] = status(true);
+await load();
+assert.ok(html('quotaTable').includes('No quotas found') && !visible('pvNoticeBox'), html('quotaTable'));
+`)
+}
+
+func TestOrphanSelectAllKeepsTheKeyboardWhenARefreshFails(t *testing.T) {
+	runOrphanPage(t, `
+orphans = [orphan('a')];
+await fetchOrphans();
+document.getElementById('selectAllOrphans').focus();
+api['/api/orphans'] = () => [500, { error: 'boom' }];
+await fetchOrphans();
+assert.strictEqual(document.activeElement, document.getElementById('orphansTitle'));
+`)
+}
