@@ -56,7 +56,7 @@
       "id": "e6",
       "type": "task_outcome",
       "state": "A",
-      "summary": "Changes are in the fix/alert-on-unknown-limits worktree; the author did not commit them because the commit command was denied. Not pushed.",
+      "summary": "The alert, its promtool case and the docs are on branch fix/alert-on-unknown-limits; the lead re-ran the checks and committed them after the author's commit command was denied.",
       "evidence": [
         "artifact:charts/nfs-quota-agent/templates/prometheusrule.yaml"
       ]
