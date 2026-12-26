@@ -139,4 +139,13 @@ spec:
           annotations:
             summary: "NFS Quota read-back verification is failing on {{ `{{ $labels.instance }}` }}"
             description: "A quota command succeeded but the filesystem did not report the requested limit. Check the agent log and the audit log for the PV and the mismatch."
+        - alert: NFSQuotaLimitsUnknown
+          # Unknown limits silence the usage alerts, so they are alerted on.
+          expr: nfs_quota_report_available == 0 and nfs_quota_agent_ha_active == 1
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "NFS Quota limits cannot be read on {{ `{{ $labels.instance }}` }}"
+            description: "Limits are unknown, not absent: they may still be enforced. Until they are read again, NFSQuotaUsageHigh and NFSQuotaUsageExceeded cannot fire for a volume whose limit was not read (firing ones resolve), and namespace:nfs_quota_limit_bytes:sum is missing or partial. See 'Limits could not be read' in docs/troubleshooting.md."
 {{- end }}
