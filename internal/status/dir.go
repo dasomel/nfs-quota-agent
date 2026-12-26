@@ -182,7 +182,7 @@ const dirBatch = 256
 // subDirectories returns dir's subdirectories that are not hidden. It reads in
 // batches and does not sort, so memory does not grow with the files in dir.
 func subDirectories(dir string) ([]string, error) {
-	f, err := os.Open(dir)
+	f, err := os.Open(dir) // #nosec G304 -- a directory under the export, opened to list it
 	if err != nil {
 		return nil, err
 	}

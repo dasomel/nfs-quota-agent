@@ -67,6 +67,7 @@ func fillVolume(tb testing.TB, dir string, files, subDirs int) {
 	tb.Helper()
 	create := func(dir string, n int) {
 		for i := range n {
+			// #nosec G703 -- under the developer's own ANSWER_BASE, opt-in measurement
 			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("f%05d", i)), nil, 0o600); err != nil {
 				tb.Fatal(err)
 			}
@@ -75,6 +76,7 @@ func fillVolume(tb testing.TB, dir string, files, subDirs int) {
 	create(dir, files)
 	for i := range subDirs {
 		sub := filepath.Join(dir, fmt.Sprintf("sub%d", i))
+		// #nosec G703 -- under the developer's own ANSWER_BASE, opt-in measurement
 		if err := os.Mkdir(sub, 0o750); err != nil {
 			tb.Fatal(err)
 		}
@@ -97,6 +99,7 @@ func answerHandler(tb testing.TB, n int) http.Handler {
 	list := &v1.PersistentVolumeList{}
 	for i := range n {
 		dir := fmt.Sprintf("ns%d-claim-%d", i%20, i)
+		// #nosec G703 -- under the developer's own ANSWER_BASE, opt-in measurement
 		switch err := os.Mkdir(filepath.Join(base, dir), 0o750); {
 		case err == nil:
 			fillVolume(tb, filepath.Join(base, dir), files, subDirs)
