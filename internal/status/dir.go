@@ -152,11 +152,12 @@ func recordedRoot(basePath string, limits map[string]uint64) (string, bool) {
 //
 // D3 (#338): listing every directory to look for subdirectories cost time by
 // the file, and showed a volume's own subdirectories as volumes. A directory
-// with such a path directly below it is left out, since it holds volumes. So
-// is a btrfs subvolume without a limit: the report has every subvolume. Cost:
-// under a directory that has a limit and no volume below it in the report, a
-// directory without a limit of its own gets no row. Escape hatch: remove the
-// parent's limit, or give the directory below one.
+// with such a path anywhere below it holds volumes and is left out: a volume
+// with a nested project or btrfs subvolume, with or without a limit, too. So is
+// a btrfs subvolume without a limit: the report has every subvolume. Cost: what
+// is inside a directory with a project of its own (with or without a limit) and
+// no such path below it gets no row. Escape hatch: remove that directory's
+// project (on btrfs, its limit), or give a directory below it one.
 func volumeDirs(fsType string, quotaMap, usageMap, mapped map[string]uint64) map[string]bool {
 	named := []map[string]uint64{quotaMap, usageMap, mapped}
 	if fsType == "btrfs" {
@@ -170,7 +171,9 @@ func volumeDirs(fsType string, quotaMap, usageMap, mapped map[string]uint64) map
 	}
 	for _, paths := range []map[string]uint64{quotaMap, usageMap, mapped} {
 		for path := range paths {
-			delete(volumes, filepath.Dir(path))
+			for dir := filepath.Dir(path); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+				delete(volumes, dir)
+			}
 		}
 	}
 	return volumes

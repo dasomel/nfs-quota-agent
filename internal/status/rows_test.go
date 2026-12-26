@@ -232,3 +232,109 @@ func TestRowsOfVolumesWithoutSubdirectories(t *testing.T) {
 		})
 	}
 }
+
+// Every directory above a volume holds volumes, not only the one directly above.
+func TestDeeplyNestedVolumeKeepsAncestorsExpanded(t *testing.T) {
+	for _, fsType := range []string{"xfs", "ext4", "btrfs"} {
+		t.Run(fsType, func(t *testing.T) {
+			base, projects, projid := rowsExport(t, fsType, "ns", "ns/g/pvc")
+			writeSized(t, filepath.Join(base, "ns", "g", "f"), 10)
+			writeSized(t, filepath.Join(base, "ns", "pending", "f"), 200)
+
+			assertRows(t, base, fsType, projects, projid, map[string]DirUsage{
+				"ns":         managed(),
+				"ns/g":       {Used: 10},
+				"ns/g/pvc":   managed(),
+				"ns/pending": {Used: 200},
+			})
+		})
+	}
+}
+
+// A volume with a named path below it is listed like any directory holding volumes.
+func TestVolumeHoldingNestedVolumeIsExpanded(t *testing.T) {
+	for _, fsType := range []string{"xfs", "ext4", "btrfs"} {
+		t.Run(fsType, func(t *testing.T) {
+			base, projects, projid := rowsExport(t, fsType, "v", "v/data/nested")
+			writeSized(t, filepath.Join(base, "v", "data", "f"), 100)
+			writeSized(t, filepath.Join(base, "v", "logs", "f"), 200)
+
+			assertRows(t, base, fsType, projects, projid, map[string]DirUsage{
+				"v":             managed(),
+				"v/data":        {Used: 100},
+				"v/data/nested": managed(),
+				"v/logs":        {Used: 200},
+			})
+		})
+	}
+}
+
+// A project without a limit below a directory still makes it one that holds volumes.
+func TestUsageOnlyChildKeepsParentExpanded(t *testing.T) {
+	reports := map[string]string{
+		"xfs":   "#1 990 0 1024 00\n#2 990 0 0 00\n",
+		"ext4":  "#1 -- 990 0 1024 1 0 0\n#2 -- 990 0 0 1 0 0\n",
+		"btrfs": "0/257 1013760 1013760 1048576 none ns\n0/258 1013760 1013760 none none ns/a\n",
+	}
+	for fsType, report := range reports {
+		t.Run(fsType, func(t *testing.T) {
+			base, projects, projid := rowsExport(t, fsType, "ns", "ns/a")
+			t.Cleanup(quota.SetCommandRunnerForTesting(toolOutput{fsType, report}))
+			writeSized(t, filepath.Join(base, "ns", "b", "f"), 200)
+
+			assertRows(t, base, fsType, projects, projid, map[string]DirUsage{
+				"ns":   managed(),
+				"ns/a": {Used: 990 * 1024},
+				"ns/b": {Used: 200},
+			})
+		})
+	}
+}
+
+// XFS and ext4: a directory with a project of its own is one unit of accounting,
+// with or without a limit, and its subdirectories get no rows.
+func TestUsageOnlyDirectoryIsOneRow(t *testing.T) {
+	reports := map[string]string{"xfs": "#1 990 0 0 00\n", "ext4": "#1 -- 990 0 0 1 0 0\n"}
+	for fsType, report := range reports {
+		t.Run(fsType, func(t *testing.T) {
+			base, projects, projid := rowsExport(t, fsType, "ns")
+			t.Cleanup(quota.SetCommandRunnerForTesting(toolOutput{fsType, report}))
+			writeSized(t, filepath.Join(base, "ns", "a", "f"), 100)
+			writeSized(t, filepath.Join(base, "ns", "b", "f"), 200)
+
+			assertRows(t, base, fsType, projects, projid,
+				map[string]DirUsage{"ns": {Used: 990 * 1024}})
+		})
+	}
+}
+
+// While limits are unknown the projects file names the volumes, on ext4 too.
+func TestProjectsFileNamesVolumesWhileLimitsAreUnknown(t *testing.T) {
+	for _, fsType := range []string{"xfs", "ext4"} {
+		t.Run(fsType, func(t *testing.T) {
+			base, projects, projid := rowsExport(t, fsType, "pvc-x")
+			writeSized(t, filepath.Join(base, "pvc-x", "data", "f"), 100)
+			t.Cleanup(quota.SetCommandRunnerForTesting(fakeReportRunner{
+				run: func(string, ...string) ([]byte, error) { return nil, errors.New("boom") },
+			}))
+
+			assertRows(t, base, fsType, projects, projid,
+				map[string]DirUsage{"pvc-x": {Used: 100, LimitUnknown: true}})
+		})
+	}
+}
+
+// A directory that cannot be listed is still a row.
+func TestUnreadableDirectoryIsARow(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a directory whatever its mode")
+	}
+	base, projects, projid := rowsExport(t, "xfs")
+	locked := filepath.Join(base, "locked")
+	if err := os.Mkdir(locked, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) }) // #nosec G302 -- restores a test directory for removal
+
+	assertRows(t, base, "xfs", projects, projid, map[string]DirUsage{"locked": {}})
+}
