@@ -1283,11 +1283,11 @@
                     <option value="CLEANUP">CLEANUP</option>
                 </select>
                 <select class="filter-select" aria-label="Number of entries" data-i18n-aria="auditLimitLabel" id="auditLimitFilter" onchange="fetchAuditLogs()">
-                    <option value="50">Last 50</option>
-                    <option value="100" selected>Last 100</option>
-                    <option value="200">Last 200</option>
-                    <option value="500">Last 500</option>
-                    <option value="1000">Last 1000</option>
+                    <option value="50" data-i18n="auditLast50">Last 50</option>
+                    <option value="100" selected data-i18n="auditLast100">Last 100</option>
+                    <option value="200" data-i18n="auditLast200">Last 200</option>
+                    <option value="500" data-i18n="auditLast500">Last 500</option>
+                    <option value="1000" data-i18n="auditLast1000">Last 1000</option>
                 </select>
                 <label class="filter-checkbox">
                     <input type="checkbox" id="auditFailsOnly" onchange="fetchAuditLogs()">
@@ -1836,6 +1836,11 @@
                 selectOrphan: "Select {name}",
                 auditActionLabel: "Filter by action",
                 auditLimitLabel: "Number of entries",
+                auditLast50: "Last 50",
+                auditLast100: "Last 100",
+                auditLast200: "Last 200",
+                auditLast500: "Last 500",
+                auditLast1000: "Last 1000",
                 filesLabel: "Files in {name}",
                 claimsLabel: "Claim problems of policy {name}",
                 donutLabel: "Disk Usage Overview: {pct}% used. Total {total}, used {used}, free {free}.",
@@ -2167,6 +2172,11 @@
                 selectOrphan: "{name} 선택",
                 auditActionLabel: "작업으로 거르기",
                 auditLimitLabel: "항목 수",
+                auditLast50: "최근 50건",
+                auditLast100: "최근 100건",
+                auditLast200: "최근 200건",
+                auditLast500: "최근 500건",
+                auditLast1000: "최근 1000건",
                 filesLabel: "{name} 파일 목록",
                 claimsLabel: "{name} 정책의 클레임 문제",
                 donutLabel: "디스크 사용량 개요: {pct}% 사용. 전체 {total}, 사용 {used}, 여유 {free}.",
@@ -3693,7 +3703,7 @@
                     unknown: item.unknown,
                     usedPct: item.quota > 0 ? (item.used / item.quota) * 100 : 0
                 };
-            }).sort((a, b) => b.used - a.used);
+            }).sort((a, b) => b.used - a.used || tieBreak(a, b));
 
             if (nsList.length === 0) {
                 hide();

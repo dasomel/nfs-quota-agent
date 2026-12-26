@@ -924,3 +924,78 @@ func TestClaimListsAreBoundedBelowThePageSize(t *testing.T) {
 		}
 	}
 }
+
+// Namespaces that use the same amount keep one order, so that nothing but usage
+// moves them between pages.
+func TestNamespaceBarsBreakTiesByName(t *testing.T) {
+	runPagingPage(t, namespacePage+`
+const tied = order => order.map(i => row({ directory: 'v' + pad(i), path: '/x/v' + pad(i), pvName: 'pv' + pad(i),
+  namespace: 'ns' + pad(i), used: i === 59 ? 9 : 5, quota: 100 + i }));
+const all = Array.from({ length: 60 }, (_, i) => i);
+for (const order of [all, [...all].reverse(), all.map(i => (i * 7) % 60)]) {
+  api['/api/quotas'] = tied(order);
+  await fetchQuotas();
+  assert.deepStrictEqual(bars(), ['ns' + pad(59), ...ns(0, 48)]);
+  go('namespace', 'next');
+  assert.deepStrictEqual(bars(), ns(49, 58));
+  go('namespace', 'prev');
+}
+`)
+}
+
+// The note over the bars is not one of them: a new size keeps the bar that was
+// first in view, not the one after it.
+func TestNamespacePageSizeKeepsTheBarInViewUnderTheNote(t *testing.T) {
+	runPagingPage(t, namespacePage+`
+const list = document.getElementById('namespace-summary-bars');
+// Scrolled so that the 25th bar is the first one in view.
+const at = bottom => ({ getBoundingClientRect: () => ({ bottom }) });
+Object.defineProperty(list, 'children', { get: () => {
+  const note = list.innerHTML.includes('list-note') ? [Object.assign(at(-500), { classList: { contains: c => c === 'list-note' } })] : [];
+  return note.concat(bars().map((_, i) => at((i - 23) * 20)));
+} });
+api['/api/quotas'] = namespaces(60);
+await fetchQuotas();
+api['/api/quotas'] = namespaces(60).map(q => Object.assign(q, { pvKnown: false, namespace: null }));
+await fetchQuotas();
+assert.ok(list.innerHTML.includes('list-note'), list.innerHTML);
+resize('namespace', 25);
+assert.deepStrictEqual(bars(), ns(0, 24));
+`)
+}
+
+// #338: the audit limit options follow the language; what is asked for does not.
+func TestAuditLimitOptionsAreTranslated(t *testing.T) {
+	sel := regexp.MustCompile(`(?s)<select[^>]*id="auditLimitFilter"[^>]*>(.*?)</select>`).FindStringSubmatch(dashboardHTML)
+	if sel == nil {
+		t.Fatal("no audit limit select")
+	}
+	var stubs, values []string
+	for _, m := range regexp.MustCompile(`<option value="(\d+)"([^>]*)>([^<]*)</option>`).FindAllStringSubmatch(sel[1], -1) {
+		key := ""
+		if k := regexp.MustCompile(`data-i18n="(\w+)"`).FindStringSubmatch(m[2]); k != nil {
+			key = k[1]
+		}
+		values = append(values, m[1])
+		stubs = append(stubs, "{ value: '"+m[1]+"', dataset: { i18n: '"+key+"' }, textContent: '"+m[3]+"' }")
+	}
+	if got := strings.Join(values, ","); got != "50,100,200,500,1000" {
+		t.Fatalf("limits = %s", got)
+	}
+	runRefreshPage(t, `
+const options = [`+strings.Join(stubs, ",")+`];
+const query = document.querySelectorAll;
+document.querySelectorAll = sel => sel === '[data-i18n]' ? options : query(sel);
+const labels = () => options.map(o => o.textContent);
+const english = ['Last 50', 'Last 100', 'Last 200', 'Last 500', 'Last 1000'];
+assert.deepStrictEqual(labels(), english);
+toggleLanguage(); await settle();
+assert.deepStrictEqual(labels(), ['최근 50건', '최근 100건', '최근 200건', '최근 500건', '최근 1000건']);
+assert.deepStrictEqual(options.map(o => o.value), ['50', '100', '200', '500', '1000']);
+document.getElementById('auditLimitFilter').value = options[3].value;
+await fetchAuditLogs();
+assert.ok(requests.includes('/api/audit?limit=500'), requests.join());
+toggleLanguage(); await settle();
+assert.deepStrictEqual(labels(), english);
+`)
+}
