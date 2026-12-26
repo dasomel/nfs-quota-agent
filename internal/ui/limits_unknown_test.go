@@ -209,6 +209,18 @@ assert.ok(text('limitsNotice').includes('프로젝트 쿼터를 강제하지 않
 `)
 }
 
+func TestPageSaysWhenLimitsAreRecordedUnderAnotherPath(t *testing.T) {
+	runRefreshPage(t, unknownRows+`
+down();
+api['/api/status'] = { disk: { usedPct: 1 }, summary: { totalDirectories: 1, quotaDirectories: null }, pvStatusAvailable: true,
+  quotaReportAvailable: false, quotaReportCause: 'path_mismatch' };
+await load();
+assert.ok(text('limitsNotice').includes('recorded under another path'), text('limitsNotice'));
+toggleLanguage(); await settle(); await load();
+assert.ok(text('limitsNotice').includes('다른 경로로 기록'), text('limitsNotice'));
+`)
+}
+
 // Rows alone are enough: the status answer may be missing or older.
 func TestUnknownRowsAreEnoughForTheNotice(t *testing.T) {
 	runRefreshPage(t, unknownRows+`
@@ -263,6 +275,39 @@ func TestAPIStatusOnAnExportWithoutEnforcement(t *testing.T) {
 	var st map[string]any
 	apiGet(t, (&Server{basePath: t.TempDir()}).handleAPIStatus, &st)
 	if st["quotaReportAvailable"] != false || st["quotaReportCause"] != "not_enforced" {
+		t.Errorf("status = %v", st)
+	}
+}
+
+type mappedAgent struct {
+	*fakeAgent
+	projects string
+}
+
+func (a mappedAgent) ProjectsFile() string { return a.projects }
+
+type mappedUIReport struct{}
+
+func (mappedUIReport) Run(name string, _ ...string) ([]byte, error) {
+	if name == "df" {
+		return []byte("Filesystem Type\n/dev/x xfs\n"), nil
+	}
+	return []byte("#7 4 0 1024 00\n"), nil
+}
+
+func TestAPIStatusWhenLimitsAreRecordedUnderAnotherPath(t *testing.T) {
+	defer quota.SetCommandRunnerForTesting(mappedUIReport{})()
+	base := t.TempDir()
+	if err := os.Mkdir(filepath.Join(base, "pvc-a"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	projects := filepath.Join(t.TempDir(), "projects")
+	if err := os.WriteFile(projects, []byte("7:/export/pvc-a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var st map[string]any
+	apiGet(t, (&Server{basePath: base, agent: mappedAgent{&fakeAgent{}, projects}}).handleAPIStatus, &st)
+	if st["quotaReportAvailable"] != false || st["quotaReportCause"] != "path_mismatch" {
 		t.Errorf("status = %v", st)
 	}
 }

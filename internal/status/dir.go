@@ -21,8 +21,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/dasomel/nfs-quota-agent/internal/pvpath"
 	"github.com/dasomel/nfs-quota-agent/internal/quota"
 )
 
@@ -48,6 +50,8 @@ const (
 	CauseFilesystem = "filesystem_unknown"
 	// The report has no rows and the kernel enforces no project quota.
 	CauseNotEnforced = "not_enforced"
+	// The mapping files record the limits of these directories under another path.
+	CausePathMismatch = "path_mismatch"
 )
 
 // LimitsError says why no limit could be read.
@@ -91,6 +95,8 @@ func (e *LimitsError) Error() string {
 		what = "filesystem not detected or unsupported"
 	case CauseNotEnforced:
 		what = "the filesystem does not enforce project quotas"
+	case CausePathMismatch:
+		what = "the quota limits are recorded for another path"
 	}
 	return what + ", limits are missing: " + e.Detail()
 }
@@ -107,6 +113,37 @@ func mappingErrors(projectsFile, projidFile string) (projects, projid error) {
 		projid = fmt.Errorf("read projid file %q: %w", projidFile, err)
 	}
 	return projects, projid
+}
+
+// recordedRoot returns the path the limits were recorded under when none of
+// them is under basePath and one belongs to a directory that is: its last one
+// or two components ("pvc", "namespace/pvc") name a directory below basePath.
+// Limits of other exports and stale entries of directories that are not here do
+// not count, so an export without a project yet keeps reading "no quota".
+func recordedRoot(basePath string, limits map[string]uint64) (string, bool) {
+	var roots []string
+	for path := range limits {
+		if pvpath.Contains(basePath, path) {
+			return "", false
+		}
+		root, rel, found := filepath.Clean(path), "", ""
+		for range 2 {
+			if !filepath.IsAbs(root) || root == filepath.Dir(root) {
+				break
+			}
+			root, rel = filepath.Dir(root), filepath.Join(filepath.Base(root), rel)
+			if info, err := os.Stat(filepath.Join(basePath, rel)); err == nil && info.IsDir() {
+				found = root
+			}
+		}
+		if found != "" {
+			roots = append(roots, found)
+		}
+	}
+	if len(roots) == 0 {
+		return "", false
+	}
+	return slices.Min(roots), true
 }
 
 // ReadDirUsages is GetDirUsages that also says why the limits could not be
@@ -154,6 +191,18 @@ func ReadDirUsages(basePath, fsType, projectsFile, projidFile string) (usages []
 		// and limits_enforced metric do not depend on it.
 		if err := quota.CheckEnforcement(fsType, basePath); errors.Is(err, quota.ErrNotEnforced) {
 			unknown = &LimitsError{Cause: CauseNotEnforced, Err: err}
+		}
+	default:
+		// D2 (#340): the mapping files hold the paths the agent sees, so a
+		// command run elsewhere (on the host, against the host path) places
+		// every limit outside basePath and would read "no quota". Say so
+		// rather than guess a mapping. Cost: one stat or two per placed limit
+		// when none is under basePath. Escape hatch: run the command from
+		// inside the agent pod; dropping this case restores "no quota".
+		if root, ok := recordedRoot(basePath, quotaMap); ok {
+			unknown = &LimitsError{Cause: CausePathMismatch, Err: fmt.Errorf(
+				"the mapping files place them under %s, not under %s; run the command against that path or from inside the agent pod",
+				root, basePath)}
 		}
 	}
 	if unknown != nil && !unknown.Partial {

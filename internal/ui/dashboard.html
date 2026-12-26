@@ -1565,6 +1565,7 @@
                 causeMapping: "The projects or projid file could not be read.",
                 causeFilesystem: "The export's filesystem was not detected or is not supported.",
                 causeNotEnforced: "The export's filesystem does not enforce project quotas (for example, mounted without prjquota).",
+                causePathMismatch: "The quota limits are recorded under another path (for example, the path inside the agent pod).",
                 limitsRecovered: "Limits can be read again.",
                 attentionUnchecked: "Limits could not be checked, so volumes near or over a limit are not listed here.",
                 filterUnknown: "Limits could not be read, so this filter cannot be answered.",
@@ -1895,6 +1896,7 @@
                 causeMapping: "projects 또는 projid 파일을 읽지 못했습니다.",
                 causeFilesystem: "내보내기 파일 시스템을 확인하지 못했거나 지원하지 않습니다.",
                 causeNotEnforced: "내보내기 파일 시스템이 프로젝트 쿼터를 강제하지 않습니다(예: prjquota 없이 마운트).",
+                causePathMismatch: "쿼터 한도가 다른 경로로 기록되어 있습니다(예: 에이전트 파드 안의 경로).",
                 limitsRecovered: "한도를 다시 읽을 수 있습니다.",
                 attentionUnchecked: "한도를 확인하지 못해, 한도에 가깝거나 넘은 볼륨을 여기에 표시할 수 없습니다.",
                 filterUnknown: "한도를 읽지 못해 이 필터에는 답할 수 없습니다.",
@@ -3372,7 +3374,7 @@
             return q.limitKnown === false ? q.usedStr + ' (' + translations[currentLang].apparentSize + ')' : q.usedStr;
         }
 
-        const LIMIT_CAUSES = { report_failed: 'causeReport', report_denied: 'causeDenied', mapping_unreadable: 'causeMapping', filesystem_unknown: 'causeFilesystem', not_enforced: 'causeNotEnforced' };
+        const LIMIT_CAUSES = { report_failed: 'causeReport', report_denied: 'causeDenied', mapping_unreadable: 'causeMapping', filesystem_unknown: 'causeFilesystem', not_enforced: 'causeNotEnforced', path_mismatch: 'causePathMismatch' };
 
         // The notice stays until limits are read again. setText writes only a
         // change, so the live region says it once.
