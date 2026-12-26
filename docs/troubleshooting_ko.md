@@ -78,17 +78,7 @@ ls -l /etc/projects /etc/projid
 
 보고를 다시 읽을 수 있게 되면 다음 새로고침에서 알림이 저절로 사라집니다. 로그는 사용량 샘플러가 남기며, 샘플러는 메트릭 엔드포인트가 켜져 있을 때 동작합니다.
 
-차트에는 아직 이 상태에 대한 알림이 없습니다. 그때까지 아래 규칙을 추가하세요(두 번째 조건은 활성 복제본으로 한정합니다).
-
-```yaml
-- alert: NFSQuotaLimitsUnknown
-  expr: nfs_quota_report_available == 0 and nfs_quota_agent_ha_active == 1
-  for: 15m
-  labels:
-    severity: warning
-  annotations:
-    summary: "NFS Quota limits cannot be read on {{ $labels.instance }}"
-```
+`metrics.prometheusRule.enabled`이면 차트가 이 상태를 [`NFSQuotaLimitsUnknown`](#nfsquotalimitsunknown)으로 알립니다.
 
 ## PV 정보를 읽지 못함
 
@@ -588,6 +578,10 @@ export의 프로젝트 쿼타 강제가 5분 동안 꺼져 있습니다. [`Limit
 ### NFSQuotaVerificationFailing
 
 쿼타 명령은 성공했지만 파일시스템이 요청한 한도를 보고하지 않았습니다. PV는 [`EnforcementFailed`](#enforcementfailed)입니다. 로그의 `read-back verification failed` 또는 `audit.enabled`일 때 `audit --action=VERIFY_FAILED`를 확인합니다.
+
+### NFSQuotaLimitsUnknown
+
+활성 에이전트가 15분 동안 한도를 읽지 못했습니다. [한도를 읽지 못함](#한도를-읽지-못함) 참고.
 
 ## 이벤트
 
