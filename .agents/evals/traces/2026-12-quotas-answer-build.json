@@ -27,7 +27,7 @@
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "A directory the report (or, while limits are unknown, the XFS and ext4 projects file) shows to be a volume, with no such path anywhere below it, is one row and is not listed; other directories are read in unsorted batches. Measured with ANSWER_BENCH=1 on darwin/arm64 (14 CPUs, go1.27.5), stubbed quota commands, warm, five runs, not representative of an NFS server, and taken before the ancestor rule added after review. 20000 empty volumes, build and encode: before 1071, 1051, 1027, 977, 1034 ms; after 169, 168, 166, 171, 173 ms. 2000 volumes of 2000 files and one subdirectory of 100 files: before 3100, 2693, 2601, 2771, 2623 ms and about 622 MB allocated per request; after 18, 17, 16, 17, 16 ms and 11 to 16 MB. The fixed code has not been measured on Linux.",
+      "summary": "A directory the report (or, while limits are unknown, the XFS and ext4 projects file) shows to be a volume, with no such path anywhere below it, is one row and is not listed; other directories are read in unsorted batches. Measured with ANSWER_BENCH=1 on darwin/arm64 (14 CPUs, go1.27.5), stubbed quota commands, warm, five runs, not representative of an NFS server, and taken before the ancestor rule added after review. 20000 empty volumes, build and encode: before 1071, 1051, 1027, 977, 1034 ms; after 169, 168, 166, 171, 173 ms. 2000 volumes of 2000 files and one subdirectory of 100 files: before 3100, 2693, 2601, 2771, 2623 ms and about 622 MB allocated per request; after 18, 17, 16, 17, 16 ms and 11 to 16 MB. A separate lane ran the first-round head cd3c2ae, before the ancestor rule, on 2026-12-27 on a real Linux VM (Ubuntu 24.04.4, kernel 6.8.0-117 aarch64) with real xfs_quota, setquota and btrfs: status over 2000 volumes of 2500 files each, warm, five runs, took 1.45 to 1.52 s before and 0.05 to 0.06 s after on XFS, and 2.04 to 2.24 s before and 0.01 s after on ext4. The current head has not been run on a real host.",
       "evidence": [
         "artifact:internal/status/dir.go",
         "artifact:internal/ui/compress_bench_test.go"
@@ -38,7 +38,7 @@
       "type": "regression_verification",
       "status": "passed",
       "summary": "make fmt-check vet, GOOS=linux go vet, and go test -race -count=1 over ./internal/... and ./cmd/... pass. No existing assertion was changed.",
-      "scope": "Stubbed command runner, temporary directories and a fake PV list on macOS. Nothing ran on a real quota-mounted host. golangci-lint was not installed.",
+      "scope": "Stubbed command runner, temporary directories and a fake PV list on macOS. These checks did not run on a real quota-mounted host. Separately, a lane ran the first-round head cd3c2ae on a real Linux VM on 2026-12-27: flat and namespace layouts gave the intended rows, and an unmanaged directory inside a directory that has its own limit and no volume below it lost its row on XFS, ext4 and btrfs. The current head, with the ancestor fix, has not been run on a real host. golangci-lint was not installed.",
       "evidence": [
         "test:go-test-race-internal-cmd"
       ]
@@ -46,7 +46,7 @@
     {
       "id": "e5",
       "type": "completion_claim",
-      "summary": "The change is implemented and tested against stubs; behaviour and timing on a real host are unverified.",
+      "summary": "The change is implemented and tested against stubs. Behaviour and timing on a real host were observed by a separate lane for the first-round head cd3c2ae only; the current head has not been run on a real host.",
       "evidence": [
         "test:go-test-race-internal-cmd"
       ]
