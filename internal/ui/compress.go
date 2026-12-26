@@ -55,12 +55,15 @@ func acceptsGzip(headers []string) bool {
 		if !strings.EqualFold(strings.TrimSpace(coding), "gzip") {
 			continue
 		}
-		name, value, found := strings.Cut(strings.TrimSpace(params), "=")
-		if !found || !strings.EqualFold(strings.TrimSpace(name), "q") {
-			return true
+		for _, param := range strings.Split(params, ";") {
+			name, value, found := strings.Cut(param, "=")
+			if !found || !strings.EqualFold(strings.TrimSpace(name), "q") {
+				continue
+			}
+			q, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+			return err == nil && q > 0
 		}
-		q, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
-		return err == nil && q > 0
+		return true
 	}
 	return false
 }
