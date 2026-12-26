@@ -40,8 +40,18 @@ func GetExt4QuotaReportChecked(basePath, projectsFile, projidFile string) (map[s
 // quota (xfsprogs quota/report.c, get_dquot); it still exits 0. A missing
 // quota (ENOENT, ENOSYS, ESRCH) prints nothing. Rows beside the line do not
 // count: others may be missing.
+//
+// The marker is looked for anywhere in a line: stderr can land inside a row
+// that stdout has only half flushed. No row can spoof it, as a project name
+// holds no ':' (validateProjectName in validate.go; /etc/projid separates its
+// fields with one).
 func xfsReportError(output []byte) error {
-	return lineError(output, "XFS_GETQUOTA: ")
+	for _, line := range strings.Split(string(output), "\n") {
+		if i := strings.Index(line, "XFS_GETQUOTA: "); i >= 0 {
+			return &ToolError{strings.TrimSpace(line[i:])}
+		}
+	}
+	return nil
 }
 
 // repquotaReportError finds the two ways repquota exits 0 without the project

@@ -18,6 +18,8 @@ package quota
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -26,6 +28,10 @@ type outputRunner string
 func (o outputRunner) Run(string, ...string) ([]byte, error) { return []byte(o), nil }
 
 func TestCheckedReportsFailOnToolErrors(t *testing.T) {
+	mapping := filepath.Join(t.TempDir(), "empty")
+	if err := os.WriteFile(mapping, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	const header = "Project quota on /data (/dev/loop0)\n                               Blocks\nProject ID       Used       Soft       Hard    Warn/Grace\n---------- --------------------------------------------------\n"
 	const extHeader = "*** Report for project quotas on device /dev/loop0\nBlock grace time: 7days; Inode grace time: 7days\n                        Block limits                File limits\nProject         used    soft    hard  grace    used  soft  hard  grace\n----------------------------------------------------------------------\n"
 	for _, c := range []struct {
@@ -50,16 +56,42 @@ func TestCheckedReportsFailOnToolErrors(t *testing.T) {
 		if c.ext4 {
 			checked, plain = GetExt4QuotaReportChecked, GetExt4QuotaReport
 		}
+		strict := GetXFSQuotaReportStrict
+		if c.ext4 {
+			strict = GetExt4QuotaReportStrict
+		}
 		_, _, err := checked("/data", "/none/projects", "/none/projid")
 		_, _, plainErr := plain("/data", "/none/projects", "/none/projid")
+		_, _, strictErr := strict("/data", mapping, mapping)
 		restore()
 		var toolErr *ToolError
 		if errors.As(err, &toolErr) != c.fails || (err != nil) != c.fails {
 			t.Errorf("%s: err = %v, want failure %v", c.name, err, c.fails)
 		}
 		// Apply-side callers of the unchecked report see no change.
-		if plainErr != nil {
-			t.Errorf("%s: unchecked report err = %v", c.name, plainErr)
+		if plainErr != nil || strictErr != nil {
+			t.Errorf("%s: unchecked report err = %v, strict err = %v", c.name, plainErr, strictErr)
+		}
+	}
+}
+
+// perror writes to stderr while the row on stdout may still be half flushed.
+func TestXFSReportErrorAnywhereInALine(t *testing.T) {
+	const denied = "XFS_GETQUOTA: Operation not permitted"
+	for _, c := range []struct{ name, output, line string }{
+		{"line start", "#7 4 0 1024\n" + denied + "\n", denied},
+		{"mid row", "#7 4 0 10" + denied + "\n24 00 [--------]\n", denied},
+		{"mid row, trailing CR", "pv_a 4 " + denied + "\r\n", denied},
+		{"absent", "#7 4 0 1024 00 [--------]\n", ""},
+		{"name without colon-space", "XFS_GETQUOTA 4 0 1024 00\npv_XFS_GETQUOTA 4 0 1024 00\n", ""},
+	} {
+		var toolErr *ToolError
+		err := xfsReportError([]byte(c.output))
+		switch {
+		case c.line == "" && err != nil:
+			t.Errorf("%s: err = %v", c.name, err)
+		case c.line != "" && (!errors.As(err, &toolErr) || toolErr.Line != c.line):
+			t.Errorf("%s: err = %v, want line %q", c.name, err, c.line)
 		}
 	}
 }

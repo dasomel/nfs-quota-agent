@@ -1,0 +1,60 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-report-locale-and-midrow-error",
+  "task": "Issue #340, two items: translated quota tool output and an xfs_quota error in the middle of a row must not read as 'no quota'.",
+  "changeContext": {
+    "paths": [
+      "internal/quota/runner.go",
+      "internal/quota/runner_locale_test.go",
+      "internal/quota/report_checked.go",
+      "internal/quota/report_checked_test.go",
+      "internal/status/report_denied_test.go",
+      "docs/troubleshooting.md",
+      "docs/troubleshooting_ko.md",
+      ".agents/evals/traces/2026-12-report-locale-and-midrow-error.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Changed: execCommandRunner.Run sets LC_ALL=C for every external tool (argv and interfaces unchanged); xfsReportError finds the XFS_GETQUOTA marker anywhere in a line; troubleshooting notes (en, ko). Audited tool-output parsing for locale dependence (df -T, findmnt, xfs_quota state and report, repquota, btrfs qgroup/subvolume): all match English text or plain integers. Not changed: repquota stopped-mid-walk detection, XFS completeness cross-check, no-prjquota case, host path mismatch."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "With production code as on 36b5b51, TestExecRunnerUsesTheCLocale (child saw the inherited LC_ALL), TestXFSReportErrorAnywhereInALine (mid-row cases returned nil) and TestDeniedReportIsUnknownForEveryConsumer/mid-row (ReportFailed false) failed. The translated-output symptom itself was not reproduced with real quota-tools; it comes from issue #340."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "C locale in the one CommandRunner that starts processes (decision D2 in runner.go); substring match for the XFS error marker, with ToolError.Line starting at the marker."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "make fmt-check vet, GOOS=linux go vet ./..., go test -race -count=1 ./internal/... and ./cmd/... all passed; doc citation check valid (235).",
+      "scope": "Unit tests with a stubbed CommandRunner, plus one real sh process for the environment. No quota tool was run and nothing was run against a real quota-mounted host, so it does not prove the translated or mid-row output as real tools emit it, or tool behaviour with non-ASCII names in the C locale.",
+      "evidence": [
+        "test:internal/quota/runner_locale_test.go",
+        "test:internal/quota/report_checked_test.go",
+        "test:internal/status/report_denied_test.go",
+        "cmd:make fmt-check vet",
+        "cmd:go test -race -count=1 ./internal/... ./cmd/..."
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Quota tools run in the C locale and a mid-row xfs_quota error reads as limits unknown."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Both listed items of #340 are fixed and covered by tests; the other items of the issue remain open."
+    }
+  ]
+}

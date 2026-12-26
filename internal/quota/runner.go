@@ -16,7 +16,10 @@ limitations under the License.
 
 package quota
 
-import "os/exec"
+import (
+	"os"
+	"os/exec"
+)
 
 // CommandRunner abstracts external command execution so quota operations
 // can be unit tested without invoking real system binaries (xfs_quota,
@@ -33,8 +36,17 @@ type execCommandRunner struct{}
 // LookPath finds a tool on PATH as Run would. It runs nothing.
 func LookPath(name string) (string, error) { return exec.LookPath(name) }
 
+// D2: every tool runs in the C locale. Reason: callers match the English
+// header and error text, and quota-tools translates both. LC_ALL overrides
+// LANG and the other LC_* variables, gettext ignores LANGUAGE in the C locale,
+// and of duplicate Env keys os/exec passes on the last, so an inherited LC_ALL
+// loses. Cost: tool output quoted in errors and logs is English, and a tool
+// that escapes by locale may treat non-ASCII names differently. Escape hatch:
+// none at run time; drop the Env line.
 func (execCommandRunner) Run(name string, args ...string) ([]byte, error) {
-	return exec.Command(name, args...).CombinedOutput()
+	cmd := exec.Command(name, args...)
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	return cmd.CombinedOutput()
 }
 
 // defaultRunner is the CommandRunner used by every exported function in this

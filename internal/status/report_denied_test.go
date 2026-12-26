@@ -43,6 +43,7 @@ func TestDeniedReportIsUnknownForEveryConsumer(t *testing.T) {
 		"alone":   denied,
 		"headers": header + denied,
 		"rows":    header + "#7 4 0 1024 00\n" + denied,
+		"mid-row": header + "#7 4 0 10" + denied + "24 00\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			base := exportWith(t, toolOutput{"xfs", output})
