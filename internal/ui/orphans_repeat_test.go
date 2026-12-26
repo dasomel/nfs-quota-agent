@@ -136,31 +136,78 @@ func TestListedRefusesABodyThatIsNotUTF8(t *testing.T) {
 	}
 }
 
+// heldFromReading is the live heap that was allocated while a listed request was
+// read and decoded: what a request still keeps of its body. Other allocations in
+// the test binary do not count. It needs runtime.MemProfileRate = 1.
+func heldFromReading() (held int64) {
+	read := runtime.FuncForPC(reflect.ValueOf((*Server).readListedRequest).Pointer()).Name()
+	// The profile is as of the last collection; more of them also empty the pools.
+	runtime.GC()
+	runtime.GC()
+	runtime.GC()
+	var records []runtime.MemProfileRecord
+	n, ok := runtime.MemProfile(nil, false)
+	for !ok {
+		records = make([]runtime.MemProfileRecord, n+100)
+		n, ok = runtime.MemProfile(records, false)
+	}
+	for _, record := range records[:n] {
+		frames := runtime.CallersFrames(record.Stack())
+		for {
+			frame, more := frames.Next()
+			if frame.Function == read {
+				held += record.InUseBytes()
+				break
+			}
+			if !more {
+				break
+			}
+		}
+	}
+	return held
+}
+
+// awaitWaiters returns once n repeats are waiting for the run testRunID.
+func awaitWaiters(t *testing.T, srv *Server, n int) {
+	t.Helper()
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(time.Millisecond) {
+		srv.cleanupRuns.mu.Lock()
+		waiters := srv.cleanupRuns.byID[testRunID].waiters
+		srv.cleanupRuns.mu.Unlock()
+		if waiters == n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d requests waiting, want %d", waiters, n)
+		}
+	}
+}
+
 func TestListedWaiterKeepsNoBody(t *testing.T) {
+	rate := runtime.MemProfileRate
+	runtime.MemProfileRate = 1 // every allocation from here on is in the profile
+	t.Cleanup(func() { runtime.MemProfileRate = rate })
 	path := `"/base/` + strings.Repeat("x", 4000) + `"`
 	body := listed(testRunID, `"dryRun":false,"paths":[`+path+strings.Repeat(","+path, 999)+`]`)
 	agent, srv, first := gatedRun(body)
-	heap := func() int64 {
-		runtime.GC()
-		runtime.GC()
-		var m runtime.MemStats
-		runtime.ReadMemStats(&m)
-		return int64(m.HeapAlloc)
-	}
-	before := heap()
+	// The running request holds its 4 MB list, so the profile does see one.
+	before := heldFromReading()
 	var waiting []<-chan *httptest.ResponseRecorder
-	for range 4 {
+	for i := range cleanupRunWaitersMax {
 		waiting = append(waiting, serveListed(context.Background(), srv, strings.NewReader(body)))
-		time.Sleep(500 * time.Millisecond)
+		awaitWaiters(t, srv, i+1)
 	}
-	grown := heap() - before
+	grown := heldFromReading() - before
 	close(agent.release)
 	for _, done := range append(waiting, first) {
 		<-done
 	}
-	// Four retained path lists would be about 16 MB.
-	if grown > 6<<20 {
-		t.Fatalf("four waiters keep %d bytes", grown)
+	if before < 3<<20 {
+		t.Fatalf("the running request's list is not in the profile: %d bytes", before)
+	}
+	// Each retained path list would be about 4 MB.
+	if grown > 1<<20 {
+		t.Fatalf("%d waiters keep %d bytes", cleanupRunWaitersMax, grown)
 	}
 }
 
