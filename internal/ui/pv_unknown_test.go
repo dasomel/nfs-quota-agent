@@ -674,3 +674,58 @@ toggleLanguage(); await settle();
 assert.ok(text('failedCount').includes(day) && text('failedCount').includes('기준'), text('failedCount'));
 `)
 }
+
+// A carried row whose directory has gone shows none of the usage it had, however
+// far over its limit it was.
+func TestPageCarriedLostRowShowsNoOldUsage(t *testing.T) {
+	runRefreshPage(t, pvRows+`
+const over = Object.assign({}, listed[0], { used: 7340032, usedStr: '7 MiB', quota: 5242880, quotaStr: '5 MiB', usedPct: 140, status: 'exceeded' });
+let csv = '';
+downloadCSV = c => { csv = c; };
+api['/api/quotas'] = [over, listed[1]]; api['/api/status'] = status(true);
+await load();
+assert.ok(html('quotaTable').includes('7 MiB'), html('quotaTable'));
+
+api['/api/quotas'] = [unread[1]]; api['/api/status'] = status(false);
+await load();
+const lost = html('quotaTable').split('<tr ').find(r => r.includes('>pv-one</span>'));
+const cells = [...lost.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map(m => m[1].replace(/<[^>]*>/g, '').trim());
+assert.deepStrictEqual(cells.slice(4), ['-', '-', '-', '-'], lost); // used, quota, remaining, percent
+assert.ok(lost.includes('as of'), lost);
+assert.ok(/^1 \(as of/.test(text('failedCount')), text('failedCount'));
+assert.deepStrictEqual([text('exceededCount'), text('warningCount')], ['0', '0']);
+exportQuotasCSV();
+assert.ok(/\none,\/x\/one,pv-one,claim-one,team-a,-,-,-,No quota,failed,as of /.test(csv), csv);
+`)
+}
+
+// Only a carried row without a directory keeps an old unread limit to itself:
+// one with a directory has its limit from this answer.
+func TestPageSaysAnUnreadLimitOfARowWithCarriedPVData(t *testing.T) {
+	runRefreshPage(t, pvRows+`
+up(); await load();
+assert.ok(!visible('limitsNoticeBox'));
+api['/api/quotas'] = [Object.assign({}, unread[0], { limitKnown: false, status: 'unknown', quota: null, quotaStr: '-', usedPct: null }), unread[1]];
+api['/api/status'] = status(false);
+await load();
+assert.ok(html('quotaTable').includes('as of'), html('quotaTable'));
+assert.ok(visible('limitsNoticeBox'));
+`)
+}
+
+// A limit that could not be read is not "no quota" once the directory is gone.
+func TestPageCarriedLostRowKeepsAnUnreadLimit(t *testing.T) {
+	runRefreshPage(t, pvRows+`
+const one = Object.assign({}, listed[0], { limitKnown: false, status: 'unknown', quota: null, quotaStr: '-', usedPct: null });
+let csv = '';
+downloadCSV = c => { csv = c; };
+api['/api/quotas'] = [one, listed[1]]; api['/api/status'] = status(true);
+await load();
+api['/api/quotas'] = [unread[1]]; api['/api/status'] = status(false);
+await load();
+const lost = html('quotaTable').split('<tr ').find(r => r.includes('>pv-one</span>'));
+assert.ok(lost.includes(translations.en.limitUnreadable) && lost.includes(translations.en.unknownValue) && !lost.includes('No quota'), lost);
+exportQuotasCSV();
+assert.ok(/\none,\/x\/one,pv-one,claim-one,team-a,-,unknown,unknown,Failed,failed,as of /.test(csv), csv);
+`)
+}
