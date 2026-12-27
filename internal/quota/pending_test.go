@@ -284,20 +284,6 @@ func TestEarlierBackupAtStart(t *testing.T) {
 			t.Errorf("log = %q", out)
 		}
 	})
-	t.Run("with a pending one and an older set aside", func(t *testing.T) {
-		projects, state := earlier(t, "", "9:/older\n", bak)
-		old := filepath.Join(state, "projects.bak.old")
-		writeString(t, old, "8:/oldest\n")
-		log := captureLog(t)
-		recoverFile(t, projects, state)
-		wantState(t, projects, state, bak, "-", bak)
-		if a, b := readFile(t, filepath.Join(state, "projects.bak")), readFile(t, old); a != "9:/older\n" || b != "8:/oldest\n" {
-			t.Errorf(".bak = %q .bak.old = %q", a, b)
-		}
-		if out := log.String(); !strings.Contains(out, "level=WARN") || !strings.Contains(out, old) {
-			t.Errorf("log = %q", out)
-		}
-	})
 }
 
 func TestWritersIgnoreAnEarlierBackup(t *testing.T) {

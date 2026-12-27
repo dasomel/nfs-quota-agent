@@ -205,7 +205,7 @@ func TestGetExt4Limits_ArgvAndBanners(t *testing.T) {
 func TestAppendToFile_NoFinalNewline(t *testing.T) {
 	for before, want := range map[string]string{"": "b:2\n", "a:1": "a:1\nb:2\n", "a:1\n": "a:1\nb:2\n"} {
 		path, _ := mappingFiles(t, before, "")
-		if err := appendToFile(path, "b:2\n", "b"); err != nil {
+		if err := appendToFile(path, "b:2\n", "b", ""); err != nil {
 			t.Fatal(err)
 		}
 		if got := readFile(t, path); got != want {
@@ -230,7 +230,7 @@ func TestRemoveLineFromFile_NoFinalNewline(t *testing.T) {
 	if err := RecoverProjectFile(path, state); err != nil {
 		t.Fatal(err)
 	}
-	if err := appendToFile(path, "c:3\n", "c"); err != nil {
+	if err := appendToFile(path, "c:3\n", "c", ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := readFile(t, path); got != "a:1\nb:2\nc:3\n" {

@@ -198,7 +198,7 @@ func TestAppendToFile(t *testing.T) {
 	t.Run("creates file when missing", func(t *testing.T) {
 		dir := t.TempDir()
 		f := filepath.Join(dir, "newfile")
-		if err := appendToFile(f, "100:/data\n", "100"); err != nil {
+		if err := appendToFile(f, "100:/data\n", "100", ""); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		if !fileContains(t, f, "100:/data") {
@@ -212,7 +212,7 @@ func TestAppendToFile(t *testing.T) {
 		if err := os.WriteFile(f, []byte("100:/data\n"), 0644); err != nil {
 			t.Fatalf("setup failed: %v", err)
 		}
-		if err := appendToFile(f, "100:/data\n", "100"); err != nil {
+		if err := appendToFile(f, "100:/data\n", "100", ""); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		data, _ := os.ReadFile(f)
@@ -232,7 +232,7 @@ func TestAppendToFile(t *testing.T) {
 		if err := os.WriteFile(f, []byte("100:/data\n"), 0644); err != nil {
 			t.Fatalf("setup failed: %v", err)
 		}
-		err := appendToFile(f, "100:/other\n", "100")
+		err := appendToFile(f, "100:/other\n", "100", "")
 		if err == nil {
 			t.Fatal("expected an error for a conflicting value")
 		}
@@ -254,7 +254,7 @@ func TestAppendToFile(t *testing.T) {
 		if err := os.WriteFile(f, []byte("100:/data\n"), 0644); err != nil {
 			t.Fatalf("setup failed: %v", err)
 		}
-		if err := appendToFile(f, "200:/other\n", "200"); err != nil {
+		if err := appendToFile(f, "200:/other\n", "200", ""); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		if !fileContains(t, f, "200:/other") {
@@ -273,7 +273,7 @@ func TestAppendToFile(t *testing.T) {
 		if err := os.WriteFile(f, []byte("marker\n"), 0644); err != nil {
 			t.Fatalf("setup failed: %v", err)
 		}
-		err := appendToFile(f, "marker:extra\n", "marker")
+		err := appendToFile(f, "marker:extra\n", "marker", "")
 		if err == nil {
 			t.Fatal("expected an error for a bare marker line with no value")
 		}
@@ -289,7 +289,7 @@ func TestAppendToFile(t *testing.T) {
 	t.Run("propagates read error for non-not-exist errors", func(t *testing.T) {
 		// A directory path causes os.ReadFile to fail with a non-NotExist error.
 		dir := t.TempDir()
-		if err := appendToFile(dir, "entry\n", "key"); err == nil {
+		if err := appendToFile(dir, "entry\n", "key", ""); err == nil {
 			t.Fatal("expected error when filename is a directory")
 		}
 	})
@@ -610,10 +610,10 @@ func TestAppendToFile_DurableAndIdempotent(t *testing.T) {
 	dir := t.TempDir()
 	f := filepath.Join(dir, "file")
 
-	if err := appendToFile(f, "100:/data\n", "100"); err != nil {
+	if err := appendToFile(f, "100:/data\n", "100", ""); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if err := appendToFile(f, "100:/data\n", "100"); err != nil {
+	if err := appendToFile(f, "100:/data\n", "100", ""); err != nil {
 		t.Fatalf("unexpected error on repeat call: %v", err)
 	}
 

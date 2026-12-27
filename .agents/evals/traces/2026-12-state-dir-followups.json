@@ -1,0 +1,65 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-state-dir-followups",
+  "task": "Sync the state directory before adding a mapping line, pass over a state directory that cannot be fsynced, set aside an earlier backup under a free name, and correct the lock, recovery and upgrade documentation (issue #316 follow-ups).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-state-dir-followups.json",
+      ".golangci.yml",
+      "README-ko.md",
+      "README.md",
+      "docs/cncf-readiness-draft.md",
+      "docs/security.md",
+      "internal/quota/lock.go",
+      "internal/quota/mapping_cache_test.go",
+      "internal/quota/pending_test.go",
+      "internal/quota/project.go",
+      "internal/quota/project_test.go",
+      "internal/quota/retire_test.go",
+      "internal/quota/statedir_test.go"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "State directory syncing and backup naming in internal/quota plus docs. The sync of the mapping files' own directory is unchanged. No argv, validateQuotaArg, ID hashing, unit conversion, read-back, RBAC, mount or chart change."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "On the unchanged code new tests showed an add not syncing the state directory, EINVAL, ENOTSUP, EOPNOTSUPP and ENOSYS from that sync blocking a restore, and a .bak staying when .bak.old was taken. The tests of the unsearchable, read-only and uncreatable state directory cases passed unchanged, as they describe existing behaviour."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "AddProject syncs the state directory before appending each new line; unsupported directory fsync of the state directory is warned about once and passed over; the earlier backup takes the first free of 100 names; lock, recovery and upgrade documentation corrected."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "Go tests with race, vet, Linux vet and lint, helm checks, CI self-tests and the citation check passed.",
+      "scope": "macOS arm64 with injected sync errors and stubbed quota commands; no power loss, real unsyncable file system, NFS state directory or quota filesystem.",
+      "evidence": [
+        "test:go-test-race-internal-cmd-ok",
+        "test:make-fmt-check-vet-ok",
+        "test:make-ci-selftest-ok",
+        "test:golangci-lint-linux-0-issues",
+        "test:make-helm-checks-ok"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The listed follow-ups are addressed; the repeated identical add after a failed fsync was deliberately left as it is."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Code, tests and documentation in place; not verified on a real node."
+    }
+  ]
+}

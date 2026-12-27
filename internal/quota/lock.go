@@ -46,12 +46,16 @@ import (
 // Cost: processes with different --state-dir values, or an empty one, do not
 // exclude each other, nor is an editor or script that does not take the lock. A
 // writer waits up to mappingLockTimeout and then fails, writing nothing. With
-// no usable lock file (empty or unusable state directory, a filesystem that
+// no usable lock file (an empty state directory, one that cannot be created or
+// is not a directory, a lock file that cannot be opened, a filesystem that
 // cannot lock) it writes unlocked after one warning, as before this lock
-// existed: refusing would stop applying quotas on a node that worked. This
+// existed: refusing would stop applying quotas on a node that worked. A state
+// directory that cannot be searched, or whose parent cannot, is not one of
+// these: it may hold a .pending, so writers and the start refuse (D4). This
 // assumes a root-owned state directory, so that an unprivileged user cannot
-// bring those conditions about. Running out of file descriptors (EMFILE,
-// ENFILE) passes, and needs no access to that directory: the writer fails.
+// bring those conditions about.
+// Running out of file descriptors (EMFILE, ENFILE) passes, and needs no access
+// to that directory: the writer fails.
 //
 // Escape hatch: a lock that stays held has a live holder (`lslocks`, or `fuser`
 // on the lock file); end that process.
