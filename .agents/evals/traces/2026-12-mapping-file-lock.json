@@ -19,7 +19,7 @@
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "Advisory flock on a 0600 mapping-files.lock in the state directory around AddProject, RemoveProject, RetireProjects and RecoverProjectFile; RetireProjects re-checks its claim under the lock. The state directory is threaded through ApplyXFSQuota, ApplyExt4Quota and AddProject. No argv, file format, dependency, mount or RBAC change; the maxSurge rule is unchanged, only its wording. An editor or script that does not take the lock, or a process with another or an empty state directory, is not excluded."
+      "summary": "Advisory flock on a 0600 mapping-files.lock in the state directory around AddProject, RemoveProjectByPath (which resolves the project under the lock), RetireProjects and RecoverProjectFile; RetireProjects re-checks its claim under the lock. The agent does not start if crash recovery times out on the lock, and EMFILE or ENFILE on the lock file fails the write. The state directory is threaded through ApplyXFSQuota, ApplyExt4Quota and AddProject. No argv, file format, dependency, mount or RBAC change; the maxSurge rule is unchanged, only its wording. An editor or script that does not take the lock, or a process with another or an empty state directory, is not excluded."
     },
     {
       "id": "e2",
@@ -32,7 +32,7 @@
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "Writers take the lock from their first read to their last write. An earlier commit on this branch locked the world-readable projects file, which any local user could hold; a test with such a holder failed for AddProject, RemoveProject and RetireProjects on 394f045 and passes with the lock file.",
+      "summary": "Writers take the lock from their first read to their last write. An earlier commit on this branch locked the world-readable projects file, which any local user could hold; a test with such a holder failed for AddProject, the path removal and RetireProjects on 394f045 and passes with the lock file.",
       "evidence": [
         "artifact:internal/quota/lock.go",
         "artifact:internal/quota/project.go",

@@ -286,7 +286,7 @@ For a `project identity conflict`, act on the text after `(not taking over:`. **
 
 A takeover refused because the directory already holds more than requested shows as [`UnsafeShrinkRejected`](#unsafeshrinkrejected).
 
-Before you edit a mapping file: the agent has no lock on them, so do it while no volumes are being provisioned, and they are mounted into the pod as single files, so edit them in place (`cp` over them, not `sed -i` or `mv`). See [remove the quick-start test volume's limit](../README.md#remove-the-quick-start-test-volumes-limit) for the commands (they name the quick-start project and `/srv/nfs/k8s`; substitute your own project and export) and [remove all the agent's limits](../README.md#remove-all-the-agents-limits-xfs-and-ext4) for the cautions. Unused mappings of deleted PVs can be listed with the [`cleanup` command](../README.md#cleanup-command), which is a dry run by default.
+Before you edit a mapping file: the lock the agent holds while writing them does not exclude an editor, so do it while no volumes are being provisioned, and they are mounted into the pod as single files, so edit them in place (`cp` over them, not `sed -i` or `mv`). See [remove the quick-start test volume's limit](../README.md#remove-the-quick-start-test-volumes-limit) for the commands (they name the quick-start project and `/srv/nfs/k8s`; substitute your own project and export) and [remove all the agent's limits](../README.md#remove-all-the-agents-limits-xfs-and-ext4) for the cautions. Unused mappings of deleted PVs can be listed with the [`cleanup` command](../README.md#cleanup-command), which is a dry run by default.
 
 #### Retry and clearing
 
