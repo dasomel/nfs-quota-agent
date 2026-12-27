@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	v1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/dasomel/nfs-quota-agent/internal/quota"
 )
@@ -421,6 +422,66 @@ func TestCleanupKeepsLinesWhenTheReadBackStatesAToolError(t *testing.T) {
 			}
 			if readFile(t, h.opts.ProjectsFile) != projects || readFile(t, h.opts.ProjidFile) != projid {
 				t.Errorf("lines must stay:\n%s", out)
+			}
+		})
+	}
+}
+
+// --path is a parent of the agent's base path, so no PV path protects the data.
+func TestCleanupKeepsAPathThatLooksLikeAPVsUnderAnotherBase(t *testing.T) {
+	csiSubDir := v1.PersistentVolume{
+		ObjectMeta: metav1.ObjectMeta{Name: "pv-csi"},
+		Spec: v1.PersistentVolumeSpec{PersistentVolumeSource: v1.PersistentVolumeSource{
+			CSI: &v1.CSIPersistentVolumeSource{Driver: "nfs.csi.k8s.io", VolumeAttributes: map[string]string{"share": "/exports", "subDir": "ns/pvc-a"}},
+		}},
+	}
+	for label, tc := range map[string]struct {
+		pv   v1.PersistentVolume
+		dir  string
+		kept bool
+	}{
+		"parent of the base":       {nfsPV("x", "/exports/pvc-a"), "export/pvc-a", true},
+		"unmatched server path":    {nfsPV("x", "/wrong/pvc-a"), "export/pvc-a", true},
+		"nested":                   {nfsPV("x", "/exports/ns/pvc-a"), "export/ns/pvc-a", true},
+		"CSI share and subDir":     {csiSubDir, "export/ns/pvc-a", true},
+		"longer name":              {nfsPV("x", "/exports/pvc-a"), "export/xpvc-a", false},
+		"name with a suffix":       {nfsPV("x", "/exports/pvc-a"), "export/pvc-a-old", false},
+		"only the last segment":    {nfsPV("x", "/exports/ns/pvc-a"), "export/other/pvc-a", false},
+		"longer parent name":       {nfsPV("x", "/exports/ns/pvc-a"), "export/xns/pvc-a", false},
+		"stale beside a PV's name": {nfsPV("x", "/exports/pvc-a"), "pvc-old", false},
+	} {
+		t.Run(label, func(t *testing.T) {
+			h := newHostLayout(t, tc.pv)
+			stale := h.agentEntry("pv_old", tc.dir)
+			h.write(t, stale)
+			q := &quotaStub{fsType: "ext4"}
+			stubQuota(t, q)
+			h.opts.AllowEmptyPVList = true
+			const reason = "check --path"
+
+			dry, out, err := run(t, h.opts)
+			if err != nil || strings.Contains(skipReason(dry, stale.id), reason) != tc.kept {
+				t.Fatalf("dry run: err = %v, result %+v, want kept %v\n%s", err, dry, tc.kept, out)
+			}
+			if tc.kept && !strings.Contains(out, reason) {
+				t.Errorf("plan lacks %q:\n%s", reason, out)
+			}
+
+			h.opts.DryRun = false
+			before := readFile(t, h.opts.ProjidFile)
+			res, out, err := run(t, h.opts)
+			if err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			if !tc.kept {
+				if res.CleanedCount != 1 || !slices.Equal(q.liftedID, []string{stale.id}) || readFile(t, h.opts.ProjidFile) != "" {
+					t.Fatalf("result %+v, lifted %v\n%s", res, q.liftedID, out)
+				}
+				return
+			}
+			wantLineKept(t, h, q, before, out)
+			if got := readFile(t, h.opts.ProjectsFile); got != stale.id+":"+stale.path+"\n" {
+				t.Errorf("projects = %q\n%s", got, out)
 			}
 		})
 	}
