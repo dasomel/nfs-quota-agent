@@ -57,7 +57,7 @@ kubectl create namespace nfs-quota-agent
 kubectl label namespace nfs-quota-agent pod-security.kubernetes.io/enforce=privileged
 
 helm install nfs-quota-agent oci://ghcr.io/dasomel/charts/nfs-quota-agent \
-  --version 0.7.0 \
+  --version 0.7.1 \
   --namespace nfs-quota-agent \
   --set config.nfsServerPath=/srv/nfs/k8s \
   --set nfsExport.hostPath=/srv/nfs/k8s \
@@ -310,9 +310,9 @@ The [Quick Start](#quick-start) is the shortest path. This section covers the ot
 ```bash
 kubectl label node <nfs-server-node> nfs-server=true
 
-helm show values oci://ghcr.io/dasomel/charts/nfs-quota-agent --version 0.7.0 > my-values.yaml
+helm show values oci://ghcr.io/dasomel/charts/nfs-quota-agent --version 0.7.1 > my-values.yaml
 helm install nfs-quota-agent oci://ghcr.io/dasomel/charts/nfs-quota-agent \
-  --version 0.7.0 \
+  --version 0.7.1 \
   --namespace nfs-quota-agent \
   --create-namespace \
   -f my-values.yaml
@@ -337,16 +337,16 @@ A value is meant to be refused only if it already failed. The exception is type 
 ### Verify the image signature
 
 ```bash
-docker buildx imagetools inspect ghcr.io/dasomel/nfs-quota-agent:0.7.0     # note the Digest
+docker buildx imagetools inspect ghcr.io/dasomel/nfs-quota-agent:0.7.1     # note the Digest
 cosign verify \
-  --certificate-identity-regexp '^https://github.com/dasomel/nfs-quota-agent/\.github/workflows/release\.yaml@refs/tags/v0\.7\.0$' \
+  --certificate-identity-regexp '^https://github.com/dasomel/nfs-quota-agent/\.github/workflows/release\.yaml@refs/tags/v0\.7\.1$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   ghcr.io/dasomel/nfs-quota-agent@<digest>
 ```
 
 ### Upgrade
 
-Helm installs the files in a chart's `crds/` directory only on first install. `helm upgrade` does not update them, so apply the CRD yourself first. The CRD changed between v0.6.0 and v0.7.0. Keep your values in a file and pass it again.
+Helm installs the files in a chart's `crds/` directory only on first install. `helm upgrade` does not update them, so apply the CRD yourself first. The CRD changed between v0.6.0 and v0.7.0; in v0.7.1 only its field descriptions changed. Keep your values in a file and pass it again.
 
 ```bash
 # 1. CRD
@@ -360,14 +360,14 @@ kubectl -n nfs-quota-agent rollout status daemonset/nfs-quota-agent
 ```
 
 - Since v0.7.0, an agent on a filesystem that does not enforce limits is not Ready, and the affected PVs are `failed` with reason `LimitsNotEnforced`. Check enforcement before upgrading ([how](#check-that-limits-are-enforced)). `probes.readiness.enabled=false` removes the readiness probe; the PVs stay `failed`.
-- Releases after v0.7.0 check where a PV path leads. A PV for the whole export no longer gets a quota, and neither does one whose path has `..` or a symbolic link below the export (including a volume directory that is a link): it is `failed` with reason `UnsafePath`. A path that only shares a string prefix with `config.nfsServerPath` (`/data-other/...` for `/data`) is now mapped by its last element, like any other path outside it. Limits and mappings set earlier stay ([how to list them](#remove-all-the-agents-limits-xfs-and-ext4)); `cleanup` can report a mapping made by the old prefix match as orphaned, so read its dry-run first.
-- Releases after v0.7.0 refuse a quota for a PV whose directory is above other PVs' directories (a PV for `<export>/team` while volumes live in `<export>/team/...`), and for a PV outside `config.nfsServerPath` whose basename mapping lands on, or above, a directory another PV names exactly: it is `failed` with reason `PathOverlap`. A limit an earlier version set on such a PV stays, and on XFS / ext4 so do its directory's project IDs and mapping lines; remove them yourself ([XFS / ext4](#remove-all-the-agents-limits-xfs-and-ext4), [Btrfs](#remove-limits-on-btrfs)).
-- Releases after v0.7.0 derive alert timing from `config.syncInterval`. With `metrics.prometheusRule.enabled=true`, a value not written in whole h/m/s (`1.5m`, `500ms`) now fails the render: write it as `90s`, or set `metrics.prometheusRule.syncStaleSeconds`.
-- Releases after v0.7.0 add `pv`, `pvc` and `namespace` labels to `nfs_quota_used_bytes`, `nfs_quota_limit_bytes` and `nfs_quota_used_percent`. No label or metric is removed, but the series are new ones to Prometheus: history splits at the upgrade and pending `for:` timers restart. With the chart's ServiceMonitor the `namespace` of a claimed volume's series changes from the agent's to the claim's, so check queries, dashboards and Alertmanager routes that select on it. Directories that no PV names and that share a basename are represented by one series: the one with a limit, then the highest percentage, bytes used and first path ([details](#prometheus-metrics)).
-- Releases after v0.7.0 collect usage in the background, once per `config.syncInterval`, instead of on each scrape. Collection now runs every interval whether or not anything scrapes, where before it ran only when scraped: two commands per collection (`df` and the quota report, 240 an hour at 30s) plus the directory reads. The disk and directory usage series are absent until the first sample completes after a start, and a scrape no longer triggers a collection ([details](#prometheus-metrics)). With `events.enabled=true`, volumes near or at their limit now get `QuotaNearLimit` and `QuotaExceeded` Events, up to 50 per sync interval after a start.
-- Releases after v0.7.0 turn the metrics endpoint off when `config.metricsAddr` is empty (or `false`, `0`, `null`). Until then such an installation still served `/metrics`, `/health` and `/ready` on `:9090`, without probes; it stops serving them, and with them usage sampling and usage Events. Set `config.metricsAddr=:9090` to keep the endpoint (this also adds the probes). `metrics.serviceMonitor.enabled` or `metrics.prometheusRule.enabled` with an empty address now fails the render.
-- Releases after v0.7.0 [validate values](#values-are-validated), so `helm upgrade` now stops on a value that was silently broken before: a duration, path, address, port, number or enumeration as listed there that the agent or Kubernetes would not accept; `--set image.tag=306` (a number; use `--set-string`); an on/off key given a string such as `"false"`, which turned the feature **on**; and `--set key={}` for a map, which renders a list (use `key=null`). The few values that rendered before and are refused now are listed under [Values are validated](#values-are-validated).
-- Releases after v0.7.0 reject unknown or out-of-range command-line values, and drop the `Found N audit entries:` line from `audit --format=json`. A boolean flag followed by a separate value (`--process-all-nfs true`, `--dry-run false`) is now refused; before, the value was taken as an argument and every flag after it was silently dropped. Write `--flag=true` / `--flag=false`. Check scripts and unit files ([details](#scripting-json-output-and-exit-codes)).
+- Since v0.7.1, the agent checks where a PV path leads. A PV for the whole export no longer gets a quota, and neither does one whose path has `..` or a symbolic link below the export (including a volume directory that is a link): it is `failed` with reason `UnsafePath`. A path that only shares a string prefix with `config.nfsServerPath` (`/data-other/...` for `/data`) is now mapped by its last element, like any other path outside it. Limits and mappings set earlier stay ([how to list them](#remove-all-the-agents-limits-xfs-and-ext4)); `cleanup` can report a mapping made by the old prefix match as orphaned, so read its dry-run first.
+- Since v0.7.1, the agent refuses a quota for a PV whose directory is above other PVs' directories (a PV for `<export>/team` while volumes live in `<export>/team/...`), and for a PV outside `config.nfsServerPath` whose basename mapping lands on, or above, a directory another PV names exactly: it is `failed` with reason `PathOverlap`. A limit an earlier version set on such a PV stays, and on XFS / ext4 so do its directory's project IDs and mapping lines; remove them yourself ([XFS / ext4](#remove-all-the-agents-limits-xfs-and-ext4), [Btrfs](#remove-limits-on-btrfs)).
+- Since v0.7.1, the chart derives alert timing from `config.syncInterval`. With `metrics.prometheusRule.enabled=true`, a value not written in whole h/m/s (`1.5m`, `500ms`) now fails the render: write it as `90s`, or set `metrics.prometheusRule.syncStaleSeconds`.
+- Since v0.7.1, the agent adds `pv`, `pvc` and `namespace` labels to `nfs_quota_used_bytes`, `nfs_quota_limit_bytes` and `nfs_quota_used_percent`. No label or metric is removed, but the series are new ones to Prometheus: history splits at the upgrade and pending `for:` timers restart. With the chart's ServiceMonitor the `namespace` of a claimed volume's series changes from the agent's to the claim's, so check queries, dashboards and Alertmanager routes that select on it. Directories that no PV names and that share a basename are represented by one series: the one with a limit, then the highest percentage, bytes used and first path ([details](#prometheus-metrics)).
+- Since v0.7.1, the agent collects usage in the background, once per `config.syncInterval`, instead of on each scrape. Collection now runs every interval whether or not anything scrapes, where before it ran only when scraped: two commands per collection (`df` and the quota report, 240 an hour at 30s) plus the directory reads. The disk and directory usage series are absent until the first sample completes after a start, and a scrape no longer triggers a collection ([details](#prometheus-metrics)). With `events.enabled=true`, volumes near or at their limit now get `QuotaNearLimit` and `QuotaExceeded` Events, up to 50 per sync interval after a start.
+- Since v0.7.1, an empty `config.metricsAddr` (or `false`, `0`, `null`) turns the metrics endpoint off. Until then such an installation still served `/metrics`, `/health` and `/ready` on `:9090`, without probes; it stops serving them, and with them usage sampling and usage Events. Set `config.metricsAddr=:9090` to keep the endpoint (this also adds the probes). `metrics.serviceMonitor.enabled` or `metrics.prometheusRule.enabled` with an empty address now fails the render.
+- Since v0.7.1, the chart [validates values](#values-are-validated), so `helm upgrade` now stops on a value that was silently broken before: a duration, path, address, port, number or enumeration as listed there that the agent or Kubernetes would not accept; `--set image.tag=306` (a number; use `--set-string`); an on/off key given a string such as `"false"`, which turned the feature **on**; and `--set key={}` for a map, which renders a list (use `key=null`). The few values that rendered before and are refused now are listed under [Values are validated](#values-are-validated).
+- Since v0.7.1, the agent rejects unknown or out-of-range command-line values, and drops the `Found N audit entries:` line from `audit --format=json`. A boolean flag followed by a separate value (`--process-all-nfs true`, `--dry-run false`) is now refused; before, the value was taken as an argument and every flag after it was silently dropped. Write `--flag=true` / `--flag=false`. Check scripts and unit files ([details](#scripting-json-output-and-exit-codes)).
 - Upgrading from a release older than v0.4.0 (which ran a `Deployment`): Helm deletes the `Deployment` and creates a `DaemonSet`, one pod per node matching `nodeSelector`. It is not a rolling update.
 
 ### Uninstall
@@ -896,7 +896,7 @@ docker run -d \
   -v /etc/projid:/etc/projid \
   -v /var/lib/nfs-quota-agent:/var/lib/nfs-quota-agent \
   -v /path/to/kubeconfig:/kubeconfig:ro \
-  ghcr.io/dasomel/nfs-quota-agent:0.7.0 \
+  ghcr.io/dasomel/nfs-quota-agent:0.7.1 \
   --kubeconfig=/kubeconfig \
   --nfs-base-path=/export \
   --nfs-server-path=/data \
@@ -991,7 +991,7 @@ nfs-quota-agent audit --format=json --fails-only | jq -r '[.timestamp, .pv_name,
 | `1` | The command failed (filesystem not detected, audit log unreadable, invalid `--start`, `--end` or interval, unknown command). No JSON document is written |
 | `2` | A flag is unknown or its value is not accepted (the message names the flag and the accepted values), or an argument is not expected (only `completion` takes one, the shell, and `help` one, a command). Nothing is done. `version` and `help` ignore unknown flags and still exit 0, as does `completion` after the shell name |
 
-**Upgrading scripts.** Releases after v0.7.0 reject values that used to exit 0 or were silently replaced: an unknown `audit --action` (also a wrong case, such as `create`) listed nothing, an unknown `audit --format` printed the `text` form, an unknown `report --format` printed the table, and a negative `top -n` printed an empty table. An argument that is not a flag was ignored together with every flag after it (`cleanup --dry-run false --force` ran a dry run); it is now refused. Write boolean flags as `--flag=true` / `--flag=false`, such as `--process-all-nfs=true` or `--dry-run=false`: with `--process-all-nfs true`, the value and every flag after it were silently dropped. A negative `audit --limit`, and `run` with a zero or negative `--sync-interval` (or `--cleanup-interval` / `--history-interval` with that feature on), crashed; they now stop at startup with a message. `audit --format=json` no longer prints the `Found N audit entries:` line before the entries, or `No audit entries found matching the filter.` when there are none; the entry lines are unchanged.
+**Upgrading scripts.** Since v0.7.1, the agent rejects values that used to exit 0 or were silently replaced: an unknown `audit --action` (also a wrong case, such as `create`) listed nothing, an unknown `audit --format` printed the `text` form, an unknown `report --format` printed the table, and a negative `top -n` printed an empty table. An argument that is not a flag was ignored together with every flag after it (`cleanup --dry-run false --force` ran a dry run); it is now refused. Write boolean flags as `--flag=true` / `--flag=false`, such as `--process-all-nfs=true` or `--dry-run=false`: with `--process-all-nfs true`, the value and every flag after it were silently dropped. A negative `audit --limit`, and `run` with a zero or negative `--sync-interval` (or `--cleanup-interval` / `--history-interval` with that feature on), crashed; they now stop at startup with a message. `audit --format=json` no longer prints the `Found N audit entries:` line before the entries, or `No audit entries found matching the filter.` when there are none; the entry lines are unchanged.
 
 Shell completion (`nfs-quota-agent completion bash|zsh|fish`) is generated from the flags the binary accepts; regenerate installed scripts after upgrading.
 
@@ -1305,7 +1305,7 @@ Missing scrapes/series or counter resets produce nulls, without failing the stag
 ```bash
 # Configure agent for csi-driver-nfs
 helm install nfs-quota-agent oci://ghcr.io/dasomel/charts/nfs-quota-agent \
-  --version 0.7.0 \
+  --version 0.7.1 \
   --namespace nfs-quota-agent \
   --create-namespace \
   --set config.provisionerName=nfs.csi.k8s.io
@@ -1442,7 +1442,7 @@ Enable it explicitly (off by default) and pick exactly one node to own status wr
 
 ```bash
 helm install nfs-quota-agent oci://ghcr.io/dasomel/charts/nfs-quota-agent \
-  --version 0.7.0 \
+  --version 0.7.1 \
   --namespace nfs-quota-agent \
   --create-namespace \
   --set quotaPolicy.enabled=true \
