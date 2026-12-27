@@ -137,7 +137,7 @@ The store holds at most 400,000 samples. At the defaults about 700 directories f
 
 When there is less history than a window asks for, the change is measured from the oldest sample: `changeWindows` in `/api/trends` gives the time really covered (`spanSeconds`) and `complete: false`, and `/api/history` gives the same in `coverage`.
 
-The history file of v0.7.0 is read and rewritten in the new layout on the first snapshot. v0.7.0 cannot read the new layout, so a downgrade starts with an empty history. A file whose content cannot be understood is renamed to `<history path>.unreadable.<UTC time>`; the newest 3 such copies are kept. If the file cannot be opened or read (a permission or disk error), it is left as it is, nothing is recorded, and the agent tries again every interval.
+The history file of v0.6.0 and v0.7.0 is read one sample at a time and rewritten in the new layout on the first snapshot, so the first start after an upgrade fits in the chart's default `128Mi` limit (measured with 100,000 entries). Those two releases keep up to 100,000 samples and can be OOM-killed at that limit: while running one with history enabled, set `resources.limits.memory` to at least `512Mi`. v0.7.0 cannot read the new layout, so a downgrade starts with an empty history. A file whose content cannot be understood is renamed to `<history path>.unreadable.<UTC time>`; the newest 3 such copies are kept. If the file cannot be opened or read (a permission or disk error), it is left as it is, nothing is recorded, and the agent tries again every interval.
 
 ### Usage Trends Table
 
