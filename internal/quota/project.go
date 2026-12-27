@@ -372,17 +372,19 @@ func projectOfPath(path, projectsFile, projidFile string) (projectID, projectNam
 //
 // Cost: a crash between the sync and the rename brings the removed lines back,
 // and they show up as orphans again. If the sync after the rename fails, which
-// only warns, or the file system cannot sync a directory, a power loss may bring
-// .pending back after later writes, and restoring it drops the lines added
-// since (a later successful sync proves nothing about the failed one). Hand
-// edits made while a .pending exists are overwritten by the restore. After a
-// rollback an earlier release ignores .pending: start this release once more
-// first, or copy it by hand, or a later start restores it over what the earlier
-// release wrote. A .bak next to an emptied or malformed file is restored once,
-// dropping lines added since. Without a usable lock (D3), a writer can take
-// another's rewrite in progress for an unfinished one. Escape hatch: copy .prev
-// over the file in place (no mv: the file is a bind mount); it holds mapping
-// lines only, without those added since that rewrite.
+// only warns, or the file system cannot sync a directory, a power loss may
+// bring .pending back after later writes, and restoring it drops the lines
+// added since (a later successful sync proves nothing about the failed one). On
+// such a file system a power loss during a rewrite can also take .pending with
+// it and leave a truncated file without a backup. Hand edits made while a
+// .pending exists are overwritten by the restore. After a rollback an earlier
+// release ignores .pending: start this release once more first, or copy it by
+// hand, or a later start restores it over what the earlier release wrote. A
+// .bak next to an emptied or malformed file is restored once, dropping lines
+// added since. Without a usable lock (D3), a writer can take another's rewrite
+// in progress for an unfinished one. Escape hatch: copy .prev over the file in
+// place (no mv: the file is a bind mount); it holds mapping lines only, without
+// those added since that rewrite.
 //
 // stateDir must be a host-backed directory, not a directory that lives
 // inside a bind-mounted individual file's own mount (e.g. the container's

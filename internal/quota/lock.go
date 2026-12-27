@@ -50,9 +50,10 @@ import (
 // is not a directory, a lock file that cannot be opened, a filesystem that
 // cannot lock) it writes unlocked after one warning, as before this lock
 // existed: refusing would stop applying quotas on a node that worked. A state
-// directory that cannot be searched is not one of these: it may hold a .pending,
-// so writers and the start refuse (D4). This assumes a root-owned state
-// directory, so that an unprivileged user cannot bring those conditions about.
+// directory that cannot be searched, or whose parent cannot, is not one of
+// these: it may hold a .pending, so writers and the start refuse (D4). This
+// assumes a root-owned state directory, so that an unprivileged user cannot
+// bring those conditions about.
 // Running out of file descriptors (EMFILE, ENFILE) passes, and needs no access
 // to that directory: the writer fails.
 //

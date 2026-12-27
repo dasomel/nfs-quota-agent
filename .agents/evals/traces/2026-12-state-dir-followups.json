@@ -6,12 +6,12 @@
   "changeContext": {
     "paths": [
       ".agents/evals/traces/2026-12-state-dir-followups.json",
+      ".golangci.yml",
       "README-ko.md",
       "README.md",
       "docs/cncf-readiness-draft.md",
-      "internal/quota/helpers_test.go",
+      "docs/security.md",
       "internal/quota/lock.go",
-      "internal/quota/lock_test.go",
       "internal/quota/mapping_cache_test.go",
       "internal/quota/pending_test.go",
       "internal/quota/project.go",

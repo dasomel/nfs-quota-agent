@@ -152,8 +152,8 @@ func TestEarlierBackupIsSetAsideUnderAFreeName(t *testing.T) {
 	}{
 		"first":     {0, "projects.bak.old"},
 		"third":     {2, "projects.bak.old.2"},
-		"last":      {maxSetAside - 1, "projects.bak.old." + strconv.Itoa(maxSetAside-1)},
-		"none left": {maxSetAside, "projects.bak"},
+		"last":      {99, "projects.bak.old.99"}, // the README names this limit
+		"none left": {100, "projects.bak"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			projects, state := earlier(t, "", "9:/older\n", bak)
