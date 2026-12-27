@@ -395,7 +395,7 @@ Keep all of it if you plan to install again.
 
 #### Remove the quick-start test volume's limit
 
-XFS and ext4, on the NFS server, after the `kubectl delete` of the [Quick Start](#2-verify-enforcement). The PV `quota-test` always gets the project name `pv_quota_test`. The agent does not lock the two files, so do this while no volumes are being provisioned.
+XFS and ext4, on the NFS server, after the `kubectl delete` of the [Quick Start](#2-verify-enforcement). The PV `quota-test` always gets the project name `pv_quota_test`. These commands do not take the lock the agent holds while it writes the two files, so do this while no volumes are being provisioned.
 
 ```bash
 id=$(awk -F: '$1=="pv_quota_test"{print $2}' /etc/projid); echo "id=$id"   # stop unless this prints exactly one numeric id
@@ -1042,7 +1042,7 @@ The run is also refused when a PV annotated `nfs.io/quota-status: applied` has i
 
 The limit is lifted first and then read back. If lifting fails, or the read-back fails (also when `repquota` or `xfs_quota` exits 0 but states an error in its output) or still shows a limit (on XFS also when the project quota state is not enforced), the lines stay, the failure is reported and the exit code is non-zero. A directory that is kept is unlimited afterwards.
 
-The command and the agent share no lock: run it when no PV is being created, resized or deleted, and not on an HA standby.
+The command and the agent take turns writing the two files through an advisory `flock` on the projects file, so neither loses the other's lines (both must be a release with this lock; an editor or script that does not take it is not excluded). A writer that waits 10 seconds gives up and writes nothing: the command keeps the lines and exits non-zero, the agent tries again at its next sync. Where the filesystem cannot lock, both write without it after a warning. The lock does not cover the command's decision that a project is unused, or lifting its limit: still run it when no PV is being created, resized or deleted, and not on an HA standby.
 
 Example dry run:
 

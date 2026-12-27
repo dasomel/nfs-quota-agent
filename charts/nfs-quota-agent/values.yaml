@@ -292,9 +292,9 @@ hostPID: false
 #
 # maxSurge is deliberately unset and rejected at render time. A surging
 # DaemonSet starts the replacement pod on a node before the old one exits,
-# which puts two agents on the same host writing the same files — the exact
-# race the single-writer design rules out. Tune rollout speed with
-# maxUnavailable instead.
+# which puts two agents on the same host, each acting on its own in-memory
+# view; the mapping-file lock only serialises their file writes. Tune rollout
+# speed with maxUnavailable instead.
 updateStrategy:
   type: RollingUpdate
   rollingUpdate:
