@@ -368,6 +368,10 @@ kubectl -n nfs-quota-agent rollout status daemonset/nfs-quota-agent
 - v0.7.1부터는 `config.metricsAddr`이 비어 있으면(`false`, `0`, `null` 포함) 메트릭 엔드포인트를 끕니다. 그전까지 이런 설치는 probe 없이 `:9090`에서 `/metrics`, `/health`, `/ready`를 제공했습니다. 업그레이드하면 더 이상 제공하지 않으며 사용량 샘플링과 사용량 Event도 멈춥니다. 엔드포인트를 유지하려면 `config.metricsAddr=:9090`을 설정하십시오(probe도 추가됩니다). 빈 주소에 `metrics.serviceMonitor.enabled`나 `metrics.prometheusRule.enabled`를 함께 쓰면 이제 렌더에 실패합니다.
 - v0.7.1부터는 [values를 검증](#values-검증)하므로, 이전에는 조용히 깨져 있던 값이 있으면 `helm upgrade`가 중단됩니다: 위 항목의 기간, 경로, 주소, 포트, 숫자, 열거값 중 에이전트나 Kubernetes가 받아들이지 않는 값; `--set image.tag=306`(숫자이므로 `--set-string` 사용); `"false"` 같은 문자열을 준 on/off 키(실제로는 기능이 **켜졌습니다**); 맵에 `--set key={}`(목록으로 렌더되므로 `key=null` 사용). 이전에는 렌더되었지만 이제 거부되는 일부 값은 [values 검증](#values-검증)에 적혀 있습니다.
 - v0.7.1부터는 알 수 없거나 범위를 벗어난 명령줄 값을 거부하고, `audit --format=json`의 `Found N audit entries:` 줄을 없앱니다. 값을 띄어 쓴 불리언 플래그(`--process-all-nfs true`, `--dry-run false`)는 이제 거부합니다. 이전에는 그 값을 인자로 보고 뒤의 모든 플래그를 조용히 버렸습니다. `--flag=true` / `--flag=false`로 쓰십시오. 스크립트와 unit 파일을 확인하십시오([자세히](#스크립트-사용-json-출력과-종료-코드)).
+- v0.7.1부터 사용량 이력을 오래된 샘플일수록 성기게 남기는 새 형식으로 저장합니다. `history.enabled=true`인 v0.6.0과 v0.7.0은 기본값 `128Mi`에서 메모리 부족으로 종료될 수 있으며, 이 릴리스에서 해결되었습니다. 기존 파일은 읽어서 첫 스냅샷 때 변환합니다. v0.7.0은 새 파일을 읽지 못해 빈 이력으로 시작하므로, 되돌릴 가능성이 있으면 `history.json`을 먼저 복사해 두십시오([자세히](docs/feature-guide_ko.md)).
+- v0.7.1부터 볼륨 안의 하위 디렉토리는 `status`, `top`, `report`, 대시보드, 메트릭, 이력에서 별도 행이 아닙니다. 디렉토리 수와 총 사용량이 줄어들 수 있습니다. 읽을 수 없는 리밋은 "쿼터 없음"이 아니라 `unknown`(JSON에서는 `null`)입니다.
+- v0.7.1부터 `cleanup` 명령은 `/etc/projects`와 `/etc/projid`를 읽습니다. 이전에는 차트 설치에서 아무것도 찾지 못했지만, 이제 `--dry-run=false`는 고아로 판단한 프로젝트의 리밋과 매핑 줄을 제거합니다. 먼저 dry run(기본값)의 출력을 읽고 `--path`를 확인하십시오.
+- v0.7.1부터 `metrics.prometheusRule.enabled=true`이면 경보 7개가 추가됩니다([목록](#prometheus-메트릭)). 라우팅을 확인하십시오.
 - v0.4.0 이전 릴리스(`Deployment`로 실행)에서 업그레이드하면, Helm이 `Deployment`를 삭제하고 `DaemonSet`(`nodeSelector`에 맞는 노드당 파드 1개)을 만듭니다. 롤링 업데이트가 아닙니다.
 
 ### 삭제

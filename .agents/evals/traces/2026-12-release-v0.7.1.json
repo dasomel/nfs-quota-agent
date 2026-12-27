@@ -10,6 +10,7 @@
       "SECURITY-ko.md",
       "README.md",
       "README-ko.md",
+      "docs/cncf-readiness-draft.md",
       ".agents/evals/traces/2026-12-release-v0.7.1.json"
     ]
   },
@@ -24,7 +25,7 @@
     {
       "id": "e2",
       "type": "scope_check",
-      "summary": "Scoped to Chart.yaml version and appVersion, one sentence about v0.7.1 in SECURITY.md and SECURITY-ko.md, the release version examples and upgrade notes in README.md and README-ko.md, and this trace. No changes to Go code, go.mod, Dockerfile, Helm templates, values.yaml, CRD, RBAC, workflows or CHANGELOG.md."
+      "summary": "Scoped to Chart.yaml version and appVersion, one sentence about v0.7.1 in SECURITY.md and SECURITY-ko.md, the release version examples and upgrade notes in README.md and README-ko.md, the README line numbers cited in docs/cncf-readiness-draft.md, and this trace. No changes to Go code, go.mod, Dockerfile, Helm templates, values.yaml, CRD, RBAC, workflows or CHANGELOG.md."
     },
     {
       "id": "e3",
