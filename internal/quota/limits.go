@@ -44,69 +44,67 @@ func GetXFSLimits(basePath, projectsFile, projidFile string) (LimitReport, error
 		func(output []byte, names, ids map[string]string, unplaced func()) map[string]uint64 {
 			limits, _ := parseXFSRows(output, names, ids, unplaced)
 			return limits
-		}, nil)
+		})
 }
 
 // GetExt4Limits is GetXFSLimits for ext4.
 func GetExt4Limits(basePath, projectsFile, projidFile string) (LimitReport, error) {
-	return getExt4Limits(basePath, projectsFile, projidFile, nil)
-}
-
-// GetExt4LimitsChecked is GetExt4Limits for callers that act on a path having
-// no limit: output in which repquota states a failure is a *ToolError.
-func GetExt4LimitsChecked(basePath, projectsFile, projidFile string) (LimitReport, error) {
-	return getExt4Limits(basePath, projectsFile, projidFile, repquotaReportError)
-}
-
-func getExt4Limits(basePath, projectsFile, projidFile string, check func([]byte) error) (LimitReport, error) {
 	return getLimits(basePath, projectsFile, projidFile, "repquota", []string{"-P", basePath},
 		func(output []byte, names, ids map[string]string, unplaced func()) map[string]uint64 {
 			limits, _ := parseExt4Rows(output, ids, names, unplaced)
 			return limits
-		}, check)
+		})
 }
 
-// GetExt4ProjectHardLimit returns the hard limit in bytes repquota reports for
-// one project, found by "#id" or name, for callers with no path for it. listed
-// is false when the report has no row for it. A failure repquota states, or a
-// row of the project whose hard limit cannot be read, is an error: neither says
+// GetExt4ProjectHardLimit returns the hard limit in bytes of one project, for
+// callers that act on it having none. repquota runs with -v, without which it
+// omits a project that uses nothing although a limit is set, and with -n, so
+// every row is "#<id>" and the host's /etc/projid plays no part. listed is
+// false when the report has no row for the ID: it then has no limit and no
+// usage. A failure repquota states, a report that stops before its end, or a
+// row of the project whose hard limit cannot be read, is an error: none says
 // there is no limit.
-func GetExt4ProjectHardLimit(basePath, projectID, name string) (limit uint64, listed bool, err error) {
+func GetExt4ProjectHardLimit(basePath, projectID string) (limit uint64, listed bool, err error) {
 	if err := validateQuotaArg("basePath", basePath); err != nil {
 		return 0, false, err
 	}
-	output, err := defaultRunner.Run("repquota", "-P", basePath)
+	output, err := defaultRunner.Run("repquota", "-P", "-n", "-v", basePath)
 	if err != nil {
 		return 0, false, err
 	}
 	if err := repquotaReportError(output); err != nil {
 		return 0, false, err
 	}
-	if err := unreadableExt4Row(output, projectID, name); err != nil {
+	// With -n rows are printed as they are read, and a scan the kernel fails
+	// part-way still exits 0 without a message; only a completed report goes on
+	// to print blank lines.
+	if !strings.HasSuffix(string(output), "\n\n") {
+		return 0, false, &ToolError{"repquota stopped before the end of the report"}
+	}
+	if err := unreadableExt4Row(output, projectID); err != nil {
 		return 0, false, err
 	}
 	const key = "project"
-	limits, used := parseExt4Rows(output, map[string]string{projectID: key}, map[string]string{name: key}, nil)
+	limits, used := parseExt4Rows(output, map[string]string{projectID: key}, nil, nil)
 	_, listed = used[key]
 	return limits[key], listed || limits[key] > 0, nil
 }
 
-// unreadableExt4Row fails on a row of the project, matched as parseExt4Rows
-// matches it, that parseExt4Rows would pass over or read as having no limit.
-func unreadableExt4Row(output []byte, projectID, name string) error {
+// unreadableExt4Row fails on a "#<id>" row of the project, matched as
+// parseExt4Rows matches it, that parseExt4Rows would pass over or read as
+// having no limit.
+func unreadableExt4Row(output []byte, projectID string) error {
 	for _, line := range strings.Split(string(output), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) == 0 {
 			continue
 		}
-		if fields[0] != name {
-			id, numbered := strings.CutPrefix(fields[0], "#")
-			for _, flags := range []string{"--", "+-", "-+", "++"} {
-				id = strings.TrimSuffix(id, flags)
-			}
-			if !numbered || id != projectID {
-				continue
-			}
+		id, numbered := strings.CutPrefix(fields[0], "#")
+		for _, flags := range []string{"--", "+-", "-+", "++"} {
+			id = strings.TrimSuffix(id, flags)
+		}
+		if !numbered || id != projectID {
+			continue
 		}
 		if len(fields) >= 5 {
 			if _, err := util.ParseSize(fields[4]); err == nil {
@@ -120,19 +118,13 @@ func unreadableExt4Row(output []byte, projectID, name string) error {
 }
 
 func getLimits(basePath, projectsFile, projidFile, command string, args []string,
-	parse func(output []byte, names, ids map[string]string, unplaced func()) map[string]uint64,
-	check func([]byte) error) (LimitReport, error) {
+	parse func(output []byte, names, ids map[string]string, unplaced func()) map[string]uint64) (LimitReport, error) {
 	if err := validateQuotaArg("basePath", basePath); err != nil {
 		return LimitReport{}, err
 	}
 	output, err := defaultRunner.Run(command, args...)
 	if err != nil {
 		return LimitReport{}, err
-	}
-	if check != nil {
-		if err := check(output); err != nil {
-			return LimitReport{}, err
-		}
 	}
 	projectPaths, err := readColonMapping(projectsFile)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {

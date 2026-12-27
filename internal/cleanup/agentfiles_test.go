@@ -20,14 +20,18 @@ import (
 
 // quotaStub answers df and repquota and records limit removals.
 type quotaStub struct {
-	mu       sync.Mutex
-	fsType   string
-	report   string
+	mu     sync.Mutex
+	fsType string
+	report string // repquota -P -n -v; "#<id>" rows, ended as a completed report is
+	cutOff bool   // report is all of the output: the scan stopped there
+	// plain answers repquota -P, which names rows and omits unused projects.
+	plain    string
 	failID   string
 	liftedID []string
-	stuck    bool  // the lift exits 0 but the report keeps the limit
-	readErr  error // returned by repquota once something was lifted
-	noState  bool  // xfs_quota prints no project quota state
+	calls    []string // every command with its argv
+	stuck    bool     // the lift exits 0 but the report keeps the limit
+	readErr  error    // returned by repquota once something was lifted
+	noState  bool     // xfs_quota prints no project quota state
 	// xfsReport answers xfs_quota's report commands.
 	xfsReport string
 }
@@ -35,6 +39,7 @@ type quotaStub struct {
 func (q *quotaStub) Run(name string, args ...string) ([]byte, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	q.calls = append(q.calls, name+" "+strings.Join(args, " "))
 	switch name {
 	case "df":
 		return []byte("Filesystem Type 1K-blocks Used Available Use% Mounted on\n/dev/fake " + q.fsType + " 100 1 99 1% /data\n"), nil
@@ -43,9 +48,15 @@ func (q *quotaStub) Run(name string, args ...string) ([]byte, error) {
 			return nil, q.readErr
 		}
 		if len(q.liftedID) > 0 && !q.stuck {
-			return nil, nil
+			return []byte("\n\n"), nil
 		}
-		return []byte(q.report), nil
+		if len(args) != 4 || !slices.Equal(args[:3], []string{"-P", "-n", "-v"}) {
+			return []byte(q.plain), nil
+		}
+		if q.cutOff {
+			return []byte(q.report), nil
+		}
+		return []byte(q.report + "\n\n"), nil
 	case "xfs_quota": // the enforcement state, also asked for on ext4
 		cmd := strings.Join(args, " ")
 		if id, ok := strings.CutPrefix(cmd, "-x -c limit -p bhard=0 "); ok {
@@ -174,7 +185,7 @@ func TestCleanupReadsAgentFilesAndRemovesExactlyWhatDryRunListed(t *testing.T) {
 	if err := os.Mkdir(gone.path, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	q := &quotaStub{fsType: "ext4", report: "pv_gone -- 4 0 102400 1 0 0\n"}
+	q := &quotaStub{fsType: "ext4", plain: "pv_gone -- 4 0 102400 1 0 0\n"}
 	stubQuota(t, q)
 	before := readFile(t, h.opts.ProjectsFile)
 
