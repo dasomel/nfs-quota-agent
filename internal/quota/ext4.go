@@ -38,7 +38,7 @@ func CheckExt4QuotaAvailable(quotaPath string) error {
 }
 
 // ApplyExt4Quota applies ext4 project quota
-func ApplyExt4Quota(quotaPath, path, projectName string, projectID uint32, sizeBytes int64, projectsFile, projidFile string) error {
+func ApplyExt4Quota(quotaPath, path, projectName string, projectID uint32, sizeBytes int64, projectsFile, projidFile, stateDir string) error {
 	if err := validateQuotaArg("quotaPath", quotaPath); err != nil {
 		return err
 	}
@@ -50,7 +50,7 @@ func ApplyExt4Quota(quotaPath, path, projectName string, projectID uint32, sizeB
 	}
 
 	// 1. Add project to projects file
-	if err := AddProject(path, projectName, projectID, projectsFile, projidFile); err != nil {
+	if err := AddProject(path, projectName, projectID, projectsFile, projidFile, stateDir); err != nil {
 		return fmt.Errorf("failed to add project: %w", err)
 	}
 

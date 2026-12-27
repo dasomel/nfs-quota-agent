@@ -108,7 +108,7 @@ func TestApplyExt4Quota(t *testing.T) {
 		withFakeRunner(t, r)
 
 		err := ApplyExt4Quota("/data", "/data/proj1", "proj1", 2001, 4*1024*1024,
-			filepath.Join(dir, "projects"), filepath.Join(dir, "projid"))
+			filepath.Join(dir, "projects"), filepath.Join(dir, "projid"), t.TempDir())
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -144,7 +144,7 @@ func TestApplyExt4Quota(t *testing.T) {
 		withFakeRunner(t, r)
 
 		err := ApplyExt4Quota("/data", projPath, "proj2", 2002, 1024,
-			filepath.Join(dir, "projects"), filepath.Join(dir, "projid"))
+			filepath.Join(dir, "projects"), filepath.Join(dir, "projid"), t.TempDir())
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -194,7 +194,7 @@ func TestApplyExt4Quota(t *testing.T) {
 		withFakeRunner(t, r)
 
 		err := ApplyExt4Quota("/data", projPath, "proj-invalid-walk", 2010, 1024,
-			filepath.Join(dir, "projects"), filepath.Join(dir, "projid"))
+			filepath.Join(dir, "projects"), filepath.Join(dir, "projid"), t.TempDir())
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -245,7 +245,7 @@ func TestApplyExt4Quota(t *testing.T) {
 		withFakeRunner(t, r)
 
 		err := ApplyExt4Quota("/data", projPath, "proj-fail", 2099, 1024,
-			filepath.Join(dir, "projects"), filepath.Join(dir, "projid"))
+			filepath.Join(dir, "projects"), filepath.Join(dir, "projid"), t.TempDir())
 		if err == nil {
 			t.Fatal("expected error when chattr never succeeds for the target directory")
 		}
@@ -267,7 +267,7 @@ func TestApplyExt4Quota(t *testing.T) {
 		withFakeRunner(t, r)
 
 		err := ApplyExt4Quota("/data", "/data/proj3", "proj3", 2003, 1024,
-			filepath.Join(dir, "projects"), filepath.Join(dir, "projid"))
+			filepath.Join(dir, "projects"), filepath.Join(dir, "projid"), t.TempDir())
 		if err == nil {
 			t.Fatal("expected error")
 		}
@@ -283,7 +283,7 @@ func TestApplyExt4Quota(t *testing.T) {
 		withFakeRunner(t, r)
 
 		badPath := t.TempDir()
-		err := ApplyExt4Quota("/data", "/data/proj4", "proj4", 2004, 1024, badPath, filepath.Join(badPath, "projid"))
+		err := ApplyExt4Quota("/data", "/data/proj4", "proj4", 2004, 1024, badPath, filepath.Join(badPath, "projid"), t.TempDir())
 		if err == nil {
 			t.Fatal("expected error from AddProject")
 		}
@@ -297,7 +297,7 @@ func TestApplyExt4Quota(t *testing.T) {
 		withFakeRunner(t, r)
 
 		dir := t.TempDir()
-		err := ApplyExt4Quota("/data", "/data/proj ect5", "proj5", 2005, 1024, filepath.Join(dir, "projects"), filepath.Join(dir, "projid"))
+		err := ApplyExt4Quota("/data", "/data/proj ect5", "proj5", 2005, 1024, filepath.Join(dir, "projects"), filepath.Join(dir, "projid"), t.TempDir())
 		if err == nil {
 			t.Fatal("expected error from path validation")
 		}
@@ -314,7 +314,7 @@ func TestApplyExt4Quota(t *testing.T) {
 		withFakeRunner(t, r)
 
 		dir := t.TempDir()
-		err := ApplyExt4Quota("/data", "/data/proj5", "proj\"5", 2005, 1024, filepath.Join(dir, "projects"), filepath.Join(dir, "projid"))
+		err := ApplyExt4Quota("/data", "/data/proj5", "proj\"5", 2005, 1024, filepath.Join(dir, "projects"), filepath.Join(dir, "projid"), t.TempDir())
 		if err == nil {
 			t.Fatal("expected error from name validation")
 		}
@@ -331,7 +331,7 @@ func TestApplyExt4Quota(t *testing.T) {
 		withFakeRunner(t, r)
 
 		dir := t.TempDir()
-		err := ApplyExt4Quota("/data proj", "/data/proj6", "proj6", 2006, 1024, filepath.Join(dir, "projects"), filepath.Join(dir, "projid"))
+		err := ApplyExt4Quota("/data proj", "/data/proj6", "proj6", 2006, 1024, filepath.Join(dir, "projects"), filepath.Join(dir, "projid"), t.TempDir())
 		if err == nil {
 			t.Fatal("expected error from quotaPath validation")
 		}

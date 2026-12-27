@@ -30,7 +30,7 @@ import (
 // D11: a mapping line is a candidate only if the parser and the remover read it
 // alike: it starts with "key:" and its ID is a canonical decimal (a name line
 // is exactly "name:id"). Any other line naming the same number still counts as
-// a claim on it. Reason: quota.RemoveLineFromFile matches raw prefixes, while
+// a claim on it. Reason: quota.RetireProjects matches raw prefixes, while
 // quota.ForEachMappingLine trims, and the quota tools read numbers, not text.
 // Cost: a hand-edited or CRLF line keeps its project listed or ignored until
 // fixed. Escape hatch: rewrite the line as the agent writes it.

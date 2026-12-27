@@ -53,7 +53,7 @@ func readMappingLines(filename, marker string) ([]mappingLine, error) {
 		}
 		key, value, found := strings.Cut(line, ":")
 		if !found {
-			// AppendToFile refuses over a bare marker; removing other lines
+			// appendToFile refuses over a bare marker; removing other lines
 			// would not help.
 			if line == marker {
 				return nil, fmt.Errorf("%s: unfinished entry %q", filename, line)
@@ -104,7 +104,7 @@ func ConflictingProjects(path, projectName string, projectID uint32, projectsFil
 		}
 	}
 
-	// RemoveLineFromFile matches "key:" at the start of the raw line.
+	// removeLineFromFile matches "key:" at the start of the raw line.
 	removable := func(l mappingLine) error {
 		if l.key == "" || l.value == "" || !strings.HasPrefix(l.raw, l.key+":") {
 			return fmt.Errorf("unusable mapping line %q", l.raw)
@@ -165,17 +165,57 @@ func ConflictingProjects(path, projectName string, projectID uint32, projectsFil
 // after it, only a name line is left, which blocks nothing. The other order
 // would leave a path line without a name, which cannot be told from an
 // administrator's and so is never retired.
+//
+// The claim was read before the lock, and commands and Kubernetes calls ran
+// since: nothing is removed if a line it would remove has changed.
 func RetireProjects(claim ProjectClaim, projectsFile, projidFile, stateDir string) error {
+	unlock, err := lockMappings(stateDir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := claimStillCovers(claim, projectsFile, projidFile); err != nil {
+		return err
+	}
+
 	if len(claim.Paths) > 0 {
 		for _, id := range claim.IDs {
-			if err := RemoveLineFromFile(projectsFile, id+":", stateDir); err != nil {
+			if err := removeLineFromFile(projectsFile, id+":", stateDir); err != nil {
 				return fmt.Errorf("remove project id %s from %s: %w", id, projectsFile, err)
 			}
 		}
 	}
 	for _, name := range claim.Names {
-		if err := RemoveLineFromFile(projidFile, name+":", stateDir); err != nil {
+		if err := removeLineFromFile(projidFile, name+":", stateDir); err != nil {
 			return fmt.Errorf("remove project name %s from %s: %w", name, projidFile, err)
+		}
+	}
+	return nil
+}
+
+// claimStillCovers fails if the files now record, for an ID or name in claim,
+// anything claim does not list: a new path under a claimed ID (also one for a
+// name line claimed alone), or a claimed name or ID remapped.
+func claimStillCovers(claim ProjectClaim, projectsFile, projidFile string) error {
+	projects, err := readMappingLines(projectsFile, "") // id:path
+	if err != nil {
+		return err
+	}
+	projids, err := readMappingLines(projidFile, "") // name:id
+	if err != nil {
+		return err
+	}
+	changed := func(file string, l mappingLine) error {
+		return fmt.Errorf("mapping changed since it was read, nothing removed: line %q in %s", l.raw, file)
+	}
+	for _, l := range projects {
+		if slices.Contains(claim.IDs, l.key) && !slices.Contains(claim.Paths, l.value) {
+			return changed(projectsFile, l)
+		}
+	}
+	for _, l := range projids {
+		if slices.Contains(claim.IDs, l.value) != slices.Contains(claim.Names, l.key) {
+			return changed(projidFile, l)
 		}
 	}
 	return nil

@@ -295,7 +295,7 @@ func TestRemoveQuotaForPathSurfacesRemoveLineFromFileFailure(t *testing.T) {
 		t.Fatalf("write projid: %v", err)
 	}
 
-	// RemoveLineFromFile rewrites the file in place; making it read-only
+	// removeLineFromFile rewrites the file in place; making it read-only
 	// makes that rewrite fail while the earlier os.ReadFile lookups (which
 	// only need read access) still succeed.
 	if err := os.Chmod(a.projectsFile, 0444); err != nil {
@@ -305,7 +305,7 @@ func TestRemoveQuotaForPathSurfacesRemoveLineFromFileFailure(t *testing.T) {
 
 	err := a.removeQuotaForPath("/data/x")
 	if err == nil {
-		t.Fatalf("expected removeQuotaForPath to surface the RemoveLineFromFile failure, got nil")
+		t.Fatalf("expected removeQuotaForPath to surface the removeLineFromFile failure, got nil")
 	}
 	if !strings.Contains(err.Error(), a.projectsFile) {
 		t.Fatalf("expected error to name the file that failed (%s), got %q", a.projectsFile, err.Error())

@@ -192,7 +192,7 @@ func runAgent(parse parseFunc) {
 	fs.StringVar(&uiAddr, "ui-addr", ":8080", "Web UI listen address")
 	fs.BoolVar(&enableAudit, "enable-audit", false, "Enable audit logging")
 	fs.StringVar(&auditLogPath, "audit-log-path", "/var/log/nfs-quota-agent/audit.log", "Audit log file path")
-	fs.StringVar(&stateDir, "state-dir", "/var/lib/nfs-quota-agent", "Host-backed directory for crash-recovery backups of /etc/projects and /etc/projid (empty disables the backup)")
+	fs.StringVar(&stateDir, "state-dir", "/var/lib/nfs-quota-agent", "Host-backed directory for the lock and crash-recovery backups of /etc/projects and /etc/projid (empty disables both)")
 
 	// Auto-cleanup flags
 	fs.BoolVar(&enableAutoCleanup, "enable-auto-cleanup", false, "Enable automatic orphan directory cleanup")
@@ -528,7 +528,7 @@ func runCleanup(parse parseFunc) {
 	fs.StringVar(&opts.ProjectsFile, "projects-file", cleanup.DefaultProjectsFile, "Projects file the agent writes")
 	fs.StringVar(&opts.ProjidFile, "projid-file", cleanup.DefaultProjidFile, "Projid file the agent writes")
 	fs.StringVar(&opts.AuditLogPath, "audit-log", "", "Audit log file to record removals in (empty records nothing)")
-	fs.StringVar(&opts.StateDir, "state-dir", "/var/lib/nfs-quota-agent", "Host-backed directory for crash-recovery backups of the projects/projid files (empty disables the backup; useful when run standalone on a host without the agent's state directory)")
+	fs.StringVar(&opts.StateDir, "state-dir", "/var/lib/nfs-quota-agent", "Directory for the lock and crash-recovery backups of the projects/projid files; must be the agent's --state-dir, as seen from where this runs (empty disables both)")
 	fs.BoolVar(&opts.DryRun, "dry-run", true, "Dry-run mode (no changes)")
 	fs.BoolVar(&opts.Force, "force", false, "Remove without asking for confirmation (needs --dry-run=false)")
 	fs.BoolVar(&opts.AllowEmptyPVList, "allow-empty-pv-list", false, "The cluster really has no PVs on this export: remove although the PV list is empty or matches nothing under --path")
@@ -538,8 +538,9 @@ func runCleanup(parse parseFunc) {
 		fmt.Println("\nRemove orphaned quotas that have no matching PV in Kubernetes: lift the limit")
 		fmt.Println("and remove the /etc/projects and /etc/projid lines. Directories are not deleted.")
 		fmt.Println("Only the agent's own projects (pv_ name, derived ID) are touched; XFS and ext4 only.")
-		fmt.Println("There is no lock against a running agent: run it when no PV is being created,")
-		fmt.Println("resized or deleted, and not on an HA standby.")
+		fmt.Println("Writes to the two files are locked against a running agent, the decision that a")
+		fmt.Println("project is unused is not: run it when no PV is being created, resized or")
+		fmt.Println("deleted, and not on an HA standby.")
 		fmt.Println("--path must be exactly the agent's --nfs-base-path (not a parent of it); running")
 		fmt.Println("inside the agent pod is recommended. Removal is refused when the PV list is empty")
 		fmt.Println("or shows no volume of this export (--allow-empty-pv-list overrides), or when an")
@@ -550,14 +551,15 @@ func runCleanup(parse parseFunc) {
 		fs.PrintDefaults()
 		fmt.Println("\nExamples (inside the agent pod of a chart install):")
 		fmt.Println("  # Dry-run (default, shows what would be removed)")
-		fmt.Println("  nfs-quota-agent cleanup --path=/export --provisioner-name=nfs.csi.k8s.io")
+		fmt.Println("  nfs-quota-agent cleanup --path=/export --nfs-server-path=/data --provisioner-name=nfs.csi.k8s.io")
 		fmt.Println("")
 		fmt.Println("  # Remove, after a confirmation prompt, and record it")
-		fmt.Println("  nfs-quota-agent cleanup --path=/export --provisioner-name=nfs.csi.k8s.io \\")
+		fmt.Println("  nfs-quota-agent cleanup --path=/export --nfs-server-path=/data --provisioner-name=nfs.csi.k8s.io \\")
 		fmt.Println("    --dry-run=false --audit-log=/var/log/nfs-quota-agent/audit.log")
 		fmt.Println("")
 		fmt.Println("  # Remove without confirmation")
-		fmt.Println("  nfs-quota-agent cleanup --path=/export --provisioner-name=nfs.csi.k8s.io --dry-run=false --force")
+		fmt.Println("  nfs-quota-agent cleanup --path=/export --nfs-server-path=/data --provisioner-name=nfs.csi.k8s.io \\")
+		fmt.Println("    --dry-run=false --force")
 	}
 
 	if !parse(fs) {

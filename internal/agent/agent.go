@@ -137,9 +137,9 @@ type QuotaAgent struct {
 	projidFile      string
 	// stateDir is a host-backed directory (distinct from projectsFile's and
 	// projidFile's own directory, which may be nothing but a bind-mounted
-	// individual file inside the container) used to hold the crash-recovery
-	// backup sidecars quota.RemoveLineFromFile/RecoverProjectFile keep. See
-	// their doc comments in internal/quota/project.go.
+	// individual file inside the container) used to hold the mapping-file
+	// lock (quota D3) and the crash-recovery backup sidecars
+	// quota.RemoveProjectByPath/RecoverProjectFile keep. See internal/quota.
 	stateDir     string
 	syncInterval time.Duration
 	mu           sync.Mutex
@@ -518,10 +518,10 @@ func (a *QuotaAgent) ProjectsFile() string { return a.projectsFile }
 // ProjidFile returns the configured projid file path. See ProjectsFile.
 func (a *QuotaAgent) ProjidFile() string { return a.projidFile }
 
-// SetStateDir sets the host-backed directory used for crash-recovery backup
-// sidecars of projectsFile/projidFile. An empty value disables the sidecar
-// (see quota.RemoveLineFromFile/RecoverProjectFile), degrading gracefully
-// rather than failing quota operations.
+// SetStateDir sets the host-backed directory used for the mapping-file lock and
+// the crash-recovery backup sidecars of projectsFile/projidFile. An empty value
+// disables both (see quota.RemoveProjectByPath/RecoverProjectFile), degrading
+// gracefully rather than failing quota operations.
 func (a *QuotaAgent) SetStateDir(v string) { a.stateDir = v }
 
 // SetSyncInterval sets the synchronization interval.
@@ -889,6 +889,10 @@ func (a *QuotaAgent) Run(ctx context.Context) error {
 
 	// Load existing projects
 	if err := a.loadProjects(); err != nil {
+		// Recovery did not run: a write now could bury a truncated file.
+		if errors.Is(err, quota.ErrMappingFilesLocked) {
+			return fmt.Errorf("failed to load existing projects: %w", err)
+		}
 		slog.Warn("Failed to load existing projects", "error", err)
 	}
 
@@ -1026,11 +1030,16 @@ func (a *QuotaAgent) loadProjects() error {
 	// Recover the host's project metadata files from their backup sidecar
 	// before anything reads them, in case an earlier in-place rewrite
 	// crashed and left projects or projid truncated/corrupt.
-	if err := quota.RecoverProjectFile(a.projectsFile, a.stateDir); err != nil {
-		slog.Warn("Failed to recover projects file", "error", err)
-	}
-	if err := quota.RecoverProjectFile(a.projidFile, a.stateDir); err != nil {
-		slog.Warn("Failed to recover projid file", "error", err)
+	// A held lock is fatal: appending to a file left truncated would make it
+	// look well-formed, and the next removal would overwrite the good backup.
+	for _, f := range []struct{ name, path string }{{"projects", a.projectsFile}, {"projid", a.projidFile}} {
+		err := quota.RecoverProjectFile(f.path, a.stateDir)
+		if errors.Is(err, quota.ErrMappingFilesLocked) {
+			return fmt.Errorf("recover %s file (end the process holding the lock; the agent retries when restarted): %w", f.name, err)
+		}
+		if err != nil {
+			slog.Warn("Failed to recover "+f.name+" file", "error", err)
+		}
 	}
 
 	// Report (never auto-repair) any project ID present in only one of
@@ -3166,9 +3175,9 @@ func (a *QuotaAgent) markOrphanedProjectIDsAsTaken(ids map[uint32]string) {
 func (a *QuotaAgent) applyQuota(path, projectName string, projectID uint32, sizeBytes int64) error {
 	switch a.fsType {
 	case quota.FSTypeXFS:
-		return quota.ApplyXFSQuota(a.quotaPath, path, projectName, projectID, sizeBytes, a.projectsFile, a.projidFile)
+		return quota.ApplyXFSQuota(a.quotaPath, path, projectName, projectID, sizeBytes, a.projectsFile, a.projidFile, a.stateDir)
 	case quota.FSTypeExt4:
-		return quota.ApplyExt4Quota(a.quotaPath, path, projectName, projectID, sizeBytes, a.projectsFile, a.projidFile)
+		return quota.ApplyExt4Quota(a.quotaPath, path, projectName, projectID, sizeBytes, a.projectsFile, a.projidFile, a.stateDir)
 	case quota.FSTypeBtrfs:
 		return quota.ApplyBtrfsQuota(path, sizeBytes)
 	default:

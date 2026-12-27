@@ -124,29 +124,29 @@ func TestMappingCache_InvalidationAfterPackageWrites(t *testing.T) {
 		t.Fatalf("prime failed: %v, %v", m, err)
 	}
 
-	// 2. AppendToFile invalidation
-	if err := AppendToFile(f, "200:/export/pvc-2\n", "200"); err != nil {
-		t.Fatalf("AppendToFile failed: %v", err)
+	// 2. appendToFile invalidation
+	if err := appendToFile(f, "200:/export/pvc-2\n", "200"); err != nil {
+		t.Fatalf("appendToFile failed: %v", err)
 	}
 
 	// Cache was invalidated: next read must be a miss and contain the new entry
 	m, err = ReadProjectsFile(f)
 	if err != nil || len(m) != 2 || m["200"] != "/export/pvc-2" {
-		t.Fatalf("AppendToFile invalidation check failed: %v, %v", m, err)
+		t.Fatalf("appendToFile invalidation check failed: %v, %v", m, err)
 	}
 
 	// Prime again
 	_, _ = ReadProjectsFile(f)
 
-	// 3. RemoveLineFromFile invalidation
+	// 3. removeLineFromFile invalidation
 	stateDir := filepath.Join(dir, "state")
-	if err := RemoveLineFromFile(f, "200:", stateDir); err != nil {
-		t.Fatalf("RemoveLineFromFile failed: %v", err)
+	if err := removeLineFromFile(f, "200:", stateDir); err != nil {
+		t.Fatalf("removeLineFromFile failed: %v", err)
 	}
 
 	m, err = ReadProjectsFile(f)
 	if err != nil || len(m) != 1 || m["200"] != "" {
-		t.Fatalf("RemoveLineFromFile invalidation check failed: %v, %v", m, err)
+		t.Fatalf("removeLineFromFile invalidation check failed: %v, %v", m, err)
 	}
 
 	// 4. writeFileSynced invalidation
@@ -366,7 +366,7 @@ func TestMappingCache_ConcurrentRace(t *testing.T) {
 			for j := 0; j < iterations/5; j++ {
 				entry := fmt.Sprintf("%d:/export/pvc-%d-%d\n", 1000+workerID*100+j, workerID, j)
 				key := fmt.Sprintf("%d", 1000+workerID*100+j)
-				_ = AppendToFile(f, entry, key)
+				_ = appendToFile(f, entry, key)
 			}
 		}()
 	}

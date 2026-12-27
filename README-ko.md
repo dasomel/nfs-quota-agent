@@ -395,7 +395,7 @@ helm uninstall nfs-quota-agent -n nfs-quota-agent
 
 #### 빠른 시작 테스트 볼륨의 리밋 제거
 
-XFS와 ext4: [빠른 시작](#2-쿼타-강제-확인)의 `kubectl delete` 후 NFS 서버에서 실행합니다. PV `quota-test`의 프로젝트 이름은 항상 `pv_quota_test`입니다. 에이전트는 두 파일에 잠금을 걸지 않으므로, 프로비저닝 중인 볼륨이 없을 때 실행하십시오.
+XFS와 ext4: [빠른 시작](#2-쿼타-강제-확인)의 `kubectl delete` 후 NFS 서버에서 실행합니다. PV `quota-test`의 프로젝트 이름은 항상 `pv_quota_test`입니다. 아래 명령은 에이전트가 두 파일을 쓸 때 잡는 잠금을 사용하지 않으므로, 프로비저닝 중인 볼륨이 없을 때 실행하십시오.
 
 ```bash
 id=$(awk -F: '$1=="pv_quota_test"{print $2}' /etc/projid); echo "id=$id"   # 숫자 id 하나만 출력되지 않으면 중단
@@ -618,7 +618,7 @@ python3 /tmp/nfs-quota-agent-verify/hack/verify-release.py \
 | `--ui-addr` | `:8080` | 웹 UI 리슨 주소 |
 | `--enable-audit` | `false` | 감사 로깅 활성화 |
 | `--audit-log-path` | `/var/log/nfs-quota-agent/audit.log` | 감사 로그 파일 경로 |
-| `--state-dir` | `/var/lib/nfs-quota-agent` | 크래시 복구용 `/etc/projects` 및 `/etc/projid` 백업을 위한 호스트 백엔드 디렉토리 (비어있으면 백업 비활성화) |
+| `--state-dir` | `/var/lib/nfs-quota-agent` | `/etc/projects`와 `/etc/projid`의 잠금 파일 및 크래시 복구용 백업을 두는 호스트 디렉토리 (비어 있으면 둘 다 비활성화) |
 | `--enable-auto-cleanup` | `false` | 고아 디렉토리 자동 정리 활성화 |
 | `--cleanup-interval` | `1h` | 정리 실행 주기 |
 | `--orphan-grace-period` | `24h` | 삭제 전 유예 기간 |
@@ -1006,7 +1006,7 @@ kubectl exec -it -n nfs-quota-agent ds/nfs-quota-agent -- /nfs-quota-agent clean
 |---|---|---|
 | `--projects-file`, `--projid-file` | `/etc/projects`, `/etc/projid` | 에이전트가 쓰는 파일. 이전 릴리스가 읽던 `<path>/projects`, `<path>/projid`는 더 이상 읽지 않으며, 존재하고 내용이 다르면 경고합니다. 두 파일은 반드시 있어야 하며, 없으면 드라이런도 오류로 중단합니다 |
 | `--audit-log` | 비어 있음(기록 안 함) | 삭제와 실패를 reason `cleanup_command`인 `DELETE` 항목으로 기록합니다. 남은 이름 줄은 reason `cleanup_leftover`입니다(리밋을 해제하지 않았습니다). `audit.enabled`라면 `/var/log/nfs-quota-agent/audit.log` |
-| `--state-dir` | `/var/lib/nfs-quota-agent` | 매핑 파일을 다시 쓰기 전의 백업 |
+| `--state-dir` | `/var/lib/nfs-quota-agent` | 매핑 파일의 잠금과 다시 쓰기 전 백업. 에이전트와 같은 디렉토리여야 함(호스트에서는 chart의 `state.hostPath`). 비어 있으면 둘 다 비활성화 |
 | `--allow-empty-pv-list` | 꺼짐 | 클러스터에 이 export의 PV가 정말 없을 때: PV 목록이 비었거나 이 export의 것이 없어도 삭제합니다(아래 참고) |
 
 다음을 모두 만족하는 프로젝트만 삭제하고, 아니면 건너뜁니다.
@@ -1027,7 +1027,7 @@ PV 목록이 이 export의 클러스터로 보이지 않으면 실행 전체를 
 
 리밋을 먼저 해제한 뒤 다시 읽어 확인합니다. 해제가 실패하거나, 다시 읽기가 실패하거나(`repquota`나 `xfs_quota`가 0으로 종료하면서 출력에 오류를 적은 경우 포함) 리밋이 여전히 보이면(XFS에서는 project quota가 enforce 상태가 아닐 때도) 줄을 남기고 실패를 보고하며 종료 코드가 0이 아닙니다. 남겨진 디렉토리는 이후 무제한입니다.
 
-명령어와 에이전트 사이에는 잠금이 없습니다. PV가 생성·변경·삭제되지 않을 때 실행하고, HA standby에서는 실행하지 마십시오.
+명령어와 에이전트는 상태 디렉토리의 `mapping-files.lock`에 거는 advisory `flock`으로 두 파일을 번갈아 쓰므로 서로의 줄을 잃지 않습니다(둘 다 같은 `--state-dir`를 쓰고 이 잠금이 있는 릴리스여야 하며, 잠금을 사용하지 않는 편집기나 스크립트는 막지 못합니다). 10초를 기다린 쪽은 포기하고 아무것도 쓰지 않습니다. 명령어는 줄을 남기고 0이 아닌 코드로 종료합니다. 에이전트의 쿼타 적용은 다음 sync에서 다시 시도합니다. 고아 디렉토리 삭제 중 시간이 초과되면 디렉토리는 삭제되고, 줄은 takeover나 `cleanup` 전까지 남습니다. 시작 시 두 파일의 크래시 복구를 확인하다가 초과되면 에이전트가 종료되고 다시 시작됩니다. `--state-dir`가 비어 있거나, 상태 디렉토리를 사용할 수 없거나, 파일시스템이 잠금을 지원하지 않으면 경고 후 잠금 없이 씁니다. 프로젝트가 미사용이라는 명령어의 판단과 리밋 해제는 잠금이 보호하지 않으므로, 여전히 PV가 생성·변경·삭제되지 않을 때 실행하고 HA standby에서는 실행하지 마십시오.
 
 드라이런 예:
 

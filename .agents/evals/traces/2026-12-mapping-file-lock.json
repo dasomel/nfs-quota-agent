@@ -1,0 +1,70 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-mapping-file-lock",
+  "task": "Issue #316, item 7: the agent and the cleanup command write /etc/projects and /etc/projid without a lock; serialise their writers with flock and fix the cleanup --help example.",
+  "changeContext": {
+    "paths": [
+      "internal/quota/**",
+      "internal/agent/**",
+      "internal/cleanup/**",
+      "cmd/nfs-quota-agent/**",
+      "charts/**",
+      "README.md",
+      "README-ko.md",
+      "docs/security.md"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Advisory flock on a 0600 mapping-files.lock in the state directory around AddProject, RemoveProjectByPath (which resolves the project under the lock), RetireProjects and RecoverProjectFile; RetireProjects re-checks its claim under the lock. The agent does not start if crash recovery times out on the lock, and EMFILE or ENFILE on the lock file fails the write. The state directory is threaded through ApplyXFSQuota, ApplyExt4Quota and AddProject. No argv, file format, dependency, mount or RBAC change; the maxSurge rule is unchanged, only its wording. An editor or script that does not take the lock, or a process with another or an empty state directory, is not excluded."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "The two-process add-and-retire test, built against 2b2dc86, failed in 5 of 5 runs: added projects lost their projid line.",
+      "evidence": [
+        "artifact:internal/quota/lock_test.go"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Writers take the lock from their first read to their last write. An earlier commit on this branch locked the world-readable projects file, which any local user could hold; a test with such a holder failed for AddProject, the path removal and RetireProjects on 394f045 and passes with the lock file.",
+      "evidence": [
+        "artifact:internal/quota/lock.go",
+        "artifact:internal/quota/project.go",
+        "artifact:internal/quota/lock_test.go"
+      ]
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "make fmt-check vet, GOOS=linux go vet, go test -race over ./internal/... and ./cmd/..., golangci-lint with GOOS=linux (after annotating G703 findings the branch had raised), helm lint, RBAC and schema checks and the CI self-tests pass.",
+      "scope": "Run on macOS with a stubbed command runner and temporary mapping files; the two processes shared a local filesystem. Nothing ran on a real node: no containers, bind mounts, xfs or ext4 root filesystem or overlay.",
+      "evidence": [
+        "test:go-test-race-internal-cmd"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The lock is implemented and tested between processes on one host filesystem; its behaviour across containers and bind mounts on a Linux node was not observed.",
+      "evidence": [
+        "test:go-test-race-internal-cmd"
+      ]
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "The change is complete on branch fix/mapping-file-lock within the stated verification scope.",
+      "evidence": [
+        "artifact:internal/quota/lock.go"
+      ]
+    }
+  ]
+}

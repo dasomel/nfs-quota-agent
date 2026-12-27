@@ -110,7 +110,7 @@ func TestApplyXFSQuota(t *testing.T) {
 		}}
 		withFakeRunner(t, r)
 
-		err := ApplyXFSQuota("/data", "/data/proj1", "proj1", 1001, 2*1024*1024, projectsFile, projidFile)
+		err := ApplyXFSQuota("/data", "/data/proj1", "proj1", 1001, 2*1024*1024, projectsFile, projidFile, t.TempDir())
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -150,7 +150,7 @@ func TestApplyXFSQuota(t *testing.T) {
 		}}
 		withFakeRunner(t, r)
 
-		err := ApplyXFSQuota("/data", "/data/proj2", "proj2", 1002, 0, filepath.Join(dir, "projects"), filepath.Join(dir, "projid"))
+		err := ApplyXFSQuota("/data", "/data/proj2", "proj2", 1002, 0, filepath.Join(dir, "projects"), filepath.Join(dir, "projid"), t.TempDir())
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -172,7 +172,7 @@ func TestApplyXFSQuota(t *testing.T) {
 		}}
 		withFakeRunner(t, r)
 
-		err := ApplyXFSQuota("/data", "/data/proj3", "proj3", 1003, 1024, filepath.Join(dir, "projects"), filepath.Join(dir, "projid"))
+		err := ApplyXFSQuota("/data", "/data/proj3", "proj3", 1003, 1024, filepath.Join(dir, "projects"), filepath.Join(dir, "projid"), t.TempDir())
 		if err == nil {
 			t.Fatal("expected error")
 		}
@@ -188,7 +188,7 @@ func TestApplyXFSQuota(t *testing.T) {
 		}}
 		withFakeRunner(t, r)
 
-		err := ApplyXFSQuota("/data", "/data/proj4", "proj4", 1004, 1024, filepath.Join(dir, "projects"), filepath.Join(dir, "projid"))
+		err := ApplyXFSQuota("/data", "/data/proj4", "proj4", 1004, 1024, filepath.Join(dir, "projects"), filepath.Join(dir, "projid"), t.TempDir())
 		if err == nil {
 			t.Fatal("expected error")
 		}
@@ -205,7 +205,7 @@ func TestApplyXFSQuota(t *testing.T) {
 
 		// A directory path for projectsFile is not writable as a file, forcing AddProject to fail.
 		badPath := t.TempDir()
-		err := ApplyXFSQuota("/data", "/data/proj5", "proj5", 1005, 1024, badPath, filepath.Join(badPath, "projid"))
+		err := ApplyXFSQuota("/data", "/data/proj5", "proj5", 1005, 1024, badPath, filepath.Join(badPath, "projid"), t.TempDir())
 		if err == nil {
 			t.Fatal("expected error from AddProject")
 		}
@@ -222,7 +222,7 @@ func TestApplyXFSQuota(t *testing.T) {
 		withFakeRunner(t, r)
 
 		dir := t.TempDir()
-		err := ApplyXFSQuota("/data", "/data/proj ect5", "proj5", 1005, 1024, filepath.Join(dir, "projects"), filepath.Join(dir, "projid"))
+		err := ApplyXFSQuota("/data", "/data/proj ect5", "proj5", 1005, 1024, filepath.Join(dir, "projects"), filepath.Join(dir, "projid"), t.TempDir())
 		if err == nil {
 			t.Fatal("expected error from path validation")
 		}
@@ -239,7 +239,7 @@ func TestApplyXFSQuota(t *testing.T) {
 		withFakeRunner(t, r)
 
 		dir := t.TempDir()
-		err := ApplyXFSQuota("/data", "/data/proj5", "proj\"5", 1005, 1024, filepath.Join(dir, "projects"), filepath.Join(dir, "projid"))
+		err := ApplyXFSQuota("/data", "/data/proj5", "proj\"5", 1005, 1024, filepath.Join(dir, "projects"), filepath.Join(dir, "projid"), t.TempDir())
 		if err == nil {
 			t.Fatal("expected error from name validation")
 		}
@@ -256,7 +256,7 @@ func TestApplyXFSQuota(t *testing.T) {
 		withFakeRunner(t, r)
 
 		dir := t.TempDir()
-		err := ApplyXFSQuota("/data proj", "/data/proj6", "proj6", 1006, 1024, filepath.Join(dir, "projects"), filepath.Join(dir, "projid"))
+		err := ApplyXFSQuota("/data proj", "/data/proj6", "proj6", 1006, 1024, filepath.Join(dir, "projects"), filepath.Join(dir, "projid"), t.TempDir())
 		if err == nil {
 			t.Fatal("expected error from quotaPath validation")
 		}

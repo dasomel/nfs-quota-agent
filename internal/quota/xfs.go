@@ -40,7 +40,7 @@ func CheckXFSQuotaAvailable(quotaPath string) error {
 }
 
 // ApplyXFSQuota applies XFS project quota
-func ApplyXFSQuota(quotaPath, path, projectName string, projectID uint32, sizeBytes int64, projectsFile, projidFile string) error {
+func ApplyXFSQuota(quotaPath, path, projectName string, projectID uint32, sizeBytes int64, projectsFile, projidFile, stateDir string) error {
 	if err := validateQuotaArg("quotaPath", quotaPath); err != nil {
 		return err
 	}
@@ -52,7 +52,7 @@ func ApplyXFSQuota(quotaPath, path, projectName string, projectID uint32, sizeBy
 	}
 
 	// 1. Add project to projects file
-	if err := AddProject(path, projectName, projectID, projectsFile, projidFile); err != nil {
+	if err := AddProject(path, projectName, projectID, projectsFile, projidFile, stateDir); err != nil {
 		return fmt.Errorf("failed to add project: %w", err)
 	}
 

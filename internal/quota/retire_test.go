@@ -104,7 +104,7 @@ func TestRetireProjects(t *testing.T) {
 			if got := readFile(t, projid); got != tc.wantProjid {
 				t.Errorf("projid = %q, want %q", got, tc.wantProjid)
 			}
-			if err := AddProject(tc.path, tc.name, tc.id, projects, projid); err != nil {
+			if err := AddProject(tc.path, tc.name, tc.id, projects, projid, t.TempDir()); err != nil {
 				t.Errorf("still conflicting: %v", err)
 			}
 		})
@@ -157,7 +157,7 @@ func TestRetireProjects_Order(t *testing.T) {
 	if err := os.Chmod(projid, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := AddProject("/d/a", "pv_new", 7, projects, projid); err != nil {
+	if err := AddProject("/d/a", "pv_new", 7, projects, projid, t.TempDir()); err != nil {
 		t.Errorf("the retry is still blocked: %v", err)
 	}
 }
@@ -205,7 +205,7 @@ func TestGetExt4Limits_ArgvAndBanners(t *testing.T) {
 func TestAppendToFile_NoFinalNewline(t *testing.T) {
 	for before, want := range map[string]string{"": "b:2\n", "a:1": "a:1\nb:2\n", "a:1\n": "a:1\nb:2\n"} {
 		path, _ := mappingFiles(t, before, "")
-		if err := AppendToFile(path, "b:2\n", "b"); err != nil {
+		if err := appendToFile(path, "b:2\n", "b"); err != nil {
 			t.Fatal(err)
 		}
 		if got := readFile(t, path); got != want {
@@ -218,7 +218,7 @@ func TestAppendToFile_NoFinalNewline(t *testing.T) {
 func TestRemoveLineFromFile_NoFinalNewline(t *testing.T) {
 	path, _ := mappingFiles(t, "a:1\nb:2", "")
 	state := t.TempDir()
-	if err := RemoveLineFromFile(path, "b:", state); err != nil {
+	if err := removeLineFromFile(path, "b:", state); err != nil {
 		t.Fatal(err)
 	}
 	if got := readFile(t, path); got != "a:1" {
@@ -230,7 +230,7 @@ func TestRemoveLineFromFile_NoFinalNewline(t *testing.T) {
 	if err := RecoverProjectFile(path, state); err != nil {
 		t.Fatal(err)
 	}
-	if err := AppendToFile(path, "c:3\n", "c"); err != nil {
+	if err := appendToFile(path, "c:3\n", "c"); err != nil {
 		t.Fatal(err)
 	}
 	if got := readFile(t, path); got != "a:1\nb:2\nc:3\n" {
@@ -243,10 +243,10 @@ func TestRemoveLineFromFile_NoFinalNewline(t *testing.T) {
 func TestApply_LimitBeforeBinding(t *testing.T) {
 	for name, apply := range map[string]func(string, string, string) error{
 		"xfs": func(dir, projects, projid string) error {
-			return ApplyXFSQuota("/data", dir, "p", 7, 1<<20, projects, projid)
+			return ApplyXFSQuota("/data", dir, "p", 7, 1<<20, projects, projid, t.TempDir())
 		},
 		"ext4": func(dir, projects, projid string) error {
-			return ApplyExt4Quota("/data", dir, "p", 7, 1<<20, projects, projid)
+			return ApplyExt4Quota("/data", dir, "p", 7, 1<<20, projects, projid, t.TempDir())
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

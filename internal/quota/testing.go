@@ -16,6 +16,8 @@ limitations under the License.
 
 package quota
 
+import "time"
+
 // SetCommandRunnerForTesting overrides the package-level CommandRunner used by
 // every exported function in this package. It exists so callers outside this
 // package (e.g. internal/agent tests) can stub command execution without
@@ -27,5 +29,15 @@ func SetCommandRunnerForTesting(r CommandRunner) (restore func()) {
 	defaultRunner = r
 	return func() {
 		defaultRunner = prev
+	}
+}
+
+// SetMappingLockTimeoutForTesting shortens how long a writer waits for the
+// mapping-file lock. Same parallelism caveat as SetCommandRunnerForTesting.
+func SetMappingLockTimeoutForTesting(d time.Duration) (restore func()) {
+	prev := mappingLockTimeout
+	mappingLockTimeout = d
+	return func() {
+		mappingLockTimeout = prev
 	}
 }

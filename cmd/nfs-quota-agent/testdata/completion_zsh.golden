@@ -53,7 +53,7 @@ _nfs_quota_agent() {
                         '--process-all-nfs[Process all NFS PVs regardless of provisioner]' \
                         '--provisioner-name=[Provisioner name to filter PVs\: nfs.csi.k8s.io (csi-driver-nfs) or cluster.local/nfs-subdir-external-provisioner (legacy)]:provisioner-name:(nfs.csi.k8s.io cluster.local/nfs-subdir-external-provisioner)' \
                         '--quota-policy-single-writer[Declare this the only QuotaPolicy-enabled agent in the cluster, enabling status write-back (see docs/quotapolicy-design.md)]' \
-                        '--state-dir=[Host-backed directory for crash-recovery backups of /etc/projects and /etc/projid (empty disables the backup)]:state-dir:_directories' \
+                        '--state-dir=[Host-backed directory for the lock and crash-recovery backups of /etc/projects and /etc/projid (empty disables both)]:state-dir:_directories' \
                         '--sync-interval=[Interval between quota syncs]:sync-interval:(10s 30s 1m 5m)' \
                         '--ui-addr=[Web UI listen address]:ui-addr:(:8080 :3000 :9000)' \
                         '--help[Show help]'
@@ -94,7 +94,7 @@ _nfs_quota_agent() {
                         '--projects-file=[Projects file the agent writes]:projects-file:_files' \
                         '--projid-file=[Projid file the agent writes]:projid-file:_files' \
                         '--provisioner-name=[Must equal the agent'\''s --provisioner-name; the chart'\''s default is nfs.csi.k8s.io, this default is the legacy name]:provisioner-name:(nfs.csi.k8s.io cluster.local/nfs-subdir-external-provisioner)' \
-                        '--state-dir=[Host-backed directory for crash-recovery backups of the projects/projid files (empty disables the backup; useful when run standalone on a host without the agent'\''s state directory)]:state-dir:_directories' \
+                        '--state-dir=[Directory for the lock and crash-recovery backups of the projects/projid files; must be the agent'\''s --state-dir, as seen from where this runs (empty disables both)]:state-dir:_directories' \
                         '--help[Show help]'
                     ;;
                 ui)

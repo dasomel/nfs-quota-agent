@@ -395,7 +395,7 @@ Keep all of it if you plan to install again.
 
 #### Remove the quick-start test volume's limit
 
-XFS and ext4, on the NFS server, after the `kubectl delete` of the [Quick Start](#2-verify-enforcement). The PV `quota-test` always gets the project name `pv_quota_test`. The agent does not lock the two files, so do this while no volumes are being provisioned.
+XFS and ext4, on the NFS server, after the `kubectl delete` of the [Quick Start](#2-verify-enforcement). The PV `quota-test` always gets the project name `pv_quota_test`. These commands do not take the lock the agent holds while it writes the two files, so do this while no volumes are being provisioned.
 
 ```bash
 id=$(awk -F: '$1=="pv_quota_test"{print $2}' /etc/projid); echo "id=$id"   # stop unless this prints exactly one numeric id
@@ -633,7 +633,7 @@ already-packaged chart — `IMAGE_REF=... CHART_TGZ=...`).
 | `--ui-addr` | `:8080` | Web UI listen address |
 | `--enable-audit` | `false` | Enable audit logging |
 | `--audit-log-path` | `/var/log/nfs-quota-agent/audit.log` | Audit log file path |
-| `--state-dir` | `/var/lib/nfs-quota-agent` | Host-backed directory for crash-recovery backups of `/etc/projects` and `/etc/projid` (empty disables the backup) |
+| `--state-dir` | `/var/lib/nfs-quota-agent` | Host-backed directory for the lock and crash-recovery backups of `/etc/projects` and `/etc/projid` (empty disables both) |
 | `--enable-auto-cleanup` | `false` | Enable automatic orphan directory cleanup |
 | `--cleanup-interval` | `1h` | Interval between cleanup runs |
 | `--orphan-grace-period` | `24h` | Grace period before deleting orphans |
@@ -1021,7 +1021,7 @@ kubectl exec -it -n nfs-quota-agent ds/nfs-quota-agent -- /nfs-quota-agent clean
 |---|---|---|
 | `--projects-file`, `--projid-file` | `/etc/projects`, `/etc/projid` | The files the agent writes. `<path>/projects` and `<path>/projid`, read by earlier releases, are no longer read; a warning names them if they exist and differ. Both files must exist, or the command stops with an error (dry run too) |
 | `--audit-log` | empty (not recorded) | Each removal, or failure, as a `DELETE` entry with reason `cleanup_command`, or `cleanup_leftover` for a leftover name line (no limit was lifted). With `audit.enabled`, use `/var/log/nfs-quota-agent/audit.log` |
-| `--state-dir` | `/var/lib/nfs-quota-agent` | Backup of a mapping file before it is rewritten |
+| `--state-dir` | `/var/lib/nfs-quota-agent` | Lock and pre-rewrite backup of the mapping files; must be the agent's (on the host: the chart's `state.hostPath`); empty disables both |
 | `--allow-empty-pv-list` | off | The cluster really has no PVs on this export: remove although the PV list is empty or shows none of this export (see below) |
 
 A project is removed only if all of this holds, otherwise it is skipped:
@@ -1042,7 +1042,7 @@ The run is also refused when a PV annotated `nfs.io/quota-status: applied` has i
 
 The limit is lifted first and then read back. If lifting fails, or the read-back fails (also when `repquota` or `xfs_quota` exits 0 but states an error in its output) or still shows a limit (on XFS also when the project quota state is not enforced), the lines stay, the failure is reported and the exit code is non-zero. A directory that is kept is unlimited afterwards.
 
-The command and the agent share no lock: run it when no PV is being created, resized or deleted, and not on an HA standby.
+The command and the agent take turns writing the two files through an advisory `flock` on `mapping-files.lock` in the state directory, so neither loses the other's lines (both must use the same `--state-dir` and be a release with this lock; an editor or script that does not take it is not excluded). A writer that waits 10 seconds gives up and writes nothing: the command keeps the lines and exits non-zero. In the agent, a quota apply is tried again at the next sync; after an orphan removal that timed out, the directory is gone and its lines stay until a takeover or `cleanup`; and at start, when it checks the two files for crash recovery, it exits and is restarted. With an empty `--state-dir`, a state directory that cannot be used, or a filesystem that cannot lock, the files are written without it after a warning. The lock does not cover the command's decision that a project is unused, or lifting its limit: still run it when no PV is being created, resized or deleted, and not on an HA standby.
 
 Example dry run:
 
