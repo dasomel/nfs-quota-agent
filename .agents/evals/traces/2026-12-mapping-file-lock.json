@@ -19,7 +19,7 @@
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "Advisory flock on the projects file around AddProject, AppendToFile, RemoveLineFromFile, RemoveProject, RetireProjects and both recoveries; RetireProjects re-checks its claim under the lock. No argv, file format, dependency, mount or RBAC change; the maxSurge rule is unchanged, only its wording. An editor or script that does not take the lock is not excluded."
+      "summary": "Advisory flock on a 0600 mapping-files.lock in the state directory around AddProject, RemoveProject, RetireProjects and RecoverProjectFile; RetireProjects re-checks its claim under the lock. The state directory is threaded through ApplyXFSQuota, ApplyExt4Quota and AddProject. No argv, file format, dependency, mount or RBAC change; the maxSurge rule is unchanged, only its wording. An editor or script that does not take the lock, or a process with another or an empty state directory, is not excluded."
     },
     {
       "id": "e2",
@@ -32,17 +32,18 @@
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "Writers take the lock on the projects file from their first read to their last write. In a scratch copy, removing it from each writer, removing the claim re-check, removing the cache invalidation and locking the projid file in its recovery each failed a test.",
+      "summary": "Writers take the lock from their first read to their last write. An earlier commit on this branch locked the world-readable projects file, which any local user could hold; a test with such a holder failed for AddProject, RemoveProject and RetireProjects on 394f045 and passes with the lock file.",
       "evidence": [
         "artifact:internal/quota/lock.go",
-        "artifact:internal/quota/project.go"
+        "artifact:internal/quota/project.go",
+        "artifact:internal/quota/lock_test.go"
       ]
     },
     {
       "id": "e4",
       "type": "regression_verification",
       "status": "passed",
-      "summary": "make fmt-check vet, GOOS=linux go vet, go test -race over ./internal/... and ./cmd/..., golangci-lint with GOOS=linux, helm lint, RBAC and schema checks and the CI self-tests pass.",
+      "summary": "make fmt-check vet, GOOS=linux go vet, go test -race over ./internal/... and ./cmd/..., golangci-lint with GOOS=linux (after annotating G703 findings the branch had raised), helm lint, RBAC and schema checks and the CI self-tests pass.",
       "scope": "Run on macOS with a stubbed command runner and temporary mapping files; the two processes shared a local filesystem. Nothing ran on a real node: no containers, bind mounts, xfs or ext4 root filesystem or overlay.",
       "evidence": [
         "test:go-test-race-internal-cmd"

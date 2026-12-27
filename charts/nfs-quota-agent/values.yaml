@@ -90,10 +90,10 @@ cleanup:
   # Dry-run mode: log what would be deleted but don't actually delete
   dryRun: true
 
-# Agent state directory: usage history (when enabled) and the crash-safe
-# backup sidecars the agent keeps for /etc/projects and /etc/projid before
-# rewriting them in place (see internal/quota/project.go RemoveLineFromFile
-# and RecoverProjectFile). Always mounted, independent of history.enabled,
+# Agent state directory: usage history (when enabled), the lock the writers of
+# /etc/projects and /etc/projid take (internal/quota/lock.go), and the
+# crash-safe backup sidecars kept for those files before they are rewritten in
+# place (internal/quota/project.go RecoverProjectFile). Always mounted, independent of history.enabled,
 # because the sidecar mechanism needs it regardless of whether history
 # collection is on. hostPath and path previously lived under `history:` as
 # `history.hostPath`/part of `history.path`; they moved here because a
