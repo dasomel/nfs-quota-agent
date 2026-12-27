@@ -896,6 +896,8 @@ func (a *QuotaAgent) Run(ctx context.Context) error {
 		}
 		slog.Warn("Failed to load existing projects", "error", err)
 	}
+	// After the recovery, before the first quota write.
+	a.recordSettings()
 
 	// Snapshot the real on-disk quota report once, before the first sync
 	// touches anything -- see priorEnforcedFromDisk's doc comment and
@@ -1019,6 +1021,27 @@ func (a *QuotaAgent) checkQuotaAvailable() error {
 		return quota.CheckBtrfsQuotaAvailable(a.quotaPath)
 	default:
 		return fmt.Errorf("unsupported filesystem type: %s", a.fsType)
+	}
+}
+
+// recordSettings leaves the settings in the state directory for the cleanup
+// command (quota D5). btrfs has no cleanup, and an empty state directory keeps
+// nothing. A failure never stops the agent.
+//
+// processAllNFS is not among them: the cleanup counts every PV whatever its
+// provisioner.
+func (a *QuotaAgent) recordSettings() {
+	if a.stateDir == "" || a.fsType == quota.FSTypeBtrfs {
+		return
+	}
+	err := quota.WriteAgentSettings(a.stateDir, quota.AgentSettings{
+		NFSBasePath:     a.nfsBasePath,
+		NFSServerPath:   a.nfsServerPath,
+		ProvisionerName: a.provisionerName,
+	})
+	if err != nil {
+		slog.Warn("Failed to record the agent's settings; cleanup will need --path for a live run",
+			"file", quota.AgentSettingsPath(a.stateDir), "error", err)
 	}
 }
 

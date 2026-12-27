@@ -87,6 +87,13 @@ func refusal(sets *activeSets, basePath string, projects, projids map[string]str
 // restored with its annotations at a new path refuses the run until the agent
 // applies it. Escape hatch: let the agent sync, or the manual procedure in the
 // README; --allow-empty-pv-list does not override it.
+//
+// D16: once the agent's record confirms the values (D15), a PV that is not
+// Bound is no evidence against them. Reason: the agent never applies it, so one
+// restored with its annotations at a new path would refuse the command for
+// good. Cost: with a stale record that matches the flags, only Bound PVs can
+// show that they are wrong. Without a record D12 counts every PV. Escape hatch:
+// delete a stale record.
 func contradiction(sets *activeSets, basePath string, projects, projids map[string]string, opts Options) error {
 	mapped := map[string][]string{} // project name to its projects-file paths
 	for id, name := range projids {
@@ -111,6 +118,9 @@ func contradiction(sets *activeSets, basePath string, projects, projids map[stri
 	for i := range sets.pvs {
 		pv := &sets.pvs[i]
 		name, path := projectName(pv), computed(pv)
+		if opts.confirmed && pv.Status.Phase != v1.VolumeBound {
+			continue
+		}
 		if pv.Annotations[quotaStatusAnnotation] != quotaStatusApplied || path == "" || len(mapped[name]) == 0 || agrees[name] {
 			continue
 		}

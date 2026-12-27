@@ -376,6 +376,7 @@ kubectl -n nfs-quota-agent rollout status daemonset/nfs-quota-agent
 - v0.7.1 다음 릴리스부터는 에이전트가 검색할 수 없는 상태 디렉토리(예: `root_squash`가 적용된 NFS에서 모드가 0700인 디렉토리)가 있으면 시작하지 않습니다. [끝나지 않은 다시 쓰기](#매핑-파일-다시-쓰기-되돌리기)가 남아 있을 수 있기 때문입니다.
 - v0.7.1 다음 릴리스부터는 상태 디렉토리에 백업할 공간이 없으면 매핑 줄 삭제를 거부합니다.
 - v0.7.1 다음 릴리스부터는 상태 디렉토리에 `.pending` 파일이 남아 있지 않을 때에만 롤백하십시오. 이전 릴리스는 이 파일을 읽지 않습니다([자세히](#매핑-파일-다시-쓰기-되돌리기)).
+- v0.7.1 다음 릴리스부터는 에이전트가 `--nfs-base-path`, `--nfs-server-path`, `--provisioner-name`을 상태 디렉토리에 기록하고 [`cleanup`](#cleanup-명령어)이 그 값을 씁니다. 에이전트가 설정을 기록하지 않았다면(이전 에이전트, 비어 있거나 다른 `--state-dir`. Btrfs는 해당 없음) `--path` 없는 실제 삭제 실행은 거부합니다. 기록과 다른 플래그도 거부합니다. 에이전트의 값을 그대로 주던 스크립트는 바꿀 필요가 없습니다. 롤백한 뒤에는 상태 디렉토리의 `agent-settings.json`을 삭제하십시오. 이전 에이전트는 이 파일을 갱신하지 않습니다.
 - v0.4.0 이전 릴리스(`Deployment`로 실행)에서 업그레이드하면, Helm이 `Deployment`를 삭제하고 `DaemonSet`(`nodeSelector`에 맞는 노드당 파드 1개)을 만듭니다. 롤링 업데이트가 아닙니다.
 
 ### 삭제
@@ -622,7 +623,7 @@ python3 /tmp/nfs-quota-agent-verify/hack/verify-release.py \
 | `--ui-addr` | `:8080` | 웹 UI 리슨 주소 |
 | `--enable-audit` | `false` | 감사 로깅 활성화 |
 | `--audit-log-path` | `/var/log/nfs-quota-agent/audit.log` | 감사 로그 파일 경로 |
-| `--state-dir` | `/var/lib/nfs-quota-agent` | `/etc/projects`와 `/etc/projid`의 잠금 파일과 크래시 복구용 백업([마지막으로 다시 쓰기 전의 사본](#매핑-파일-다시-쓰기-되돌리기) 포함)을 두는 호스트 디렉토리 (비어 있으면 둘 다 비활성화) |
+| `--state-dir` | `/var/lib/nfs-quota-agent` | `/etc/projects`와 `/etc/projid`의 잠금 파일과 크래시 복구용 백업([마지막으로 다시 쓰기 전의 사본](#매핑-파일-다시-쓰기-되돌리기) 포함)과 [`cleanup`](#cleanup-명령어)이 읽는 설정을 두는 호스트 디렉토리 (비어 있으면 모두 비활성화) |
 | `--enable-auto-cleanup` | `false` | 고아 디렉토리 자동 정리 활성화 |
 | `--cleanup-interval` | `1h` | 정리 실행 주기 |
 | `--orphan-grace-period` | `24h` | 삭제 전 유예 기간 |
@@ -994,23 +995,35 @@ nfs-quota-agent audit --format=json --fails-only | jq -r '[.timestamp, .pv_name,
 
 `--dry-run=false`를 주지 않으면 드라이런이고, 주면 삭제 전에 확인을 묻습니다(`--force`는 확인 생략). 드라이런은 삭제 대상의 ID, 이름, 현재 리밋, 경로와, 그 밖의 미사용 매핑을 건너뛰는 이유와 함께 보여 줍니다.
 
-차트로 설치했다면 NFS 서버 노드의 에이전트 파드 안에서 실행하십시오(권장). 파일에는 에이전트가 보는 경로(`/export/...`)가 기록되므로 `--path`는 에이전트의 `--nfs-base-path`와 정확히 같아야 합니다. 상위 디렉토리를 주면 PV 경로가 해당 디렉토리를 보호하지 못하고, 프로젝트 이름 검사와 아래의 경로 끝 검사만 남습니다. `--nfs-server-path`도 에이전트와 같아야 하며, `--provisioner-name`은 에이전트의 값과 같아야 합니다(차트 기본값은 `nfs.csi.k8s.io`, 바이너리 기본값은 레거시 `cluster.local/nfs-subdir-external-provisioner`).
+차트로 설치했다면 NFS 서버 노드의 에이전트 파드 안에서 실행하십시오(권장). 거기서는 에이전트의 설정을 그대로 쓸 수 있습니다. 에이전트는 시작할 때마다 `--nfs-base-path`, `--nfs-server-path`, `--provisioner-name`을 상태 디렉토리의 `agent-settings.json`에 기록하며, `cleanup`은 `--path`, `--nfs-server-path`, `--provisioner-name` 중 생략한 것을 여기서 가져오고 헤더에 그렇게 표시합니다.
 
 ```bash
 # 드라이런
-kubectl exec -n nfs-quota-agent ds/nfs-quota-agent -- /nfs-quota-agent cleanup \
-  --path=/export --nfs-server-path=/data --provisioner-name=nfs.csi.k8s.io
+kubectl exec -n nfs-quota-agent ds/nfs-quota-agent -- /nfs-quota-agent cleanup
 
 # 확인 후 삭제
-kubectl exec -it -n nfs-quota-agent ds/nfs-quota-agent -- /nfs-quota-agent cleanup \
-  --path=/export --nfs-server-path=/data --provisioner-name=nfs.csi.k8s.io --dry-run=false
+kubectl exec -it -n nfs-quota-agent ds/nfs-quota-agent -- /nfs-quota-agent cleanup --dry-run=false
 ```
+
+직접 준 플래그가 기록된 값과 다르면 실행을 거부하며(드라이런은 목록을 보여 주고 거부될 것임을 알립니다), `--allow-empty-pv-list`로도 무시할 수 없습니다. 메시지에는 플래그, 두 값, 파일 경로가 나옵니다. 이전 에이전트로 롤백한 경우처럼 파일이 오래된 것이면 삭제하십시오. 기록을 읽을 수 없거나 형식이 깨졌거나 알 수 없는 형식 버전이어도 실제 삭제 실행을 거부합니다.
+
+기록이 없으면(이전 에이전트, 비어 있거나 에이전트의 것이 아닌 `--state-dir`) 실제 삭제 실행에는 `--path`가 필요합니다. 드라이런은 기본값 `/data`로 계속하고 그렇게 알립니다. 파일에는 에이전트가 보는 경로(`/export/...`)가 기록되므로 `--path`는 에이전트의 `--nfs-base-path`와 정확히 같아야 합니다. 상위 디렉토리를 주면 PV 경로가 해당 디렉토리를 보호하지 못하고, 프로젝트 이름 검사와 아래의 경로 끝 검사만 남습니다. `--nfs-server-path`도 에이전트와 같아야 하며, `--provisioner-name`은 에이전트의 값과 같아야 합니다(차트 기본값은 `nfs.csi.k8s.io`, 바이너리 기본값은 레거시 `cluster.local/nfs-subdir-external-provisioner`).
+
+```bash
+kubectl exec -n nfs-quota-agent ds/nfs-quota-agent -- /nfs-quota-agent cleanup \
+  --path=/export --nfs-server-path=/data --provisioner-name=nfs.csi.k8s.io
+```
+
+기록은 에이전트 자신의 플래그가 맞는 만큼만 맞습니다.
 
 | 플래그 | 기본값 | |
 |---|---|---|
+| `--path` | 기록된 값, 없으면 `/data` | 에이전트의 `--nfs-base-path`. 실제 삭제 실행에는 직접 주거나 기록되어 있어야 합니다 |
+| `--nfs-server-path` | 기록된 값, 없으면 `/data` | 에이전트의 `--nfs-server-path` |
+| `--provisioner-name` | 기록된 값, 없으면 `cluster.local/nfs-subdir-external-provisioner` | 에이전트의 `--provisioner-name` |
 | `--projects-file`, `--projid-file` | `/etc/projects`, `/etc/projid` | 에이전트가 쓰는 파일. 이전 릴리스가 읽던 `<path>/projects`, `<path>/projid`는 더 이상 읽지 않으며, 존재하고 내용이 다르면 경고합니다. 두 파일은 반드시 있어야 하며, 없으면 드라이런도 오류로 중단합니다 |
 | `--audit-log` | 비어 있음(기록 안 함) | 삭제와 실패를 reason `cleanup_command`인 `DELETE` 항목으로 기록합니다. 남은 이름 줄은 reason `cleanup_leftover`입니다(리밋을 해제하지 않았습니다). `audit.enabled`라면 `/var/log/nfs-quota-agent/audit.log` |
-| `--state-dir` | `/var/lib/nfs-quota-agent` | 매핑 파일의 잠금과 다시 쓰기 전 [백업](#매핑-파일-다시-쓰기-되돌리기). 에이전트와 같은 디렉토리여야 함(호스트에서는 chart의 `state.hostPath`). 비어 있으면 둘 다 비활성화 |
+| `--state-dir` | `/var/lib/nfs-quota-agent` | 매핑 파일의 잠금과 다시 쓰기 전 [백업](#매핑-파일-다시-쓰기-되돌리기), 에이전트가 기록한 설정. 에이전트와 같은 디렉토리여야 함(호스트에서는 chart의 `state.hostPath`). 비어 있으면 모두 비활성화 |
 | `--allow-empty-pv-list` | 꺼짐 | 클러스터에 이 export의 PV가 정말 없을 때: PV 목록이 비었거나 이 export의 것이 없어도 삭제합니다(아래 참고) |
 
 다음을 모두 만족하는 프로젝트만 삭제하고, 아니면 건너뜁니다.
@@ -1027,7 +1040,7 @@ kubectl exec -it -n nfs-quota-agent ds/nfs-quota-agent -- /nfs-quota-agent clean
 
 PV 목록이 이 export의 클러스터로 보이지 않으면 실행 전체를 거부하고 0이 아닌 코드로 종료합니다. 목록이 비어 있거나, 어느 PV도 `/etc/projid`에 있는 프로젝트 이름을 갖지 않고, `--nfs-server-path` 아래 경로가 `--path` 하위의 존재하는 디렉토리나 `/etc/projects` 줄에 대응하지도 않는 경우입니다. 드라이런은 삭제 대상을 그대로 나열하고 거부될 것임을 알립니다. `--kubeconfig`, `--path`, `--nfs-server-path`를 확인한 뒤에만 `--allow-empty-pv-list`를 주십시오(예: 이 export의 마지막 PV를 삭제한 경우). 우연히 디렉토리나 볼륨 이름이 겹치는 다른 클러스터는 이 검사를 통과합니다.
 
-`nfs.io/quota-status: applied` 어노테이션이 있는 PV의 프로젝트가 `/etc/projects`에 `--path`와 `--nfs-server-path`로 계산한 경로와 다른 경로로 기록되어 있어도 실행을 거부합니다. 플래그 중 하나가 틀린 것이며, 메시지에 두 경로가 모두 나옵니다. `--allow-empty-pv-list`로도 무시할 수 없습니다. 이 어노테이션을 가진 채 새 경로로 복원된 볼륨은 에이전트가 적용하기 전까지 거부를 일으킵니다. 적용되고 매핑된 볼륨이 하나도 없으면 틀린 플래그를 이 방법으로 찾지 못합니다.
+`nfs.io/quota-status: applied` 어노테이션이 있는 PV의 프로젝트가 `/etc/projects`에 `--path`와 `--nfs-server-path`로 계산한 경로와 다른 경로로 기록되어 있어도 실행을 거부합니다. 플래그 중 하나가 틀린 것이며, 메시지에 두 경로가 모두 나옵니다. `--allow-empty-pv-list`로도 무시할 수 없습니다. 적용되고 매핑된 볼륨이 하나도 없으면 틀린 플래그를 이 방법으로 찾지 못합니다. 에이전트의 기록이 플래그를 확인해 주면 `Bound` PV만 셉니다. 에이전트는 그 밖의 PV에는 쿼터를 적용하지 않으므로, 그렇지 않으면 이 어노테이션을 가진 채 새 경로로 복원되어 `Released`나 `Available`로 남은 볼륨이 명령을 영영 거부하게 만듭니다. 기록이 없으면 모든 PV를 세며, 그런 볼륨은 에이전트가 적용하기 전까지 거부를 일으킵니다.
 
 리밋을 먼저 해제한 뒤 다시 읽어 확인합니다. 해제가 실패하거나, 다시 읽기가 실패하거나(`repquota`나 `xfs_quota`가 0으로 종료하면서 출력에 오류를 적은 경우 포함) 리밋이 여전히 보이면(XFS에서는 project quota가 enforce 상태가 아닐 때도) 줄을 남기고 실패를 보고하며 종료 코드가 0이 아닙니다. 남겨진 디렉토리는 이후 무제한입니다.
 
@@ -1039,8 +1052,9 @@ PV 목록이 이 export의 클러스터로 보이지 않으면 실행 전체를 
 NFS Quota Cleanup
 =================
 
-Path: /export
-NFS server path: /data
+Path: /export (from the agent's settings)
+NFS server path: /data (from the agent's settings)
+Provisioner name: nfs.csi.k8s.io (from the agent's settings)
 Mode: DRY-RUN (no changes)
 
 Mapping files: /etc/projects, /etc/projid

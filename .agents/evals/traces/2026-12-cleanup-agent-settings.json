@@ -1,0 +1,70 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-cleanup-agent-settings",
+  "task": "Record the agent's effective settings in the state directory, have cleanup use and check them, and stop counting PVs that are not Bound as contradicting evidence once the record confirms the flags (issue #316 items 6 and 4).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-cleanup-agent-settings.json",
+      "README-ko.md",
+      "README.md",
+      "charts/nfs-quota-agent/values.yaml",
+      "cmd/nfs-quota-agent/cleanup_cli_test.go",
+      "cmd/nfs-quota-agent/main.go",
+      "cmd/nfs-quota-agent/testdata/completion_fish.golden",
+      "cmd/nfs-quota-agent/testdata/completion_zsh.golden",
+      "docs/security.md",
+      "internal/agent/agent.go",
+      "internal/agent/settings_test.go",
+      "internal/cleanup/agentfiles_test.go",
+      "internal/cleanup/cleanup.go",
+      "internal/cleanup/cleanup_test.go",
+      "internal/cleanup/record_test.go",
+      "internal/cleanup/refusal.go",
+      "internal/cleanup/settings.go",
+      "internal/quota/settings.go"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Settings file in internal/quota, written by internal/agent at start and read by internal/cleanup; cleanup guard D12 loosened for non-Bound PVs only with a confirming record; flag handling, help and docs. No argv, validateQuotaArg, ID hashing, unit conversion, read-back, chart privilege, RBAC, mount or managed-PV change."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "On 383a467 new tests showed no settings file being written, cleanup ignoring a record, and a Released PV restored at a new path refusing the run."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "The agent writes agent-settings.json after recovery and before the first quota write; cleanup takes omitted flags from it, refuses differing flags, unreadable records and a live run with neither a record nor --path; D16 skips PVs that are not Bound when the record confirms the flags."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "Go tests with race, vet, Linux vet and lint, helm checks, CI self-tests and the citation check passed.",
+      "scope": "macOS arm64 with a fake API server and stubbed quota commands; no real node, cluster or quota filesystem.",
+      "evidence": [
+        "test:go-test-race-internal-cmd-ok",
+        "test:make-fmt-check-vet-ok",
+        "test:make-ci-selftest-ok",
+        "test:golangci-lint-linux-0-issues",
+        "test:make-helm-checks-ok"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Items 6 and 4 are addressed. A live cleanup without --path next to an agent that records no settings is now refused."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Code, tests and documentation in place; not verified on a real node."
+    }
+  ]
+}

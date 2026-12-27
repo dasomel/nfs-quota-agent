@@ -207,9 +207,15 @@ type Options struct {
 	BasePath        string
 	NfsServerPath   string
 	ProvisionerName string
-	Kubeconfig      string
-	// StateDir holds the mapping-file lock (quota D3) and the crash-recovery
-	// backup; it must be the agent's. "" disables both.
+	// The values above that were given rather than defaulted. The others are
+	// replaced by what the agent recorded under StateDir (D15).
+	PathGiven            bool
+	NfsServerPathGiven   bool
+	ProvisionerNameGiven bool
+	Kubeconfig           string
+	// StateDir holds the mapping-file lock (quota D3), the crash-recovery backup
+	// and the agent's settings (quota D5); it must be the agent's. "" disables
+	// all of them.
 	StateDir     string
 	ProjectsFile string
 	ProjidFile   string
@@ -219,6 +225,9 @@ type Options struct {
 	// AllowEmptyPVList removes although the PV list shows no volume of this
 	// export (see refusal).
 	AllowEmptyPVList bool
+
+	// confirmed is set when the agent's record agrees with the values (D16).
+	confirmed bool
 }
 
 const pvListTimeout = 30 * time.Second
@@ -313,6 +322,9 @@ func removeOrphan(client kubernetes.Interface, basePath, fsType string, o Orphan
 	if err != nil {
 		return "", err
 	}
+	if err := recheckAgentSettings(opts); err != nil {
+		return "", fmt.Errorf("final pre-delete validation: %w", err)
+	}
 	if err := refusal(sets, basePath, projects, projids, opts); err != nil {
 		return "", fmt.Errorf("final pre-delete validation: %w", err)
 	}
@@ -361,6 +373,10 @@ func removeOrphan(client kubernetes.Interface, basePath, fsType string, o Orphan
 	return "", nil
 }
 
+func printRefused(why error) {
+	fmt.Printf("REFUSED: a real run would be refused and remove nothing: %v\n\n", why)
+}
+
 // RunCleanup lists the agent's project mappings that no PV uses and, unless
 // opts.DryRun, lifts their limits and removes their mapping lines. It deletes
 // no directory. A failed removal is returned as an error with the Result.
@@ -375,15 +391,29 @@ func RunCleanup(opts Options) (*Result, error) {
 	if opts.ProjidFile == "" {
 		opts.ProjidFile = DefaultProjidFile
 	}
+	fromAgent, settingsRefused := useAgentSettings(&opts)
 	if opts.ProvisionerName == "" {
 		opts.ProvisionerName = DefaultProvisionerName
 	}
 	basePath := filepath.Clean(opts.BasePath)
+	source := func(flag string) string {
+		if fromAgent[flag] {
+			return " (from the agent's settings)"
+		}
+		return ""
+	}
 
 	fmt.Printf("NFS Quota Cleanup\n")
 	fmt.Printf("=================\n\n")
-	fmt.Printf("Path: %s\n", basePath)
-	fmt.Printf("NFS server path: %s\n", opts.NfsServerPath)
+	pathSource := source("--path")
+	if !opts.PathGiven && pathSource == "" {
+		pathSource = " (the default, not from the agent)"
+	}
+	fmt.Printf("Path: %s%s\n", basePath, pathSource)
+	fmt.Printf("NFS server path: %s%s\n", opts.NfsServerPath, source("--nfs-server-path"))
+	if fromAgent["--provisioner-name"] {
+		fmt.Printf("Provisioner name: %s%s\n", opts.ProvisionerName, source("--provisioner-name"))
+	}
 	fmt.Printf("Mode: %s\n\n", map[bool]string{true: "DRY-RUN (no changes)", false: "LIVE"}[opts.DryRun])
 
 	fsType, fsErr := quota.DetectFSType(basePath)
@@ -480,7 +510,15 @@ func RunCleanup(opts Options) (*Result, error) {
 
 	if len(result.Orphans) == 0 {
 		fmt.Println("No orphaned quotas found.")
-		return &result, nil
+		if settingsRefused == nil {
+			return &result, nil
+		}
+		// Wrong settings can also hide every orphan.
+		printRefused(settingsRefused)
+		if opts.DryRun {
+			return &result, nil
+		}
+		return &result, fmt.Errorf("refusing to remove: %w", settingsRefused)
 	}
 
 	limits := readLimits(basePath, fsType, opts)
@@ -503,9 +541,12 @@ func RunCleanup(opts Options) (*Result, error) {
 	}
 	fmt.Println()
 
-	refused := refusal(sets, basePath, projects, projids, opts)
+	refused := settingsRefused
+	if refused == nil {
+		refused = refusal(sets, basePath, projects, projids, opts)
+	}
 	if refused != nil {
-		fmt.Printf("REFUSED: a real run would be refused and remove nothing: %v\n\n", refused)
+		printRefused(refused)
 	}
 
 	if opts.DryRun {

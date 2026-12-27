@@ -69,12 +69,12 @@ complete -c nfs-quota-agent -n '__fish_seen_subcommand_from cleanup' -l audit-lo
 complete -c nfs-quota-agent -n '__fish_seen_subcommand_from cleanup' -l dry-run -d 'Dry-run mode (no changes)'
 complete -c nfs-quota-agent -n '__fish_seen_subcommand_from cleanup' -l force -d 'Remove without asking for confirmation (needs --dry-run=false)'
 complete -c nfs-quota-agent -n '__fish_seen_subcommand_from cleanup' -l kubeconfig -d 'Path to kubeconfig file (uses in-cluster config if not set)' -r -F
-complete -c nfs-quota-agent -n '__fish_seen_subcommand_from cleanup' -l nfs-server-path -d 'NFS server\'s export path (for path mapping)' -r -a '(__fish_complete_directories)'
-complete -c nfs-quota-agent -n '__fish_seen_subcommand_from cleanup' -l path -d 'Export directory, spelled as in the projects file (the agent\'s --nfs-base-path)' -r -a '(__fish_complete_directories)'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from cleanup' -l nfs-server-path -d 'NFS server\'s export path (for path mapping); when not given, the agent\'s recorded value' -r -a '(__fish_complete_directories)'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from cleanup' -l path -d 'Export directory, spelled as in the projects file (the agent\'s --nfs-base-path); when not given, the agent\'s recorded value, and a live run without either is refused' -r -a '(__fish_complete_directories)'
 complete -c nfs-quota-agent -n '__fish_seen_subcommand_from cleanup' -l projects-file -d 'Projects file the agent writes' -r -F
 complete -c nfs-quota-agent -n '__fish_seen_subcommand_from cleanup' -l projid-file -d 'Projid file the agent writes' -r -F
-complete -c nfs-quota-agent -n '__fish_seen_subcommand_from cleanup' -l provisioner-name -d 'Must equal the agent\'s --provisioner-name; the chart\'s default is nfs.csi.k8s.io, this default is the legacy name' -r -a 'nfs.csi.k8s.io cluster.local/nfs-subdir-external-provisioner'
-complete -c nfs-quota-agent -n '__fish_seen_subcommand_from cleanup' -l state-dir -d 'Directory for the lock and crash-recovery backups of the projects/projid files; must be the agent\'s --state-dir, as seen from where this runs (empty disables both)' -r -a '(__fish_complete_directories)'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from cleanup' -l provisioner-name -d 'Must equal the agent\'s --provisioner-name; when not given, the agent\'s recorded value (without one this default, the legacy name; the chart\'s is nfs.csi.k8s.io)' -r -a 'nfs.csi.k8s.io cluster.local/nfs-subdir-external-provisioner'
+complete -c nfs-quota-agent -n '__fish_seen_subcommand_from cleanup' -l state-dir -d 'Directory for the lock and crash-recovery backups of the projects/projid files and the agent\'s recorded settings; must be the agent\'s --state-dir, as seen from where this runs (empty disables all)' -r -a '(__fish_complete_directories)'
 
 # ui command options
 complete -c nfs-quota-agent -n '__fish_seen_subcommand_from ui' -l addr -d 'Web UI listen address' -r -a ':8080 :3000 :9000'
