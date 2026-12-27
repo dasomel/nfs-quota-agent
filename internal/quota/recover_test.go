@@ -61,6 +61,7 @@ func TestFullDiskGivesUpThePreviousCopy(t *testing.T) {
 		"no space":              {syscall.ENOSPC, false, old, "-", 2},
 		"over disk quota":       {syscall.EDQUOT, false, old, "-", 2},
 		"still no space":        {syscall.ENOSPC, true, "-", "-", 2},
+		"still over disk quota": {syscall.EDQUOT, true, "-", "-", 2},
 		"another error instead": {syscall.EIO, true, "-", "0:/older\n", 1},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -76,13 +77,22 @@ func TestFullDiskGivesUpThePreviousCopy(t *testing.T) {
 				return nil
 			})
 			log := captureLog(t)
-			crashMidRewrite(t, target, state)
+			// Without any room for a backup the removal is refused.
+			if noSpace(c.err) && c.stillFull {
+				err := removeLineFromFile(target, "1:", state)
+				if !errors.Is(err, c.err) || !strings.Contains(err.Error(), "state directory "+state) ||
+					!strings.Contains(err.Error(), "nothing was removed") {
+					t.Errorf("err = %v", err)
+				}
+			} else {
+				crashMidRewrite(t, target, state)
+			}
 			wantState(t, target, state, old, c.pending, c.prev)
 			wantNoTmp(t, state)
 			if writes != c.writes {
 				t.Errorf("%d writes, want %d", writes, c.writes)
 			}
-			if c.pending == "-" && !strings.Contains(log.String(), "proceeding without one") {
+			if c.err == syscall.EIO && !strings.Contains(log.String(), "proceeding without one") {
 				t.Errorf("log = %q", log)
 			}
 		})
@@ -272,7 +282,7 @@ func TestBackupRenamesAreSynced(t *testing.T) {
 	var seen []string
 	prev := renameSyncForTest
 	t.Cleanup(func() { renameSyncForTest = prev })
-	renameSyncForTest = func(dir string) {
+	renameSyncForTest = func(dir string) error {
 		names, err := filepath.Glob(filepath.Join(dir, "projects.*"))
 		if err != nil {
 			t.Error(err)
@@ -281,6 +291,7 @@ func TestBackupRenamesAreSynced(t *testing.T) {
 			seen = append(seen, filepath.Base(n))
 		}
 		seen = append(seen, readFile(t, target))
+		return nil
 	}
 	if err := removeLineFromFile(target, "1:", state); err != nil {
 		t.Fatal(err)

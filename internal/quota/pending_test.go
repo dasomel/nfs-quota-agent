@@ -20,6 +20,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -135,17 +136,23 @@ func TestStuckBackupRefusesWrites(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores the permission bits")
 	}
-	for writer, remove := range map[string]func(p, i, s string) error{
-		"remove": mappingWriters["remove"].write,
-		"retire": mappingWriters["retire"].write,
+	for name, c := range map[string]struct {
+		writer string
+		mode   os.FileMode
+	}{
+		"remove":                        {"remove", 0o555},
+		"retire":                        {"retire", 0o555},
+		"remove, unsearchable stateDir": {"remove", 0},
+		"retire, unsearchable stateDir": {"retire", 0},
 	} {
-		t.Run(writer, func(t *testing.T) {
+		remove := mappingWriters[c.writer].write
+		t.Run(name, func(t *testing.T) {
 			projects, projid := mappingFiles(t, goodProjects, goodProjid)
 			state := t.TempDir()
 			writeString(t, filepath.Join(state, mappingLockName), "")
 			t.Cleanup(func() { _ = os.Chmod(state, 0o755) })
 			duringRewrite(t, func() {
-				if err := os.Chmod(state, 0o555); err != nil {
+				if err := os.Chmod(state, c.mode); err != nil {
 					t.Fatal(err)
 				}
 			})
@@ -161,7 +168,12 @@ func TestStuckBackupRefusesWrites(t *testing.T) {
 				t.Errorf("log = %q", log)
 			}
 			addProjects(t, projects, projid, state, ErrRestoreFailed, "c", "c")
-			if p, i := readFile(t, projects), readFile(t, projid); p != goodProjects || i != goodProjid {
+			// A backup that cannot be read is not restored either.
+			want := goodProjects
+			if c.mode == 0 {
+				want = "2:/b\n"
+			}
+			if p, i := readFile(t, projects), readFile(t, projid); p != want || i != goodProjid {
 				t.Fatalf("projects = %q projid = %q", p, i)
 			}
 			if err := os.Chmod(state, 0o755); err != nil {
@@ -257,11 +269,34 @@ func TestEarlierBackupAtStart(t *testing.T) {
 			t.Errorf("log = %q", out)
 		}
 	})
+	// The .pending is newer and wins; the .bak is set aside, not deleted.
 	t.Run("with a pending one", func(t *testing.T) {
 		projects, state := earlier(t, "", "9:/older\n", bak)
+		old := filepath.Join(state, "projects.bak.old")
+		log := captureLog(t)
 		recoverFile(t, projects, state)
 		wantState(t, projects, state, bak, "-", bak)
 		wantNoBak(t, state)
+		if got := readFile(t, old); got != "9:/older\n" {
+			t.Errorf(".bak.old = %q", got)
+		}
+		if out := log.String(); !strings.Contains(out, "level=WARN") || !strings.Contains(out, old) {
+			t.Errorf("log = %q", out)
+		}
+	})
+	t.Run("with a pending one and an older set aside", func(t *testing.T) {
+		projects, state := earlier(t, "", "9:/older\n", bak)
+		old := filepath.Join(state, "projects.bak.old")
+		writeString(t, old, "8:/oldest\n")
+		log := captureLog(t)
+		recoverFile(t, projects, state)
+		wantState(t, projects, state, bak, "-", bak)
+		if a, b := readFile(t, filepath.Join(state, "projects.bak")), readFile(t, old); a != "9:/older\n" || b != "8:/oldest\n" {
+			t.Errorf(".bak = %q .bak.old = %q", a, b)
+		}
+		if out := log.String(); !strings.Contains(out, "level=WARN") || !strings.Contains(out, old) {
+			t.Errorf("log = %q", out)
+		}
 	})
 }
 
@@ -333,4 +368,128 @@ func TestFullDiskRestoreGivesUpThePreviousCopy(t *testing.T) {
 			wantState(t, target, state, goodProjects, "-", goodProjects)
 		})
 	}
+}
+
+// onRenameSync runs f before each directory sync; its error replaces the sync.
+func onRenameSync(t *testing.T, f func(dir string) error) {
+	t.Helper()
+	prev := renameSyncForTest
+	t.Cleanup(func() { renameSyncForTest = prev })
+	renameSyncForTest = f
+}
+
+// The rename that made .pending may not be durable yet, and a restore truncates.
+func TestRestoreSyncsTheBackupFirst(t *testing.T) {
+	t.Run("order", func(t *testing.T) {
+		target, state := backupFixture(t, "", goodProjects, "-")
+		var seen []string
+		onRenameSync(t, func(string) error {
+			seen = append(seen, readFile(t, target))
+			return nil
+		})
+		recoverFile(t, target, state)
+		// Before the restore, and after retiring the backup.
+		if want := []string{"", goodProjects}; !slices.Equal(seen, want) {
+			t.Errorf("synced over %q, want %q", seen, want)
+		}
+	})
+	t.Run("failure", func(t *testing.T) {
+		target, state := backupFixture(t, "", goodProjects, "-")
+		onRenameSync(t, func(string) error { return syscall.EIO })
+		err := RecoverProjectFile(target, state)
+		if !errors.Is(err, ErrRestoreFailed) || !errors.Is(err, syscall.EIO) {
+			t.Errorf("err = %v", err)
+		}
+		wantState(t, target, state, "", goodProjects, "-")
+	})
+}
+
+// A directory that cannot be opened cannot be synced after the rename.
+func TestBackupIsNotRetiredWithoutADirectoryToSync(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores the permission bits")
+	}
+	_, state := backupFixture(t, "", goodProjects, "-")
+	t.Cleanup(func() { _ = os.Chmod(state, 0o755) })
+	if err := os.Chmod(state, 0o333); err != nil {
+		t.Fatal(err)
+	}
+	pending := filepath.Join(state, "projects.pending")
+	if err := retireBackup(pending, filepath.Join(state, "projects.prev")); !errors.Is(err, os.ErrPermission) {
+		t.Errorf("err = %v, want permission denied", err)
+	}
+	if got := readFile(t, pending); got != goodProjects {
+		t.Errorf("pending = %q", got)
+	}
+}
+
+func TestFailedSyncOfARetiredBackupWarnsOfTheRisk(t *testing.T) {
+	target, state := backupFixture(t, goodProjects, "-", "-")
+	log := captureLog(t)
+	duringRewrite(t, func() { onRenameSync(t, func(string) error { return syscall.EIO }) })
+	if err := removeLineFromFile(target, "1:", state); err != nil {
+		t.Fatal(err)
+	}
+	if out := log.String(); !strings.Contains(out, "power loss") || !strings.Contains(out, "lines added since") {
+		t.Errorf("log = %q", out)
+	}
+}
+
+// Only a file that is certainly not there counts as no earlier backup.
+func TestEarlierBackupThatCannotBeExamined(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores the permission bits")
+	}
+	for name, c := range map[string]struct {
+		content string
+		stops   bool
+	}{
+		"empty":       {"", true},
+		"malformed":   {"stray\n", true},
+		"well formed": {"2:/b\n", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			target, state := earlier(t, c.content, goodProjects, "-")
+			t.Cleanup(func() { _ = os.Chmod(state, 0o755) })
+			if err := os.Chmod(state, 0); err != nil {
+				t.Fatal(err)
+			}
+			log := captureLog(t)
+			err := adoptEarlierBackup(target, state)
+			if c.stops {
+				if !errors.Is(err, ErrRestoreFailed) || !errors.Is(err, os.ErrPermission) {
+					t.Errorf("err = %v", err)
+				}
+			} else if err != nil || !strings.Contains(log.String(), "level=WARN") {
+				t.Errorf("err = %v, log = %q", err, log)
+			}
+		})
+	}
+}
+
+// The takeover is durable before anything relies on it.
+func TestEarlierBackupTakeoverIsSynced(t *testing.T) {
+	t.Run("synced", func(t *testing.T) {
+		target, state := earlier(t, "", goodProjects, "-")
+		var seen []string
+		onRenameSync(t, func(dir string) error {
+			seen = append(seen, dir, readFile(t, filepath.Join(dir, "projects.pending")))
+			return nil
+		})
+		if err := adoptEarlierBackup(target, state); err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{state, goodProjects}; !slices.Equal(seen, want) {
+			t.Errorf("synced %q, want %q", seen, want)
+		}
+	})
+	t.Run("failure", func(t *testing.T) {
+		target, state := earlier(t, "", goodProjects, "-")
+		onRenameSync(t, func(string) error { return syscall.EIO })
+		err := adoptEarlierBackup(target, state)
+		if !errors.Is(err, ErrRestoreFailed) || !errors.Is(err, syscall.EIO) {
+			t.Errorf("err = %v", err)
+		}
+		wantState(t, target, state, "", goodProjects, "-")
+	})
 }
