@@ -301,7 +301,9 @@ func readMappings(opts Options) (projects, projids map[string]string, err error)
 // can be retried. Cost: if removing the projects line fails, an unlimited
 // project stays listed until the next run repeats both steps; if only the
 // projid line fails, the next run lists that name line (halfRemoved, D9). Escape
-// hatch: edit the file by hand; a .bak copy is under --state-dir.
+// hatch: edit the file by hand; the content before the last finished rewrite is
+// <name>.prev under --state-dir. An unfinished one (<name>.pending) is restored
+// by the next write or start, over any hand edit (quota D4).
 func removeOrphan(client kubernetes.Interface, basePath, fsType string, o OrphanedQuota, opts Options) (skipped string, err error) {
 	sets, err := listActiveSets(client, basePath, opts)
 	if err != nil {

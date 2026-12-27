@@ -1,0 +1,69 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-finished-rewrite-backup",
+  "task": "Do not recover a finished mapping file rewrite (issue #359), and the three Low follow-ups of the mapping file lock review (issue #316).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-finished-rewrite-backup.json",
+      "README-ko.md",
+      "README.md",
+      "charts/nfs-quota-agent/values.yaml",
+      "docs/security.md",
+      "internal/agent/agent.go",
+      "internal/agent/mapping_lock_test.go",
+      "internal/agent/orphan.go",
+      "internal/agent/recovery_test.go",
+      "internal/cleanup/cleanup.go",
+      "internal/quota/backup_test.go",
+      "internal/quota/pending_test.go",
+      "internal/quota/project.go",
+      "internal/quota/project_test.go",
+      "internal/quota/recover_test.go",
+      "internal/quota/retire.go",
+      "internal/quota/retire_test.go"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "How the recovery sidecar of the two mapping files is written, retired and recovered, start-up and orphan removal error handling, and docs. No argv, validateQuotaArg, ID hashing, unit conversion, read-back, RBAC, mount or chart privilege change; no new lock call."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "On 44798ff new tests showed recovery undoing a removal that emptied a file and replacing a later broken file with an old backup, a start that only warned on EMFILE, a btrfs orphan removal waiting for the mapping lock, and an unreadable mapping file read as no project. Review of the first fix (80c2b61): new tests showed no backup on a full disk, a partial backup passing for one, writers not recovering after another writer was killed, and a start continuing after a failed restore. A check on a real node at ab66f24 then showed that a restore cut by a full disk was taken for a finished rewrite, losing unmanaged lines; new tests reproduced it at cuts after a ':'. A second review at e046724: new tests showed a removal going on without a backup on a full disk, a restore truncating before the state directory was synced, a backup renamed with no descriptor to sync with, an unsearchable state directory read as no backup, and a .bak beside a .pending deleted."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "The backup of a rewrite in progress is <name>.pending, renamed into place from a temporary file and to <name>.prev once synced. While it exists the file is restored from it before any write, without looking at the content; a restore or retirement that fails refuses further writes, including the name line after a path line whose backup is stuck. An earlier release's .bak is handled only at start. On a full disk .prev is given up, and a removal is refused if the backup still does not fit. The state directory is synced before a restore and opened before a retirement; only ENOENT and ENOTDIR mean no backup; a superseded .bak is renamed to .bak.old. A damaged file without a backup is logged; a failed restore, EMFILE and ENFILE fail the start; btrfs skips mapping removal; RemoveProjectByPath returns read errors."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "Go tests with race, fmt and vet, Linux vet and lint, helm checks, CI self-tests and the citation check passed. Tests of the content-based recovery of this release's backup were replaced.",
+      "scope": "macOS arm64, temporary files, stubbed quota commands; crash points simulated with files and test seams; no real crash, cluster or quota filesystem.",
+      "evidence": [
+        "test:go-test-race-internal-cmd-ok",
+        "test:make-fmt-check-vet-ok",
+        "test:make-ci-selftest-ok",
+        "test:golangci-lint-linux-0-issues",
+        "test:make-helm-checks-ok"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "A finished rewrite is no longer recovered, an unfinished one is restored whatever it looks like before the next write, and the three follow-ups are in place."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Implementation, tests and documentation in place; this design is not yet verified on a real node."
+    }
+  ]
+}

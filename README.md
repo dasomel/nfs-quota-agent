@@ -633,7 +633,7 @@ already-packaged chart — `IMAGE_REF=... CHART_TGZ=...`).
 | `--ui-addr` | `:8080` | Web UI listen address |
 | `--enable-audit` | `false` | Enable audit logging |
 | `--audit-log-path` | `/var/log/nfs-quota-agent/audit.log` | Audit log file path |
-| `--state-dir` | `/var/lib/nfs-quota-agent` | Host-backed directory for the lock and crash-recovery backups of `/etc/projects` and `/etc/projid` (empty disables both) |
+| `--state-dir` | `/var/lib/nfs-quota-agent` | Host-backed directory for the lock and crash-recovery backups of `/etc/projects` and `/etc/projid`, including the [copy from before the last rewrite](#undoing-a-mapping-file-rewrite) (empty disables both) |
 | `--enable-auto-cleanup` | `false` | Enable automatic orphan directory cleanup |
 | `--cleanup-interval` | `1h` | Interval between cleanup runs |
 | `--orphan-grace-period` | `24h` | Grace period before deleting orphans |
@@ -800,7 +800,7 @@ The agent requires specific volume mounts and host access to execute quota comma
 | `dev` | `/dev` | Directory | Access to block devices for quota commands |
 | `etc-projects` | `/etc/projects` | FileOrCreate | Project ID to path mapping file |
 | `etc-projid` | `/etc/projid` | FileOrCreate | Project name to ID mapping file |
-| `state` | `/var/lib/nfs-quota-agent` | DirectoryOrCreate | Backups of the two files above, and usage history |
+| `state` | `/var/lib/nfs-quota-agent` | DirectoryOrCreate | Lock and [backups](#undoing-a-mapping-file-rewrite) of the two files above, and usage history |
 
 The Helm chart automatically configures these mounts. For manual deployment:
 
@@ -1021,7 +1021,7 @@ kubectl exec -it -n nfs-quota-agent ds/nfs-quota-agent -- /nfs-quota-agent clean
 |---|---|---|
 | `--projects-file`, `--projid-file` | `/etc/projects`, `/etc/projid` | The files the agent writes. `<path>/projects` and `<path>/projid`, read by earlier releases, are no longer read; a warning names them if they exist and differ. Both files must exist, or the command stops with an error (dry run too) |
 | `--audit-log` | empty (not recorded) | Each removal, or failure, as a `DELETE` entry with reason `cleanup_command`, or `cleanup_leftover` for a leftover name line (no limit was lifted). With `audit.enabled`, use `/var/log/nfs-quota-agent/audit.log` |
-| `--state-dir` | `/var/lib/nfs-quota-agent` | Lock and pre-rewrite backup of the mapping files; must be the agent's (on the host: the chart's `state.hostPath`); empty disables both |
+| `--state-dir` | `/var/lib/nfs-quota-agent` | Lock and pre-rewrite [backup](#undoing-a-mapping-file-rewrite) of the mapping files; must be the agent's (on the host: the chart's `state.hostPath`); empty disables both |
 | `--allow-empty-pv-list` | off | The cluster really has no PVs on this export: remove although the PV list is empty or shows none of this export (see below) |
 
 A project is removed only if all of this holds, otherwise it is skipped:
@@ -1070,6 +1070,16 @@ PROJECT_ID   PROJECT_NAME                        LIMIT        PATH
 Dry-run mode: No changes made.
 Run with --dry-run=false to remove orphaned quotas. Directories are not deleted.
 ```
+
+#### Undoing a mapping file rewrite
+
+Before a line is removed from `/etc/projects` or `/etc/projid`, the file is saved in the state directory as `projects.pending` or `projid.pending`, and renamed to `projects.prev` or `projid.prev` once the rewrite is on disk. A `.pending` therefore means a rewrite that did not finish: the next write or start restores the file from it, whatever the file looks like. `cleanup` restores only right before it writes, so a dry run on a damaged file can list live projects. Until the restore has succeeded and the `.pending` is gone, nothing more is written, and after a failed restore the agent does not start. A mapping file that has been deleted is not recreated. A `.prev` is never restored automatically. On a full disk it is removed to make room for the backup or its restore. If there is still no space for the backup, the removal is refused: no line is removed, the error names the state directory, and the `.prev` is already gone. Free space there; the lines stay until a later removal, such as `cleanup`.
+
+This has costs. A crash just before the rename brings the removed lines back, and they show up as orphans again. If syncing the state directory after the rename fails, which is only warned about, a power loss may bring the `.pending` back, and restoring it also drops the lines added since. Hand edits made while a `.pending` exists are overwritten by the restore. An earlier release ignores `.pending`, so after a failed or interrupted rewrite, start this release once more before rolling back, or copy the file over by hand.
+
+A `.bak` is what an earlier release left, and only the agent's start handles it. Next to an empty or malformed file it is restored once, which also drops the lines added since that release wrote it; next to a well-formed file it becomes `.prev`. Beside a `.pending`, which is newer, it is not restored but renamed to `projects.bak.old` or `projid.bak.old`, with a warning; nothing reads or overwrites that file, so delete it once you have checked it (if one already exists, both are left in place). A malformed file without a backup is left as it is and logged as an error at start; a torn line in it blocks that project's quota until you remove the line by hand, editing the file in place.
+
+To undo the last rewrite by hand, on the NFS server and while neither the agent nor `cleanup` is writing: compare the two files, then copy over in place (`cp /var/lib/nfs-quota-agent/projects.prev /etc/projects`, never `mv`: the file is bind-mounted into the pod). This restores mapping lines only, not quota limits or directories. Lines added since that rewrite are not in `.prev`, so add them back. Each removal overwrites `.prev`, so it covers only the last rewrite of that file.
 
 ### Web UI Dashboard
 

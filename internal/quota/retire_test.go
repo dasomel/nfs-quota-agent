@@ -224,9 +224,9 @@ func TestRemoveLineFromFile_NoFinalNewline(t *testing.T) {
 	if got := readFile(t, path); got != "a:1" {
 		t.Errorf("got %q", got)
 	}
-	if err := os.WriteFile(path, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	// An interrupted rewrite of the same content.
+	writeString(t, sidecarPath(path, state), "a:1\nb:2")
+	writeString(t, path, "")
 	if err := RecoverProjectFile(path, state); err != nil {
 		t.Fatal(err)
 	}
