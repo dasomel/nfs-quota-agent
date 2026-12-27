@@ -48,8 +48,10 @@ import (
 // writer waits up to mappingLockTimeout and then fails, writing nothing. With
 // no usable lock file (empty or unusable state directory, a filesystem that
 // cannot lock) it writes unlocked after one warning, as before this lock
-// existed: refusing would stop applying quotas on a node that worked, and only
-// root controls those conditions.
+// existed: refusing would stop applying quotas on a node that worked. This
+// assumes a root-owned state directory, so that an unprivileged user cannot
+// bring those conditions about. Running out of file descriptors (EMFILE,
+// ENFILE) passes, and needs no access to that directory: the writer fails.
 //
 // Escape hatch: a lock that stays held has a live holder (`lslocks`, or `fuser`
 // on the lock file); end that process.
@@ -75,6 +77,9 @@ var (
 // lockMappings takes the lock of stateDir and returns the unlock.
 func lockMappings(stateDir string) (unlock func(), err error) {
 	f, err := openLockFile(stateDir)
+	if errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE) {
+		return nil, fmt.Errorf("open mapping lock: %w", err)
+	}
 	if err != nil {
 		warnUnlocked(stateDir, err)
 		return func() {}, nil

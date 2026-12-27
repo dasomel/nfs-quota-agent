@@ -222,14 +222,21 @@ func appendToFile(filename, entry, searchKey string) (err error) {
 	return err
 }
 
-// RemoveProject removes a project's lines from both mapping files under one
-// lock. An empty projectName leaves the projid file alone.
-func RemoveProject(projectID, projectName, projectsFile, projidFile, stateDir string) error {
+// RemoveProjectByPath removes the lines of the project mapped to path from both
+// mapping files, and returns it. projectID is "" if path has no project, or if
+// the lock could not be taken (err then says so). The project is resolved under
+// the lock (D3): a file another process is rewriting reads as having no line.
+func RemoveProjectByPath(path, projectsFile, projidFile, stateDir string) (projectID, projectName string, err error) {
 	unlock, err := lockMappings(stateDir)
 	if err != nil {
-		return err
+		return "", "", err
 	}
 	defer unlock()
+
+	projectID, projectName = projectOfPath(path, projectsFile, projidFile)
+	if projectID == "" {
+		return "", "", nil
+	}
 
 	var errs []error
 	if err := removeLineFromFile(projectsFile, projectID+":", stateDir); err != nil {
@@ -240,7 +247,42 @@ func RemoveProject(projectID, projectName, projectsFile, projidFile, stateDir st
 			errs = append(errs, fmt.Errorf("remove project name %s from %s: %w", projectName, projidFile, err))
 		}
 	}
-	return errors.Join(errs...)
+	return projectID, projectName, errors.Join(errs...)
+}
+
+// projectOfPath returns the project mapped to path, "" if there is none or the
+// projects file cannot be read. The first matching line wins in both files.
+func projectOfPath(path, projectsFile, projidFile string) (projectID, projectName string) {
+	// #nosec G304 G703 -- operator-configured mapping file
+	projectsData, err := os.ReadFile(projectsFile)
+	if err != nil {
+		return "", ""
+	}
+
+	ForEachMappingLine(projectsData, func(id, p string) bool {
+		if p == path {
+			projectID = id
+			return false
+		}
+		return true
+	})
+
+	if projectID == "" {
+		return "", ""
+	}
+
+	// #nosec G304 G703 -- operator-configured mapping file
+	projidData, err := os.ReadFile(projidFile)
+	if err == nil {
+		ForEachMappingLine(projidData, func(name, id string) bool {
+			if id == projectID {
+				projectName = name
+				return false
+			}
+			return true
+		})
+	}
+	return projectID, projectName
 }
 
 // removeLineFromFile removes lines starting with prefix from a file.

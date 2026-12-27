@@ -463,19 +463,20 @@ func (a *QuotaAgent) detachOrphan(path string) (trash string, err error) {
 
 	if a.fsType != "" {
 		// A failure here leaves a stale projects/projid entry rather than a
-		// corrupted one (quota.RemoveProject's crash-recovery backup already
+		// corrupted one (quota.RemoveProjectByPath's crash-recovery backup already
 		// guards the file), so it does not block removing the directory --
 		// but it must not vanish silently either, or nothing ever explains
 		// why that path's project ID later gets rejected by
 		// checkProjectIdentityConflict's path->id check when a new PV
 		// claims the same path.
-		id, name := a.projectOfPath(path)
-		removeErr := a.removeProject(id, name)
+		id, name, removeErr := quota.RemoveProjectByPath(path, a.projectsFile, a.projidFile, a.stateDir)
 		if removeErr != nil {
 			slog.Error("Failed to remove project metadata for orphan; directory removal will still proceed",
 				"path", path, "error", removeErr)
 		}
-		if id != "" && a.auditLogger != nil {
+		// A lock timeout leaves the project unresolved: the failure is still
+		// recorded, without a guessed ID.
+		if (id != "" || removeErr != nil) && a.auditLogger != nil {
 			n, _ := strconv.ParseUint(id, 10, 32) // 0, omitted, if not a number
 			record = func() {
 				a.auditLogger.LogQuotaDelete("", path, name, uint32(n), removeErr,
@@ -592,50 +593,10 @@ func (a *QuotaAgent) checkOrphanRemovable(path string) error {
 	return nil
 }
 
-// projectOfPath returns the project mapped to path, "" if there is none.
-func (a *QuotaAgent) projectOfPath(path string) (projectID, projectName string) {
-	projectsData, err := os.ReadFile(a.projectsFile)
-	if err != nil {
-		return "", ""
-	}
-
-	quota.ForEachMappingLine(projectsData, func(id, p string) bool {
-		if p == path {
-			projectID = id
-			return false
-		}
-		return true
-	})
-
-	if projectID == "" {
-		return "", ""
-	}
-
-	projidData, err := os.ReadFile(a.projidFile)
-	if err == nil {
-		quota.ForEachMappingLine(projidData, func(name, id string) bool {
-			if id == projectID {
-				projectName = name
-				return false
-			}
-			return true
-		})
-	}
-	return projectID, projectName
-}
-
-// removeQuotaForPath removes quota for a specific path
+// removeQuotaForPath removes the mapping lines of path's project, if any.
 func (a *QuotaAgent) removeQuotaForPath(path string) error {
-	return a.removeProject(a.projectOfPath(path))
-}
-
-// removeProject removes a project's lines from both mapping files.
-func (a *QuotaAgent) removeProject(projectID, projectName string) error {
-	if projectID == "" {
-		return nil
-	}
-
-	return quota.RemoveProject(projectID, projectName, a.projectsFile, a.projidFile, a.stateDir)
+	_, _, err := quota.RemoveProjectByPath(path, a.projectsFile, a.projidFile, a.stateDir)
+	return err
 }
 
 // GetOrphans returns list of orphaned directories (for API)

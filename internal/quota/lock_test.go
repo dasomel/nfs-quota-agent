@@ -116,8 +116,9 @@ func duringRewrite(t *testing.T, f func()) {
 // rewritten it. Without the lock its line is lost.
 func TestAppendDuringRemovalIsKept(t *testing.T) {
 	for name, remove := range map[string]func(projects, projid, state string) error{
-		"RemoveProject": func(projects, projid, state string) error {
-			return RemoveProject("12", "pv_gone", projects, projid, state)
+		"RemoveProjectByPath": func(projects, projid, state string) error {
+			_, _, err := RemoveProjectByPath("/d/gone", projects, projid, state)
+			return err
 		},
 		"RetireProjects": func(projects, projid, state string) error {
 			claim := ProjectClaim{IDs: []string{"12"}, Names: []string{"pv_gone"}, Paths: []string{"/d/gone"}}
@@ -201,8 +202,11 @@ func TestWritersGiveUpOnAHeldLock(t *testing.T) {
 		projects, projid string // an empty one is truncated, for recovery to restore
 		write            func(projects, projid, state string) error
 	}{
-		"AddProject":       {"12:/d/a\n", "pv_a:12\n", func(p, i, s string) error { return AddProject("/d/b", "pv_b", 13, p, i, s) }},
-		"RemoveProject":    {"12:/d/a\n", "pv_a:12\n", func(p, i, s string) error { return RemoveProject("12", "pv_a", p, i, s) }},
+		"AddProject": {"12:/d/a\n", "pv_a:12\n", func(p, i, s string) error { return AddProject("/d/b", "pv_b", 13, p, i, s) }},
+		"RemoveProjectByPath": {"12:/d/a\n", "pv_a:12\n", func(p, i, s string) error {
+			_, _, err := RemoveProjectByPath("/d/a", p, i, s)
+			return err
+		}},
 		"RetireProjects":   {"12:/d/a\n", "pv_a:12\n", func(p, i, s string) error { return RetireProjects(claim, p, i, s) }},
 		"recover projects": {"", "pv_a:12\n", func(p, _, s string) error { return RecoverProjectFile(p, s) }},
 		"recover projid":   {"12:/d/a\n", "", func(_, i, s string) error { return RecoverProjectFile(i, s) }},
@@ -264,11 +268,24 @@ func TestLockIsReleasedOnEveryPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	add()
-	if err := RemoveProject("12", "pv_a", projects, projid, state); err != nil {
+	remove := func() error {
+		_, _, err := RemoveProjectByPath("/d/a", projects, projid, state)
+		return err
+	}
+	if err := remove(); err != nil {
 		t.Fatal(err)
 	}
-	if err := RemoveProject("12", "", filepath.Join(state, "missing"), projid, state); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("err = %v, want not-exist", err)
+	add()
+	if os.Geteuid() != 0 { // root ignores the permission bits
+		if err := os.Chmod(projects, 0o444); err != nil {
+			t.Fatal(err)
+		}
+		if err := remove(); !errors.Is(err, os.ErrPermission) {
+			t.Fatalf("err = %v, want permission denied", err)
+		}
+		if err := os.Chmod(projects, 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := RecoverProjectFile(projects, state); err != nil {
 		t.Fatal(err)
@@ -284,7 +301,7 @@ func TestLockIsReleasedOnEveryPath(t *testing.T) {
 			}
 		}()
 		duringRewrite(t, func() { panic("boom") })
-		_ = RemoveProject("12", "pv_a", projects, projid, state)
+		_ = remove()
 	}()
 	add()
 }
@@ -401,7 +418,7 @@ func TestUnusableStateDirWritesUnlocked(t *testing.T) {
 			if got := readFile(t, projects); got != "12:/d/a\n" {
 				t.Errorf("projects = %q", got)
 			}
-			if err := RemoveProject("12", "pv_a", projects, projid, state); err != nil {
+			if _, _, err := RemoveProjectByPath("/d/a", projects, projid, state); err != nil {
 				t.Fatal(err)
 			}
 			if got := readFile(t, projects) + readFile(t, projid); got != "" {
@@ -476,11 +493,39 @@ func TestHolderOfTheProjectsFileDoesNotBlockWriters(t *testing.T) {
 	if err := AddProject("/d/b", "pv_b", 13, projects, projid, state); err != nil {
 		t.Errorf("AddProject: %v", err)
 	}
-	if err := RemoveProject("12", "pv_a", projects, projid, state); err != nil {
-		t.Errorf("RemoveProject: %v", err)
+	if _, _, err := RemoveProjectByPath("/d/a", projects, projid, state); err != nil {
+		t.Errorf("RemoveProjectByPath: %v", err)
 	}
 	claim := ProjectClaim{IDs: []string{"14"}, Names: []string{"pv_c"}, Paths: []string{"/d/c"}}
 	if err := RetireProjects(claim, projects, projid, state); err != nil {
 		t.Errorf("RetireProjects: %v", err)
+	}
+}
+
+// Running out of file descriptors passes; writing unlocked then would not.
+func TestNoFileDescriptorsWritesNothing(t *testing.T) {
+	projects, projid := mappingFiles(t, "", "")
+	state := t.TempDir()
+	var limit syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &limit); err != nil {
+		t.Fatal(err)
+	}
+	none := limit
+	none.Cur = 0
+	if err := syscall.Setrlimit(syscall.RLIMIT_NOFILE, &none); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := lockMappings(state)
+	if rerr := syscall.Setrlimit(syscall.RLIMIT_NOFILE, &limit); rerr != nil {
+		t.Fatal(rerr)
+	}
+	if !errors.Is(err, syscall.EMFILE) {
+		t.Errorf("lockMappings = %v, want EMFILE", err)
+	}
+	if err == nil {
+		unlock()
+	}
+	if err := AddProject("/d/a", "pv_a", 12, projects, projid, state); err != nil {
+		t.Errorf("AddProject once descriptors are back: %v", err)
 	}
 }
