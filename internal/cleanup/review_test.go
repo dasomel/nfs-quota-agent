@@ -83,12 +83,12 @@ func TestCleanupKeepsALeftoverUnlessNoLimitIsConfirmed(t *testing.T) {
 		noState bool
 		reason  string // "" removes the line
 	}{
-		"limit by name":           {"pv_left -- 4 0 102400 1 0 0\n", false, "100.0 MiB"},
+		"name column is not read": {"pv_left -- 4 0 102400 1 0 0\n", false, ""},
 		"limit by id":             {"#" + id + " -- 4 0 102400 1 0 0\n", false, "100.0 MiB"},
 		"state cannot be read":    {"", true, "not enforced"},
 		"no row":                  {"", false, ""},
-		"row without a limit":     {"pv_left -- 4 0 0 1 0 0\n", false, ""},
-		"another project's limit": {"pv_other -- 4 0 102400 1 0 0\n", false, ""},
+		"row without a limit":     {"#" + id + " -- 4 0 0 1 0 0\n", false, ""},
+		"another project's limit": {"#" + id + "0 -- 4 0 102400 1 0 0\n", false, ""},
 	} {
 		t.Run(label, func(t *testing.T) {
 			h, line, q := leftoverHost(t)
@@ -375,8 +375,8 @@ const ext4Header = "*** Report for project quotas on device /dev/fake\nProject  
 func TestCleanupKeepsALeftoverWhenTheReportDoesNotSayItsLimit(t *testing.T) {
 	id := agentID("pv_left")
 	for label, tc := range map[string]struct{ report, reason string }{
-		"hard limit is not a number": {"pv_left -- 4 0 none 1 0 0\n", "cannot read the hard limit"},
-		"too few columns":            {"pv_left -- 4 0\n", "cannot read the hard limit"},
+		"hard limit is not a number": {"#" + id + " -- 4 0 none 1 0 0\n", "cannot read the hard limit"},
+		"too few columns":            {"#" + id + " -- 4\n", "cannot read the hard limit"},
 		"by id, too few columns":     {"#" + id + " -- 4 0\n", "cannot read the hard limit"},
 		"denied for a project":       {ext4Header + "repquota: Cannot get quota for project 7 from kernel on /dev/fake: Operation not permitted\n\n\n", "Cannot get quota for"},
 		"stopped after the header":   {ext4Header, "stopped after the report header"},
@@ -509,5 +509,112 @@ func TestCleanupAuditsALeftoverAndALiftedOrphanApart(t *testing.T) {
 	}
 	if len(entries) != 2 || got["pv_left"] != "cleanup_leftover" || got["pv_gone"] != "cleanup_command" {
 		t.Errorf("reasons = %v", got)
+	}
+}
+
+// repquotaRows is repquota's output on a real ext4 host: with -v it ends the
+// same way as without, three line feeds after the last row.
+func repquotaRows(rows ...string) string {
+	return ext4Header + "#0        --      20       0       0              2     0     0\n" + strings.Join(rows, "") + "\n\n"
+}
+
+func sawRepquota(t *testing.T, q *quotaStub, argv, out string) {
+	t.Helper()
+	if !slices.Contains(q.calls, "repquota "+argv) {
+		t.Errorf("commands = %q, want repquota %q\n%s", q.calls, argv, out)
+	}
+}
+
+// A project with a limit and no usage is listed only with -v.
+func TestCleanupReadsALeftoversExt4LimitByID(t *testing.T) {
+	id := agentID("pv_left")
+	unused := "#" + id + "     --       0       0   10240              0     0     0\n"
+	used := "--       4       0   10240              1     0     0\n"
+	for label, tc := range map[string]struct {
+		plain, report string
+		kept          bool
+	}{
+		"limit, no usage":              {repquotaRows(), repquotaRows(unused), true},
+		"host projid has another name": {repquotaRows("other_name " + used), repquotaRows("#" + id + " " + used), true},
+		"host projid has no such name": {repquotaRows("pv_left " + used), repquotaRows(), false},
+		"no row":                       {repquotaRows(), repquotaRows(), false},
+	} {
+		t.Run(label, func(t *testing.T) {
+			h, line, q := leftoverHost(t)
+			q.plain, q.report = tc.plain, tc.report
+			res, out, err := run(t, h.opts)
+			if err != nil || res.FailedCount != 0 {
+				t.Fatalf("err = %v, result %+v\n%s", err, res, out)
+			}
+			sawRepquota(t, q, "-P -n -v "+h.base, out)
+			if !tc.kept {
+				if res.CleanedCount != 1 {
+					t.Fatalf("result %+v\n%s", res, out)
+				}
+				wantLineKept(t, h, q, "", out)
+				return
+			}
+			if res.CleanedCount != 0 || !strings.Contains(skipReason(res, id), "a limit of 10.0 MiB is still reported") {
+				t.Fatalf("result %+v, want the line kept for its limit\n%s", res, out)
+			}
+			wantLineKept(t, h, q, line, out)
+		})
+	}
+}
+
+func TestCleanupReadsALiftedOrphansExt4LimitByID(t *testing.T) {
+	id := agentID("pv_gone")
+	for label, tc := range map[string]struct {
+		row    string // of the orphan after the lift
+		reason string // "" retires it
+	}{
+		"limit zeroed":            {"#" + id + "     --       4       0       0              1     0     0\n", ""},
+		"limit remains, no usage": {"#" + id + "     --       0       0   10240              0     0     0\n", "a limit of 10.0 MiB is still reported"},
+		"no row":                  {"", ""},
+		"unreadable hard limit":   {"#" + id + "     --       4       0    none              1     0     0\n", "cannot read the hard limit"},
+	} {
+		t.Run(label, func(t *testing.T) {
+			h, gone, q := goneOnDisk(t, nfsPV("here", "/exports/here"))
+			if err := os.Mkdir(h.base+"/here", 0o755); err != nil {
+				t.Fatal(err)
+			}
+			q.stuck, q.plain, q.report = true, repquotaRows(), repquotaRows(tc.row)
+			res, out, err := run(t, h.opts)
+			sawRepquota(t, q, "-P -n -v "+h.base, out)
+			if !slices.Equal(q.liftedID, []string{gone.id}) {
+				t.Fatalf("lifted %v, want %s\n%s", q.liftedID, gone.id, out)
+			}
+			if tc.reason == "" {
+				if err != nil || res.CleanedCount != 1 || readFile(t, h.opts.ProjidFile) != "" {
+					t.Fatalf("err = %v, result %+v\n%s", err, res, out)
+				}
+				return
+			}
+			if err == nil || res.CleanedCount != 0 || !strings.Contains(out, tc.reason) {
+				t.Fatalf("err = %v, result %+v, want kept for %q\n%s", err, res, tc.reason, out)
+			}
+			wantKept(t, h, gone)
+		})
+	}
+}
+
+// The one case removed here that the name-keyed read kept: the host maps our
+// name to another ID. Its limit is that ID's, which is left alone.
+func TestCleanupIgnoresALimitTheHostListsUnderOurNameForAnotherID(t *testing.T) {
+	const other = "4711"
+	row := "--       4       0   10240              1     0     0\n"
+	h, line, q := leftoverHost(t)
+	writeFile(t, h.opts.ProjidFile, line+"web:"+other+"\n")
+	q.plain, q.report = repquotaRows("pv_left "+row), repquotaRows("#"+other+" "+row)
+
+	res, out, err := run(t, h.opts)
+	if err != nil || res.CleanedCount != 1 {
+		t.Fatalf("err = %v, result %+v\n%s", err, res, out)
+	}
+	wantLineKept(t, h, q, "web:"+other+"\n", out)
+	for _, call := range q.calls {
+		if strings.Contains(call, other) {
+			t.Errorf("a command names project %s: %q", other, call)
+		}
 	}
 }
