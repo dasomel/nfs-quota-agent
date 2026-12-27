@@ -226,7 +226,8 @@ func appendToFile(filename, entry, searchKey string) (err error) {
 // RemoveProjectByPath removes the lines of the project mapped to path from both
 // mapping files, and returns it. projectID is "" if path has no project, or if
 // the lock could not be taken or a file could not be read (err then says so,
-// and neither file is changed). The project is resolved under the lock (D3): a file another process is rewriting reads as having no line.
+// and neither file is changed). The project is resolved under the lock (D3): a
+// file another process is rewriting reads as having no line.
 func RemoveProjectByPath(path, projectsFile, projidFile, stateDir string) (projectID, projectName string, err error) {
 	unlock, err := lockMappings(stateDir)
 	if err != nil {
