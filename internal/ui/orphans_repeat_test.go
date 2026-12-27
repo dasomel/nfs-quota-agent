@@ -137,10 +137,11 @@ func TestListedRefusesABodyThatIsNotUTF8(t *testing.T) {
 }
 
 // heldFromReading is the live heap that was allocated while a listed request was
-// read and decoded: what a request still keeps of its body. Other allocations in
-// the test binary do not count. It needs runtime.MemProfileRate = 1.
+// handled: what a request still keeps of its body, wherever in the handler it
+// was read or decoded. Other allocations in the test binary do not count. It
+// needs runtime.MemProfileRate = 1.
 func heldFromReading() (held int64) {
-	read := runtime.FuncForPC(reflect.ValueOf((*Server).readListedRequest).Pointer()).Name()
+	read := runtime.FuncForPC(reflect.ValueOf((*Server).handleAPIOrphansDeleteListed).Pointer()).Name()
 	// The profile is as of the last collection; more of them also empty the pools.
 	runtime.GC()
 	runtime.GC()
