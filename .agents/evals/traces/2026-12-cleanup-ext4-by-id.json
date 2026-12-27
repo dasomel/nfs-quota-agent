@@ -1,0 +1,65 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-cleanup-ext4-by-id",
+  "task": "Issue #316, items 1 and 3: the cleanup command's ext4 read-backs see a limit on a project that uses nothing and resolve the project by ID instead of by name or path.",
+  "changeContext": {
+    "paths": [
+      "internal/quota/**",
+      "internal/cleanup/**",
+      "README.md",
+      "README-ko.md"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Only GetExt4ProjectHardLimit changes what it runs (repquota -P -n -v), and only internal/cleanup calls it. GetExt4LimitsChecked, which only cleanup called, is removed. The agent's readers keep repquota -P. No lift or apply command, internal/agent, chart or XFS/btrfs read-back changed. The cleanup listing still reads repquota -P by path, so its LIMIT column and the audit record's old limit can be missing for a project that uses nothing."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Measured by a separate lane on 2026-12-27 (Ubuntu 24.04.4, kernel 6.8.0-117; quota 4.06 and Alpine quota-tools 4.11): repquota -P omits a project with a limit and no usage, repquota -P -n -v lists it as #<id>. The new cleanup tests with stubs of those outputs, run against 0cb9d58, failed.",
+      "evidence": [
+        "artifact:internal/cleanup/review_test.go"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Both ext4 read-backs take the #<id> row of repquota -P -n -v. One case now removes where the name-keyed read kept: the host maps the project's name to another ID that has a limit; that ID is not touched. Dropping -v, dropping -n, accepting a name match, failing on an absent row and ignoring a remaining orphan limit each failed a test in a scratch copy. Existing stubs that fed name-keyed rows to the read-back now feed #<id> rows.",
+      "evidence": [
+        "artifact:internal/quota/limits.go",
+        "artifact:internal/cleanup/leftover.go"
+      ]
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "make fmt-check vet, GOOS=linux go vet, go test -race over ./internal/... and ./cmd/..., and golangci-lint with GOOS=linux pass.",
+      "scope": "Stubbed command runner, fake API server and temporary mapping files. No real quota binary ran. A real-host run of the changed command is left to a separate lane and has not happened as of this trace.",
+      "evidence": [
+        "test:go-test-race-internal-cmd"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Both items are implemented and tested against stubs; behaviour of the changed command on a real host is unverified.",
+      "evidence": [
+        "test:go-test-race-internal-cmd"
+      ]
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "The change is complete on branch fix/cleanup-ext4-by-id within the stated verification scope.",
+      "evidence": [
+        "artifact:internal/quota/limits.go"
+      ]
+    }
+  ]
+}
