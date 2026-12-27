@@ -189,7 +189,12 @@ func RetireProjects(claim ProjectClaim, projectsFile, projidFile, stateDir strin
 		}
 	}
 	for _, name := range claim.Names {
-		if err := removeLineFromFile(projidFile, name+":", stateDir); err != nil {
+		// As in RemoveProjectByPath: no name goes while its path can return.
+		err := unretired(projectsFile, stateDir)
+		if err == nil {
+			err = removeLineFromFile(projidFile, name+":", stateDir)
+		}
+		if err != nil {
 			return fmt.Errorf("remove project name %s from %s: %w", name, projidFile, err)
 		}
 	}

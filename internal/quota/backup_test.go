@@ -27,12 +27,12 @@ import (
 )
 
 // wantState checks the target and its two copies; "-" means absent.
-func wantState(t *testing.T, target, state, want, bak, prev string) {
+func wantState(t *testing.T, target, state, want, pending, prev string) {
 	t.Helper()
 	for path, w := range map[string]string{
 		target: want,
-		filepath.Join(state, filepath.Base(target)+".bak"):  bak,
-		filepath.Join(state, filepath.Base(target)+".prev"): prev,
+		filepath.Join(state, filepath.Base(target)+".pending"): pending,
+		filepath.Join(state, filepath.Base(target)+".prev"):    prev,
 	} {
 		got, err := os.ReadFile(path)
 		switch {
@@ -48,13 +48,13 @@ func wantState(t *testing.T, target, state, want, bak, prev string) {
 
 // backupFixture returns a projects file and a state directory holding the
 // given copies; "-" leaves one out.
-func backupFixture(t *testing.T, content, bak, prev string) (target, state string) {
+func backupFixture(t *testing.T, content, pending, prev string) (target, state string) {
 	t.Helper()
 	target, state = filepath.Join(t.TempDir(), "projects"), t.TempDir()
 	for path, c := range map[string]string{
-		target:                                content,
-		filepath.Join(state, "projects.bak"):  bak,
-		filepath.Join(state, "projects.prev"): prev,
+		target:                                   content,
+		filepath.Join(state, "projects.pending"): pending,
+		filepath.Join(state, "projects.prev"):    prev,
 	} {
 		if c != "-" {
 			writeString(t, path, c)
@@ -108,16 +108,14 @@ func TestInterruptedRewrite(t *testing.T) {
 		wantState(t, target, state, old, "-", old)
 	})
 
-	// Truncated, cut mid-line, and rewritten in full but not yet retired.
-	for name, c := range map[string]struct{ left, want, bak, prev string }{
-		"truncated":   {"", old, "-", old},
-		"mid-write":   {"2:/b\n3", old, "-", old},
-		"not retired": {"2:/b\n", "2:/b\n", "-", old},
+	// Whatever the file looks like, an unfinished rewrite is restored.
+	for name, left := range map[string]string{
+		"truncated": "", "mid-write": "2:/b\n3", "cut in a path": "2:/", "not retired": "2:/b\n",
 	} {
 		t.Run(name, func(t *testing.T) {
-			target, state := backupFixture(t, c.left, old, "0:/older\n")
+			target, state := backupFixture(t, left, old, "0:/older\n")
 			recoverFile(t, target, state)
-			wantState(t, target, state, c.want, c.bak, c.prev)
+			wantState(t, target, state, old, "-", old)
 		})
 	}
 
@@ -133,31 +131,29 @@ func TestInterruptedRewrite(t *testing.T) {
 			t.Fatal("no error")
 		}
 		wantState(t, target, state, old, old, "0:/older\n")
-		// The restore fails too: the backup stays for the next start.
-		writeString(t, filepath.Join(state, "projects.bak"), old)
-		if err := os.Chmod(target, 0o644); err != nil {
-			t.Fatal(err)
+		// The restore fails too: the backup stays for the next write or start.
+		if err := RecoverProjectFile(target, state); !errors.Is(err, ErrRestoreFailed) {
+			t.Fatalf("err = %v", err)
 		}
-		writeString(t, target, "")
-		if err := os.Chmod(target, 0o444); err != nil {
-			t.Fatal(err)
-		}
-		if err := RecoverProjectFile(target, state); err == nil {
-			t.Fatal("no error")
-		}
-		wantState(t, target, state, "", old, "0:/older\n")
+		wantState(t, target, state, old, old, "0:/older\n")
 	})
 }
 
-func TestRecoverLeavesTheCopiesAlone(t *testing.T) {
+// An empty backup of an earlier release, or one of a deleted file, restores nothing.
+func TestRecoverLeavesAnEarlierBackupAlone(t *testing.T) {
 	for name, c := range map[string]struct{ content, bak string }{
 		"empty backup":   {"1:/a\n", ""},
 		"missing target": {"-", "1:/a\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			target, state := backupFixture(t, c.content, c.bak, "0:/older\n")
+			target, state := backupFixture(t, c.content, "-", "0:/older\n")
+			bak := filepath.Join(state, "projects.bak")
+			writeString(t, bak, c.bak)
 			recoverFile(t, target, state)
-			wantState(t, target, state, c.content, c.bak, "0:/older\n")
+			wantState(t, target, state, c.content, "-", "0:/older\n")
+			if got := readFile(t, bak); got != c.bak {
+				t.Errorf("backup = %q", got)
+			}
 		})
 	}
 }

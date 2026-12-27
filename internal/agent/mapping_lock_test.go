@@ -81,7 +81,7 @@ func TestRun_FailsWhileTheMappingFilesAreLocked(t *testing.T) {
 			a := f.a
 			good := map[string]string{a.projectsFile: "12:/d/a\n", a.projidFile: "pv_a:12\n"}
 			path := map[string]string{"projects": a.projectsFile, "projid": a.projidFile}[truncated]
-			backup := filepath.Join(a.stateDir, truncated+".bak")
+			backup := filepath.Join(a.stateDir, truncated+".pending")
 			files := map[string]string{a.projectsFile: good[a.projectsFile], a.projidFile: good[a.projidFile], backup: good[path]}
 			files[path] = ""
 			writeFiles(t, files)
@@ -211,7 +211,7 @@ func TestTakeover_TakesTheMappingLock(t *testing.T) {
 func TestRun_FailsWhenRecoveryRunsOutOfFiles(t *testing.T) {
 	f := newEnforceFixture(t, quota.FSTypeXFS)
 	a := f.a
-	files := map[string]string{a.projectsFile: "", a.projidFile: "pv_a:12\n", filepath.Join(a.stateDir, "projects.bak"): "12:/d/a\n"}
+	files := map[string]string{a.projectsFile: "", a.projidFile: "pv_a:12\n", filepath.Join(a.stateDir, "projects.pending"): "12:/d/a\n"}
 	writeFiles(t, files)
 	var limit syscall.Rlimit
 	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &limit); err != nil {

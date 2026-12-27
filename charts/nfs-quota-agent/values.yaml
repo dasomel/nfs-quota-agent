@@ -93,8 +93,9 @@ cleanup:
 # Agent state directory: usage history (when enabled), the lock the writers of
 # /etc/projects and /etc/projid take (internal/quota/lock.go), and the
 # crash-safe backup sidecars kept for those files before they are rewritten in
-# place (<name>.bak, written by way of <name>.bak.tmp and renamed to <name>.prev when
-# the rewrite is done; internal/quota/project.go RecoverProjectFile). Always mounted, independent of history.enabled,
+# place (<name>.pending, restored by the next write or start while it exists and
+# renamed to <name>.prev when the rewrite is done; internal/quota/project.go
+# RecoverProjectFile). Always mounted, independent of history.enabled,
 # because the sidecar mechanism needs it regardless of whether history
 # collection is on. hostPath and path previously lived under `history:` as
 # `history.hostPath`/part of `history.path`; they moved here because a

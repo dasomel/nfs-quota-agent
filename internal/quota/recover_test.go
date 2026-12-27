@@ -44,7 +44,7 @@ func crashMidRewrite(t *testing.T, target, state string) {
 
 func wantNoTmp(t *testing.T, state string) {
 	t.Helper()
-	if _, err := os.Stat(filepath.Join(state, "projects.bak.tmp")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(state, "projects.pending.tmp")); !os.IsNotExist(err) {
 		t.Errorf("temporary file left: %v", err)
 	}
 }
@@ -53,10 +53,10 @@ func wantNoTmp(t *testing.T, state string) {
 func TestFullDiskGivesUpThePreviousCopy(t *testing.T) {
 	const old = "1:/a\n2:/b\n"
 	for name, c := range map[string]struct {
-		err       error
-		stillFull bool
-		bak, prev string
-		writes    int
+		err           error
+		stillFull     bool
+		pending, prev string
+		writes        int
 	}{
 		"no space":              {syscall.ENOSPC, false, old, "-", 2},
 		"over disk quota":       {syscall.EDQUOT, false, old, "-", 2},
@@ -77,12 +77,12 @@ func TestFullDiskGivesUpThePreviousCopy(t *testing.T) {
 			})
 			log := captureLog(t)
 			crashMidRewrite(t, target, state)
-			wantState(t, target, state, old, c.bak, c.prev)
+			wantState(t, target, state, old, c.pending, c.prev)
 			wantNoTmp(t, state)
 			if writes != c.writes {
 				t.Errorf("%d writes, want %d", writes, c.writes)
 			}
-			if c.bak == "-" && !strings.Contains(log.String(), "proceeding without one") {
+			if c.pending == "-" && !strings.Contains(log.String(), "proceeding without one") {
 				t.Errorf("log = %q", log)
 			}
 		})
@@ -104,14 +104,14 @@ func TestPartialBackupNeverPassesForOne(t *testing.T) {
 		recoverFile(t, target, state)
 		wantState(t, target, state, old, "-", "0:/older\n")
 	})
-	t.Run("failed write keeps the existing copy", func(t *testing.T) {
-		target, state := backupFixture(t, old, "9:/kept\n", "-")
+	t.Run("failed write", func(t *testing.T) {
+		target, state := backupFixture(t, old, "-", "0:/older\n")
 		onBackupWrite(t, func(path string) error {
 			writeString(t, path, "1:/a\n2")
 			return syscall.EIO
 		})
 		crashMidRewrite(t, target, state)
-		wantState(t, target, state, old, "9:/kept\n", "-")
+		wantState(t, target, state, old, "-", "0:/older\n")
 		wantNoTmp(t, state)
 	})
 }
@@ -153,7 +153,7 @@ func killedWriter(t *testing.T, name, left string) (projects, projid, state stri
 	projects, projid = mappingFiles(t, goodProjects, goodProjid)
 	state = t.TempDir()
 	damaged := map[string]string{"projects": projects, "projid": projid}[name]
-	writeString(t, filepath.Join(state, name+".bak"), readFile(t, damaged))
+	writeString(t, filepath.Join(state, name+".pending"), readFile(t, damaged))
 	writeString(t, damaged, left)
 	return projects, projid, state
 }
@@ -172,7 +172,7 @@ func TestEveryWriterRecoversFirst(t *testing.T) {
 					if p, i := readFile(t, projects), readFile(t, projid); p != w.projects || i != w.projid {
 						t.Errorf("projects = %q projid = %q, want %q %q", p, i, w.projects, w.projid)
 					}
-					if _, err := os.Stat(filepath.Join(state, file+".bak")); !os.IsNotExist(err) {
+					if _, err := os.Stat(filepath.Join(state, file+".pending")); !os.IsNotExist(err) {
 						t.Errorf("backup not retired: %v", err)
 					}
 				})
@@ -197,7 +197,7 @@ func TestWriterFailsWhenTheRestoreFails(t *testing.T) {
 			if p, i := readFile(t, projects), readFile(t, projid); p != goodProjects || i != "" {
 				t.Errorf("projects = %q projid = %q, want nothing written", p, i)
 			}
-			if got := readFile(t, filepath.Join(state, "projid.bak")); got != goodProjid {
+			if got := readFile(t, filepath.Join(state, "projid.pending")); got != goodProjid {
 				t.Errorf("backup = %q", got)
 			}
 		})
@@ -216,39 +216,20 @@ func TestWritersDoNotReportDamageWithoutBackup(t *testing.T) {
 	}
 }
 
-// The rewrite may have been cut at a line boundary.
-func TestRetiringAFoundBackupWarns(t *testing.T) {
-	target, state := backupFixture(t, "2:/b\n", "1:/a\n2:/b\n", "-")
-	log := captureLog(t)
-	recoverFile(t, target, state)
-	for _, want := range []string{"level=WARN", "file=" + target, filepath.Join(state, "projects.prev")} {
-		if !strings.Contains(log.String(), want) {
-			t.Errorf("log lacks %q: %s", want, log)
-		}
-	}
-}
-
 func TestRecoverWithAnUnreadableBackup(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores the permission bits")
 	}
-	for name, c := range map[string]struct {
-		content string
-		fails   bool
-	}{
-		"damaged":     {"stray\n", true},
-		"empty":       {"", true},
-		"well formed": {"1:/a\n", false},
-	} {
+	for name, content := range map[string]string{"damaged": "stray\n", "empty": "", "well formed": "1:/a\n"} {
 		t.Run(name, func(t *testing.T) {
-			target, state := backupFixture(t, c.content, "1:/a\n", "-")
-			if err := os.Chmod(filepath.Join(state, "projects.bak"), 0); err != nil {
+			target, state := backupFixture(t, content, "1:/a\n", "-")
+			if err := os.Chmod(filepath.Join(state, "projects.pending"), 0); err != nil {
 				t.Fatal(err)
 			}
 			log := captureLog(t)
 			err := RecoverProjectFile(target, state)
-			if errors.Is(err, ErrRestoreFailed) != c.fails || errors.Is(err, os.ErrPermission) != c.fails {
-				t.Errorf("err = %v, fails want %v", err, c.fails)
+			if !errors.Is(err, ErrRestoreFailed) || !errors.Is(err, os.ErrPermission) {
+				t.Errorf("err = %v", err)
 			}
 			if strings.Contains(log.String(), "no backup") {
 				t.Errorf("log = %q", log)
@@ -304,7 +285,7 @@ func TestBackupRenamesAreSynced(t *testing.T) {
 	if err := removeLineFromFile(target, "1:", state); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"projects.bak", "1:/a\n2:/b\n", "projects.prev", "2:/b\n"}
+	want := []string{"projects.pending", "1:/a\n2:/b\n", "projects.prev", "2:/b\n"}
 	if !slices.Equal(seen, want) {
 		t.Errorf("synced %q, want %q", seen, want)
 	}

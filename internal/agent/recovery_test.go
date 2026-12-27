@@ -37,7 +37,7 @@ func TestRun_FailsWhenTheRestoreFails(t *testing.T) {
 	}
 	f := newEnforceFixture(t, quota.FSTypeXFS)
 	a := f.a
-	files := map[string]string{a.projectsFile: "", a.projidFile: "pv_a:12\n", filepath.Join(a.stateDir, "projects.bak"): "12:/d/a\n"}
+	files := map[string]string{a.projectsFile: "", a.projidFile: "pv_a:12\n", filepath.Join(a.stateDir, "projects.pending"): "12:/d/a\n"}
 	writeFiles(t, files)
 	if err := os.Chmod(a.projectsFile, 0o444); err != nil {
 		t.Fatal(err)

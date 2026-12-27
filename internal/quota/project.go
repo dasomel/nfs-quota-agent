@@ -37,16 +37,17 @@ import (
 // message strings.
 var ErrProjectConflict = errors.New("project identity conflict")
 
-// ErrRestoreFailed means a mapping file needs its backup restored and that did
-// not work. Nothing may be written to the file until it does.
+// ErrRestoreFailed means a mapping file has an unfinished rewrite whose backup
+// could not be restored and retired. Nothing may be written until it has been.
 var ErrRestoreFailed = errors.New("could not restore a mapping file from its backup")
 
-// Test seams of the backup: an error instead of writing or reading it, and the
-// directory sync after a rename. Hooks rather than replaceable file functions,
+// Test seams of the backup: an error instead of writing, reading or restoring
+// it, and the directory sync after a rename. Hooks rather than replaceable file functions,
 // which widen gosec's taint analysis to every caller.
 var (
 	backupWriteFaultForTest = func(string) error { return nil }
 	backupReadFaultForTest  = func(string) error { return nil }
+	restoreFaultForTest     = func() error { return nil }
 	renameSyncForTest       = func(string) {}
 )
 
@@ -259,16 +260,21 @@ func RemoveProjectByPath(path, projectsFile, projidFile, stateDir string) (proje
 		return "", "", err
 	}
 
-	var errs []error
 	if err := removeLineFromFile(projectsFile, projectID+":", stateDir); err != nil {
-		errs = append(errs, fmt.Errorf("remove project id %s from %s: %w", projectID, projectsFile, err))
+		return projectID, projectName, fmt.Errorf("remove project id %s from %s: %w", projectID, projectsFile, err)
 	}
 	if projectName != "" {
-		if err := removeLineFromFile(projidFile, projectName+":", stateDir); err != nil {
-			errs = append(errs, fmt.Errorf("remove project name %s from %s: %w", projectName, projidFile, err))
+		// The name stays unless the path line is gone for good: a restore
+		// would otherwise bring back a path without a name (RetireProjects).
+		err := unretired(projectsFile, stateDir)
+		if err == nil {
+			err = removeLineFromFile(projidFile, projectName+":", stateDir)
+		}
+		if err != nil {
+			return projectID, projectName, fmt.Errorf("remove project name %s from %s: %w", projectName, projidFile, err)
 		}
 	}
-	return projectID, projectName, errors.Join(errs...)
+	return projectID, projectName, nil
 }
 
 // projectOfPath returns the project mapped to path, "" if there is none. A
@@ -318,30 +324,32 @@ func projectOfPath(path, projectsFile, projidFile string) (projectID, projectNam
 // opens a real (if small) window where a crash mid-write leaves a truncated
 // or partial file. To make that recoverable rather than eliminating it
 // (which in-place rewriting cannot do), the pre-rewrite contents are first
-// saved to a sidecar under stateDir — see sidecarPath — fsynced before the
-// rewrite starts. RecoverProjectFile restores from it on the next startup
-// if the rewrite didn't finish.
+// saved as <name>.pending under stateDir — fsynced before the rewrite starts —
+// from which the next write or start restores (recoverUnlocked).
 //
-// D4: once the rewrite is synced, the sidecar is renamed from .bak to .prev
-// (retireBackup). Reason: a .bak left beside a finished rewrite looked like an
-// interrupted one, so the next start undid a removal that emptied the file, or
-// replaced a file broken much later with an old copy (#359). So .bak means a
-// rewrite that did not finish, and .prev is the content before the last
-// finished one, which nothing restores by itself. Every writer restores from a
-// .bak before it reads (recoverUnlocked), not only the next start: another
-// writer may have been killed while this process kept running. .bak is renamed
-// into place, so it is complete or absent (saveBackup). On a full disk .prev is
-// given up to make room for .bak.
+// D4: <name>.pending exists from before the truncate until the rewrite is
+// synced and it has been renamed to <name>.prev. While it exists the rewrite
+// is unfinished and the file is restored from it, whatever the file looks
+// like. Reason: content cannot tell; a rewrite or restore cut after any ':'
+// looks well-formed. .pending is renamed into place, so it is complete or
+// absent (saveBackup). .prev is the content before the last finished rewrite,
+// which nothing restores by itself. On a full disk .prev is given up to make
+// room. If a restore or the retiring after it fails, nothing more is written:
+// a later restore would drop what had been added in between.
 //
-// Cost: a crash between the sync and the rename cannot be told from an
-// interrupted rewrite, nor can a .bak an earlier release left next to an
-// emptied or malformed file. It is restored once, which brings removed lines
-// back and, for the earlier release's .bak, drops lines added since. A rewrite
-// cut at a line boundary looks finished: its .bak becomes .prev with a warning.
-// A finished removal of the last line is no longer restored even if the file is
-// emptied by something else. Without a usable lock (D3), a writer can take
-// another's rewrite in progress for an unfinished one. Escape hatch: copy .prev over the file in place
-// (no mv: the file is a bind mount); it holds mapping lines only, without those
+// <name>.bak is only an earlier release's sidecar, which stayed after a
+// finished rewrite (#359), so only there is the content consulted, and only
+// at start (adoptEarlierBackup).
+//
+// Cost: a crash between the sync and the rename brings the removed lines back,
+// and they show up as orphans again. Hand edits made while a .pending exists
+// are overwritten by the restore. After a rollback an earlier release ignores
+// .pending: start this release once more first, or copy it by hand, or a later
+// start restores it over what the earlier release wrote. A .bak next to an
+// emptied or malformed file is restored once, dropping lines added since.
+// Without a usable lock (D3), a writer can take another's rewrite in progress
+// for an unfinished one. Escape hatch: copy .prev over the file in place (no
+// mv: the file is a bind mount); it holds mapping lines only, without those
 // added since that rewrite.
 //
 // stateDir must be a host-backed directory, not a directory that lives
@@ -356,6 +364,10 @@ func projectOfPath(path, projectsFile, projidFile string) (projectID, projectNam
 // The caller holds the mapping lock (D3), which also keeps the sidecar shared
 // by two processes to one writer at a time.
 func removeLineFromFile(filename, prefix, stateDir string) error {
+	// Writers restore first, so this one is from a removal just made.
+	if err := unretired(filename, stateDir); err != nil {
+		return err
+	}
 	data, err := os.ReadFile(filename)
 	if err != nil {
 		return err
@@ -367,7 +379,7 @@ func removeLineFromFile(filename, prefix, stateDir string) error {
 				"stateDir", stateDir, "error", mkErr)
 		} else {
 			wErr := saveBackup(backupPath, data)
-			if errors.Is(wErr, syscall.ENOSPC) || errors.Is(wErr, syscall.EDQUOT) {
+			if noSpace(wErr) {
 				previous := previousPath(filename, stateDir)
 				slog.Warn("No space for the recovery backup; removing the previous copy and retrying",
 					"previousCopy", previous, "error", wErr)
@@ -393,13 +405,34 @@ func removeLineFromFile(filename, prefix, stateDir string) error {
 	if err := writeFileSynced(filename, []byte(strings.Join(newLines, "\n")), 0644); err != nil {
 		return err
 	}
-	retireBackup(filename, stateDir)
+	if pending := sidecarPath(filename, stateDir); pending != "" {
+		if err := retireBackup(pending, previousPath(filename, stateDir)); err != nil {
+			slog.Warn("Removed, but the backup cannot be retired: the next write or start restores it, and writes are refused until the state directory works",
+				"file", filename, "backup", pending, "error", err)
+		}
+	}
 	return nil
 }
 
+func noSpace(err error) bool {
+	return errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT)
+}
+
+// unretired fails while filename has a .pending that a removal could not retire.
+func unretired(filename, stateDir string) error {
+	pending := sidecarPath(filename, stateDir)
+	if pending == "" {
+		return nil
+	}
+	if _, err := os.Lstat(pending); err != nil {
+		return nil
+	}
+	return fmt.Errorf("%w: %s is still there; nothing more is written until the next write or start can retire it",
+		ErrRestoreFailed, pending)
+}
+
 // saveBackup writes data to backupPath by way of a temporary file that recovery
-// never reads, so a failed or interrupted write leaves no partial backup and an
-// existing one untouched.
+// never reads, so a failed or interrupted write leaves no partial backup.
 func saveBackup(backupPath string, data []byte) error {
 	tmp := backupPath + ".tmp"
 	err := backupWriteFaultForTest(tmp)
@@ -416,50 +449,47 @@ func saveBackup(backupPath string, data []byte) error {
 	return syncRenamed(filepath.Dir(backupPath))
 }
 
-// syncRenamed makes a rename of the backup in dir durable.
+// syncRenamed makes a rename or removal of a sidecar in dir durable.
 func syncRenamed(dir string) error {
 	renameSyncForTest(dir)
 	return syncDir(dir)
 }
 
-// retireBackup renames filename's backup to the previous copy (D4). The caller
-// holds the mapping lock and has synced filename. A failure only warns: the
-// rewrite itself is done.
-func retireBackup(filename, stateDir string) {
-	backupPath := sidecarPath(filename, stateDir)
-	if backupPath == "" {
-		return
+// retireBackup renames backup to previous, or removes it if that fails: left
+// in place it would be restored again (D4). An error means it is still there.
+func retireBackup(backup, previous string) error {
+	if err := os.Rename(backup, previous); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if rmErr := os.Remove(backup); rmErr != nil {
+			return errors.Join(err, rmErr)
+		}
+		slog.Warn("Cannot keep a previous copy; removed the backup instead", "previousCopy", previous, "error", err)
 	}
-	err := os.Rename(backupPath, previousPath(filename, stateDir))
-	if os.IsNotExist(err) {
-		return
+	if err := syncRenamed(filepath.Dir(backup)); err != nil {
+		slog.Warn("Failed to sync the state directory; a crash may bring the backup back", "backup", backup, "error", err)
 	}
-	if err == nil {
-		err = syncRenamed(stateDir)
-	}
-	if err != nil {
-		slog.Warn("Failed to retire the recovery backup; the next start may restore it",
-			"backup", backupPath, "error", err)
-	}
+	return nil
 }
 
-// backupSuffix names the sidecar of a rewrite in progress, previousSuffix the
-// copy kept after it finished (D4). Each is a single fixed name that gets
+// The sidecars of a mapping file (D4). Each is a single fixed name that gets
 // overwritten, so they never accumulate across repeated operations.
 const (
-	backupSuffix   = ".bak"
-	previousSuffix = ".prev"
+	pendingSuffix       = ".pending" // of a rewrite in progress
+	previousSuffix      = ".prev"    // the content before the last finished one
+	earlierBackupSuffix = ".bak"     // an earlier release's
 )
 
-// sidecarPath returns the backup sidecar path for filename under stateDir,
-// or "" if stateDir is empty — the signal used throughout this file to mean
-// "no recovery backup available," so the sidecar degrades gracefully
-// instead of failing the caller's real operation.
+// sidecarPath returns the .pending path for filename under stateDir, or "" if
+// stateDir is empty — the signal used throughout this file to mean "no
+// recovery backup available," so the sidecar degrades gracefully instead of
+// failing the caller's real operation.
 func sidecarPath(filename, stateDir string) string {
 	if stateDir == "" {
 		return ""
 	}
-	return filepath.Join(stateDir, filepath.Base(filename)+backupSuffix)
+	return filepath.Join(stateDir, filepath.Base(filename)+pendingSuffix)
 }
 
 // previousPath is where retireBackup puts the sidecar of filename.
@@ -534,10 +564,10 @@ func isWellFormedProjectFile(data []byte) bool {
 // projid file has its ':' separator, as recovery at start requires.
 func WellFormedProjectFile(data []byte) bool { return isWellFormedProjectFile(data) }
 
-// RecoverProjectFile restores filename from the backup sidecar of an
-// unfinished removeLineFromFile rewrite under stateDir (recoverUnlocked), and
-// reports a malformed file that has none. The agent calls it at start, before
-// anything else reads these files.
+// RecoverProjectFile restores filename from the backup of an unfinished
+// rewrite under stateDir (recoverUnlocked), after taking over an earlier
+// release's backup, and reports a malformed file left as it is. The agent
+// calls it at start, before anything else reads these files.
 func RecoverProjectFile(filename, stateDir string) error {
 	if stateDir == "" {
 		return nil
@@ -551,6 +581,9 @@ func RecoverProjectFile(filename, stateDir string) error {
 	}
 	defer unlock()
 
+	if err := adoptEarlierBackup(filename, stateDir); err != nil {
+		return err
+	}
 	restored, err := recoverUnlocked(filename, stateDir)
 	if err != nil || restored {
 		return err
@@ -574,6 +607,56 @@ func RecoverProjectFile(filename, stateDir string) error {
 	return nil
 }
 
+// adoptEarlierBackup handles the .bak an earlier release left, which may be of
+// an interrupted rewrite or of a finished one (D4): next to an empty or
+// malformed file it becomes .pending, so that even a cut restore of it is
+// repeated; next to a well-formed file it becomes .prev. A .pending is newer
+// and wins: the .bak is removed, as a later start could otherwise restore it
+// over a finished removal. The caller holds the mapping lock.
+func adoptEarlierBackup(filename, stateDir string) error {
+	earlier := filepath.Join(stateDir, filepath.Base(filename)+earlierBackupSuffix)
+	fi, err := os.Lstat(earlier)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 {
+		return nil
+	}
+	pending := sidecarPath(filename, stateDir)
+	if _, err := os.Lstat(pending); err == nil {
+		if err := os.Remove(earlier); err != nil {
+			slog.Warn("Failed to remove an earlier release's backup", "backup", earlier, "error", err)
+		}
+		return nil
+	}
+
+	// #nosec G304 G703 -- operator-configured mapping file
+	data, err := os.ReadFile(filename)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if len(data) != 0 && isWellFormedProjectFile(data) {
+		previous := previousPath(filename, stateDir)
+		if err := retireBackup(earlier, previous); err != nil {
+			slog.Warn("Failed to retire an earlier release's backup", "backup", earlier, "error", err)
+		} else {
+			slog.Info("Kept an earlier release's backup as the previous copy", "file", filename, "previousCopy", previous)
+		}
+		return nil
+	}
+
+	err = os.Rename(earlier, pending)
+	if err == nil {
+		// Durable before the restore starts, or a crash loses the marker.
+		err = syncRenamed(stateDir)
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %s is empty or corrupt and %s cannot be taken over: %w",
+			ErrRestoreFailed, filename, earlier, err)
+	}
+	return nil
+}
+
 // recoverMappings runs recoverUnlocked on each file, as every writer does
 // before its first read (D4). The caller holds the mapping lock.
 func recoverMappings(stateDir string, filenames ...string) error {
@@ -585,71 +668,68 @@ func recoverMappings(stateDir string, filenames ...string) error {
 	return nil
 }
 
-// recoverUnlocked restores filename from its .bak when filename looks
-// truncated or corrupt: zero-length, or containing a line that fails to parse
-// as "key:value". A .bak next to a well-formed file, or one just restored, is
-// retired (D4). Nothing is done without a non-empty .bak or a filename, so a
-// file that is legitimately empty on a fresh install — or a host where the
-// state directory isn't available at all — is never clobbered. The caller
-// holds the mapping lock.
+// recoverUnlocked restores filename from its .pending, whatever filename
+// holds, and retires it (D4). A missing filename was deleted by someone and is
+// not recreated. The caller holds the mapping lock.
 func recoverUnlocked(filename, stateDir string) (restored bool, err error) {
-	backupPath := sidecarPath(filename, stateDir)
-	if backupPath == "" {
+	pending := sidecarPath(filename, stateDir)
+	if pending == "" {
 		return false, nil
+	}
+	failed := func(err error) (bool, error) {
+		return false, fmt.Errorf("%w: %s from %s: %w", ErrRestoreFailed, filename, pending, err)
 	}
 
 	// The backup first: without one, this is all a write costs.
 	var backup []byte
-	bakErr := backupReadFaultForTest(backupPath)
-	if bakErr == nil {
-		backup, bakErr = os.ReadFile(backupPath) // #nosec G304 -- a fixed name in the state directory
+	readErr := backupReadFaultForTest(pending)
+	if readErr == nil {
+		backup, readErr = os.ReadFile(pending) // #nosec G304 -- a fixed name in the state directory
 	}
 	switch {
-	case errors.Is(bakErr, os.ErrNotExist):
+	case errors.Is(readErr, os.ErrNotExist):
 		return false, nil
 	// Unlike a missing backup, this one may be there next time.
-	case errors.Is(bakErr, syscall.EMFILE), errors.Is(bakErr, syscall.ENFILE):
-		return false, bakErr
-	case bakErr != nil:
+	case errors.Is(readErr, syscall.EMFILE), errors.Is(readErr, syscall.ENFILE):
+		return false, readErr
+	case readErr != nil:
 		// An unusable state directory fails here too, and holds no backup.
-		if _, err := os.Lstat(backupPath); err != nil {
+		if _, err := os.Lstat(pending); err != nil {
 			return false, nil
 		}
+		return failed(readErr)
 	}
 
-	// #nosec G304 G703 -- operator-configured mapping file
-	data, err := os.ReadFile(filename)
+	previous := previousPath(filename, stateDir)
+	// #nosec G703 -- operator-configured mapping file
+	if _, err := os.Stat(filename); os.IsNotExist(err) {
+		slog.Warn("Mapping file is gone, not recreating it; retiring the backup of its unfinished rewrite",
+			"file", filename, "backup", pending)
+		if err := retireBackup(pending, previous); err != nil {
+			return failed(err)
+		}
+		return false, nil
+	}
+
+	slog.Error("Unfinished rewrite of a project file, restoring from backup", "file", filename, "backup", pending)
+	restore := func() error {
+		if err := restoreFaultForTest(); err != nil {
+			return err
+		}
+		return writeFileSynced(filename, backup, 0644)
+	}
+	err = restore()
+	if noSpace(err) {
+		// The previous copy is replaced by this backup below anyway.
+		_ = os.Remove(previous)
+		err = restore()
+	}
+	if err == nil {
+		err = retireBackup(pending, previous)
+	}
 	if err != nil {
-		if os.IsNotExist(err) {
-			return false, nil
-		}
-		return false, err
+		return failed(err)
 	}
-
-	if len(data) != 0 && isWellFormedProjectFile(data) {
-		// Left by an earlier release, or by a crash before or after the rewrite.
-		if len(backup) > 0 {
-			slog.Warn("Retiring a backup found beside a well-formed file; a rewrite may have been cut at a line boundary, compare the two",
-				"file", filename, "previousCopy", previousPath(filename, stateDir))
-			retireBackup(filename, stateDir)
-		}
-		return false, nil
-	}
-
-	if bakErr != nil {
-		return false, fmt.Errorf("%w: %s is empty or corrupt and its backup cannot be read: %w",
-			ErrRestoreFailed, filename, bakErr)
-	}
-	if len(backup) == 0 {
-		return false, nil
-	}
-
-	slog.Error("Detected truncated/corrupt project file, restoring from backup",
-		"file", filename, "backup", backupPath)
-	if err := writeFileSynced(filename, backup, 0644); err != nil {
-		return false, fmt.Errorf("%w: %s from %s: %w", ErrRestoreFailed, filename, backupPath, err)
-	}
-	retireBackup(filename, stateDir)
 	return true, nil
 }
 
