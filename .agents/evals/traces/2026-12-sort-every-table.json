@@ -1,0 +1,63 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-sort-every-table",
+  "task": "Add sorting to every table of the dashboard: the audit log, the Quota Policies Conditions column, and the columns that sorted by the wrong value.",
+  "changeContext": {
+    "paths": [
+      "internal/ui/**",
+      "docs/**"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "The embedded page, its tests and the web UI guide only. The server, internal/status, internal/quota, internal/agent, charts and CI are unchanged. The file list, namespace bars and Needs attention are not tables and keep their order; the audit table is not paged and its CSV stays in the server's order."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "With the page of 0cb9d58, the new tests failed: audit headers and Conditions were not sortable; quota policy quantities ordered 100Gi, 1Ti, 20Gi; Policies min, default, max and Violations requested, max allowed did not reorder; orphan age and first-seen and a trend change shown as a dash ordered wrongly.",
+      "evidence": [
+        "artifact:internal/ui/dashboard_rows_test.go"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Every column of the seven tables except the orphan selection box sorts, by value: quantities as numbers, times as instants, policy and violation columns by the fields the API sends, conditions by the badges the cell shows.",
+      "evidence": [
+        "artifact:internal/ui/dashboard.html",
+        "artifact:docs/web-ui.md"
+      ]
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "make fmt-check vet, go test -race -count=1 ./internal/ui/, golangci-lint for linux and the doc citation check pass. One existing assertion changed: the initial header calls now include auditTable timestamp desc.",
+      "scope": "The page runs against a stub DOM in Node. Nothing ran in a browser or on a real quota-mounted host.",
+      "evidence": [
+        "test:go-test-race-internal-ui"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Sorting is on every dashboard table and verified against a stub DOM; layout and behaviour in a browser are unverified.",
+      "evidence": [
+        "test:go-test-race-internal-ui"
+      ]
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "The change is complete on branch feat/sort-every-table within the stated verification scope.",
+      "evidence": [
+        "artifact:internal/ui/dashboard.html"
+      ]
+    }
+  ]
+}
