@@ -1694,9 +1694,7 @@ func TestCrossOriginRequestsAreRejected(t *testing.T) {
 
 func TestRejectedRequestIsLoggedWithoutCredentials(t *testing.T) {
 	var logs bytes.Buffer
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-	defer slog.SetDefault(previous)
+	setLogger(t, slog.New(slog.NewTextHandler(&logs, nil)))
 
 	handler := (&Server{authToken: "right-token"}).routes()
 	req := httptest.NewRequest(http.MethodPost, "/api/orphans/delete?access_token=query-secret", strings.NewReader("body-secret"))
@@ -1722,9 +1720,7 @@ func TestRejectedRequestIsLoggedWithoutCredentials(t *testing.T) {
 
 func TestRejectionWarningsAreRateLimited(t *testing.T) {
 	var logs bytes.Buffer
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-	defer slog.SetDefault(previous)
+	setLogger(t, slog.New(slog.NewTextHandler(&logs, nil)))
 
 	clock := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	handler := (&Server{authToken: "right-token", now: func() time.Time { return clock }}).routes()
@@ -1760,9 +1756,7 @@ func TestRejectionWarningsAreRateLimited(t *testing.T) {
 
 func TestRejectionWarningTruncatesMethodAndPath(t *testing.T) {
 	var logs bytes.Buffer
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-	defer slog.SetDefault(previous)
+	setLogger(t, slog.New(slog.NewTextHandler(&logs, nil)))
 
 	handler := (&Server{authToken: "right-token"}).routes()
 	req := httptest.NewRequest(http.MethodGet, "/api/files", nil)
@@ -1883,9 +1877,7 @@ func TestStartServerWarnsWhenUnauthenticated(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var logs bytes.Buffer
-			previous := slog.Default()
-			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-			defer slog.SetDefault(previous)
+			setLogger(t, slog.New(slog.NewTextHandler(&logs, nil)))
 
 			// An unparsable address makes StartServer return instead of serving.
 			if err := StartServer(Options{Addr: "invalid", AuthToken: tc.token}); err == nil {

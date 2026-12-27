@@ -1,0 +1,67 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-deflake-ui-and-cli",
+  "task": "Flaky-test items of #332: the heap bound of the waiting listed-deletion test, the 3 s limit of the CLI test helper, and log output lost after log-capturing tests.",
+  "changeContext": {
+    "paths": [
+      "internal/ui/**",
+      "cmd/**"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Test files only: internal/ui orphans_repeat_test.go, orphans_bounds_test.go, server_test.go and cmd/nfs-quota-agent/reject_test.go. No production code, chart or CI change."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "The old waiter test failed in CI run 51984864180 with 8086504 bytes. Locally it failed once in 30 full-package race runs under load with 12057472 bytes, in a run of 9.72 s; otherwise the growth was about -4.0 MB. It is inferred, not measured, that a request was still reading its body when the heap was sampled after the fixed sleeps. The CLI timeouts were not reproduced: 20 loaded runs of the unchanged cmd packages passed. Idle, 50 helper calls took 1.03-1.06 s; with GORACE=atexit_sleep_ms=0 they took 32-91 ms. The new log-output test failed before the helper change.",
+      "evidence": [
+        "artifact:internal/ui/orphans_repeat_test.go",
+        "artifact:cmd/nfs-quota-agent/reject_test.go",
+        "artifact:internal/ui/orphans_bounds_test.go"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "The waiter test waits for the waiter count and reads from the heap profile only what reading a request allocated. The CLI helper allows one minute, capped by the test deadline, and fails naming the command when it times out. Log-capturing tests restore the log package's writer, flags and prefix.",
+      "evidence": [
+        "artifact:internal/ui/orphans_repeat_test.go",
+        "artifact:cmd/nfs-quota-agent/reject_test.go",
+        "artifact:internal/ui/orphans_bounds_test.go",
+        "artifact:internal/ui/server_test.go"
+      ]
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "make fmt-check vet, GOOS=linux go vet and go test -race -count=1 over ./internal/ui/ and ./cmd/... pass. Scratch mutations keeping the decoded list or the read buffer in a waiter fail the new test 3 of 3 times each (16449648 and about 32505900 bytes). It passed 50 times alone, 200 times in four parallel processes, and in 5 plus 20 plus 30 full-package runs. The new cmd packages passed 20 loaded runs. A hanging ui command failed at 1m0s, and at 17.999s with -timeout=20s.",
+      "scope": "macOS arm64 with a stubbed command runner; CI's Linux runners are unverified. An unrelated 600 ms bound, TestConcurrentCallersShareOnePVList, failed in 2 of 20 loaded full-package runs of the new binary and in 0 of 30 runs each of the old and new binaries side by side.",
+      "evidence": [
+        "test:go-test-race-ui-cmd"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The waiter test measures retention directly and a CLI timeout is reported as one; the CLI flake itself was not reproduced.",
+      "evidence": [
+        "test:go-test-race-ui-cmd"
+      ]
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "The test changes are complete on branch test/deflake-ui-and-cli within the stated verification scope.",
+      "evidence": [
+        "artifact:internal/ui/orphans_repeat_test.go"
+      ]
+    }
+  ]
+}
