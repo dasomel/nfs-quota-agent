@@ -46,7 +46,7 @@ func goneOnDisk(t *testing.T, pvs ...v1.PersistentVolume) (hostLayout, entry, *q
 	if err := os.Mkdir(gone.path, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	q := &quotaStub{fsType: "ext4", report: "pv_gone -- 4 0 102400 1 0 0\n"}
+	q := &quotaStub{fsType: "ext4", plain: "pv_gone -- 4 0 102400 1 0 0\n", report: "#" + gone.id + " -- 4 0 102400 1 0 0\n"}
 	stubQuota(t, q)
 	h.opts.DryRun = false
 	return h, gone, q

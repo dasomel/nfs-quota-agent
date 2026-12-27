@@ -326,7 +326,7 @@ func removeOrphan(client kubernetes.Interface, basePath, fsType string, o Orphan
 		if !slices.Contains(left, OrphanedQuota{ProjectID: o.ProjectID, ProjectName: o.ProjectName}) {
 			return "mapping changed since it was listed", nil
 		}
-		if err := confirmNoLimit(basePath, fsType, o, opts); err != nil {
+		if err := confirmNoLimit(basePath, fsType, o); err != nil {
 			return fmt.Sprintf("limit not confirmed as absent, name line kept: %v", err), nil
 		}
 		claim = quota.ProjectClaim{IDs: []string{o.ProjectID}, Names: []string{o.ProjectName}}
@@ -346,7 +346,7 @@ func removeOrphan(client kubernetes.Interface, basePath, fsType string, o Orphan
 		if err := quota.RemoveQuotaByID(basePath, fsType, o.ProjectID); err != nil {
 			return "", err
 		}
-		if err := confirmLifted(basePath, fsType, o, opts); err != nil {
+		if err := confirmLifted(basePath, fsType, o); err != nil {
 			return "", fmt.Errorf("limit not confirmed as lifted, mapping lines kept: %w", err)
 		}
 	}

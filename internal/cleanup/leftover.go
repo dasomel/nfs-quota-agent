@@ -69,11 +69,11 @@ func unlocatable(sets *activeSets) string {
 // none; a limit in force means the files do not tell the whole story. Cost: a
 // leftover whose limit was set again, or on a filesystem that cannot be read
 // back, stays. Escape hatch: the manual procedure in the README.
-func confirmNoLimit(basePath, fsType string, o OrphanedQuota, opts Options) error {
+func confirmNoLimit(basePath, fsType string, o OrphanedQuota) error {
 	if fsType != quota.FSTypeExt4 {
-		return confirmLifted(basePath, fsType, o, opts)
+		return confirmLifted(basePath, fsType, o)
 	}
-	limit, listed, err := quota.GetExt4ProjectHardLimit(basePath, o.ProjectID, o.ProjectName)
+	limit, listed, err := quota.GetExt4ProjectHardLimit(basePath, o.ProjectID)
 	switch {
 	case err != nil:
 		return fmt.Errorf("read back: %w", err)
@@ -92,10 +92,18 @@ func confirmNoLimit(basePath, fsType string, o OrphanedQuota, opts Options) erro
 // setquota report failure by exit status. A failure either tool states in the
 // output of a read that exited 0 is no read-back. Reason: a tool exiting 0 is
 // not the limit being gone. Cost: with enforcement off, XFS lines and leftovers without
-// an ext4 row are kept; a non-default --projid-file naming projects differently
-// from /etc/projid hides an ext4 row. Escape hatch: the manual procedure in the
-// README.
-func confirmLifted(basePath, fsType string, o OrphanedQuota, opts Options) error {
+// an ext4 row are kept; an ext4 report without its closing blank lines is not a
+// read-back either. Escape hatch: the manual procedure in the README.
+//
+// D14: both ext4 read-backs (here and confirmNoLimit) take the "#<id>" row of
+// repquota -P -n -v, never a row by name. Reason: without -v a project using
+// nothing is omitted although its limit is set, and a name column comes from
+// the host's /etc/projid, which need not agree with --projid-file. Cost: this
+// removes where the name-keyed read kept, when the host maps this name to a
+// different ID; that is right, as the limit belongs to the other ID, which is
+// neither lifted nor has a line removed. Escape hatch: check that ID with
+// repquota -P -n -v and handle it by the manual procedure in the README.
+func confirmLifted(basePath, fsType string, o OrphanedQuota) error {
 	var limit uint64
 	switch fsType {
 	case quota.FSTypeXFS:
@@ -112,11 +120,11 @@ func confirmLifted(basePath, fsType string, o OrphanedQuota, opts Options) error
 		}
 		limit = got
 	case quota.FSTypeExt4:
-		report, err := quota.GetExt4LimitsChecked(basePath, opts.ProjectsFile, opts.ProjidFile)
+		got, _, err := quota.GetExt4ProjectHardLimit(basePath, o.ProjectID)
 		if err != nil {
 			return fmt.Errorf("read back: %w", err)
 		}
-		limit = report.ByPath[o.Path]
+		limit = got
 	default:
 		return fmt.Errorf("cannot read back limits on %s", fsType)
 	}
