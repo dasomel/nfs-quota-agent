@@ -2,6 +2,166 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.7.1] - 2026-12-27
+
+### Bug Fixes
+
+- **ui:** Count every failed volume, survive hostile names, show the totals by @dasomel
+- **ui,status:** Share one PV listing, warn on listing errors, sanitise output by @dasomel
+- **agent,history:** Record deletions in the audit log and keep 30 days of history by @dasomel
+- **agent,history:** Keep the 30-day sample at scale, record only real clean-ups by @dasomel
+- **ui:** Correct the trend notice, tell a zero change from no data by @dasomel
+- **cleanup:** Read the agent's mapping files and remove only its own projects by @dasomel
+- **agent:** Measure a directory before refusing it on a stale snapshot by @dasomel
+- **agent:** Do not reuse a measurement that no longer describes the directory by @dasomel
+- **agent:** Keep the measured usage as evidence, bound walks per pass by @dasomel
+- **agent:** Serve deferred measurements in arrival order by @dasomel
+- **cleanup:** Refuse a run on an incomplete PV list, read the limit back by @dasomel
+- **cleanup:** Never lift a leftover's limit, stop on a missing mapping file by @dasomel
+- **agent:** Refuse PV paths that leave the export by @dasomel
+- **agent:** Re-check the PV path before each apply, require a directory by @dasomel
+- **agent:** Refuse a PV whose directory overlaps another volume's by @dasomel
+- **agent:** Count every bound PV, list only before an apply by @dasomel
+- **agent:** Keep every bound PV as a user of its path in takeover by @dasomel
+- **agent:** Measure a directory before its first limit by @dasomel
+- **agent:** Report a limit applied below the data a volume holds by @dasomel
+- **agent:** Drop a start-up limit when its path stops being that volume's by @dasomel
+- **agent:** Keep the start-up limit while another PV names the path by @dasomel
+- **agent:** Measure the directory when an unowned limit has no report row by @dasomel
+- **metrics:** Report an undecided enforcement check, pin alert hold times by @dasomel
+- **metrics:** Label a directory only from a PV this agent manages, Bound first by @dasomel
+- **metrics:** Publish a late sample, date it at the collection's start by @dasomel
+- **chart:** An empty metricsAddr really turns the endpoint off by @dasomel
+- **cli:** Keep audit JSON lines as stored, skip unreadable log lines, refuse stray arguments by @dasomel
+- **cli:** Help <command>, empty enum values, and smaller review items by @dasomel
+- **quota,doctor:** Refuse arguments that begin with a dash; doctor review items by @dasomel
+- **ui:** Make orphan deletion in the dashboard safe and honest by @dasomel
+- **ui:** Delete orphans in one request and report what really happened by @dasomel
+- **ui:** Make listed orphan deletion safe against resends and older agents by @dasomel
+- **ui:** Bound orphan deletion requests and report partial failures honestly by @dasomel
+- **ui:** Report refused deletions honestly and bound repeated requests by @dasomel
+- **ui:** Treat a busy decoder as unknown outcome and refuse non-UTF-8 bodies by @dasomel
+- **ui:** Refuse orphan paths containing U+FFFD by @dasomel
+- **ui:** Say that names with the replacement character cannot be deleted either by @dasomel
+- **ui:** Report unreadable status and policy lists as errors by @dasomel
+- **ui:** Keep the operator's place on refresh and show load errors per source by @dasomel
+- **ui:** Give reloaded lists a total, stable order by @dasomel
+- **ui:** Bound hung loads and keep restored state on the right row by @dasomel
+- **ui:** Load in older browsers, free the delete run early, keep notices still by @dasomel
+- **ui:** Make the dashboard usable by keyboard, screen reader and phone by @dasomel
+- **ui:** Manage focus, make shortcuts optional and fix axe findings by @dasomel
+- **ui:** Keep automatic focus off the delete button and close QA findings by @dasomel
+- **ui:** Close review and QA findings on dashboard paging by @dasomel
+- **ui:** Keep the used pager control on screen and close review findings by @dasomel
+- Show a quota limit that could not be read as unknown by @dasomel
+- Treat a quota report that only states an error as unknown limits by @dasomel
+- Take the filesystem detection error from the caller by @dasomel
+- Return failed policy reads as errors, not as no policy by @dasomel
+- Say PV information is unknown when PVs cannot be listed by @dasomel
+- Keep usage and limits current while PVs cannot be listed by @dasomel
+- **ui:** Say that the refused request deleted nothing, not that nothing was deleted by @dasomel
+- **ui:** Keep failed volumes counted while PVs cannot be listed by @dasomel
+- **quota:** Run external tools in the C locale by @dasomel
+- **quota:** Find an xfs_quota error in the middle of a row by @dasomel
+- **status:** Read an empty report without enforcement as unknown limits by @dasomel
+- **status:** Read limits recorded under another path as unknown by @dasomel
+- **ui:** Ask the audit log for what the server allows by @dasomel
+- **ui:** Keep failed volumes whole through a PV outage by @dasomel
+- **status:** Do not list inside volumes to find directory rows by @dasomel
+- **status:** Keep every ancestor of a volume a container by @dasomel
+- **ui:** Honor q=0 after other Accept-Encoding parameters by @dasomel
+- **ui:** Order tied namespace bars and translate audit limit options by @dasomel
+- **cleanup:** Keep lines when a read-back does not say the limit by @dasomel
+- **cleanup:** Skip paths that look like a PV's under another base by @dasomel
+- **audit:** Record a removed leftover line as cleanup_leftover by @dasomel
+- **ui:** Keep volumes without a limit together when sorting by @dasomel
+- **ui:** Show an advisory quota policy as not enforced by @dasomel
+- **cleanup:** Read ext4 limits by project ID, unused projects included by @dasomel
+- **cleanup:** Do not read a repquota report cut off part-way as no limit by @dasomel
+- **history:** Load the history file as a stream by @dasomel
+
+### Documentation
+
+- Update CHANGELOG.md for v0.7.0 by @github-actions[bot]
+- One working quick start, corrected statements, upgrade and uninstall by @dasomel
+- Make the uninstall clean-up safe and fill first-install gaps by @dasomel
+- Drop a wrong claim about the cleanup command and guard the snippets by @dasomel
+- **security:** State that overlapping PV paths are not detected by @dasomel
+- **contract:** Say when a takeover and an unread snapshot apply and report by @dasomel
+- **contract:** Say when a Released PV's limit still refuses a smaller one by @dasomel
+- **chart:** Name probe timings among the refused spellings, the Service port without a target by @dasomel
+- Troubleshooting guide by status reason, with a completeness test by @dasomel
+- **troubleshooting:** Fix the mapping-conflict remedy, causes and checks by @dasomel
+- **troubleshooting:** Unfinished mapping entries, and that the linked commands name the quick-start project by @dasomel
+- **quota,doctor:** Correct the escape hatch in validateQuotaArg's comment, state the source test's reach by @dasomel
+- **doctor:** Do not overstate what the other safety tests cover by @dasomel
+- **ui:** Describe the loading line, run end and the 30 second limit by @dasomel
+- Say what stays current during a PV listing outage by @dasomel
+- Describe the NFSQuotaLimitsUnknown alert by @dasomel
+- **trace:** State the outcome as committed by @dasomel
+- Note that the quota tools run in the C locale by @dasomel
+- Describe compressed answers, the paged namespace bars and the audit limit by @dasomel
+- Add the behavior trace for the answer size change by @dasomel
+- Describe the rows kept through a PV outage by @dasomel
+- Add the behavior trace for the PV outage follow-ups by @dasomel
+- Describe which directories are quota rows by @dasomel
+- Add the behavior trace for the quotas answer build cost by @dasomel
+- State the ancestor rule for quota rows and its cost by @dasomel
+- Scope the one-row rule to two levels below the export by @dasomel
+- Record the real-host run in the behavior trace by @dasomel
+- Record the trace of the outage and compression follow-ups by @dasomel
+- Record the trace of the test deflaking by @dasomel
+- **cleanup:** Describe the new skip reason, read-back rule and audit reason by @dasomel
+- Record the trace of the cleanup keeping more by @dasomel
+- **web-ui:** Describe sorting on every table by @dasomel
+- Record the trace of sorting every table by @dasomel
+- **cleanup:** Describe the ext4 read-back by project ID by @dasomel
+- Record the trace of the ext4 read-back by ID by @dasomel
+- Name v0.7.1 as the current release by @dasomel
+- **history:** Describe reading an old history file and the limit for v0.6.0/v0.7.0 by @dasomel
+- Record the trace of loading history as a stream by @dasomel
+- Complete the v0.7.1 upgrade notes by @dasomel
+- Say precisely which overlapping volumes v0.7.1 refuses by @dasomel
+
+### Features
+
+- **ui:** Show why a volume failed and what needs attention first by @dasomel
+- **ui:** Say when a trend covers less than the window asked for by @dasomel
+- **metrics:** PV status and enforcement gauges, alerts for failed enforcement by @dasomel
+- **metrics:** Pv, pvc and namespace labels on the usage series by @dasomel
+- **metrics:** Sample usage in the background, emit near-limit and exceeded events by @dasomel
+- **chart:** Validate values with a JSON schema by @dasomel
+- **cli:** --format json for status, top and audit; reject unknown flag values by @dasomel
+- **cli:** Read-only doctor subcommand that checks a host and its configuration by @dasomel
+- **ui:** Paginate long lists in the dashboard by @dasomel
+- **chart:** Alert when quota limits cannot be read by @dasomel
+- **ui:** Page the namespace bars by @dasomel
+- **ui:** Sort every dashboard table by value by @dasomel
+
+### Miscellaneous
+
+- **evals:** Record the reproduction and fix in the troubleshooting-guide trace by @dasomel
+- **evals:** Say when the mapping conflict was measured by @dasomel
+- Annotate the directory reads the linter flags by @dasomel
+
+### Performance
+
+- **ui:** Compress API answers by @dasomel
+
+### Testing
+
+- **agent:** Wait for the reconcile counter before asserting it by @dasomel
+- **ui:** Keep megabyte removal errors out of the test log by @dasomel
+- Dereference the saturated total in the failure message by @dasomel
+- **ui:** Add a benchmark for profiling the quotas answer by @dasomel
+- **ui:** Size the quotas answer benchmark from the environment by @dasomel
+- **status:** Cover the projects file in the ancestor rule by @dasomel
+- **ui:** Pin what carried rows show during a PV outage by @dasomel
+- **ui:** Measure what a waiting request keeps directly by @dasomel
+- **ui:** Give the log package its output back after log tests by @dasomel
+- **cmd:** Give the CLI helper room and name a timeout by @dasomel
+- **ui:** Count what the whole handler keeps for a waiting request by @dasomel
+
 ## [0.7.0] - 2026-12-23
 
 ### Documentation
