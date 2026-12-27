@@ -1255,7 +1255,7 @@
                             <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortQuotaPolicies('matchedClaims')" data-i18n="thMatched">Matched <span class="sort-icon" aria-hidden="true">↕</span></th>
                             <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortQuotaPolicies('appliedClaims')" data-i18n="thApplied">Applied <span class="sort-icon" aria-hidden="true">↕</span></th>
                             <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortQuotaPolicies('shadowedClaims')" data-i18n="thShadowed">Shadowed <span class="sort-icon" aria-hidden="true">↕</span></th>
-                            <th scope="col" data-i18n="thConditions">Conditions</th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortQuotaPolicies('conditions')" data-i18n="thConditions">Conditions <span class="sort-icon" aria-hidden="true">↕</span></th>
                             <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortQuotaPolicies('stale')" data-i18n="thStale">Staleness <span class="sort-icon" aria-hidden="true">↕</span></th>
                         </tr>
                     </thead>
@@ -1305,13 +1305,13 @@
                 <table>
                     <thead>
                         <tr>
-                            <th scope="col" data-i18n="thTimestamp">Timestamp</th>
-                            <th scope="col" data-i18n="thAction">Action</th>
-                            <th scope="col" data-i18n="thPV">PV Name</th>
-                            <th scope="col" data-i18n="thNamespace">Namespace</th>
-                            <th scope="col" data-i18n="thPath">Path</th>
-                            <th scope="col" data-i18n="thQuota">Quota</th>
-                            <th scope="col" data-i18n="thStatus">Status</th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortAudit('timestamp')" data-i18n="thTimestamp">Timestamp <span class="sort-icon" aria-hidden="true">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortAudit('action')" data-i18n="thAction">Action <span class="sort-icon" aria-hidden="true">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortAudit('pv_name')" data-i18n="thPV">PV Name <span class="sort-icon" aria-hidden="true">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortAudit('namespace')" data-i18n="thNamespace">Namespace <span class="sort-icon" aria-hidden="true">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortAudit('path')" data-i18n="thPath">Path <span class="sort-icon" aria-hidden="true">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortAudit('new_quota_bytes')" data-i18n="thQuota">Quota <span class="sort-icon" aria-hidden="true">↕</span></th>
+                            <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortAudit('success')" data-i18n="thStatus">Status <span class="sort-icon" aria-hidden="true">↕</span></th>
                         </tr>
                     </thead>
                     <tbody id="auditTable">
@@ -1359,6 +1359,8 @@
         let allQuotaPolicies = [];
         let quotaPolicySort = { field: 'name', order: 'asc' };
         let allAuditEntries = [];
+        // The server sends newest first; a stable sort keeps that order among equals.
+        let auditSort = { field: 'timestamp', order: 'desc' };
         let globalFsType = '';
         let currentTab = 'quotas';
         let currentLang = 'en';
@@ -2874,6 +2876,54 @@
             return 0;
         }
 
+        const QUANTITY_UNITS = { '': 1, n: 1e-9, u: 1e-6, m: 1e-3, k: 1e3, M: 1e6, G: 1e9, T: 1e12, P: 1e15, E: 1e18,
+            Ki: 2 ** 10, Mi: 2 ** 20, Gi: 2 ** 30, Ti: 2 ** 40, Pi: 2 ** 50, Ei: 2 ** 60 };
+
+        // A Kubernetes quantity as a number; -1 for none, which no limit can be.
+        function quantityValue(text) {
+            const m = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))(?:[eE]([+-]?\d+)|([KMGTPE]i|[numkMGTPE]))?$/.exec(text);
+            return m ? Number(m[1] + (m[2] ? 'e' + m[2] : '')) * QUANTITY_UNITS[m[3] || ''] : -1;
+        }
+
+        // An RFC 3339 time in microseconds: offsets and fraction lengths vary, and
+        // Date.parse stops at milliseconds.
+        function instant(text) {
+            const micro = /\.\d{3}(\d{1,3})/.exec(text);
+            return (Date.parse(text) || 0) * 1000 + (micro ? Number(micro[1].padEnd(3, '0')) : 0);
+        }
+
+        // A change shown as "-" sorts apart from a change of zero.
+        function changeValue(t, name, bytes) {
+            const w = t.changeWindows?.[name];
+            return w && w.complete === false && !(w.spanSeconds > 0) ? -Number.MAX_VALUE : bytes;
+        }
+
+        // What a column sorts by where that is not the row's field of the same
+        // name: what the cell shows, as a number where it is one.
+        const SORT_KEYS = {
+            // Policies
+            min: p => p.minStr ? p.minQuota : -1,
+            default: p => p.defaultStr ? p.defaultQuota : -1,
+            max: p => p.maxStr ? p.maxQuota : -1,
+            resourceQuotaHard: p => p.resourceQuotaHard || -1,
+            // Violations show the limit that was broken; quota policies a quantity.
+            requested: v => v.requestedBytes,
+            maxQuota: r => !r.violationType ? quantityValue(r.maxQuota) : r.violationType === 'below_min' ? r.minQuotaBytes : r.maxQuotaBytes,
+            defaultQuota: p => quantityValue(p.defaultQuota),
+            minQuota: p => quantityValue(p.minQuota),
+            conditions: p => Math.min(...conditionBadges(p.conditions).map(badge => STATE_RANK[badge.state])),
+            // Orphans: the age is the time since firstSeen.
+            firstSeen: o => instant(o.firstSeen),
+            age: o => -instant(o.firstSeen),
+            change24h: t => changeValue(t, '24h', t.change24h),
+            change7d: t => changeValue(t, '7d', t.change7d),
+            change30d: t => changeValue(t, '30d', t.change30d),
+            // Audit log; failures first, by their error.
+            timestamp: e => instant(e.timestamp),
+            new_quota_bytes: e => e.new_quota_bytes || -1,
+            success: e => e.success ? '1' : '0' + (e.error || ''),
+        };
+
         function sortCompare(a, b, field, order) {
             return fieldCompare(a, b, field, order) || tieBreak(a, b);
         }
@@ -2882,8 +2932,9 @@
             if (field === 'status') {
                 return order === 'asc' ? compareSeverity(a, b) : compareSeverity(b, a);
             }
-            let valA = a[field];
-            let valB = b[field];
+            const key = SORT_KEYS[field];
+            let valA = key ? key(a) : a[field];
+            let valB = key ? key(b) : b[field];
 
             if (field === 'remaining') {
                 valA = a.quota > 0 ? (a.quota - a.used) : -1;
@@ -2910,15 +2961,15 @@
             return valB.localeCompare(valA);
         }
 
-        function sortTable(field) {
-            if (currentSort.field === field) {
-                currentSort.order = currentSort.order === 'asc' ? 'desc' : 'asc';
-            } else {
-                currentSort.field = field;
-                currentSort.order = 'asc';
-            }
+        // A click on the sorted column turns it round; another one starts ascending.
+        function toggleSort(sort, tableId, field) {
+            sort.order = sort.field === field && sort.order === 'asc' ? 'desc' : 'asc';
+            sort.field = field;
+            updateSortIcons(tableId, field, sort.order);
+        }
 
-            updateSortIcons('quotaTable', field, currentSort.order);
+        function sortTable(field) {
+            toggleSort(currentSort, 'quotaTable', field);
             applyQuotaView();
         }
 
@@ -3223,7 +3274,7 @@
             updateControlLabels();
             // The other tables are ordered from the start too, and say so.
             [['orphanTable', orphanSort], ['trendTable', trendSort], ['policyTable', policySort],
-                ['violationTable', violationSort], ['quotaPolicyTable', quotaPolicySort]]
+                ['violationTable', violationSort], ['quotaPolicyTable', quotaPolicySort], ['auditTable', auditSort]]
                 .forEach(([id, sort]) => updateSortIcons(id, sort.field, sort.order));
             applyHash();
         });
@@ -4094,7 +4145,9 @@
                 return;
             }
 
-            setHTML(tbody, entries.map(e => {
+            // No tieBreak: equal entries stay in the server's order.
+            const ordered = [...entries].sort((a, b) => fieldCompare(a, b, auditSort.field, auditSort.order));
+            setHTML(tbody, ordered.map(e => {
                 const timestamp = new Date(e.timestamp).toLocaleString();
                 const quotaStr = e.new_quota_bytes ? formatSize(e.new_quota_bytes) : '-';
                 const statusIcon = e.success ? '✓' : '✗';
@@ -5285,67 +5338,39 @@
 
         function sortOrphans(field) {
             if (neverLoaded('orphans')) return;
-            if (orphanSort.field === field) {
-                orphanSort.order = orphanSort.order === 'asc' ? 'desc' : 'asc';
-            } else {
-                orphanSort.field = field;
-                orphanSort.order = 'asc';
-            }
-            updateSortIcons('orphanTable', field, orphanSort.order);
-            const sorted = [...allOrphans].sort((a, b) => sortCompare(a, b, field, orphanSort.order));
-            renderOrphans(sorted);
+            toggleSort(orphanSort, 'orphanTable', field);
+            renderOrphans(sorted(allOrphans, orphanSort));
         }
 
         function sortTrends(field) {
             if (neverLoaded('trends')) return;
-            if (trendSort.field === field) {
-                trendSort.order = trendSort.order === 'asc' ? 'desc' : 'asc';
-            } else {
-                trendSort.field = field;
-                trendSort.order = 'asc';
-            }
-            updateSortIcons('trendTable', field, trendSort.order);
-            const sorted = [...allTrends].sort((a, b) => sortCompare(a, b, field, trendSort.order));
-            renderTrends(sorted);
+            toggleSort(trendSort, 'trendTable', field);
+            renderTrends(sorted(allTrends, trendSort));
         }
 
         function sortPolicies(field) {
             if (neverLoaded('policies')) return;
-            if (policySort.field === field) {
-                policySort.order = policySort.order === 'asc' ? 'desc' : 'asc';
-            } else {
-                policySort.field = field;
-                policySort.order = 'asc';
-            }
-            updateSortIcons('policyTable', field, policySort.order);
-            const sorted = [...allPolicies].sort((a, b) => sortCompare(a, b, field, policySort.order));
-            renderPolicies(sorted);
+            toggleSort(policySort, 'policyTable', field);
+            renderPolicies(sorted(allPolicies, policySort));
         }
 
         function sortViolations(field) {
             if (neverLoaded('violations')) return;
-            if (violationSort.field === field) {
-                violationSort.order = violationSort.order === 'asc' ? 'desc' : 'asc';
-            } else {
-                violationSort.field = field;
-                violationSort.order = 'asc';
-            }
-            updateSortIcons('violationTable', field, violationSort.order);
-            const sorted = [...allViolations].sort((a, b) => sortCompare(a, b, field, violationSort.order));
-            renderViolations(sorted);
+            toggleSort(violationSort, 'violationTable', field);
+            renderViolations(sorted(allViolations, violationSort));
         }
 
         function sortQuotaPolicies(field) {
             if (neverLoaded('quotaPolicies')) return;
-            if (quotaPolicySort.field === field) {
-                quotaPolicySort.order = quotaPolicySort.order === 'asc' ? 'desc' : 'asc';
-            } else {
-                quotaPolicySort.field = field;
-                quotaPolicySort.order = 'asc';
-            }
-            updateSortIcons('quotaPolicyTable', field, quotaPolicySort.order);
-            const sorted = [...allQuotaPolicies].sort((a, b) => sortCompare(a, b, field, quotaPolicySort.order));
-            renderQuotaPolicies(sorted);
+            toggleSort(quotaPolicySort, 'quotaPolicyTable', field);
+            renderQuotaPolicies(sorted(allQuotaPolicies, quotaPolicySort));
+        }
+
+        function sortAudit(field) {
+            if (neverLoaded('audit')) return;
+            toggleSort(auditSort, 'auditTable', field);
+            // Before the first answer there is nothing to draw, not "no logs".
+            if (sourceState('audit').okAt) renderAuditLogs(allAuditEntries);
         }
 
         // flattenQuotaPolicy turns a raw v1alpha1.QuotaPolicy object (nested
@@ -5400,51 +5425,51 @@
             }, restart);
         }
 
-        // renderQuotaPolicyConditions turns status.conditions into a compact
-        // set of text-bearing badges. Ready/Applied always render (their
+        // conditionBadges says what the Conditions cell shows, and each badge's
+        // state, which also orders the column. Ready/Applied always show (their
         // False state is itself useful signal); Degraded/Drifted/
-        // LimitRangeConflict only render when True or Unknown, since a
-        // healthy False on those would just be badge noise repeated on every
-        // row -- absence of the badge means False, same convention the
-        // Quotas tab's PV/Quota-status badges already use.
-        function renderQuotaPolicyConditions(conditions, dict) {
+        // LimitRangeConflict only when True or Unknown, since a healthy False on
+        // those would just be badge noise repeated on every row -- absence of
+        // the badge means False, same convention the Quotas tab's
+        // PV/Quota-status badges already use.
+        function conditionBadges(conditions) {
             if (!conditions || conditions.length === 0) {
-                return `<span class="badge no_quota">${dict.qpNotReconciled}</span>`;
+                return [{ state: 'no_quota', labels: ['qpNotReconciled'] }];
             }
 
             const byType = Object.create(null);
             conditions.forEach(c => { byType[c.type] = c; });
-            const parts = [];
+            const badges = [];
+            const add = (condition, state, ...labels) => badges.push({ condition, state, labels });
 
             const ready = byType['Ready'];
             if (ready) {
                 const ok = ready.status === 'True';
-                parts.push(`<span class="badge ${ok ? 'ok' : 'exceeded'}" title="${esc(ready.reason || '')}: ${esc(ready.message || '')}">${ok ? dict.qpReady : dict.qpNotReady}</span>`);
+                add(ready, ok ? 'ok' : 'exceeded', ok ? 'qpReady' : 'qpNotReady');
             }
             const applied = byType['Applied'];
             if (applied) {
                 const ok = applied.status === 'True';
-                parts.push(`<span class="badge ${ok ? 'ok' : 'warning'}" title="${esc(applied.reason || '')}: ${esc(applied.message || '')}">${ok ? dict.qpApplied : dict.qpNotApplied}</span>`);
+                add(applied, ok ? 'ok' : 'warning', ok ? 'qpApplied' : 'qpNotApplied');
             }
             const degraded = byType['Degraded'];
-            if (degraded && degraded.status !== 'False') {
-                parts.push(`<span class="badge exceeded" title="${esc(degraded.reason || '')}: ${esc(degraded.message || '')}">${dict.qpDegraded}</span>`);
-            }
+            if (degraded && degraded.status !== 'False') add(degraded, 'exceeded', 'qpDegraded');
             const drifted = byType['Drifted'];
-            if (drifted && drifted.status === 'True') {
-                parts.push(`<span class="badge warning" title="${esc(drifted.reason || '')}: ${esc(drifted.message || '')}">${dict.qpDrifted}</span>`);
-            } else if (drifted && drifted.status === 'Unknown') {
-                parts.push(`<span class="badge info" title="${esc(drifted.reason || '')}: ${esc(drifted.message || '')}">${dict.qpDrifted} ${dict.qpUnknown}</span>`);
-            }
+            if (drifted && drifted.status === 'True') add(drifted, 'warning', 'qpDrifted');
+            else if (drifted && drifted.status === 'Unknown') add(drifted, 'unknown', 'qpDrifted', 'qpUnknown');
             const lrConflict = byType['LimitRangeConflict'];
-            if (lrConflict && lrConflict.status === 'True') {
-                parts.push(`<span class="badge warning" title="${esc(lrConflict.reason || '')}: ${esc(lrConflict.message || '')}">${dict.qpLimitRangeConflict}</span>`);
-            }
+            if (lrConflict && lrConflict.status === 'True') add(lrConflict, 'warning', 'qpLimitRangeConflict');
 
-            if (parts.length === 0) {
-                parts.push(`<span class="badge ok">${dict.qpHealthy}</span>`);
-            }
-            return `<div style="display:flex; flex-wrap:wrap; gap:4px;">${parts.join('')}</div>`;
+            return badges.length ? badges : [{ state: 'ok', labels: ['qpHealthy'] }];
+        }
+
+        function renderQuotaPolicyConditions(conditions, dict) {
+            const html = conditionBadges(conditions).map(({ condition: c, state, labels }) => {
+                const title = c ? ` title="${esc(c.reason || '')}: ${esc(c.message || '')}"` : '';
+                const css = state === 'unknown' ? 'info' : state;
+                return `<span class="badge ${css}"${title}>${labels.map(label => dict[label]).join(' ')}</span>`;
+            }).join('');
+            return conditions && conditions.length ? `<div style="display:flex; flex-wrap:wrap; gap:4px;">${html}</div>` : html;
         }
 
         // renderQuotaPolicyDetail renders the failingClaims/driftedClaims
