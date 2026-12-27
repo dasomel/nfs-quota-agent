@@ -461,7 +461,8 @@ func (a *QuotaAgent) detachOrphan(path string) (trash string, err error) {
 		return "", fmt.Errorf("failed to set directory aside for removal: %w", err)
 	}
 
-	if a.fsType != "" {
+	// btrfs keeps no mapping files, so it neither waits for nor records them.
+	if a.fsType != "" && a.fsType != quota.FSTypeBtrfs {
 		// A failure here leaves a stale projects/projid entry rather than a
 		// corrupted one (quota.RemoveProjectByPath's crash-recovery backup already
 		// guards the file), so it does not block removing the directory --
@@ -474,8 +475,8 @@ func (a *QuotaAgent) detachOrphan(path string) (trash string, err error) {
 			slog.Error("Failed to remove project metadata for orphan; directory removal will still proceed",
 				"path", path, "error", removeErr)
 		}
-		// A lock timeout leaves the project unresolved: the failure is still
-		// recorded, without a guessed ID.
+		// A lock timeout or unreadable file leaves the project unresolved: the
+		// failure is still recorded, without a guessed ID.
 		if (id != "" || removeErr != nil) && a.auditLogger != nil {
 			n, _ := strconv.ParseUint(id, 10, 32) // 0, omitted, if not a number
 			record = func() {
@@ -595,6 +596,9 @@ func (a *QuotaAgent) checkOrphanRemovable(path string) error {
 
 // removeQuotaForPath removes the mapping lines of path's project, if any.
 func (a *QuotaAgent) removeQuotaForPath(path string) error {
+	if a.fsType == quota.FSTypeBtrfs {
+		return nil
+	}
 	_, _, err := quota.RemoveProjectByPath(path, a.projectsFile, a.projidFile, a.stateDir)
 	return err
 }

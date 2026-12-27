@@ -205,3 +205,93 @@ func TestTakeover_TakesTheMappingLock(t *testing.T) {
 		t.Errorf("err = %v\n%s", err, f.mappings(t))
 	}
 }
+
+// Recovery that could not run for lack of file descriptors has not happened
+// either, so the start fails as for a held lock.
+func TestRun_FailsWhenRecoveryRunsOutOfFiles(t *testing.T) {
+	f := newEnforceFixture(t, quota.FSTypeXFS)
+	a := f.a
+	files := map[string]string{a.projectsFile: "", a.projidFile: "pv_a:12\n", filepath.Join(a.stateDir, "projects.bak"): "12:/d/a\n"}
+	writeFiles(t, files)
+	var limit syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &limit); err != nil {
+		t.Fatal(err)
+	}
+	restore := func() { _ = syscall.Setrlimit(syscall.RLIMIT_NOFILE, &limit) }
+	t.Cleanup(restore)
+	none := limit
+	none.Cur = 0
+	if err := syscall.Setrlimit(syscall.RLIMIT_NOFILE, &none); err != nil {
+		t.Fatal(err)
+	}
+
+	// Ends the sync loop of an agent that wrongly starts.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	err := a.Run(ctx)
+	restore()
+	if !errors.Is(err, syscall.EMFILE) {
+		t.Fatalf("Run = %v, want EMFILE", err)
+	}
+	wantFiles(t, files)
+}
+
+// btrfs keeps no mapping files, so their lock is none of its business.
+func TestBtrfsOrphanRemovalLeavesTheMappingFilesAlone(t *testing.T) {
+	shortLockTimeout(t)
+	a := orphanAgent(t, "gone")
+	a.fsType = quota.FSTypeBtrfs
+	entries := withAudit(t, a)
+	dir := filepath.Join(a.nfsBasePath, "gone")
+	files := map[string]string{a.projectsFile: "12:" + dir + "\n", a.projidFile: "pv_a:12\n"}
+	writeFiles(t, files)
+	holdMappingLock(t, a)
+
+	if err := a.removeQuotaForPath(dir); err != nil {
+		t.Errorf("removeQuotaForPath = %v", err)
+	}
+	if err := a.RemoveOrphan(ui.OrphanInfo{Path: dir, DirName: "gone"}); err != nil {
+		t.Fatal(err)
+	}
+	wantFiles(t, files)
+	if got := entries(audit.ActionDelete); len(got) != 0 {
+		t.Errorf("DELETE entries = %+v", got)
+	}
+}
+
+// An unreadable mapping file is not "no project": the directory still goes,
+// the failure is recorded and neither file is half removed from.
+func TestRemoveOrphan_UnreadableMappingFileIsAudited(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores the permission bits")
+	}
+	for _, unreadable := range []string{"projects", "projid"} {
+		t.Run(unreadable, func(t *testing.T) {
+			a := orphanAgent(t, "gone")
+			entries := withAudit(t, a)
+			dir := filepath.Join(a.nfsBasePath, "gone")
+			files := map[string]string{a.projectsFile: "12:" + dir + "\n", a.projidFile: "pv_a:12\n"}
+			writeFiles(t, files)
+			path := map[string]string{"projects": a.projectsFile, "projid": a.projidFile}[unreadable]
+			if err := os.Chmod(path, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(path, 0644) })
+
+			if err := a.RemoveOrphan(ui.OrphanInfo{Path: dir, DirName: "gone"}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(dir); !os.IsNotExist(err) {
+				t.Errorf("directory: %v", err)
+			}
+			if err := os.Chmod(path, 0644); err != nil {
+				t.Fatal(err)
+			}
+			wantFiles(t, files)
+			got := entries(audit.ActionDelete)
+			if len(got) != 1 || got[0].Success || got[0].Path != dir || got[0].Error == "" {
+				t.Errorf("DELETE entries = %+v", got)
+			}
+		})
+	}
+}

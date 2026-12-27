@@ -28,6 +28,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 // ErrProjectConflict indicates that a requested name/ID/path triple
@@ -224,8 +225,8 @@ func appendToFile(filename, entry, searchKey string) (err error) {
 
 // RemoveProjectByPath removes the lines of the project mapped to path from both
 // mapping files, and returns it. projectID is "" if path has no project, or if
-// the lock could not be taken (err then says so). The project is resolved under
-// the lock (D3): a file another process is rewriting reads as having no line.
+// the lock could not be taken or a file could not be read (err then says so,
+// and neither file is changed). The project is resolved under the lock (D3): a file another process is rewriting reads as having no line.
 func RemoveProjectByPath(path, projectsFile, projidFile, stateDir string) (projectID, projectName string, err error) {
 	unlock, err := lockMappings(stateDir)
 	if err != nil {
@@ -233,9 +234,9 @@ func RemoveProjectByPath(path, projectsFile, projidFile, stateDir string) (proje
 	}
 	defer unlock()
 
-	projectID, projectName = projectOfPath(path, projectsFile, projidFile)
-	if projectID == "" {
-		return "", "", nil
+	projectID, projectName, err = projectOfPath(path, projectsFile, projidFile)
+	if err != nil || projectID == "" {
+		return "", "", err
 	}
 
 	var errs []error
@@ -250,13 +251,13 @@ func RemoveProjectByPath(path, projectsFile, projidFile, stateDir string) (proje
 	return projectID, projectName, errors.Join(errs...)
 }
 
-// projectOfPath returns the project mapped to path, "" if there is none or the
-// projects file cannot be read. The first matching line wins in both files.
-func projectOfPath(path, projectsFile, projidFile string) (projectID, projectName string) {
+// projectOfPath returns the project mapped to path, "" if there is none. A
+// missing file has no lines. The first matching line wins in both files.
+func projectOfPath(path, projectsFile, projidFile string) (projectID, projectName string, err error) {
 	// #nosec G304 G703 -- operator-configured mapping file
 	projectsData, err := os.ReadFile(projectsFile)
-	if err != nil {
-		return "", ""
+	if err != nil && !os.IsNotExist(err) {
+		return "", "", err
 	}
 
 	ForEachMappingLine(projectsData, func(id, p string) bool {
@@ -268,21 +269,22 @@ func projectOfPath(path, projectsFile, projidFile string) (projectID, projectNam
 	})
 
 	if projectID == "" {
-		return "", ""
+		return "", "", nil
 	}
 
 	// #nosec G304 G703 -- operator-configured mapping file
 	projidData, err := os.ReadFile(projidFile)
-	if err == nil {
-		ForEachMappingLine(projidData, func(name, id string) bool {
-			if id == projectID {
-				projectName = name
-				return false
-			}
-			return true
-		})
+	if err != nil && !os.IsNotExist(err) {
+		return "", "", err
 	}
-	return projectID, projectName
+	ForEachMappingLine(projidData, func(name, id string) bool {
+		if id == projectID {
+			projectName = name
+			return false
+		}
+		return true
+	})
+	return projectID, projectName, nil
 }
 
 // removeLineFromFile removes lines starting with prefix from a file.
@@ -503,6 +505,10 @@ func RecoverProjectFile(filename, stateDir string) error {
 	}
 
 	backup, err := os.ReadFile(backupPath)
+	// Unlike a missing backup, this one may be there next time.
+	if errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE) {
+		return err
+	}
 	usable := err == nil && len(backup) > 0
 
 	if len(data) != 0 && isWellFormedProjectFile(data) {

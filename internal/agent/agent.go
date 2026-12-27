@@ -35,6 +35,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	v1 "k8s.io/api/core/v1"
@@ -890,7 +891,7 @@ func (a *QuotaAgent) Run(ctx context.Context) error {
 	// Load existing projects
 	if err := a.loadProjects(); err != nil {
 		// Recovery did not run: a write now could bury a truncated file.
-		if errors.Is(err, quota.ErrMappingFilesLocked) {
+		if errors.Is(err, quota.ErrMappingFilesLocked) || outOfFiles(err) {
 			return fmt.Errorf("failed to load existing projects: %w", err)
 		}
 		slog.Warn("Failed to load existing projects", "error", err)
@@ -1021,6 +1022,11 @@ func (a *QuotaAgent) checkQuotaAvailable() error {
 	}
 }
 
+// outOfFiles reports a failure to open a file that a restart is likely to fix.
+func outOfFiles(err error) bool {
+	return errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE)
+}
+
 // loadProjects loads existing project mappings
 func (a *QuotaAgent) loadProjects() error {
 	if a.fsType == quota.FSTypeBtrfs {
@@ -1036,6 +1042,9 @@ func (a *QuotaAgent) loadProjects() error {
 		err := quota.RecoverProjectFile(f.path, a.stateDir)
 		if errors.Is(err, quota.ErrMappingFilesLocked) {
 			return fmt.Errorf("recover %s file (end the process holding the lock; the agent retries when restarted): %w", f.name, err)
+		}
+		if outOfFiles(err) {
+			return fmt.Errorf("recover %s file: %w", f.name, err)
 		}
 		if err != nil {
 			slog.Warn("Failed to recover "+f.name+" file", "error", err)

@@ -18,6 +18,7 @@ package quota
 
 import (
 	"bytes"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -236,5 +237,39 @@ func TestRecoverReportsADamagedFileWithoutBackup(t *testing.T) {
 			}
 			wantState(t, target, state, c.content, "-", c.prev)
 		})
+	}
+}
+
+// An unreadable mapping file is not "no project", and with projid unreadable
+// neither file is changed.
+func TestRemoveProjectByPathReturnsReadErrors(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores the permission bits")
+	}
+	for name, unreadable := range map[string]int{"projects": 0, "projid": 1} {
+		t.Run(name, func(t *testing.T) {
+			projects, projid := mappingFiles(t, "12:/d/a\n", "pv_a:12\n")
+			files := []string{projects, projid}
+			if err := os.Chmod(files[unreadable], 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(files[unreadable], 0o644) })
+
+			_, _, err := RemoveProjectByPath("/d/a", projects, projid, t.TempDir())
+			if !errors.Is(err, os.ErrPermission) {
+				t.Errorf("err = %v, want permission denied", err)
+			}
+			if err := os.Chmod(files[unreadable], 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if p, i := readFile(t, projects), readFile(t, projid); p != "12:/d/a\n" || i != "pv_a:12\n" {
+				t.Errorf("projects = %q projid = %q, want them unchanged", p, i)
+			}
+		})
+	}
+	// A missing file is no project.
+	id, _, err := RemoveProjectByPath("/d/a", filepath.Join(t.TempDir(), "projects"), "projid", t.TempDir())
+	if id != "" || err != nil {
+		t.Errorf("missing projects file: id %q, err %v", id, err)
 	}
 }
