@@ -22,7 +22,8 @@ import (
 type quotaStub struct {
 	mu     sync.Mutex
 	fsType string
-	report string // repquota -P -n -v; "#<id>" rows
+	report string // repquota -P -n -v; "#<id>" rows, ended as a completed report is
+	cutOff bool   // report is all of the output: the scan stopped there
 	// plain answers repquota -P, which names rows and omits unused projects.
 	plain    string
 	failID   string
@@ -47,12 +48,15 @@ func (q *quotaStub) Run(name string, args ...string) ([]byte, error) {
 			return nil, q.readErr
 		}
 		if len(q.liftedID) > 0 && !q.stuck {
-			return nil, nil
+			return []byte("\n\n"), nil
 		}
 		if len(args) != 4 || !slices.Equal(args[:3], []string{"-P", "-n", "-v"}) {
 			return []byte(q.plain), nil
 		}
-		return []byte(q.report), nil
+		if q.cutOff {
+			return []byte(q.report), nil
+		}
+		return []byte(q.report + "\n\n"), nil
 	case "xfs_quota": // the enforcement state, also asked for on ext4
 		cmd := strings.Join(args, " ")
 		if id, ok := strings.CutPrefix(cmd, "-x -c limit -p bhard=0 "); ok {

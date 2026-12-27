@@ -380,10 +380,11 @@ func TestCleanupKeepsALeftoverWhenTheReportDoesNotSayItsLimit(t *testing.T) {
 		"by id, too few columns":     {"#" + id + " -- 4 0\n", "cannot read the hard limit"},
 		"denied for a project":       {ext4Header + "repquota: Cannot get quota for project 7 from kernel on /dev/fake: Operation not permitted\n\n\n", "Cannot get quota for"},
 		"stopped after the header":   {ext4Header, "stopped after the report header"},
+		"stopped after a row":        {ext4Header + "#0        --      20       0       0              2     0     0\n", "stopped before the end of the report"},
 	} {
 		t.Run(label, func(t *testing.T) {
 			h, line, q := leftoverHost(t)
-			q.report = tc.report
+			q.report, q.cutOff = tc.report, strings.HasPrefix(label, "stopped")
 			res, out, err := run(t, h.opts)
 			if err != nil || res.FailedCount != 0 || res.CleanedCount != 0 || !strings.Contains(skipReason(res, id), tc.reason) {
 				t.Fatalf("err = %v, result %+v, want skipped for %q\n%s", err, res, tc.reason, out)
@@ -398,13 +399,14 @@ func TestCleanupKeepsLinesWhenTheReadBackStatesAToolError(t *testing.T) {
 	for label, tc := range map[string]struct{ fsType, report, xfsReport, reason string }{
 		"ext4 denied":        {"ext4", ext4Header + "repquota: Cannot get quota for project 7 from kernel on /dev/fake: Operation not permitted\n\n\n", "", "Cannot get quota for"},
 		"ext4 header only":   {"ext4", ext4Header, "", "stopped after the report header"},
+		"ext4 cut off":       {"ext4", ext4Header + "#0        --      20       0       0              2     0     0\n", "", "stopped before the end of the report"},
 		"xfs denied, no row": {"xfs", "", denied, "XFS_GETQUOTA: Operation not permitted"},
 	} {
 		t.Run(label, func(t *testing.T) {
 			h := newHostLayout(t)
 			gone := h.agentEntry("pv_gone", "gone")
 			h.write(t, gone)
-			q := &quotaStub{fsType: tc.fsType, report: tc.report, xfsReport: tc.xfsReport, stuck: true}
+			q := &quotaStub{fsType: tc.fsType, report: tc.report, cutOff: true, xfsReport: tc.xfsReport, stuck: true}
 			stubQuota(t, q)
 			h.opts.DryRun, h.opts.AllowEmptyPVList = false, true
 			projects, projid := readFile(t, h.opts.ProjectsFile), readFile(t, h.opts.ProjidFile)

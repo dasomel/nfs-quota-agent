@@ -92,7 +92,8 @@ func confirmNoLimit(basePath, fsType string, o OrphanedQuota) error {
 // setquota report failure by exit status. A failure either tool states in the
 // output of a read that exited 0 is no read-back. Reason: a tool exiting 0 is
 // not the limit being gone. Cost: with enforcement off, XFS lines and leftovers without
-// an ext4 row are kept. Escape hatch: the manual procedure in the README.
+// an ext4 row are kept; an ext4 report without its closing blank lines is not a
+// read-back either. Escape hatch: the manual procedure in the README.
 //
 // D14: both ext4 read-backs (here and confirmNoLimit) take the "#<id>" row of
 // repquota -P -n -v, never a row by name. Reason: without -v a project using

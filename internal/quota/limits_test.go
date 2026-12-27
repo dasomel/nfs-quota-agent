@@ -124,7 +124,7 @@ func TestGetExt4ProjectHardLimit(t *testing.T) {
 		"header and nothing": {"Project used soft hard grace used soft hard\n---\n", 0, false},
 	} {
 		t.Run(label, func(t *testing.T) {
-			withFakeRunner(t, &fakeRunner{fn: func(string, ...string) ([]byte, error) { return []byte(tc.rows), nil }})
+			withFakeRunner(t, &fakeRunner{fn: func(string, ...string) ([]byte, error) { return []byte(tc.rows + "\n\n"), nil }})
 			limit, listed, err := GetExt4ProjectHardLimit("/data", "9")
 			if err != nil || limit != tc.limit || listed != tc.listed {
 				t.Fatalf("= %d, %v, %v; want %d, %v", limit, listed, err, tc.limit, tc.listed)
@@ -149,7 +149,7 @@ func TestGetExt4ProjectHardLimitFailsOnAnUnreadableRow(t *testing.T) {
 		"control characters":    "#9 \x1b[31m " + strings.Repeat("x", 4096),
 	} {
 		t.Run(label, func(t *testing.T) {
-			withFakeRunner(t, &fakeRunner{fn: func(string, ...string) ([]byte, error) { return []byte(row + "\n"), nil }})
+			withFakeRunner(t, &fakeRunner{fn: func(string, ...string) ([]byte, error) { return []byte(row + "\n\n\n"), nil }})
 			_, _, err := GetExt4ProjectHardLimit("/data", "9")
 			if err == nil || !strings.Contains(err.Error(), "cannot read the hard limit of project 9") {
 				t.Fatalf("err = %v", err)
@@ -160,7 +160,7 @@ func TestGetExt4ProjectHardLimitFailsOnAnUnreadableRow(t *testing.T) {
 		})
 	}
 	// Other projects' rows are not this one's.
-	withFakeRunner(t, &fakeRunner{fn: func(string, ...string) ([]byte, error) { return []byte("vol -- 4\n9 -- 4\n#90 -- 4\n"), nil }})
+	withFakeRunner(t, &fakeRunner{fn: func(string, ...string) ([]byte, error) { return []byte("vol -- 4\n9 -- 4\n#90 -- 4\n\n\n"), nil }})
 	if _, listed, err := GetExt4ProjectHardLimit("/data", "9"); err != nil || listed {
 		t.Fatalf("listed = %v, err = %v", listed, err)
 	}
@@ -186,6 +186,14 @@ func TestGetExt4ProjectHardLimitReadsByIDWithUnusedProjects(t *testing.T) {
 	for _, call := range r.calls {
 		if got := call.name + " " + strings.Join(call.args, " "); got != "repquota -P -n -v /data" {
 			t.Errorf("argv = %q", got)
+		}
+	}
+	// Cut off after a row: exit 0, no message, no blank lines.
+	for _, cut := range []string{output[:strings.Index(output, "#1004")], strings.TrimSuffix(output, "\n\n"), ""} {
+		var toolErr *ToolError
+		withFakeRunner(t, &fakeRunner{fn: func(string, ...string) ([]byte, error) { return []byte(cut), nil }})
+		if _, _, err := GetExt4ProjectHardLimit("/data", "7"); !errors.As(err, &toolErr) {
+			t.Errorf("report cut off at %d bytes: err = %v", len(cut), err)
 		}
 	}
 	if _, _, err := GetExt4ProjectHardLimit("/da ta", "9"); err == nil || len(r.calls) != 3 {

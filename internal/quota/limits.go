@@ -61,8 +61,9 @@ func GetExt4Limits(basePath, projectsFile, projidFile string) (LimitReport, erro
 // omits a project that uses nothing although a limit is set, and with -n, so
 // every row is "#<id>" and the host's /etc/projid plays no part. listed is
 // false when the report has no row for the ID: it then has no limit and no
-// usage. A failure repquota states, or a row of the project whose hard limit
-// cannot be read, is an error: neither says there is no limit.
+// usage. A failure repquota states, a report that stops before its end, or a
+// row of the project whose hard limit cannot be read, is an error: none says
+// there is no limit.
 func GetExt4ProjectHardLimit(basePath, projectID string) (limit uint64, listed bool, err error) {
 	if err := validateQuotaArg("basePath", basePath); err != nil {
 		return 0, false, err
@@ -73,6 +74,12 @@ func GetExt4ProjectHardLimit(basePath, projectID string) (limit uint64, listed b
 	}
 	if err := repquotaReportError(output); err != nil {
 		return 0, false, err
+	}
+	// With -n rows are printed as they are read, and a scan the kernel fails
+	// part-way still exits 0 without a message; only a completed report goes on
+	// to print blank lines.
+	if !strings.HasSuffix(string(output), "\n\n") {
+		return 0, false, &ToolError{"repquota stopped before the end of the report"}
 	}
 	if err := unreadableExt4Row(output, projectID); err != nil {
 		return 0, false, err
