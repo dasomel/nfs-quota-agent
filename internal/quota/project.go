@@ -43,15 +43,13 @@ var ErrProjectConflict = errors.New("project identity conflict")
 var ErrRestoreFailed = errors.New("could not restore a mapping file from its backup")
 
 // Test seams of the backup: an error instead of writing, reading or restoring
-// it, and the directory sync after a rename or of any directory. Hooks rather
-// than replaceable file functions, which widen gosec's taint analysis to every
-// caller.
+// it, and the sync of the state directory. Hooks rather than replaceable file
+// functions, which widen gosec's taint analysis to every caller.
 var (
 	backupWriteFaultForTest = func(string) error { return nil }
 	backupReadFaultForTest  = func(string) error { return nil }
 	restoreFaultForTest     = func() error { return nil }
 	renameSyncForTest       = func(string) error { return nil }
-	dirSyncFaultForTest     = func(string) error { return nil }
 )
 
 var warnUnsyncableOnce sync.Once
@@ -103,28 +101,25 @@ func AddProject(path, projectName string, projectID uint32, projectsFile, projid
 		return err
 	}
 
-	// A writer killed between the rename that retired a .pending and the sync
-	// after it leaves one that a power loss brings back, and restoring it
-	// would drop the line added here (D4).
-	syncFirst := sync.OnceFunc(func() { syncBeforeAppend(stateDir) })
-
 	// Add to projid file: projectName:projectID
 	projidEntry := fmt.Sprintf("%s:%d\n", projectName, projectID)
-	if err := appendToFile(projidFile, projidEntry, projectName, syncFirst); err != nil {
+	if err := appendToFile(projidFile, projidEntry, projectName, stateDir); err != nil {
 		return err
 	}
 
 	// Add to projects file: projectID:path
 	projectsEntry := fmt.Sprintf("%d:%s\n", projectID, path)
-	if err := appendToFile(projectsFile, projectsEntry, strconv.FormatUint(uint64(projectID), 10), syncFirst); err != nil {
+	if err := appendToFile(projectsFile, projectsEntry, strconv.FormatUint(uint64(projectID), 10), stateDir); err != nil {
 		return err
 	}
 
 	return nil
 }
 
-// syncBeforeAppend makes the retiring of an earlier .pending durable. A
-// failure only warns: nothing shows that there was one.
+// syncBeforeAppend makes the retiring of an earlier .pending durable: a writer
+// killed between that rename and its sync leaves one that a power loss brings
+// back, and restoring it would drop the line about to be added (D4). A failure
+// only warns: nothing shows that there was one.
 func syncBeforeAppend(stateDir string) {
 	if stateDir == "" {
 		return
@@ -202,9 +197,9 @@ func checkProjectIdentityConflict(path, projectName string, projectID uint32, pr
 // conflict and returns an error wrapping ErrProjectConflict instead of
 // silently leaving the stale value in place.
 //
-// beforeAppend runs only if the line is going to be written. The caller holds
-// the mapping lock (D3).
-func appendToFile(filename, entry, searchKey string, beforeAppend ...func()) (err error) {
+// stateDir is synced first, only if the line is going to be written. The caller
+// holds the mapping lock (D3).
+func appendToFile(filename, entry, searchKey, stateDir string) (err error) {
 	// Read existing content
 	// #nosec G703 -- operator-configured mapping file
 	data, err := os.ReadFile(filename)
@@ -240,9 +235,7 @@ func appendToFile(filename, entry, searchKey string, beforeAppend ...func()) (er
 		entry = "\n" + entry
 	}
 
-	for _, f := range beforeAppend {
-		f()
-	}
+	syncBeforeAppend(stateDir)
 
 	// Append entry
 	// #nosec G703 -- operator-configured mapping file
@@ -487,7 +480,7 @@ func saveBackup(backupPath string, data []byte) error {
 	tmp := backupPath + ".tmp"
 	err := backupWriteFaultForTest(tmp)
 	if err == nil {
-		err = writeSynced(tmp, data, 0644, true)
+		err = writeContentSynced(tmp, data, 0644) // syncRenamed below covers the directory
 	}
 	if err == nil {
 		err = os.Rename(tmp, backupPath)
@@ -513,7 +506,7 @@ func syncRenamed(dir string) error {
 func syncOpened(d *os.File) error {
 	err := renameSyncForTest(d.Name())
 	if err == nil {
-		err = fsyncDir(d)
+		err = d.Sync()
 	}
 	return unlessUnsyncable(d.Name(), err)
 }
@@ -590,12 +583,14 @@ func previousPath(filename, stateDir string) string {
 // both the file and its containing directory before returning, so a nil
 // error means the bytes are durable rather than merely cached.
 func writeFileSynced(filename string, data []byte, perm os.FileMode) error {
-	return writeSynced(filename, data, perm, false)
+	if err := writeContentSynced(filename, data, perm); err != nil {
+		return err
+	}
+	return syncDir(filepath.Dir(filename))
 }
 
-// writeSynced is writeFileSynced that, for a file in the state directory,
-// passes over a directory that cannot be synced.
-func writeSynced(filename string, data []byte, perm os.FileMode, inStateDir bool) (err error) {
+// writeContentSynced is writeFileSynced without the sync of the directory.
+func writeContentSynced(filename string, data []byte, perm os.FileMode) (err error) {
 	// #nosec G703 -- a mapping file or its sidecar, both operator-configured
 	f, err := os.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
 	if err != nil {
@@ -611,15 +606,7 @@ func writeSynced(filename string, data []byte, perm os.FileMode, inStateDir bool
 	if _, err = f.Write(data); err != nil {
 		return err
 	}
-	if err = f.Sync(); err != nil {
-		return err
-	}
-	dir := filepath.Dir(filename)
-	err = syncDir(dir)
-	if inStateDir {
-		err = unlessUnsyncable(dir, err)
-	}
-	return err
+	return f.Sync()
 }
 
 // syncDir fsyncs a directory so that entries created or replaced within it
@@ -638,16 +625,8 @@ func syncDir(dir string) (err error) {
 		}
 	}()
 
-	err = fsyncDir(d)
+	err = d.Sync()
 	return err
-}
-
-// fsyncDir is the fsync of an open directory.
-func fsyncDir(d *os.File) error {
-	if err := dirSyncFaultForTest(d.Name()); err != nil {
-		return err
-	}
-	return d.Sync()
 }
 
 // isWellFormedProjectFile reports whether every non-blank, non-comment line

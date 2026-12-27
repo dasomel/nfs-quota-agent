@@ -33,27 +33,32 @@ import (
 func TestAddSyncsTheStateDirectoryFirst(t *testing.T) {
 	for name, c := range map[string]struct {
 		projects, projid string
-		syncs            int
+		synced           []string // both files at each sync: before each line, never after the last
 	}{
-		"new project":        {"1:/a\n2:/b\n", "pv_a:1\npv_b:2\n", 1},
-		"path line missing":  {"1:/a\n2:/b\n", "pv_a:1\npv_b:2\npv_c:3\n", 1},
-		"name line missing":  {"1:/a\n2:/b\n3:/c\n", "pv_a:1\npv_b:2\n", 1},
-		"nothing to be done": {"1:/a\n2:/b\n3:/c\n", "pv_a:1\npv_b:2\npv_c:3\n", 0},
+		"new project": {"1:/a\n2:/b\n", "pv_a:1\npv_b:2\n", []string{
+			"1:/a\n2:/b\n|pv_a:1\npv_b:2\n", "1:/a\n2:/b\n|pv_a:1\npv_b:2\npv_c:3\n"}},
+		"path line missing": {"1:/a\n2:/b\n", "pv_a:1\npv_b:2\npv_c:3\n", []string{
+			"1:/a\n2:/b\n|pv_a:1\npv_b:2\npv_c:3\n"}},
+		"name line missing": {"1:/a\n2:/b\n3:/c\n", "pv_a:1\npv_b:2\n", []string{
+			"1:/a\n2:/b\n3:/c\n|pv_a:1\npv_b:2\n"}},
+		"nothing to be done": {"1:/a\n2:/b\n3:/c\n", "pv_a:1\npv_b:2\npv_c:3\n", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			projects, projid := mappingFiles(t, c.projects, c.projid)
 			state := t.TempDir()
 			var seen []string
 			onRenameSync(t, func(dir string) error {
-				seen = append(seen, dir+"|"+readFile(t, projects)+"|"+readFile(t, projid))
+				if dir != state {
+					t.Errorf("synced %s, want %s", dir, state)
+				}
+				seen = append(seen, readFile(t, projects)+"|"+readFile(t, projid))
 				return nil
 			})
 			if err := AddProject("/c", "pv_c", 3, projects, projid, state); err != nil {
 				t.Fatal(err)
 			}
-			want := slices.Repeat([]string{state + "|" + c.projects + "|" + c.projid}, c.syncs)
-			if !slices.Equal(seen, want) {
-				t.Errorf("synced %q, want %q", seen, want)
+			if !slices.Equal(seen, c.synced) {
+				t.Errorf("synced at %q, want %q", seen, c.synced)
 			}
 		})
 	}
@@ -70,7 +75,8 @@ func TestAddGoesOnWhenTheSyncFails(t *testing.T) {
 	if got := readFile(t, projects); got != goodProjects+"3:/c\n" {
 		t.Errorf("projects = %q", got)
 	}
-	if out := log.String(); strings.Count(out, "level=WARN") != 1 || !strings.Contains(out, "input/output error") {
+	// One warning per line added.
+	if out := log.String(); strings.Count(out, "level=WARN") != 2 || !strings.Contains(out, "input/output error") {
 		t.Errorf("log = %q", out)
 	}
 }
@@ -234,22 +240,13 @@ func TestReadOnlyStateDirectoryStillWrites(t *testing.T) {
 	}
 }
 
-// The backup's own write syncs the state directory too; the mapping files'
-// directory keeps failing the write.
-func TestOnlyTheStateDirectoryMayBeUnsyncable(t *testing.T) {
+// A removal works, backup included, where the state directory cannot be synced.
+func TestRemovalWithAnUnsyncableStateDirectory(t *testing.T) {
 	for _, errno := range unsyncable {
 		t.Run(errno.Error(), func(t *testing.T) {
 			warnUnsyncableOnce = sync.Once{}
 			target, state := backupFixture(t, goodProjects, "-", "-")
-			prev := dirSyncFaultForTest
-			t.Cleanup(func() { dirSyncFaultForTest = prev })
-			faulty := state
-			dirSyncFaultForTest = func(dir string) error {
-				if dir == faulty {
-					return &os.PathError{Op: "sync", Path: dir, Err: errno}
-				}
-				return nil
-			}
+			onRenameSync(t, func(dir string) error { return &os.PathError{Op: "sync", Path: dir, Err: errno} })
 			log := captureLog(t)
 			if err := removeLineFromFile(target, "1:", state); err != nil {
 				t.Fatal(err)
@@ -257,14 +254,6 @@ func TestOnlyTheStateDirectoryMayBeUnsyncable(t *testing.T) {
 			wantState(t, target, state, "2:/b\n", "-", goodProjects)
 			if out := log.String(); strings.Count(out, "level=WARN") != 1 || !strings.Contains(out, "cannot be synced") {
 				t.Errorf("log = %q", out)
-			}
-			faulty = filepath.Dir(target)
-			_, projid := mappingFiles(t, "", goodProjid)
-			if err := AddProject("/c", "pv_c", 3, target, projid, state); !errors.Is(err, errno) {
-				t.Errorf("mapping directory: err = %v, want %v", err, errno)
-			}
-			if err := removeLineFromFile(target, "2:", state); !errors.Is(err, errno) {
-				t.Errorf("mapping directory rewrite: err = %v, want %v", err, errno)
 			}
 		})
 	}

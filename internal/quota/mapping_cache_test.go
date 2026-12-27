@@ -125,7 +125,7 @@ func TestMappingCache_InvalidationAfterPackageWrites(t *testing.T) {
 	}
 
 	// 2. appendToFile invalidation
-	if err := appendToFile(f, "200:/export/pvc-2\n", "200"); err != nil {
+	if err := appendToFile(f, "200:/export/pvc-2\n", "200", ""); err != nil {
 		t.Fatalf("appendToFile failed: %v", err)
 	}
 
@@ -366,7 +366,7 @@ func TestMappingCache_ConcurrentRace(t *testing.T) {
 			for j := 0; j < iterations/5; j++ {
 				entry := fmt.Sprintf("%d:/export/pvc-%d-%d\n", 1000+workerID*100+j, workerID, j)
 				key := fmt.Sprintf("%d", 1000+workerID*100+j)
-				_ = appendToFile(f, entry, key)
+				_ = appendToFile(f, entry, key, "")
 			}
 		}()
 	}

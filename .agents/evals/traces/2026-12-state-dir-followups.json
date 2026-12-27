@@ -9,9 +9,14 @@
       "README-ko.md",
       "README.md",
       "docs/cncf-readiness-draft.md",
+      "internal/quota/helpers_test.go",
       "internal/quota/lock.go",
+      "internal/quota/lock_test.go",
+      "internal/quota/mapping_cache_test.go",
       "internal/quota/pending_test.go",
       "internal/quota/project.go",
+      "internal/quota/project_test.go",
+      "internal/quota/retire_test.go",
       "internal/quota/statedir_test.go"
     ]
   },
@@ -29,7 +34,7 @@
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "AddProject syncs the state directory once before appending a new line; unsupported directory fsync of the state directory is warned about once and passed over; the earlier backup takes the first free of 100 names; lock, recovery and upgrade documentation corrected."
+      "summary": "AddProject syncs the state directory before appending each new line; unsupported directory fsync of the state directory is warned about once and passed over; the earlier backup takes the first free of 100 names; lock, recovery and upgrade documentation corrected."
     },
     {
       "id": "e4",
