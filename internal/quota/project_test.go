@@ -326,7 +326,7 @@ func TestRemoveLineFromFile_MissingFile(t *testing.T) {
 	}
 }
 
-func TestRemoveLineFromFile_LeavesRecoverableBackupInStateDir(t *testing.T) {
+func TestRemoveLineFromFile_KeepsPreviousCopyInStateDir(t *testing.T) {
 	dir := t.TempDir()
 	stateDir := filepath.Join(t.TempDir(), "state") // does not exist yet: MkdirAll must create it
 	f := filepath.Join(dir, "file")
@@ -339,10 +339,10 @@ func TestRemoveLineFromFile_LeavesRecoverableBackupInStateDir(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	backupPath := filepath.Join(stateDir, "file.bak")
+	backupPath := filepath.Join(stateDir, "file.prev")
 	backup, err := os.ReadFile(backupPath)
 	if err != nil {
-		t.Fatalf("expected backup sidecar to exist under stateDir: %v", err)
+		t.Fatalf("expected previous copy to exist under stateDir: %v", err)
 	}
 	if string(backup) != original {
 		t.Errorf("expected backup to hold pre-rewrite contents %q, got %q", original, string(backup))
@@ -360,7 +360,7 @@ func TestRemoveLineFromFile_BackupDoesNotAccumulate(t *testing.T) {
 	dir := t.TempDir()
 	stateDir := t.TempDir()
 	f := filepath.Join(dir, "file")
-	backupPath := filepath.Join(stateDir, "file.bak")
+	backupPath := filepath.Join(stateDir, "file.prev")
 	if err := os.WriteFile(f, []byte("100:/data\n200:/other\n"), 0644); err != nil {
 		t.Fatalf("setup failed: %v", err)
 	}

@@ -618,7 +618,7 @@ python3 /tmp/nfs-quota-agent-verify/hack/verify-release.py \
 | `--ui-addr` | `:8080` | 웹 UI 리슨 주소 |
 | `--enable-audit` | `false` | 감사 로깅 활성화 |
 | `--audit-log-path` | `/var/log/nfs-quota-agent/audit.log` | 감사 로그 파일 경로 |
-| `--state-dir` | `/var/lib/nfs-quota-agent` | `/etc/projects`와 `/etc/projid`의 잠금 파일 및 크래시 복구용 백업을 두는 호스트 디렉토리 (비어 있으면 둘 다 비활성화) |
+| `--state-dir` | `/var/lib/nfs-quota-agent` | `/etc/projects`와 `/etc/projid`의 잠금 파일과 크래시 복구용 백업([마지막으로 다시 쓰기 전의 사본](#매핑-파일-다시-쓰기-되돌리기) 포함)을 두는 호스트 디렉토리 (비어 있으면 둘 다 비활성화) |
 | `--enable-auto-cleanup` | `false` | 고아 디렉토리 자동 정리 활성화 |
 | `--cleanup-interval` | `1h` | 정리 실행 주기 |
 | `--orphan-grace-period` | `24h` | 삭제 전 유예 기간 |
@@ -785,7 +785,7 @@ volumes:
 | `dev` | `/dev` | Directory | 쿼타 명령을 위한 블록 디바이스 접근 |
 | `etc-projects` | `/etc/projects` | FileOrCreate | 프로젝트 ID와 경로 매핑 파일 |
 | `etc-projid` | `/etc/projid` | FileOrCreate | 프로젝트 이름과 ID 매핑 파일 |
-| `state` | `/var/lib/nfs-quota-agent` | DirectoryOrCreate | 위 두 파일의 백업과 사용량 히스토리 |
+| `state` | `/var/lib/nfs-quota-agent` | DirectoryOrCreate | 위 두 파일의 잠금과 [백업](#매핑-파일-다시-쓰기-되돌리기), 사용량 히스토리 |
 
 Helm 차트는 이러한 마운트를 자동으로 구성합니다. 수동 배포 시:
 
@@ -1006,7 +1006,7 @@ kubectl exec -it -n nfs-quota-agent ds/nfs-quota-agent -- /nfs-quota-agent clean
 |---|---|---|
 | `--projects-file`, `--projid-file` | `/etc/projects`, `/etc/projid` | 에이전트가 쓰는 파일. 이전 릴리스가 읽던 `<path>/projects`, `<path>/projid`는 더 이상 읽지 않으며, 존재하고 내용이 다르면 경고합니다. 두 파일은 반드시 있어야 하며, 없으면 드라이런도 오류로 중단합니다 |
 | `--audit-log` | 비어 있음(기록 안 함) | 삭제와 실패를 reason `cleanup_command`인 `DELETE` 항목으로 기록합니다. 남은 이름 줄은 reason `cleanup_leftover`입니다(리밋을 해제하지 않았습니다). `audit.enabled`라면 `/var/log/nfs-quota-agent/audit.log` |
-| `--state-dir` | `/var/lib/nfs-quota-agent` | 매핑 파일의 잠금과 다시 쓰기 전 백업. 에이전트와 같은 디렉토리여야 함(호스트에서는 chart의 `state.hostPath`). 비어 있으면 둘 다 비활성화 |
+| `--state-dir` | `/var/lib/nfs-quota-agent` | 매핑 파일의 잠금과 다시 쓰기 전 [백업](#매핑-파일-다시-쓰기-되돌리기). 에이전트와 같은 디렉토리여야 함(호스트에서는 chart의 `state.hostPath`). 비어 있으면 둘 다 비활성화 |
 | `--allow-empty-pv-list` | 꺼짐 | 클러스터에 이 export의 PV가 정말 없을 때: PV 목록이 비었거나 이 export의 것이 없어도 삭제합니다(아래 참고) |
 
 다음을 모두 만족하는 프로젝트만 삭제하고, 아니면 건너뜁니다.
@@ -1055,6 +1055,12 @@ PROJECT_ID   PROJECT_NAME                        LIMIT        PATH
 Dry-run mode: No changes made.
 Run with --dry-run=false to remove orphaned quotas. Directories are not deleted.
 ```
+
+#### 매핑 파일 다시 쓰기 되돌리기
+
+`/etc/projects`나 `/etc/projid`에서 줄을 지우기 전에 파일을 상태 디렉토리에 `projects.bak` 또는 `projid.bak`으로 저장하고, 다시 쓴 내용이 디스크에 기록되면 `projects.prev` 또는 `projid.prev`로 이름을 바꿉니다. 따라서 `.bak`이 있다는 것은 다시 쓰기가 끝나지 않았다는 뜻입니다. 에이전트는 시작할 때 비어 있거나 형식이 깨진 파일을 `.bak`에서 복구하고, 정상 파일 옆에 남은 `.bak`은 `.prev`로 바꿉니다. `.prev`는 자동으로 복구하지 않습니다. `.bak` 없이 형식이 깨진 파일은 그대로 두고 에러 로그를 남깁니다. 이전 릴리스가 비워진 파일 옆에 남긴 `.bak`은 한 번 복구됩니다.
+
+마지막 다시 쓰기를 직접 되돌리려면, 에이전트와 `cleanup`이 쓰지 않는 동안 NFS 서버에서 두 파일을 비교한 뒤 제자리에 덮어씁니다(`cp /var/lib/nfs-quota-agent/projects.prev /etc/projects`. 파일이 파드에 bind mount되어 있으므로 `mv`는 쓰지 마십시오). 그 다시 쓰기 이후에 추가된 줄은 `.prev`에 없으므로 다시 넣어야 합니다. 줄을 지울 때마다 `.prev`를 덮어쓰므로 각 파일의 마지막 다시 쓰기만 되돌릴 수 있습니다.
 
 ### 웹 UI 대시보드
 

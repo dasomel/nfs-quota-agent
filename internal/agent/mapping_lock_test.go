@@ -100,7 +100,7 @@ func TestRun_FailsWhileTheMappingFilesAreLocked(t *testing.T) {
 				t.Fatal(err)
 			}
 			wantFiles(t, good)
-			wantFiles(t, map[string]string{backup: good[path]})
+			wantFiles(t, map[string]string{filepath.Join(a.stateDir, truncated+".prev"): good[path]})
 		})
 	}
 }

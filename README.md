@@ -633,7 +633,7 @@ already-packaged chart — `IMAGE_REF=... CHART_TGZ=...`).
 | `--ui-addr` | `:8080` | Web UI listen address |
 | `--enable-audit` | `false` | Enable audit logging |
 | `--audit-log-path` | `/var/log/nfs-quota-agent/audit.log` | Audit log file path |
-| `--state-dir` | `/var/lib/nfs-quota-agent` | Host-backed directory for the lock and crash-recovery backups of `/etc/projects` and `/etc/projid` (empty disables both) |
+| `--state-dir` | `/var/lib/nfs-quota-agent` | Host-backed directory for the lock and crash-recovery backups of `/etc/projects` and `/etc/projid`, including the [copy from before the last rewrite](#undoing-a-mapping-file-rewrite) (empty disables both) |
 | `--enable-auto-cleanup` | `false` | Enable automatic orphan directory cleanup |
 | `--cleanup-interval` | `1h` | Interval between cleanup runs |
 | `--orphan-grace-period` | `24h` | Grace period before deleting orphans |
@@ -800,7 +800,7 @@ The agent requires specific volume mounts and host access to execute quota comma
 | `dev` | `/dev` | Directory | Access to block devices for quota commands |
 | `etc-projects` | `/etc/projects` | FileOrCreate | Project ID to path mapping file |
 | `etc-projid` | `/etc/projid` | FileOrCreate | Project name to ID mapping file |
-| `state` | `/var/lib/nfs-quota-agent` | DirectoryOrCreate | Backups of the two files above, and usage history |
+| `state` | `/var/lib/nfs-quota-agent` | DirectoryOrCreate | Lock and [backups](#undoing-a-mapping-file-rewrite) of the two files above, and usage history |
 
 The Helm chart automatically configures these mounts. For manual deployment:
 
@@ -1021,7 +1021,7 @@ kubectl exec -it -n nfs-quota-agent ds/nfs-quota-agent -- /nfs-quota-agent clean
 |---|---|---|
 | `--projects-file`, `--projid-file` | `/etc/projects`, `/etc/projid` | The files the agent writes. `<path>/projects` and `<path>/projid`, read by earlier releases, are no longer read; a warning names them if they exist and differ. Both files must exist, or the command stops with an error (dry run too) |
 | `--audit-log` | empty (not recorded) | Each removal, or failure, as a `DELETE` entry with reason `cleanup_command`, or `cleanup_leftover` for a leftover name line (no limit was lifted). With `audit.enabled`, use `/var/log/nfs-quota-agent/audit.log` |
-| `--state-dir` | `/var/lib/nfs-quota-agent` | Lock and pre-rewrite backup of the mapping files; must be the agent's (on the host: the chart's `state.hostPath`); empty disables both |
+| `--state-dir` | `/var/lib/nfs-quota-agent` | Lock and pre-rewrite [backup](#undoing-a-mapping-file-rewrite) of the mapping files; must be the agent's (on the host: the chart's `state.hostPath`); empty disables both |
 | `--allow-empty-pv-list` | off | The cluster really has no PVs on this export: remove although the PV list is empty or shows none of this export (see below) |
 
 A project is removed only if all of this holds, otherwise it is skipped:
@@ -1070,6 +1070,12 @@ PROJECT_ID   PROJECT_NAME                        LIMIT        PATH
 Dry-run mode: No changes made.
 Run with --dry-run=false to remove orphaned quotas. Directories are not deleted.
 ```
+
+#### Undoing a mapping file rewrite
+
+Before a line is removed from `/etc/projects` or `/etc/projid`, the file is saved in the state directory as `projects.bak` or `projid.bak`, and renamed to `projects.prev` or `projid.prev` once the rewrite is on disk. A `.bak` therefore means a rewrite that did not finish: at start the agent restores an empty or malformed file from it, and renames a `.bak` next to a well-formed file to `.prev`. A `.prev` is never restored automatically; a malformed file without a `.bak` is left as it is and logged as an error. A `.bak` left by an earlier release next to an emptied file is restored once.
+
+To undo the last rewrite by hand, on the NFS server and while neither the agent nor `cleanup` is writing: compare the two files, then copy over in place (`cp /var/lib/nfs-quota-agent/projects.prev /etc/projects`, never `mv`: the file is bind-mounted into the pod). Lines added since that rewrite are not in `.prev`, so add them back. Each removal overwrites `.prev`, so it covers only the last rewrite of that file.
 
 ### Web UI Dashboard
 
