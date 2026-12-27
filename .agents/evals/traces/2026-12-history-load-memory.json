@@ -1,0 +1,63 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-history-load-memory",
+  "task": "Issue #355: the first start after an upgrade reads the old history.json whole, which can exceed the chart's 128Mi memory limit before the file is converted.",
+  "changeContext": {
+    "paths": [
+      "internal/history/**",
+      "docs/**"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Production change in internal/history load only (persist.go and the new decode.go), with tests and docs/feature-guide in English and Korean. The written file format, save, charts, dependencies, internal/quota and RBAC are unchanged."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Measured 2026-12-27 in a throwaway colima VM (Linux 6.8.0-117 aarch64), real agent binaries for linux/arm64 in a privileged container with --memory 128m --memory-swap 128m --cpus 0.1, an XFS prjquota loop mount, a fake API with 19 PVs, page cache dropped before each run, three runs each. v0.7.0 reading a generated old file of 100000 entries was OOM-killed in 2 of 3 runs at 22.4 MB and 3 of 3 at 29.8 MB. main 0cb9d58 was not killed; agent VmHWM was 82, 85, 85 MiB at 22.4 MB, 94, 106, 93 MiB at 29.8 MB, and 70, 70, 69 MiB with a version 2 file of 399600 samples in 720 paths (15.5 MB). The allocation test against the previous persist.go allocated 36740704 bytes (72837296 under the race detector) for a 16644013-byte file.",
+      "evidence": [
+        "artifact:internal/history/bounds_test.go"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "load decodes the file one sample at a time with encoding/json Decoder tokens into the compact series, for both layouts. With the fix in the same setup, three runs each at 128m and two each at 96m, none was OOM-killed. At 128m the agent VmHWM was 29, 29, 30 MiB (22.4 MB old file), 29, 29, 30 MiB (29.8 MB old file) and 46, 48, 47 MiB (399600 samples); cgroup memory.peak, which includes page cache, was 59, 58, 59, then 66, 66, 66, then 84, 86, 85 MiB.",
+      "evidence": [
+        "artifact:internal/history/decode.go",
+        "artifact:internal/history/persist.go"
+      ]
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "make fmt-check vet, GOOS=linux go vet, go test -race -count=1 over ./internal/... and ./cmd/... and golangci-lint pass. New tests compare the store after load with a json.Unmarshal reference on valid, damaged, truncated and every single-byte-mutated variant of a mixed file, and cover the size bound, a read error and allocations. In the first full race run the allocation test itself failed (31923832 bytes); it was rewritten to separate file bytes from samples, and history and agent were run again. The other packages did not change after that full run.",
+      "scope": "Unit tests with temporary files and stubs on macOS; memory measured in a Linux VM with generated history files and a fake API. Not measured on the reporting cluster or with its real file.",
+      "evidence": [
+        "test:go-test-race-internal-cmd"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The old file is read as a stream and, in the measured cases, the agent fits the 128Mi limit with a margin. Not measured on the reporting cluster.",
+      "evidence": [
+        "test:go-test-race-internal-cmd"
+      ]
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "The change is complete on branch fix/history-load-memory within the stated verification scope; releasing it is the owner's decision.",
+      "evidence": [
+        "artifact:internal/history/decode.go"
+      ]
+    }
+  ]
+}

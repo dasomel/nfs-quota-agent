@@ -18,12 +18,18 @@ package history
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"reflect"
+	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -233,5 +239,220 @@ func TestSaveSyncsBeforeAndAfterTheRename(t *testing.T) {
 	s.syncFile = func(*os.File) error { return errors.New("injected") }
 	if err := s.Record(usagesOf(1, 2)); err == nil || slices.Contains(ops, "rename") {
 		t.Errorf("err = %v, ops = %q: renamed an unsynced file", err, ops)
+	}
+}
+
+// loadByUnmarshal is what load did before it decoded the file as a stream: the
+// whole file through json.Unmarshal. ok is false where the file was set aside.
+func loadByUnmarshal(raw []byte) (series map[string][]point, ok bool) {
+	var data struct {
+		Version int `json:"version"`
+		Series  []struct {
+			Path   string      `json:"path"`
+			Points [][3]uint64 `json:"points"`
+		} `json:"series"`
+		Data
+	}
+	if json.Unmarshal(raw, &data) != nil || data.Version > fileVersion {
+		return nil, false
+	}
+	series = map[string][]point{}
+	for _, e := range data.Entries {
+		series[e.Path] = append(series[e.Path], point{ms: e.Timestamp.UnixMilli(), used: e.Used, quota: e.Quota})
+	}
+	for _, s := range data.Series {
+		for _, p := range s.Points {
+			series[s.Path] = append(series[s.Path], point{ms: int64(p[0]), used: p[1], quota: p[2]}) //nolint:gosec // as load
+		}
+	}
+	for _, points := range series {
+		slices.SortStableFunc(points, comparePoints)
+	}
+	return series, true
+}
+
+// assertLoadsAsBefore writes raw as the history file and compares the store
+// with loadByUnmarshal: the same samples, or none and the file set aside whole.
+func assertLoadsAsBefore(t *testing.T, path string, raw []byte) {
+	t.Helper()
+	if err := os.WriteFile(path, raw, 0o600); err != nil { //nolint:gosec // a path in t.TempDir
+		t.Fatal(err)
+	}
+	s, err := NewStore(path, tick, 30*day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, ok := loadByUnmarshal(raw)
+	total := 0
+	for _, points := range want {
+		total += len(points)
+	}
+	if s.unloaded || s.total != total {
+		t.Errorf("%.200q: unloaded %v, %d samples, want %d", raw, s.unloaded, s.total, total)
+	}
+	if len(s.series) != len(want) || (len(want) > 0 && !reflect.DeepEqual(s.series, want)) {
+		t.Errorf("%.200q:\n got %v\nwant %v", raw, s.series, want)
+	}
+	copies, err := filepath.Glob(path + ".unreadable.*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok {
+		if len(copies) != 0 {
+			t.Errorf("%.200q: set aside", raw)
+		}
+		return
+	}
+	if len(copies) != 1 {
+		t.Fatalf("%.200q: %d files set aside, want 1", raw, len(copies))
+	}
+	kept, err := os.ReadFile(filepath.Clean(copies[0]))
+	if err != nil || !bytes.Equal(kept, raw) {
+		t.Errorf("%.200q: copy = %q, %v", raw, kept, err)
+	}
+	if err := os.Remove(copies[0]); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func quietLogs(t *testing.T) {
+	t.Helper()
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+}
+
+// Both layouts in one file, with equal timestamps so that the order shows.
+const mixedFile = `{"version":2,"series":[{"path":"/a","points":[[5000,1,2],[1000,3,4]]},{"points":[[1000,5,6]],"path":"/b"}],` +
+	`"entries":[{"timestamp":"1970-01-01T00:00:01Z","path":"/a","dirName":"a","used":7,"quota":8,"usedPct":87.5},` +
+	`{"timestamp":"1970-01-01T09:00:05+09:00","path":"/c","used":9}]}`
+
+func TestLoadEqualsUnmarshal(t *testing.T) {
+	quietLogs(t)
+	v070, err := os.ReadFile("testdata/history-v0.7.0.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const series = `"series":[{"path":"/a","points":[[1000,1,2]]}]`
+	const entry = `{"timestamp":"1970-01-01T00:00:01Z","path":"/a","used":1}`
+	files := []string{
+		string(v070), mixedFile,
+		// Key order, case, unknown and repeated keys.
+		`{` + series + `,"version":2}`,
+		`{` + series + `,"version":3}`,
+		`{"version":3,` + series + `}`,
+		`{"Version":3}`, "{\"\u017feries\":[{\"PATH\":\"/a\",\"Points\":[[1,2,3]]}]}", `{"ver_sion":9}`,
+		`{"x":{"y":[1,{"z":null}]},"series":[{"x":[[]],"path":"/a","points":[[1,2,3]]}],"z":"}"}`,
+		`{"version":9,"version":2,` + series + `}`,
+		`{` + series + `,"series":[{"path":"/b","points":[[2,3,4]]}]}`,
+		`{` + series + `,"series":null}`,
+		`{"entries":[` + entry + `],"entries":[]}`,
+		`{"entries":[` + entry + `],"entries":[` + entry + `]}`,
+		`{"series":[{"path":"/x","path":"/a","points":[[1,2,3]],"points":[[4,5,6]]}]}`,
+		`{"series":[{"path":"/a","points":[[1,2,3]]},{"path":"/a","points":[[1,4,5]]}]}`,
+		// null, empty, short and long.
+		`null`, `{}`, " {} \n\t", `{"version":null,"series":null,"entries":null}`,
+		`{"series":[null,{},{"path":null,"points":null},{"path":"/a","points":[]}]}`,
+		`{"series":[{"path":"/a","points":[null,[],[1],[1,2,3,4]]}]}`,
+		`{"entries":[null,{}]}`, `{"version":-1}`,
+		// Trailing data, wrong types, nothing at all.
+		``, ` `, `{}x`, `{}{}`, `{}]`, `{},`, `null null`, `[]`, `1`, `"a"`, `true`,
+		`{"version":"2"}`, `{"version":2.5}`, `{"entries":{}}`, `{"series":{}}`, `{"series":[1]}`,
+		`{"series":[{"path":5}]}`, `{"series":[{"points":{}}]}`, `{"series":[{"points":[[-1,0,0]]}]}`,
+		`{"entries":[{"used":-1}]}`, `{"entries":[{"timestamp":"yesterday"}]}`, `{"entries":[[]]}`,
+		`{"x":[1,]}`, `{"version":2,}`, `{"series":[,]}`, "\ufeff{}",
+		`{"x":` + strings.Repeat("[", 20000) + strings.Repeat("]", 20000) + `}`,
+	}
+	path := filepath.Join(t.TempDir(), "history.json")
+	for _, f := range files {
+		assertLoadsAsBefore(t, path, []byte(f))
+	}
+	// Cut off anywhere, and with any one byte damaged.
+	for i := range len(mixedFile) {
+		assertLoadsAsBefore(t, path, []byte(mixedFile[:i]))
+		for _, c := range []byte("\"{}[],:0x \x00\xff") {
+			damaged := []byte(mixedFile)
+			damaged[i] = c
+			assertLoadsAsBefore(t, path, damaged)
+		}
+		if t.Failed() {
+			t.Fatalf("stopped at byte %d", i)
+		}
+	}
+}
+
+func TestLoadTooLargeIsSetAside(t *testing.T) {
+	quietLogs(t)
+	path := filepath.Join(t.TempDir(), "history.json")
+	if err := os.WriteFile(path, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(path, maxFileBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewStore(path, tick, 30*day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copies, err := filepath.Glob(path + ".unreadable.*")
+	if err != nil || len(copies) != 1 || s.unloaded || s.total != 0 {
+		t.Fatalf("copies %v, %v; unloaded %v, %d samples", copies, err, s.unloaded, s.total)
+	}
+	if info, err := os.Stat(copies[0]); err != nil || info.Size() != maxFileBytes+1 {
+		t.Errorf("copy: %v, %v", info, err)
+	}
+}
+
+// A directory opens but cannot be read: not a matter of its content.
+func TestLoadReadErrorLeavesTheFile(t *testing.T) {
+	quietLogs(t)
+	path := filepath.Join(t.TempDir(), "history.json")
+	if err := os.Mkdir(path, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewStore(path, tick, 30*day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(path); err != nil || !info.IsDir() || !s.unloaded {
+		t.Errorf("after load: %v, %v, unloaded %v", info, err, s.unloaded)
+	}
+}
+
+// Loading takes memory for the samples, not for the bytes of the file. The
+// padding is what tells the two apart: a load that holds the file allocates
+// more than its size whatever it does next, one that streams only a fraction.
+func TestLoadAllocations(t *testing.T) {
+	quietLogs(t)
+	const n = 2_000
+	padding := strings.Repeat(" ", 8<<10)
+	var file strings.Builder
+	file.WriteString(`{"entries":[`)
+	for i := range n {
+		if i > 0 {
+			file.WriteByte(',')
+		}
+		_, _ = fmt.Fprintf(&file, `%s{"timestamp":%q,"path":"/export/pvc-%02d","dirName":"pvc","used":%d,"quota":10737418240,"usedPct":12.5}`,
+			padding, time.Unix(int64(1_767_225_600+i*16), 0).UTC().Format(time.RFC3339), i%19, 1_000_000_000+i)
+	}
+	file.WriteString(`]}`)
+	s, _ := newClockStore(t, 30*day)
+	if err := os.WriteFile(s.filePath, []byte(file.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	if err := s.load(); err != nil {
+		t.Fatal(err)
+	}
+	runtime.ReadMemStats(&after)
+	if s.total != n {
+		t.Fatalf("%d samples loaded, want %d", s.total, n)
+	}
+	allocated := after.TotalAlloc - before.TotalAlloc
+	t.Logf("%d bytes allocated for a file of %d", allocated, file.Len())
+	if limit := uint64(file.Len()) / 2; allocated > limit {
+		t.Errorf("%d bytes allocated, more than %d", allocated, limit)
 	}
 }
