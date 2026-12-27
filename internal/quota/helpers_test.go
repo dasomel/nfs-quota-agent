@@ -45,10 +45,8 @@ func fileContains(t *testing.T, filename, substr string) bool {
 // makeDirWithSubdir creates root with one nested subdirectory, used to
 // exercise filepath.WalkDir fallback paths.
 func makeDirWithSubdir(root string) error {
-	// #nosec G703 -- test temp dir
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return err
 	}
-	// #nosec G703 -- test temp dir
 	return os.MkdirAll(root+"/sub", 0o755)
 }

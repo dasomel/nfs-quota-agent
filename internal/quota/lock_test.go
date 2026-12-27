@@ -238,7 +238,6 @@ func TestWritersGiveUpOnAHeldLock(t *testing.T) {
 
 func writeString(t *testing.T, path, content string) {
 	t.Helper()
-	// #nosec G703 -- test temp dir
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}

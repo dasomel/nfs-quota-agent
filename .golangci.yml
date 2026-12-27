@@ -26,7 +26,7 @@ linters:
       - path: internal/quota/runner\.go
         linters:
           - gosec
-        text: 'G204:'
+        text: 'G(204|702):'
       # Completion test executes the compiled test binary (os.Args[0]) to test failure
       # handling under a separate subprocess.
       - path: internal/completion/completion_test\.go
@@ -69,11 +69,13 @@ linters:
         linters:
           - gosec
         text: 'G104:'
-      # Test fixtures reading temporary test files via path variables.
+      # Test fixtures reading and writing temporary test files via path variables.
+      # G702 above and G703 are the taint-analysis twins of G204 and G304; they
+      # report a varying subset of these lines from run to run on the same code.
       - path: _test\.go
         linters:
           - gosec
-        text: 'G304:'
+        text: 'G(304|703):'
       # Test cleanup (logger.Close, os.RemoveAll, etc.) errors in tests do not affect test outcome.
       - path: _test\.go
         linters:
