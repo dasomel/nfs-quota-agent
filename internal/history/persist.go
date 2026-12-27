@@ -40,18 +40,7 @@ const (
 	maxUnreadable = 3
 )
 
-// fileData reads both formats: Series is version 2, Entries is v0.7.0's.
-type fileData struct {
-	Version int          `json:"version"`
-	Series  []fileSeries `json:"series"`
-	Data
-}
-
-type fileSeries struct {
-	Path string `json:"path"`
-	// Points are [unix milliseconds, used bytes, quota bytes].
-	Points [][3]uint64 `json:"points"`
-}
+var errTooLarge = fmt.Errorf("larger than %d bytes", maxFileBytes)
 
 // load reads history from file. A file that cannot be understood is set aside,
 // so that the next save does not destroy it. It leaves unloaded set if the file
@@ -68,19 +57,23 @@ func (h *Store) load() error {
 	}
 	defer func() { _ = file.Close() }()
 
-	raw, err := io.ReadAll(io.LimitReader(file, maxFileBytes+1))
-	if err != nil {
-		return err
+	// A file that is too large is not decoded at all.
+	if info, err := file.Stat(); err == nil && info.Mode().IsRegular() && info.Size() > maxFileBytes {
+		return h.setAside(errTooLarge)
 	}
-	var data fileData
+	limited := &io.LimitedReader{R: file, N: maxFileBytes + 1}
+	reader := &errorReader{r: limited}
+	version, series, err := decodeFile(reader)
+	// The rest is read whatever the content was: a file that cannot be read to
+	// its end is left in place (D9), not set aside.
+	_, _ = io.Copy(io.Discard, reader)
 	switch {
-	case len(raw) > maxFileBytes:
-		err = fmt.Errorf("larger than %d bytes", maxFileBytes)
-	default:
-		err = json.Unmarshal(raw, &data)
-		if err == nil && data.Version > fileVersion {
-			err = fmt.Errorf("unknown format version %d", data.Version)
-		}
+	case reader.err != nil:
+		return reader.err
+	case limited.N <= 0:
+		err = errTooLarge
+	case err == nil && version > fileVersion:
+		err = fmt.Errorf("unknown format version %d", version)
 	}
 	if err != nil {
 		return h.setAside(err)
@@ -90,14 +83,7 @@ func (h *Store) load() error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	for _, e := range data.Entries {
-		h.series[e.Path] = append(h.series[e.Path], point{ms: e.Timestamp.UnixMilli(), used: e.Used, quota: e.Quota})
-	}
-	for _, s := range data.Series {
-		for _, p := range s.Points {
-			h.series[s.Path] = append(h.series[s.Path], point{ms: int64(p[0]), used: p[1], quota: p[2]}) //nolint:gosec // a wrapped value is pruned as too old
-		}
-	}
+	h.series = series
 	h.total = 0
 	for _, points := range h.series {
 		slices.SortStableFunc(points, comparePoints)
@@ -106,6 +92,20 @@ func (h *Store) load() error {
 
 	slog.Info("Loaded history data", "entries", h.total)
 	return nil
+}
+
+// errorReader keeps the first read error, which the decoder's error would hide.
+type errorReader struct {
+	r   io.Reader
+	err error
+}
+
+func (e *errorReader) Read(p []byte) (int, error) {
+	n, err := e.r.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) && e.err == nil {
+		e.err = err
+	}
+	return n, err
 }
 
 // setAside renames the file that cause made unreadable. D10: each gets a name
