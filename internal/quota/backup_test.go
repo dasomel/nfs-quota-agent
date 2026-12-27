@@ -162,21 +162,6 @@ func TestRecoverLeavesTheCopiesAlone(t *testing.T) {
 	}
 }
 
-// Neither a partial nor an older file may pass for this rewrite's backup.
-func TestUnwritableBackupIsNotKept(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root ignores the permission bits")
-	}
-	target, state := backupFixture(t, "1:/a\n2:/b\n", "9:/stale\n", "0:/older\n")
-	if err := os.Chmod(filepath.Join(state, "projects.bak"), 0o444); err != nil {
-		t.Fatal(err)
-	}
-	if err := removeLineFromFile(target, "1:", state); err != nil {
-		t.Fatal(err)
-	}
-	wantState(t, target, state, "2:/b\n", "-", "0:/older\n")
-}
-
 func captureLog(t *testing.T) *bytes.Buffer {
 	t.Helper()
 	var buf bytes.Buffer

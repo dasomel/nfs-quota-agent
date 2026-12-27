@@ -174,6 +174,9 @@ func RetireProjects(claim ProjectClaim, projectsFile, projidFile, stateDir strin
 		return err
 	}
 	defer unlock()
+	if err := recoverMappings(stateDir, projectsFile, projidFile); err != nil {
+		return err
+	}
 	if err := claimStillCovers(claim, projectsFile, projidFile); err != nil {
 		return err
 	}

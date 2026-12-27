@@ -891,7 +891,7 @@ func (a *QuotaAgent) Run(ctx context.Context) error {
 	// Load existing projects
 	if err := a.loadProjects(); err != nil {
 		// Recovery did not run: a write now could bury a truncated file.
-		if errors.Is(err, quota.ErrMappingFilesLocked) || outOfFiles(err) {
+		if notRecovered(err) {
 			return fmt.Errorf("failed to load existing projects: %w", err)
 		}
 		slog.Warn("Failed to load existing projects", "error", err)
@@ -1022,9 +1022,11 @@ func (a *QuotaAgent) checkQuotaAvailable() error {
 	}
 }
 
-// outOfFiles reports a failure to open a file that a restart is likely to fix.
-func outOfFiles(err error) bool {
-	return errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE)
+// notRecovered reports that a mapping file may still await its recovery: the
+// lock is held, files ran out, or a needed restore failed.
+func notRecovered(err error) bool {
+	return errors.Is(err, quota.ErrMappingFilesLocked) || errors.Is(err, quota.ErrRestoreFailed) ||
+		errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE)
 }
 
 // loadProjects loads existing project mappings
@@ -1036,14 +1038,14 @@ func (a *QuotaAgent) loadProjects() error {
 	// Recover the host's project metadata files from their backup sidecar
 	// before anything reads them, in case an earlier in-place rewrite
 	// crashed and left projects or projid truncated/corrupt.
-	// A held lock is fatal: appending to a file left truncated would make it
-	// look well-formed, and the next removal would overwrite the good backup.
+	// Recovery that did not happen is fatal: appending to a file left truncated
+	// would make it look well-formed, and the backup would then be retired.
 	for _, f := range []struct{ name, path string }{{"projects", a.projectsFile}, {"projid", a.projidFile}} {
 		err := quota.RecoverProjectFile(f.path, a.stateDir)
 		if errors.Is(err, quota.ErrMappingFilesLocked) {
 			return fmt.Errorf("recover %s file (end the process holding the lock; the agent retries when restarted): %w", f.name, err)
 		}
-		if outOfFiles(err) {
+		if notRecovered(err) {
 			return fmt.Errorf("recover %s file: %w", f.name, err)
 		}
 		if err != nil {

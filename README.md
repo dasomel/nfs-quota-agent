@@ -1073,9 +1073,11 @@ Run with --dry-run=false to remove orphaned quotas. Directories are not deleted.
 
 #### Undoing a mapping file rewrite
 
-Before a line is removed from `/etc/projects` or `/etc/projid`, the file is saved in the state directory as `projects.bak` or `projid.bak`, and renamed to `projects.prev` or `projid.prev` once the rewrite is on disk. A `.bak` therefore means a rewrite that did not finish: at start the agent restores an empty or malformed file from it, and renames a `.bak` next to a well-formed file to `.prev`. A `.prev` is never restored automatically; a malformed file without a `.bak` is left as it is and logged as an error. A `.bak` left by an earlier release next to an emptied file is restored once.
+Before a line is removed from `/etc/projects` or `/etc/projid`, the file is saved in the state directory as `projects.bak` or `projid.bak`, and renamed to `projects.prev` or `projid.prev` once the rewrite is on disk. A `.bak` therefore means a rewrite that did not finish. At start, and before every later write, the agent and `cleanup` restore an empty or malformed file from it, and rename a `.bak` next to a well-formed file to `.prev` with a warning (the rewrite may have been cut at a line boundary, so compare the two). If a needed restore fails, nothing is written and the agent does not start; the `.bak` is kept. A `.prev` is never restored automatically. On a full disk it is removed to make room for the new `.bak`.
 
-To undo the last rewrite by hand, on the NFS server and while neither the agent nor `cleanup` is writing: compare the two files, then copy over in place (`cp /var/lib/nfs-quota-agent/projects.prev /etc/projects`, never `mv`: the file is bind-mounted into the pod). Lines added since that rewrite are not in `.prev`, so add them back. Each removal overwrites `.prev`, so it covers only the last rewrite of that file.
+A `.bak` left by an earlier release is restored once if the file next to it is empty or malformed, which also drops the lines added since that release wrote it. A malformed file without a `.bak` is left as it is and logged as an error at start; a torn line in it blocks that project's quota until you remove the line by hand, editing the file in place.
+
+To undo the last rewrite by hand, on the NFS server and while neither the agent nor `cleanup` is writing: compare the two files, then copy over in place (`cp /var/lib/nfs-quota-agent/projects.prev /etc/projects`, never `mv`: the file is bind-mounted into the pod). This restores mapping lines only, not quota limits or directories. Lines added since that rewrite are not in `.prev`, so add them back. Each removal overwrites `.prev`, so it covers only the last rewrite of that file.
 
 ### Web UI Dashboard
 
