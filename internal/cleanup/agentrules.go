@@ -247,7 +247,7 @@ func agentClaim(sets *activeSets, basePath, id, name, path string, opts Options)
 
 	// D3: project ID 0 is never a real one, so the agent's own conflict reader
 	// returns every line naming this path or name, after its structural checks
-	// (one name and one path per ID, lines RemoveLineFromFile can match).
+	// (one name and one path per ID, lines quota.RetireProjects can match).
 	claim, err := quota.ConflictingProjects(path, name, 0, opts.ProjectsFile, opts.ProjidFile)
 	if err != nil {
 		return quota.ProjectClaim{}, err

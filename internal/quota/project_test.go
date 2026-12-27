@@ -29,7 +29,7 @@ func TestAddProject(t *testing.T) {
 	projectsFile := filepath.Join(dir, "projects")
 	projidFile := filepath.Join(dir, "projid")
 
-	if err := AddProject("/data/proj1", "proj1", 100, projectsFile, projidFile); err != nil {
+	if err := AddProject("/data/proj1", "proj1", 100, projectsFile, projidFile, t.TempDir()); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
@@ -41,7 +41,7 @@ func TestAddProject(t *testing.T) {
 	}
 
 	// Calling again with the same project should be idempotent (no duplicate).
-	if err := AddProject("/data/proj1", "proj1", 100, projectsFile, projidFile); err != nil {
+	if err := AddProject("/data/proj1", "proj1", 100, projectsFile, projidFile, t.TempDir()); err != nil {
 		t.Fatalf("unexpected error on second call: %v", err)
 	}
 	data, err := os.ReadFile(projidFile)
@@ -73,7 +73,7 @@ func TestAddProject_NameRemappedToDifferentID(t *testing.T) {
 		t.Fatalf("setup failed: %v", err)
 	}
 
-	err := AddProject("/export/pvc-a-new", "pvc_a", 5, projectsFile, projidFile)
+	err := AddProject("/export/pvc-a-new", "pvc_a", 5, projectsFile, projidFile, t.TempDir())
 	if err == nil {
 		t.Fatal("expected an error when a name is remapped to a different id")
 	}
@@ -94,18 +94,18 @@ func TestAddProject_NameRemappedToDifferentID(t *testing.T) {
 // TestAddProject_IDRemappedToDifferentPath covers the third leg of the
 // identity triple: the ID already resolves to a different path than the
 // one requested. This can only be caught by validating against both files
-// before writing (AppendToFile's own per-file check on the projid write
+// before writing (appendToFile's own per-file check on the projid write
 // alone would not see it, since projid does not carry path information).
 func TestAddProject_IDRemappedToDifferentPath(t *testing.T) {
 	dir := t.TempDir()
 	projectsFile := filepath.Join(dir, "projects")
 	projidFile := filepath.Join(dir, "projid")
 
-	if err := AddProject("/export/pvc-a", "pvc_a", 3, projectsFile, projidFile); err != nil {
+	if err := AddProject("/export/pvc-a", "pvc_a", 3, projectsFile, projidFile, t.TempDir()); err != nil {
 		t.Fatalf("setup failed: %v", err)
 	}
 
-	err := AddProject("/export/pvc-b", "pvc_b", 3, projectsFile, projidFile)
+	err := AddProject("/export/pvc-b", "pvc_b", 3, projectsFile, projidFile, t.TempDir())
 	if err == nil {
 		t.Fatal("expected an error when an id is remapped to a different path")
 	}
@@ -133,12 +133,12 @@ func TestAddProject_PathRemappedToDifferentID(t *testing.T) {
 	projectsFile := filepath.Join(dir, "projects")
 	projidFile := filepath.Join(dir, "projid")
 
-	if err := AddProject("/export/pvc-a", "pvc_a", 3, projectsFile, projidFile); err != nil {
+	if err := AddProject("/export/pvc-a", "pvc_a", 3, projectsFile, projidFile, t.TempDir()); err != nil {
 		t.Fatalf("setup failed: %v", err)
 	}
 
 	// Same path, different name+id -- simulates an annotation rename.
-	err := AddProject("/export/pvc-a", "pvc_a_renamed", 7, projectsFile, projidFile)
+	err := AddProject("/export/pvc-a", "pvc_a_renamed", 7, projectsFile, projidFile, t.TempDir())
 	if err == nil {
 		t.Fatal("expected an error when a path is remapped to a different id")
 	}
@@ -167,10 +167,10 @@ func TestAddProject_SameIDSamePathIsIdempotent(t *testing.T) {
 	projectsFile := filepath.Join(dir, "projects")
 	projidFile := filepath.Join(dir, "projid")
 
-	if err := AddProject("/export/pvc-a", "pvc_a", 3, projectsFile, projidFile); err != nil {
+	if err := AddProject("/export/pvc-a", "pvc_a", 3, projectsFile, projidFile, t.TempDir()); err != nil {
 		t.Fatalf("setup failed: %v", err)
 	}
-	if err := AddProject("/export/pvc-a", "pvc_a", 3, projectsFile, projidFile); err != nil {
+	if err := AddProject("/export/pvc-a", "pvc_a", 3, projectsFile, projidFile, t.TempDir()); err != nil {
 		t.Fatalf("expected the identical re-add to be a no-op, got: %v", err)
 	}
 
@@ -188,7 +188,7 @@ func TestAddProject_SameIDSamePathIsIdempotent(t *testing.T) {
 func TestAddProject_WriteFailure(t *testing.T) {
 	// Using a directory path as the projid "file" forces a write failure.
 	badDir := t.TempDir()
-	err := AddProject("/data/proj1", "proj1", 100, filepath.Join(badDir, "projects"), badDir)
+	err := AddProject("/data/proj1", "proj1", 100, filepath.Join(badDir, "projects"), badDir, t.TempDir())
 	if err == nil {
 		t.Fatal("expected error when projidFile is a directory")
 	}
@@ -198,7 +198,7 @@ func TestAppendToFile(t *testing.T) {
 	t.Run("creates file when missing", func(t *testing.T) {
 		dir := t.TempDir()
 		f := filepath.Join(dir, "newfile")
-		if err := AppendToFile(f, "100:/data\n", "100"); err != nil {
+		if err := appendToFile(f, "100:/data\n", "100"); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		if !fileContains(t, f, "100:/data") {
@@ -212,7 +212,7 @@ func TestAppendToFile(t *testing.T) {
 		if err := os.WriteFile(f, []byte("100:/data\n"), 0644); err != nil {
 			t.Fatalf("setup failed: %v", err)
 		}
-		if err := AppendToFile(f, "100:/data\n", "100"); err != nil {
+		if err := appendToFile(f, "100:/data\n", "100"); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		data, _ := os.ReadFile(f)
@@ -232,7 +232,7 @@ func TestAppendToFile(t *testing.T) {
 		if err := os.WriteFile(f, []byte("100:/data\n"), 0644); err != nil {
 			t.Fatalf("setup failed: %v", err)
 		}
-		err := AppendToFile(f, "100:/other\n", "100")
+		err := appendToFile(f, "100:/other\n", "100")
 		if err == nil {
 			t.Fatal("expected an error for a conflicting value")
 		}
@@ -254,7 +254,7 @@ func TestAppendToFile(t *testing.T) {
 		if err := os.WriteFile(f, []byte("100:/data\n"), 0644); err != nil {
 			t.Fatalf("setup failed: %v", err)
 		}
-		if err := AppendToFile(f, "200:/other\n", "200"); err != nil {
+		if err := appendToFile(f, "200:/other\n", "200"); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		if !fileContains(t, f, "200:/other") {
@@ -273,7 +273,7 @@ func TestAppendToFile(t *testing.T) {
 		if err := os.WriteFile(f, []byte("marker\n"), 0644); err != nil {
 			t.Fatalf("setup failed: %v", err)
 		}
-		err := AppendToFile(f, "marker:extra\n", "marker")
+		err := appendToFile(f, "marker:extra\n", "marker")
 		if err == nil {
 			t.Fatal("expected an error for a bare marker line with no value")
 		}
@@ -289,7 +289,7 @@ func TestAppendToFile(t *testing.T) {
 	t.Run("propagates read error for non-not-exist errors", func(t *testing.T) {
 		// A directory path causes os.ReadFile to fail with a non-NotExist error.
 		dir := t.TempDir()
-		if err := AppendToFile(dir, "entry\n", "key"); err == nil {
+		if err := appendToFile(dir, "entry\n", "key"); err == nil {
 			t.Fatal("expected error when filename is a directory")
 		}
 	})
@@ -303,7 +303,7 @@ func TestRemoveLineFromFile(t *testing.T) {
 		t.Fatalf("setup failed: %v", err)
 	}
 
-	if err := RemoveLineFromFile(f, "100:", t.TempDir()); err != nil {
+	if err := removeLineFromFile(f, "100:", t.TempDir()); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
@@ -321,7 +321,7 @@ func TestRemoveLineFromFile(t *testing.T) {
 
 func TestRemoveLineFromFile_MissingFile(t *testing.T) {
 	dir := t.TempDir()
-	if err := RemoveLineFromFile(filepath.Join(dir, "missing"), "100:", t.TempDir()); err == nil {
+	if err := removeLineFromFile(filepath.Join(dir, "missing"), "100:", t.TempDir()); err == nil {
 		t.Fatal("expected error for missing file")
 	}
 }
@@ -335,7 +335,7 @@ func TestRemoveLineFromFile_LeavesRecoverableBackupInStateDir(t *testing.T) {
 		t.Fatalf("setup failed: %v", err)
 	}
 
-	if err := RemoveLineFromFile(f, "100:", stateDir); err != nil {
+	if err := removeLineFromFile(f, "100:", stateDir); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
@@ -365,7 +365,7 @@ func TestRemoveLineFromFile_BackupDoesNotAccumulate(t *testing.T) {
 		t.Fatalf("setup failed: %v", err)
 	}
 
-	if err := RemoveLineFromFile(f, "100:", stateDir); err != nil {
+	if err := removeLineFromFile(f, "100:", stateDir); err != nil {
 		t.Fatalf("unexpected error on first rewrite: %v", err)
 	}
 	firstBackup, err := os.ReadFile(backupPath)
@@ -373,7 +373,7 @@ func TestRemoveLineFromFile_BackupDoesNotAccumulate(t *testing.T) {
 		t.Fatalf("failed to read backup after first rewrite: %v", err)
 	}
 
-	if err := RemoveLineFromFile(f, "200:", stateDir); err != nil {
+	if err := removeLineFromFile(f, "200:", stateDir); err != nil {
 		t.Fatalf("unexpected error on second rewrite: %v", err)
 	}
 	secondBackup, err := os.ReadFile(backupPath)
@@ -400,7 +400,7 @@ func TestRemoveLineFromFile_DegradesWhenStateDirUnusable(t *testing.T) {
 	}
 
 	t.Run("empty stateDir disables the sidecar but the rewrite still succeeds", func(t *testing.T) {
-		if err := RemoveLineFromFile(f, "100:", ""); err != nil {
+		if err := removeLineFromFile(f, "100:", ""); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		if fileContains(t, f, "100:") {
@@ -420,8 +420,8 @@ func TestRemoveLineFromFile_DegradesWhenStateDirUnusable(t *testing.T) {
 		}
 		unusableStateDir := filepath.Join(blocker, "state") // MkdirAll under a file: fails
 
-		if err := RemoveLineFromFile(f2, "300:", unusableStateDir); err != nil {
-			t.Fatalf("expected RemoveLineFromFile to degrade gracefully, got error: %v", err)
+		if err := removeLineFromFile(f2, "300:", unusableStateDir); err != nil {
+			t.Fatalf("expected removeLineFromFile to degrade gracefully, got error: %v", err)
 		}
 		data, err := os.ReadFile(f2)
 		if err != nil {
@@ -610,10 +610,10 @@ func TestAppendToFile_DurableAndIdempotent(t *testing.T) {
 	dir := t.TempDir()
 	f := filepath.Join(dir, "file")
 
-	if err := AppendToFile(f, "100:/data\n", "100"); err != nil {
+	if err := appendToFile(f, "100:/data\n", "100"); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if err := AppendToFile(f, "100:/data\n", "100"); err != nil {
+	if err := appendToFile(f, "100:/data\n", "100"); err != nil {
 		t.Fatalf("unexpected error on repeat call: %v", err)
 	}
 
@@ -897,7 +897,7 @@ func TestAddProject_RejectedNameLeavesExistingFilesIntact(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := AddProject("/export/victim", "evil:999", 7, projectsFile, projidFile); err == nil {
+	if err := AddProject("/export/victim", "evil:999", 7, projectsFile, projidFile, t.TempDir()); err == nil {
 		t.Fatal("expected an error for a project name containing ':'")
 	}
 
@@ -925,7 +925,7 @@ func TestAddProject_OrdinaryNameStillParsesBack(t *testing.T) {
 	projectsFile := filepath.Join(dir, "projects")
 	projidFile := filepath.Join(dir, "projid")
 
-	if err := AddProject("/export/pvc-b", "pvc_b", 7, projectsFile, projidFile); err != nil {
+	if err := AddProject("/export/pvc-b", "pvc_b", 7, projectsFile, projidFile, t.TempDir()); err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
 

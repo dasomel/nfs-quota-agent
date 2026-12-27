@@ -27,27 +27,35 @@ import (
 	"time"
 )
 
-// D3: writers of projects and projid hold an advisory flock(2) on the projects
-// file from their first read to their last write (#316).
+// D3: writers of projects and projid hold an advisory flock(2) on a dedicated
+// lock file in the state directory from their first read to their last write
+// (#316).
 //
 // Reason: the agent and the cleanup command are separate processes, and a line
 // appended between a removal's read and its in-place rewrite was lost, which
-// could be a live volume's. The projects file is the one inode every container
-// and the host share through the bind mounts, so no lock file, mount or chart
-// change is needed; one lock for both files leaves no lock order; the kernel
-// drops it when its holder dies. Only the outermost writer takes it: a second
-// descriptor in the same process would wait for the first. No command and no
-// Kubernetes call runs under it.
+// could be a live volume's. Not the mapping files themselves: they are
+// world-readable and flock works on a read-only descriptor, so any local user
+// could hold the lock and fail every quota write. The lock file is 0600 in a
+// directory both processes already use (no mount or chart change). One lock for
+// both files leaves no lock order; the kernel drops it when its holder dies.
+// Only the outermost writer takes it: a second descriptor in the same process
+// would wait for the first. No command and no Kubernetes call runs under it.
+// The lock file is never removed: a writer holding the old inode would not
+// exclude one that created a new one.
 //
-// Cost: an editor or script that does not take the lock is not excluded. A
-// writer waits up to mappingLockTimeout and then fails, writing nothing. Where
-// the filesystem cannot lock, it writes unlocked after one warning, as before
-// this lock existed: refusing would stop applying quotas on a node that worked.
-// A removal does not create a missing projects file, so it runs unlocked then
-// (the chart creates it).
+// Cost: processes with different --state-dir values, or an empty one, do not
+// exclude each other, nor is an editor or script that does not take the lock. A
+// writer waits up to mappingLockTimeout and then fails, writing nothing. With
+// no usable lock file (empty or unusable state directory, a filesystem that
+// cannot lock) it writes unlocked after one warning, as before this lock
+// existed: refusing would stop applying quotas on a node that worked, and only
+// root controls those conditions.
 //
-// Escape hatch: a lock that stays held has a live holder (`lslocks`, or `fuser
-// /etc/projects`); end that process.
+// Escape hatch: a lock that stays held has a live holder (`lslocks`, or `fuser`
+// on the lock file); end that process.
+
+// mappingLockName is the lock file's name in the state directory.
+const mappingLockName = "mapping-files.lock"
 
 // ErrMappingFilesLocked means another process kept the lock past the wait.
 var ErrMappingFilesLocked = errors.New("another process is writing the mapping files")
@@ -58,28 +66,18 @@ var (
 
 	// Test seams: the flock call, a writer finding the lock taken, and a
 	// removal between its read and its rewrite.
-	flockFile               = syscall.Flock
-	mappingLockBusyForTest  = func() {}
-	beforeRewriteForTest    = func() {}
-	warnLockUnsupportedOnce sync.Once
+	flockFile              = syscall.Flock
+	mappingLockBusyForTest = func() {}
+	beforeRewriteForTest   = func() {}
+	warnUnlockedOnce       sync.Once
 )
 
-// lockMappings locks projectsFile and returns the unlock. create makes a
-// missing file; without it a missing file is left missing and nothing locked.
-func lockMappings(projectsFile string, create bool) (unlock func(), err error) {
-	// Read-only is enough for flock on a local filesystem, and leaves it to the
-	// write itself to report a file that cannot be written.
-	flags := os.O_RDONLY
-	if create {
-		flags |= os.O_CREATE
-	}
-	// #nosec G302 G703 -- an operator-configured path; /etc/projects is world-readable
-	f, err := os.OpenFile(filepath.Clean(projectsFile), flags, 0644)
+// lockMappings takes the lock of stateDir and returns the unlock.
+func lockMappings(stateDir string) (unlock func(), err error) {
+	f, err := openLockFile(stateDir)
 	if err != nil {
-		if !create && os.IsNotExist(err) {
-			return func() {}, nil
-		}
-		return nil, fmt.Errorf("lock %s: %w", projectsFile, err)
+		warnUnlocked(stateDir, err)
+		return func() {}, nil
 	}
 	// Closing the only descriptor releases the lock.
 	unlock = func() { _ = f.Close() }
@@ -90,27 +88,57 @@ func lockMappings(projectsFile string, create bool) (unlock func(), err error) {
 		case err == nil:
 			return unlock, nil
 		case cannotLock(err):
-			warnLockUnsupportedOnce.Do(func() {
-				slog.Warn("Filesystem cannot lock the mapping files; writing them without a lock, so do not run cleanup while the agent is applying quotas",
-					"file", projectsFile, "error", err)
-			})
+			warnUnlocked(stateDir, err)
 			return unlock, nil
 		case !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR):
 			unlock()
-			return nil, fmt.Errorf("lock %s: %w", projectsFile, err)
+			return nil, fmt.Errorf("lock %s: %w", f.Name(), err)
 		}
 		mappingLockBusyForTest()
 		if time.Now().After(deadline) {
 			unlock()
-			return nil, fmt.Errorf("%w: %s still locked after %s", ErrMappingFilesLocked, projectsFile, mappingLockTimeout)
+			return nil, fmt.Errorf("%w: %s still locked after %s", ErrMappingFilesLocked, f.Name(), mappingLockTimeout)
 		}
 	}
 }
 
-// cannotLock reports an error that no retry will change. EBADF is how NFS,
-// which emulates flock with fcntl, refuses a lock on a read-only descriptor.
+// openLockFile opens the lock file of stateDir, creating both as needed, and
+// makes sure nobody but its owner can open it, and so hold the lock.
+func openLockFile(stateDir string) (*os.File, error) {
+	if stateDir == "" {
+		return nil, errors.New("no state directory")
+	}
+	// #nosec G301 G703 -- the operator-configured state directory, as for the backups
+	if err := os.MkdirAll(stateDir, 0755); err != nil {
+		return nil, err
+	}
+	// #nosec G304 G703 -- a fixed name in the operator-configured state directory
+	f, err := os.OpenFile(filepath.Join(stateDir, mappingLockName),
+		os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0600)
+	if err != nil {
+		return nil, err
+	}
+	fi, err := f.Stat()
+	if err == nil && fi.Mode().Perm()&0077 != 0 {
+		err = f.Chmod(0600)
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+func warnUnlocked(stateDir string, err error) {
+	warnUnlockedOnce.Do(func() {
+		slog.Warn("Cannot lock the mapping files; writing them without a lock, so do not run cleanup while the agent is applying quotas",
+			"stateDir", stateDir, "error", err)
+	})
+}
+
+// cannotLock reports an error that no retry will change.
 func cannotLock(err error) bool {
-	for _, target := range []error{syscall.ENOLCK, syscall.ENOTSUP, syscall.EOPNOTSUPP, syscall.ENOSYS, syscall.EBADF} {
+	for _, target := range []error{syscall.ENOLCK, syscall.ENOTSUP, syscall.EOPNOTSUPP, syscall.ENOSYS} {
 		if errors.Is(err, target) {
 			return true
 		}

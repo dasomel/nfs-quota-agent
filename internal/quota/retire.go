@@ -53,7 +53,7 @@ func readMappingLines(filename, marker string) ([]mappingLine, error) {
 		}
 		key, value, found := strings.Cut(line, ":")
 		if !found {
-			// AppendToFile refuses over a bare marker; removing other lines
+			// appendToFile refuses over a bare marker; removing other lines
 			// would not help.
 			if line == marker {
 				return nil, fmt.Errorf("%s: unfinished entry %q", filename, line)
@@ -104,7 +104,7 @@ func ConflictingProjects(path, projectName string, projectID uint32, projectsFil
 		}
 	}
 
-	// RemoveLineFromFile matches "key:" at the start of the raw line.
+	// removeLineFromFile matches "key:" at the start of the raw line.
 	removable := func(l mappingLine) error {
 		if l.key == "" || l.value == "" || !strings.HasPrefix(l.raw, l.key+":") {
 			return fmt.Errorf("unusable mapping line %q", l.raw)
@@ -169,7 +169,7 @@ func ConflictingProjects(path, projectName string, projectID uint32, projectsFil
 // The claim was read before the lock, and commands and Kubernetes calls ran
 // since: nothing is removed if a line it would remove has changed.
 func RetireProjects(claim ProjectClaim, projectsFile, projidFile, stateDir string) error {
-	unlock, err := lockMappings(projectsFile, false)
+	unlock, err := lockMappings(stateDir)
 	if err != nil {
 		return err
 	}
@@ -180,13 +180,13 @@ func RetireProjects(claim ProjectClaim, projectsFile, projidFile, stateDir strin
 
 	if len(claim.Paths) > 0 {
 		for _, id := range claim.IDs {
-			if err := removeLine(projectsFile, id+":", stateDir); err != nil {
+			if err := removeLineFromFile(projectsFile, id+":", stateDir); err != nil {
 				return fmt.Errorf("remove project id %s from %s: %w", id, projectsFile, err)
 			}
 		}
 	}
 	for _, name := range claim.Names {
-		if err := removeLine(projidFile, name+":", stateDir); err != nil {
+		if err := removeLineFromFile(projidFile, name+":", stateDir); err != nil {
 			return fmt.Errorf("remove project name %s from %s: %w", name, projidFile, err)
 		}
 	}

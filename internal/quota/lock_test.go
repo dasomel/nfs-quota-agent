@@ -36,7 +36,7 @@ func TestLockHelper(t *testing.T) {
 	if mode == "" {
 		return
 	}
-	projects, projid := os.Getenv("NFSQA_PROJECTS"), os.Getenv("NFSQA_PROJID")
+	projects, projid, state := os.Getenv("NFSQA_PROJECTS"), os.Getenv("NFSQA_PROJID"), os.Getenv("NFSQA_STATE")
 	switch mode {
 	case "add-one":
 		reported := false
@@ -46,19 +46,19 @@ func TestLockHelper(t *testing.T) {
 				fmt.Println("waiting")
 			}
 		}
-		if err := AddProject("/d/live", "pv_live", 99, projects, projid); err != nil {
+		if err := AddProject("/d/live", "pv_live", 99, projects, projid, state); err != nil {
 			t.Fatal(err)
 		}
 		fmt.Println("done")
 	case "add-many":
 		fmt.Println("started")
 		for i := 100; i < 100+manyProjects; i++ {
-			if err := AddProject(fmt.Sprintf("/d/new%d", i), fmt.Sprintf("pv_new%d", i), uint32(i), projects, projid); err != nil {
+			if err := AddProject(fmt.Sprintf("/d/new%d", i), fmt.Sprintf("pv_new%d", i), uint32(i), projects, projid, state); err != nil {
 				t.Fatal(err)
 			}
 		}
 	case "hold":
-		if _, err := lockMappings(projects, false); err != nil {
+		if _, err := lockMappings(state); err != nil {
 			t.Fatal(err)
 		}
 		fmt.Println("held")
@@ -70,11 +70,11 @@ func TestLockHelper(t *testing.T) {
 const manyProjects = 60
 
 // startHelper runs TestLockHelper and returns the lines it prints.
-func startHelper(t *testing.T, mode, projects, projid string) (*exec.Cmd, func() string) {
+func startHelper(t *testing.T, mode, projects, projid, state string) (*exec.Cmd, func() string) {
 	t.Helper()
 	// #nosec G204 G702 -- re-runs this test binary
 	cmd := exec.Command(os.Args[0], "-test.run=^TestLockHelper$")
-	cmd.Env = append(os.Environ(), "NFSQA_LOCK_HELPER="+mode, "NFSQA_PROJECTS="+projects, "NFSQA_PROJID="+projid)
+	cmd.Env = append(os.Environ(), "NFSQA_LOCK_HELPER="+mode, "NFSQA_PROJECTS="+projects, "NFSQA_PROJID="+projid, "NFSQA_STATE="+state)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -123,19 +123,17 @@ func TestAppendDuringRemovalIsKept(t *testing.T) {
 			claim := ProjectClaim{IDs: []string{"12"}, Names: []string{"pv_gone"}, Paths: []string{"/d/gone"}}
 			return RetireProjects(claim, projects, projid, state)
 		},
-		"RemoveLineFromFile": func(projects, _, state string) error {
-			return RemoveLineFromFile(projects, "12:", state)
-		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			projects, projid := mappingFiles(t, "12:/d/gone\n", "pv_gone:12\n")
+			state := t.TempDir()
 			var next func() string
 			duringRewrite(t, func() {
-				_, next = startHelper(t, "add-one", projects, projid)
+				_, next = startHelper(t, "add-one", projects, projid, state)
 				// "waiting": the lock holds it off. "done": it wrote already.
 				next()
 			})
-			if err := remove(projects, projid, t.TempDir()); err != nil {
+			if err := remove(projects, projid, state); err != nil {
 				t.Fatal(err)
 			}
 			if got := next(); got != "done" {
@@ -160,7 +158,7 @@ func TestTwoProcessesAddAndRemove(t *testing.T) {
 	projects, projid := mappingFiles(t, projectLines.String(), projidLines.String())
 	state := t.TempDir()
 
-	cmd, next := startHelper(t, "add-many", projects, projid)
+	cmd, next := startHelper(t, "add-many", projects, projid, state)
 	next()
 	for i := 1; i <= manyProjects; i++ {
 		claim := ProjectClaim{IDs: []string{fmt.Sprint(i)}, Names: []string{fmt.Sprintf("pv_old%d", i)}, Paths: []string{fmt.Sprintf("/d/old%d", i)}}
@@ -199,43 +197,36 @@ func TestTwoProcessesAddAndRemove(t *testing.T) {
 // Every public writer, against a lock held elsewhere.
 func TestWritersGiveUpOnAHeldLock(t *testing.T) {
 	claim := ProjectClaim{IDs: []string{"12"}, Names: []string{"pv_a"}, Paths: []string{"/d/a"}}
-	for name, write := range map[string]func(projects, projid, state string) error{
-		"AddProject":         func(p, i, _ string) error { return AddProject("/d/b", "pv_b", 13, p, i) },
-		"AppendToFile":       func(p, _, _ string) error { return AppendToFile(p, "13:/d/b\n", "13") },
-		"RemoveLineFromFile": func(p, _, s string) error { return RemoveLineFromFile(p, "12:", s) },
-		"RemoveProject":      func(p, i, s string) error { return RemoveProject("12", "pv_a", p, i, s) },
-		"RetireProjects":     func(p, i, s string) error { return RetireProjects(claim, p, i, s) },
-		"RecoverProjectFile": func(p, _, s string) error { return RecoverProjectFile(p, s) },
-		"RecoverProjidFile":  func(p, i, s string) error { return RecoverProjidFile(i, p, s) },
+	for name, c := range map[string]struct {
+		projects, projid string // an empty one is truncated, for recovery to restore
+		write            func(projects, projid, state string) error
+	}{
+		"AddProject":       {"12:/d/a\n", "pv_a:12\n", func(p, i, s string) error { return AddProject("/d/b", "pv_b", 13, p, i, s) }},
+		"RemoveProject":    {"12:/d/a\n", "pv_a:12\n", func(p, i, s string) error { return RemoveProject("12", "pv_a", p, i, s) }},
+		"RetireProjects":   {"12:/d/a\n", "pv_a:12\n", func(p, i, s string) error { return RetireProjects(claim, p, i, s) }},
+		"recover projects": {"", "pv_a:12\n", func(p, _, s string) error { return RecoverProjectFile(p, s) }},
+		"recover projid":   {"12:/d/a\n", "", func(_, i, s string) error { return RecoverProjectFile(i, s) }},
 	} {
 		t.Run(name, func(t *testing.T) {
-			// A truncated projid and sidecars, so that recovery has a write to make.
-			projects, projid := mappingFiles(t, "12:/d/a\n", "pv_a:12\n")
+			projects, projid := mappingFiles(t, c.projects, c.projid)
 			state := t.TempDir()
 			for _, f := range []string{projects, projid} {
 				if err := os.WriteFile(sidecarPath(f, state), []byte("1:/from/backup\n"), 0o644); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if name == "RecoverProjectFile" {
-				writeString(t, projects, "")
-			}
-			if name == "RecoverProjidFile" {
-				writeString(t, projid, "")
-			}
-			before := readFile(t, projects) + "|" + readFile(t, projid)
 			t.Cleanup(SetMappingLockTimeoutForTesting(50 * time.Millisecond))
-			unlock, err := lockMappings(projects, false)
+			unlock, err := lockMappings(state)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer unlock()
 
-			if err := write(projects, projid, state); !errors.Is(err, ErrMappingFilesLocked) {
+			if err := c.write(projects, projid, state); !errors.Is(err, ErrMappingFilesLocked) {
 				t.Fatalf("err = %v, want ErrMappingFilesLocked", err)
 			}
-			if got := readFile(t, projects) + "|" + readFile(t, projid); got != before {
-				t.Errorf("files = %q, want %q", got, before)
+			if gotP, gotI := readFile(t, projects), readFile(t, projid); gotP != c.projects || gotI != c.projid {
+				t.Errorf("projects = %q projid = %q, want them unchanged", gotP, gotI)
 			}
 		})
 	}
@@ -256,13 +247,13 @@ func TestLockIsReleasedOnEveryPath(t *testing.T) {
 	state := t.TempDir()
 	add := func() {
 		t.Helper()
-		if err := AddProject("/d/a", "pv_a", 12, projects, projid); err != nil {
+		if err := AddProject("/d/a", "pv_a", 12, projects, projid, state); err != nil {
 			t.Fatal(err)
 		}
 	}
 
 	add()
-	if err := AddProject("/d/a", "pv_other", 13, projects, projid); !errors.Is(err, ErrProjectConflict) {
+	if err := AddProject("/d/a", "pv_other", 13, projects, projid, state); !errors.Is(err, ErrProjectConflict) {
 		t.Fatalf("err = %v, want a conflict", err)
 	}
 	claim, err := ConflictingProjects("/d/a", "pv_other", 13, projects, projid)
@@ -276,13 +267,13 @@ func TestLockIsReleasedOnEveryPath(t *testing.T) {
 	if err := RemoveProject("12", "pv_a", projects, projid, state); err != nil {
 		t.Fatal(err)
 	}
-	if err := RemoveLineFromFile(filepath.Join(state, "missing"), "12:", state); !os.IsNotExist(err) {
+	if err := RemoveProject("12", "", filepath.Join(state, "missing"), projid, state); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("err = %v, want not-exist", err)
 	}
 	if err := RecoverProjectFile(projects, state); err != nil {
 		t.Fatal(err)
 	}
-	if err := RecoverProjidFile(projid, projects, state); err != nil {
+	if err := RecoverProjectFile(projid, state); err != nil {
 		t.Fatal(err)
 	}
 	add()
@@ -300,17 +291,18 @@ func TestLockIsReleasedOnEveryPath(t *testing.T) {
 
 func TestKilledHolderDoesNotBlock(t *testing.T) {
 	projects, projid := mappingFiles(t, "", "")
-	cmd, next := startHelper(t, "hold", projects, projid)
+	state := t.TempDir()
+	cmd, next := startHelper(t, "hold", projects, projid, state)
 	next()
 	t.Cleanup(SetMappingLockTimeoutForTesting(50 * time.Millisecond))
-	if err := AddProject("/d/a", "pv_a", 12, projects, projid); !errors.Is(err, ErrMappingFilesLocked) {
+	if err := AddProject("/d/a", "pv_a", 12, projects, projid, state); !errors.Is(err, ErrMappingFilesLocked) {
 		t.Fatalf("err = %v, want ErrMappingFilesLocked", err)
 	}
 	if err := cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
 	_ = cmd.Wait()
-	if err := AddProject("/d/a", "pv_a", 12, projects, projid); err != nil {
+	if err := AddProject("/d/a", "pv_a", 12, projects, projid, state); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -318,10 +310,10 @@ func TestKilledHolderDoesNotBlock(t *testing.T) {
 func TestFlockErrors(t *testing.T) {
 	prev := flockFile
 	t.Cleanup(func() { flockFile = prev })
-	for _, errno := range []syscall.Errno{syscall.ENOLCK, syscall.ENOTSUP, syscall.EOPNOTSUPP, syscall.ENOSYS, syscall.EBADF} {
+	for _, errno := range []syscall.Errno{syscall.ENOLCK, syscall.ENOTSUP, syscall.EOPNOTSUPP, syscall.ENOSYS} {
 		flockFile = func(int, int) error { return errno }
 		projects, projid := mappingFiles(t, "", "")
-		if err := AddProject("/d/a", "pv_a", 12, projects, projid); err != nil {
+		if err := AddProject("/d/a", "pv_a", 12, projects, projid, t.TempDir()); err != nil {
 			t.Errorf("%v: %v, want the write to go on unlocked", errno, err)
 		}
 		if got := readFile(t, projects); got != "12:/d/a\n" {
@@ -331,7 +323,7 @@ func TestFlockErrors(t *testing.T) {
 
 	flockFile = func(int, int) error { return syscall.EIO }
 	projects, projid := mappingFiles(t, "", "")
-	if err := AddProject("/d/a", "pv_a", 12, projects, projid); !errors.Is(err, syscall.EIO) {
+	if err := AddProject("/d/a", "pv_a", 12, projects, projid, t.TempDir()); !errors.Is(err, syscall.EIO) {
 		t.Errorf("err = %v, want EIO", err)
 	}
 	if got := readFile(t, projects) + readFile(t, projid); got != "" {
@@ -339,23 +331,83 @@ func TestFlockErrors(t *testing.T) {
 	}
 }
 
-// Only a write that adds a mapping creates the projects file.
-func TestRemovalDoesNotCreateTheProjectsFile(t *testing.T) {
-	dir := t.TempDir()
-	projects, projid := filepath.Join(dir, "projects"), filepath.Join(dir, "projid")
-	writeString(t, projid, "pv_a:12\n")
-	claim := ProjectClaim{IDs: []string{"12"}, Names: []string{"pv_a"}}
-	if err := RetireProjects(claim, projects, projid, t.TempDir()); err != nil {
+// The lock file is private to its owner, also one that was not.
+func TestLockFileIsOwnerOnly(t *testing.T) {
+	for name, existing := range map[string]os.FileMode{"created": 0, "tightened": 0o644} {
+		t.Run(name, func(t *testing.T) {
+			state := filepath.Join(t.TempDir(), "state")
+			lock := filepath.Join(state, mappingLockName)
+			if existing != 0 {
+				if err := os.Mkdir(state, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				writeString(t, lock, "")
+				if err := os.Chmod(lock, existing); err != nil {
+					t.Fatal(err)
+				}
+			}
+			projects, projid := mappingFiles(t, "", "")
+			if err := AddProject("/d/a", "pv_a", 12, projects, projid, state); err != nil {
+				t.Fatal(err)
+			}
+			fi, err := os.Stat(lock)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := fi.Mode().Perm(); got != 0o600 {
+				t.Errorf("mode = %o, want 600", got)
+			}
+		})
+	}
+}
+
+func TestLockFileSymlinkIsNotFollowed(t *testing.T) {
+	state := t.TempDir()
+	target := filepath.Join(t.TempDir(), "target")
+	writeString(t, target, "")
+	if err := os.Chmod(target, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := RemoveProject("12", "", projects, projid, t.TempDir()); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("want the missing projects file reported")
-	}
-	if err := RecoverProjectFile(projects, t.TempDir()); err != nil {
+	if err := os.Symlink(target, filepath.Join(state, mappingLockName)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(projects); !os.IsNotExist(err) {
-		t.Fatalf("projects file: %v, want it still missing", err)
+	if f, err := openLockFile(state); err == nil {
+		_ = f.Close()
+		t.Fatal("opened a symlinked lock file")
+	}
+	fi, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fi.Mode().Perm(); got != 0o644 {
+		t.Errorf("target mode = %o, want it untouched", got)
+	}
+}
+
+// Without a usable lock file the mapping files are written as before the lock.
+func TestUnusableStateDirWritesUnlocked(t *testing.T) {
+	notADir := filepath.Join(t.TempDir(), "file")
+	writeString(t, notADir, "")
+	symlinked := t.TempDir()
+	if err := os.Symlink(notADir, filepath.Join(symlinked, mappingLockName)); err != nil {
+		t.Fatal(err)
+	}
+	for name, state := range map[string]string{"empty": "", "under a file": filepath.Join(notADir, "state"), "symlinked lock": symlinked} {
+		t.Run(name, func(t *testing.T) {
+			projects, projid := mappingFiles(t, "", "")
+			if err := AddProject("/d/a", "pv_a", 12, projects, projid, state); err != nil {
+				t.Fatal(err)
+			}
+			if got := readFile(t, projects); got != "12:/d/a\n" {
+				t.Errorf("projects = %q", got)
+			}
+			if err := RemoveProject("12", "pv_a", projects, projid, state); err != nil {
+				t.Fatal(err)
+			}
+			if got := readFile(t, projects) + readFile(t, projid); got != "" {
+				t.Errorf("left %q", got)
+			}
+		})
 	}
 }
 
@@ -401,7 +453,34 @@ func TestAddProjectDoesNotTrustTheCache(t *testing.T) {
 		}
 		mappingCache[f] = cachedMapping{stat: sk, colonMap: map[string]string{}, invertedMap: map[string]string{}}
 	}
-	if err := AddProject("/d/a", "pv_b", 13, projects, projid); !errors.Is(err, ErrProjectConflict) {
+	if err := AddProject("/d/a", "pv_b", 13, projects, projid, t.TempDir()); !errors.Is(err, ErrProjectConflict) {
 		t.Fatalf("err = %v, want a conflict", err)
+	}
+}
+
+// The mapping files are world-readable and flock works on a read-only
+// descriptor, so a lock on one of them would be any local user's to hold.
+func TestHolderOfTheProjectsFileDoesNotBlockWriters(t *testing.T) {
+	projects, projid := mappingFiles(t, "12:/d/a\n14:/d/c\n", "pv_a:12\npv_c:14\n")
+	state := t.TempDir()
+	holder, err := os.Open(projects)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holder.Close() }()
+	if err := syscall.Flock(int(holder.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(SetMappingLockTimeoutForTesting(50 * time.Millisecond))
+
+	if err := AddProject("/d/b", "pv_b", 13, projects, projid, state); err != nil {
+		t.Errorf("AddProject: %v", err)
+	}
+	if err := RemoveProject("12", "pv_a", projects, projid, state); err != nil {
+		t.Errorf("RemoveProject: %v", err)
+	}
+	claim := ProjectClaim{IDs: []string{"14"}, Names: []string{"pv_c"}, Paths: []string{"/d/c"}}
+	if err := RetireProjects(claim, projects, projid, state); err != nil {
+		t.Errorf("RetireProjects: %v", err)
 	}
 }

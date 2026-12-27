@@ -192,7 +192,7 @@ func runAgent(parse parseFunc) {
 	fs.StringVar(&uiAddr, "ui-addr", ":8080", "Web UI listen address")
 	fs.BoolVar(&enableAudit, "enable-audit", false, "Enable audit logging")
 	fs.StringVar(&auditLogPath, "audit-log-path", "/var/log/nfs-quota-agent/audit.log", "Audit log file path")
-	fs.StringVar(&stateDir, "state-dir", "/var/lib/nfs-quota-agent", "Host-backed directory for crash-recovery backups of /etc/projects and /etc/projid (empty disables the backup)")
+	fs.StringVar(&stateDir, "state-dir", "/var/lib/nfs-quota-agent", "Host-backed directory for the lock and crash-recovery backups of /etc/projects and /etc/projid (empty disables both)")
 
 	// Auto-cleanup flags
 	fs.BoolVar(&enableAutoCleanup, "enable-auto-cleanup", false, "Enable automatic orphan directory cleanup")
@@ -528,7 +528,7 @@ func runCleanup(parse parseFunc) {
 	fs.StringVar(&opts.ProjectsFile, "projects-file", cleanup.DefaultProjectsFile, "Projects file the agent writes")
 	fs.StringVar(&opts.ProjidFile, "projid-file", cleanup.DefaultProjidFile, "Projid file the agent writes")
 	fs.StringVar(&opts.AuditLogPath, "audit-log", "", "Audit log file to record removals in (empty records nothing)")
-	fs.StringVar(&opts.StateDir, "state-dir", "/var/lib/nfs-quota-agent", "Host-backed directory for crash-recovery backups of the projects/projid files (empty disables the backup; useful when run standalone on a host without the agent's state directory)")
+	fs.StringVar(&opts.StateDir, "state-dir", "/var/lib/nfs-quota-agent", "Directory for the lock and crash-recovery backups of the projects/projid files; must be the agent's --state-dir, as seen from where this runs (empty disables both)")
 	fs.BoolVar(&opts.DryRun, "dry-run", true, "Dry-run mode (no changes)")
 	fs.BoolVar(&opts.Force, "force", false, "Remove without asking for confirmation (needs --dry-run=false)")
 	fs.BoolVar(&opts.AllowEmptyPVList, "allow-empty-pv-list", false, "The cluster really has no PVs on this export: remove although the PV list is empty or matches nothing under --path")

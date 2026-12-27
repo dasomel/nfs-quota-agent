@@ -208,8 +208,8 @@ type Options struct {
 	NfsServerPath   string
 	ProvisionerName string
 	Kubeconfig      string
-	// StateDir is where quota.RemoveLineFromFile keeps its crash-recovery
-	// backup; "" disables it.
+	// StateDir holds the mapping-file lock (quota D3) and the crash-recovery
+	// backup; it must be the agent's. "" disables both.
 	StateDir     string
 	ProjectsFile string
 	ProjidFile   string

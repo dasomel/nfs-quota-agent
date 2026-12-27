@@ -132,6 +132,7 @@ func invalidateMappingCache(filename string) {
 // readAndParseMapping reads filename from disk and parses it into colonMap
 // (key:value) and invertedMap (value:key). Never caches an error.
 func readAndParseMapping(absPath string) (map[string]string, map[string]string, error) {
+	// #nosec G703 -- operator-configured mapping file
 	data, err := os.ReadFile(absPath)
 	if err != nil {
 		return nil, nil, err
@@ -171,6 +172,7 @@ func loadMapping(filename string) (map[string]string, map[string]string, error) 
 		return readAndParseMapping(absPath)
 	}
 
+	// #nosec G703 -- operator-configured mapping file
 	fi, err := os.Stat(absPath)
 	if err != nil {
 		// Missing or inaccessible file: ensure any stale entry is removed,
@@ -200,6 +202,7 @@ func loadMapping(filename string) (map[string]string, map[string]string, error) 
 	mappingCacheMu.Unlock()
 
 	// Cache miss: read from disk and parse.
+	// #nosec G703 -- operator-configured mapping file
 	data, err := os.ReadFile(absPath)
 	if err != nil {
 		mappingCacheMu.Lock()
@@ -217,6 +220,7 @@ func loadMapping(filename string) (map[string]string, map[string]string, error) 
 	})
 
 	// Re-stat to ensure file was not modified during read before caching.
+	// #nosec G703 -- operator-configured mapping file
 	fi2, err := os.Stat(absPath)
 	if err == nil {
 		if sk2, ok := getStatKey(fi2); ok && sk2 == sk {

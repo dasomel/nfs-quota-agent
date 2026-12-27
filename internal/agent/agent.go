@@ -137,9 +137,9 @@ type QuotaAgent struct {
 	projidFile      string
 	// stateDir is a host-backed directory (distinct from projectsFile's and
 	// projidFile's own directory, which may be nothing but a bind-mounted
-	// individual file inside the container) used to hold the crash-recovery
-	// backup sidecars quota.RemoveLineFromFile/RecoverProjectFile keep. See
-	// their doc comments in internal/quota/project.go.
+	// individual file inside the container) used to hold the mapping-file
+	// lock (quota D3) and the crash-recovery backup sidecars
+	// quota.RemoveProject/RecoverProjectFile keep. See internal/quota.
 	stateDir     string
 	syncInterval time.Duration
 	mu           sync.Mutex
@@ -518,10 +518,10 @@ func (a *QuotaAgent) ProjectsFile() string { return a.projectsFile }
 // ProjidFile returns the configured projid file path. See ProjectsFile.
 func (a *QuotaAgent) ProjidFile() string { return a.projidFile }
 
-// SetStateDir sets the host-backed directory used for crash-recovery backup
-// sidecars of projectsFile/projidFile. An empty value disables the sidecar
-// (see quota.RemoveLineFromFile/RecoverProjectFile), degrading gracefully
-// rather than failing quota operations.
+// SetStateDir sets the host-backed directory used for the mapping-file lock and
+// the crash-recovery backup sidecars of projectsFile/projidFile. An empty value
+// disables both (see quota.RemoveProject/RecoverProjectFile), degrading
+// gracefully rather than failing quota operations.
 func (a *QuotaAgent) SetStateDir(v string) { a.stateDir = v }
 
 // SetSyncInterval sets the synchronization interval.
@@ -1029,7 +1029,7 @@ func (a *QuotaAgent) loadProjects() error {
 	if err := quota.RecoverProjectFile(a.projectsFile, a.stateDir); err != nil {
 		slog.Warn("Failed to recover projects file", "error", err)
 	}
-	if err := quota.RecoverProjidFile(a.projidFile, a.projectsFile, a.stateDir); err != nil {
+	if err := quota.RecoverProjectFile(a.projidFile, a.stateDir); err != nil {
 		slog.Warn("Failed to recover projid file", "error", err)
 	}
 
@@ -3166,9 +3166,9 @@ func (a *QuotaAgent) markOrphanedProjectIDsAsTaken(ids map[uint32]string) {
 func (a *QuotaAgent) applyQuota(path, projectName string, projectID uint32, sizeBytes int64) error {
 	switch a.fsType {
 	case quota.FSTypeXFS:
-		return quota.ApplyXFSQuota(a.quotaPath, path, projectName, projectID, sizeBytes, a.projectsFile, a.projidFile)
+		return quota.ApplyXFSQuota(a.quotaPath, path, projectName, projectID, sizeBytes, a.projectsFile, a.projidFile, a.stateDir)
 	case quota.FSTypeExt4:
-		return quota.ApplyExt4Quota(a.quotaPath, path, projectName, projectID, sizeBytes, a.projectsFile, a.projidFile)
+		return quota.ApplyExt4Quota(a.quotaPath, path, projectName, projectID, sizeBytes, a.projectsFile, a.projidFile, a.stateDir)
 	case quota.FSTypeBtrfs:
 		return quota.ApplyBtrfsQuota(path, sizeBytes)
 	default:

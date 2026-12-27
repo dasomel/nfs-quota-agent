@@ -408,7 +408,7 @@ func TestGenerateProjectID_ConvergesPastOrphanedProjectsFileID(t *testing.T) {
 	// The resulting ID must actually be usable: AddProject must accept it
 	// cleanly against the same files, proving real convergence rather than
 	// landing on a second conflicting ID.
-	if err := quota.AddProject("/export/new", projectName, got, a.projectsFile, a.projidFile); err != nil {
+	if err := quota.AddProject("/export/new", projectName, got, a.projectsFile, a.projidFile, t.TempDir()); err != nil {
 		t.Fatalf("expected the converged id to be usable, got: %v", err)
 	}
 }

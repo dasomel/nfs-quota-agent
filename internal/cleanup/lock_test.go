@@ -18,6 +18,7 @@ package cleanup
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -35,7 +36,9 @@ func TestCleanupWithTheMappingFilesLocked(t *testing.T) {
 	stubQuota(t, &quotaStub{fsType: "ext4", plain: "pv_gone -- 4 0 102400 1 0 0\n"})
 	before := readFile(t, h.opts.ProjectsFile) + readFile(t, h.opts.ProjidFile)
 
-	holder, err := os.Open(h.opts.ProjectsFile)
+	h.opts.StateDir = t.TempDir()
+	// The lock file of quota D3.
+	holder, err := os.OpenFile(filepath.Join(h.opts.StateDir, "mapping-files.lock"), os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
