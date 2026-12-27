@@ -463,7 +463,7 @@ func (a *QuotaAgent) detachOrphan(path string) (trash string, err error) {
 
 	if a.fsType != "" {
 		// A failure here leaves a stale projects/projid entry rather than a
-		// corrupted one (RemoveLineFromFile's own crash-recovery already
+		// corrupted one (quota.RemoveProject's crash-recovery backup already
 		// guards the file), so it does not block removing the directory --
 		// but it must not vanish silently either, or nothing ever explains
 		// why that path's project ID later gets rejected by
@@ -635,18 +635,7 @@ func (a *QuotaAgent) removeProject(projectID, projectName string) error {
 		return nil
 	}
 
-	var errs []error
-	if err := quota.RemoveLineFromFile(a.projectsFile, projectID+":", a.stateDir); err != nil {
-		errs = append(errs, fmt.Errorf("remove project id %s from %s: %w", projectID, a.projectsFile, err))
-	}
-
-	if projectName != "" {
-		if err := quota.RemoveLineFromFile(a.projidFile, projectName+":", a.stateDir); err != nil {
-			errs = append(errs, fmt.Errorf("remove project name %s from %s: %w", projectName, a.projidFile, err))
-		}
-	}
-
-	return errors.Join(errs...)
+	return quota.RemoveProject(projectID, projectName, a.projectsFile, a.projidFile, a.stateDir)
 }
 
 // GetOrphans returns list of orphaned directories (for API)

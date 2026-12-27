@@ -66,19 +66,29 @@ func AddProject(path, projectName string, projectID uint32, projectsFile, projid
 		return err
 	}
 
+	unlock, err := lockMappings(projectsFile, true)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	// Another process may have rewritten a file to the same size within one
+	// timestamp tick, which the cache's stat key cannot see (D1).
+	invalidateMappingCache(projectsFile)
+	invalidateMappingCache(projidFile)
+
 	if err := checkProjectIdentityConflict(path, projectName, projectID, projectsFile, projidFile); err != nil {
 		return err
 	}
 
 	// Add to projid file: projectName:projectID
 	projidEntry := fmt.Sprintf("%s:%d\n", projectName, projectID)
-	if err := AppendToFile(projidFile, projidEntry, projectName); err != nil {
+	if err := appendLine(projidFile, projidEntry, projectName); err != nil {
 		return err
 	}
 
 	// Add to projects file: projectID:path
 	projectsEntry := fmt.Sprintf("%d:%s\n", projectID, path)
-	if err := AppendToFile(projectsFile, projectsEntry, strconv.FormatUint(uint64(projectID), 10)); err != nil {
+	if err := appendLine(projectsFile, projectsEntry, strconv.FormatUint(uint64(projectID), 10)); err != nil {
 		return err
 	}
 
@@ -151,7 +161,20 @@ func checkProjectIdentityConflict(path, projectName string, projectID uint32, pr
 // at all, the shape a write truncated mid-flush leaves behind — is a
 // conflict and returns an error wrapping ErrProjectConflict instead of
 // silently leaving the stale value in place.
-func AppendToFile(filename, entry, searchKey string) (err error) {
+//
+// It locks filename itself (D3), which excludes the other writers only when
+// that is the projects file; the projid file is written through AddProject.
+func AppendToFile(filename, entry, searchKey string) error {
+	unlock, err := lockMappings(filename, true)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return appendLine(filename, entry, searchKey)
+}
+
+// appendLine is AppendToFile for a caller that holds the lock.
+func appendLine(filename, entry, searchKey string) (err error) {
 	// Read existing content
 	data, err := os.ReadFile(filename)
 	if err != nil && !os.IsNotExist(err) {
@@ -231,7 +254,43 @@ func AppendToFile(filename, entry, searchKey string) (err error) {
 // backup must never block the rewrite itself: if stateDir is empty, or the
 // backup can't be created or written, this logs a warning and proceeds
 // with the rewrite anyway.
+//
+// It locks filename itself (D3), which excludes the other writers only when
+// that is the projects file; the projid file is written through RemoveProject
+// and RetireProjects.
 func RemoveLineFromFile(filename, prefix, stateDir string) error {
+	unlock, err := lockMappings(filename, false)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return removeLine(filename, prefix, stateDir)
+}
+
+// RemoveProject removes a project's lines from both mapping files under one
+// lock. An empty projectName leaves the projid file alone.
+func RemoveProject(projectID, projectName, projectsFile, projidFile, stateDir string) error {
+	unlock, err := lockMappings(projectsFile, false)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	var errs []error
+	if err := removeLine(projectsFile, projectID+":", stateDir); err != nil {
+		errs = append(errs, fmt.Errorf("remove project id %s from %s: %w", projectID, projectsFile, err))
+	}
+	if projectName != "" {
+		if err := removeLine(projidFile, projectName+":", stateDir); err != nil {
+			errs = append(errs, fmt.Errorf("remove project name %s from %s: %w", projectName, projidFile, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// removeLine is RemoveLineFromFile for a caller that holds the lock, which also
+// keeps the sidecar shared by two processes to one writer at a time.
+func removeLine(filename, prefix, stateDir string) error {
 	data, err := os.ReadFile(filename)
 	if err != nil {
 		return err
@@ -246,6 +305,8 @@ func RemoveLineFromFile(filename, prefix, stateDir string) error {
 				"backup", backupPath, "error", wErr)
 		}
 	}
+
+	beforeRewriteForTest()
 
 	var newLines []string
 	for _, line := range strings.Split(string(data), "\n") {
@@ -347,11 +408,31 @@ func WellFormedProjectFile(data []byte) bool { return isWellFormedProjectFile(da
 // install — or a host where the state directory isn't available at all —
 // is never clobbered. Callers should invoke it before anything else reads
 // these files.
+//
+// It locks filename itself (D3); use RecoverProjidFile for the projid file.
 func RecoverProjectFile(filename, stateDir string) error {
+	return recoverMappingFile(filename, filename, stateDir)
+}
+
+// RecoverProjidFile is RecoverProjectFile for the projid file, whose writers
+// lock the projects file.
+func RecoverProjidFile(projidFile, projectsFile, stateDir string) error {
+	return recoverMappingFile(projidFile, projectsFile, stateDir)
+}
+
+func recoverMappingFile(filename, lockFile, stateDir string) error {
 	backupPath := sidecarPath(filename, stateDir)
 	if backupPath == "" {
 		return nil
 	}
+
+	// Before reading: another process's rewrite leaves the file empty for a
+	// moment, which is not corruption.
+	unlock, err := lockMappings(lockFile, false)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 
 	backup, err := os.ReadFile(backupPath)
 	if err != nil || len(backup) == 0 {

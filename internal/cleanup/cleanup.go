@@ -363,8 +363,9 @@ func removeOrphan(client kubernetes.Interface, basePath, fsType string, o Orphan
 // opts.DryRun, lifts their limits and removes their mapping lines. It deletes
 // no directory. A failed removal is returned as an error with the Result.
 //
-// No lock exists between this and a running agent: it must not be applying or
-// removing quotas meanwhile.
+// Mapping-file writes are locked against a running agent (quota D3), the
+// decision that a project is unused and the lifting of its limit are not: the
+// agent must not be applying or removing quotas meanwhile.
 func RunCleanup(opts Options) (*Result, error) {
 	if opts.ProjectsFile == "" {
 		opts.ProjectsFile = DefaultProjectsFile

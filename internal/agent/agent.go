@@ -1029,7 +1029,7 @@ func (a *QuotaAgent) loadProjects() error {
 	if err := quota.RecoverProjectFile(a.projectsFile, a.stateDir); err != nil {
 		slog.Warn("Failed to recover projects file", "error", err)
 	}
-	if err := quota.RecoverProjectFile(a.projidFile, a.stateDir); err != nil {
+	if err := quota.RecoverProjidFile(a.projidFile, a.projectsFile, a.stateDir); err != nil {
 		slog.Warn("Failed to recover projid file", "error", err)
 	}
 
