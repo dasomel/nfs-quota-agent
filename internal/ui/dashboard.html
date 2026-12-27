@@ -5402,7 +5402,8 @@
                 defaultQuota: spec.defaultQuota || '',
                 minQuota: spec.minQuota || '',
                 maxQuota: spec.maxQuota || '',
-                enforceMax: spec.enforceMax ?? true,
+                // Go leaves false out; an unset field is true by the CRD's default.
+                enforceMax: spec.enforceMax === true,
                 matchedClaims: status.matchedClaims || 0,
                 appliedClaims: status.appliedClaims || 0,
                 shadowedClaims: status.shadowedClaims || 0,

@@ -233,6 +233,16 @@ assert.ok(instant('2026-01-01T09:00:00.000102+09:00') > instant('2026-01-01T00:0
 `)
 }
 
+// The server encodes false by leaving the field out; the CRD's default makes an
+// unset one true before it gets there.
+func TestAnAdvisoryPolicyIsNotShownAsEnforced(t *testing.T) {
+	runRefreshPage(t, `
+api['/api/quota-policies'] = { items: [{ metadata: { name: 'a', namespace: 'ns' }, spec: { enforceMax: true } }, { metadata: { name: 'b', namespace: 'ns' }, spec: {} }] };
+await fetchQuotaPolicies();
+assert.deepStrictEqual(allQuotaPolicies.map(p => p.enforceMax), [true, false]);
+`)
+}
+
 func TestConditionsSortBySeverityOfWhatTheCellShows(t *testing.T) {
 	runRefreshPage(t, `
 const policy = (name, conditions) => ({ metadata: { name, namespace: 'ns' }, status: { conditions } });
