@@ -551,8 +551,12 @@ func RunCleanup(opts Options) (*Result, error) {
 		}
 		if auditLogger != nil {
 			n, _ := strconv.ParseUint(o.ProjectID, 10, 32) // validated by agentClaim
+			reason := audit.ReasonCleanupCommand
+			if o.Path == "" {
+				reason = audit.ReasonCleanupLeftover
+			}
 			auditLogger.LogQuotaDelete("", o.Path, o.ProjectName, uint32(n), err,
-				audit.Removal{Reason: audit.ReasonCleanupCommand, FSType: fsType, OldQuota: int64(o.LimitBytes)})
+				audit.Removal{Reason: reason, FSType: fsType, OldQuota: int64(o.LimitBytes)})
 		}
 		if err != nil {
 			fmt.Printf("  [ERROR] Failed to remove quota for %s: %v\n", o.ProjectID, err)

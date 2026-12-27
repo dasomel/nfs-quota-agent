@@ -12,6 +12,7 @@ import (
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/dasomel/nfs-quota-agent/internal/audit"
 	"github.com/dasomel/nfs-quota-agent/internal/quota"
 )
 
@@ -484,5 +485,29 @@ func TestCleanupKeepsAPathThatLooksLikeAPVsUnderAnotherBase(t *testing.T) {
 				t.Errorf("projects = %q\n%s", got, out)
 			}
 		})
+	}
+}
+
+func TestCleanupAuditsALeftoverAndALiftedOrphanApart(t *testing.T) {
+	h, line, _ := leftoverHost(t)
+	gone := h.agentEntry("pv_gone", "gone")
+	writeFile(t, h.opts.ProjectsFile, gone.id+":"+gone.path+"\n")
+	writeFile(t, h.opts.ProjidFile, line+gone.name+":"+gone.id+"\n")
+	h.opts.AuditLogPath = filepath.Join(t.TempDir(), "audit.log")
+
+	res, out, err := run(t, h.opts)
+	if err != nil || res.CleanedCount != 2 {
+		t.Fatalf("err = %v, result %+v\n%s", err, res, out)
+	}
+	entries, _, err := audit.QueryLog(h.opts.AuditLogPath, audit.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, e := range entries {
+		got[e.ProjectName] = e.Reason
+	}
+	if len(entries) != 2 || got["pv_left"] != "cleanup_leftover" || got["pv_gone"] != "cleanup_command" {
+		t.Errorf("reasons = %v", got)
 	}
 }
