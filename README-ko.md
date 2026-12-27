@@ -57,7 +57,7 @@ kubectl create namespace nfs-quota-agent
 kubectl label namespace nfs-quota-agent pod-security.kubernetes.io/enforce=privileged
 
 helm install nfs-quota-agent oci://ghcr.io/dasomel/charts/nfs-quota-agent \
-  --version 0.7.0 \
+  --version 0.7.1 \
   --namespace nfs-quota-agent \
   --set config.nfsServerPath=/srv/nfs/k8s \
   --set nfsExport.hostPath=/srv/nfs/k8s \
@@ -310,9 +310,9 @@ btrfs quota enable /data
 ```bash
 kubectl label node <nfs-server-node> nfs-server=true
 
-helm show values oci://ghcr.io/dasomel/charts/nfs-quota-agent --version 0.7.0 > my-values.yaml
+helm show values oci://ghcr.io/dasomel/charts/nfs-quota-agent --version 0.7.1 > my-values.yaml
 helm install nfs-quota-agent oci://ghcr.io/dasomel/charts/nfs-quota-agent \
-  --version 0.7.0 \
+  --version 0.7.1 \
   --namespace nfs-quota-agent \
   --create-namespace \
   -f my-values.yaml
@@ -337,16 +337,16 @@ helm install nfs-quota-agent oci://ghcr.io/dasomel/charts/nfs-quota-agent \
 ### 이미지 서명 검증
 
 ```bash
-docker buildx imagetools inspect ghcr.io/dasomel/nfs-quota-agent:0.7.0     # Digest를 확인
+docker buildx imagetools inspect ghcr.io/dasomel/nfs-quota-agent:0.7.1     # Digest를 확인
 cosign verify \
-  --certificate-identity-regexp '^https://github.com/dasomel/nfs-quota-agent/\.github/workflows/release\.yaml@refs/tags/v0\.7\.0$' \
+  --certificate-identity-regexp '^https://github.com/dasomel/nfs-quota-agent/\.github/workflows/release\.yaml@refs/tags/v0\.7\.1$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   ghcr.io/dasomel/nfs-quota-agent@<digest>
 ```
 
 ### 업그레이드
 
-Helm은 차트의 `crds/` 디렉토리를 최초 설치 때만 설치합니다. `helm upgrade`는 갱신하지 않으므로 CRD를 먼저 직접 적용하십시오. CRD는 v0.6.0과 v0.7.0 사이에 바뀌었습니다. values는 파일로 보관해 다시 전달하십시오.
+Helm은 차트의 `crds/` 디렉토리를 최초 설치 때만 설치합니다. `helm upgrade`는 갱신하지 않으므로 CRD를 먼저 직접 적용하십시오. CRD는 v0.6.0과 v0.7.0 사이에 바뀌었고, v0.7.1에서는 필드 설명만 바뀌었습니다. values는 파일로 보관해 다시 전달하십시오.
 
 ```bash
 # 1. CRD
@@ -360,14 +360,18 @@ kubectl -n nfs-quota-agent rollout status daemonset/nfs-quota-agent
 ```
 
 - v0.7.0부터, 리밋을 강제하지 않는 파일시스템의 에이전트는 Ready가 아니며 해당 PV는 원인 `LimitsNotEnforced`로 `failed`가 됩니다. 업그레이드 전에 강제 여부를 확인하십시오([방법](#리밋이-강제되는지-확인)). `probes.readiness.enabled=false`는 readiness probe만 제거합니다. PV는 계속 `failed`입니다.
-- v0.7.0 이후 릴리스는 PV 경로가 어디를 가리키는지 확인합니다. export 전체를 가리키는 PV에는 더 이상 쿼터를 적용하지 않으며, 경로에 `..`가 있거나 export 아래에 심볼릭 링크가 있는 PV(볼륨 디렉토리 자체가 링크인 경우 포함)도 마찬가지입니다. 해당 PV는 원인 `UnsafePath`로 `failed`가 됩니다. `config.nfsServerPath`와 문자열 앞부분만 같은 경로(`/data`에 대한 `/data-other/...`)는 이제 그 밖의 다른 경로처럼 마지막 요소로 매핑됩니다. 이전에 설정한 리밋과 매핑은 남습니다([목록 확인 방법](#에이전트의-모든-리밋-제거-xfs와-ext4)). `cleanup`이 예전 접두사 매칭으로 만든 매핑을 고아로 보고할 수 있으므로 dry-run 결과를 먼저 확인하십시오.
-- v0.7.0 이후 릴리스는 다른 PV의 디렉토리를 포함하는 PV(예: 볼륨이 `<export>/team/...`에 있는데 `<export>/team`을 가리키는 PV)와, `config.nfsServerPath` 밖의 경로가 basename 매핑으로 다른 PV가 직접 지정한 디렉토리 자체나 그 상위에 놓이는 PV에 쿼터를 적용하지 않습니다. 해당 PV는 원인 `PathOverlap`으로 `failed`가 됩니다. 이전 버전이 그런 PV에 설정한 리밋은 남고, XFS / ext4에서는 디렉토리의 프로젝트 ID와 매핑 줄도 남으므로 직접 제거해야 합니다([XFS / ext4](#에이전트의-모든-리밋-제거-xfs와-ext4), [Btrfs](#btrfs의-리밋-제거)).
-- v0.7.0 이후 릴리스는 경보 시간을 `config.syncInterval`에서 계산합니다. `metrics.prometheusRule.enabled=true`인 경우, 정수 h/m/s로 쓰지 않은 값(`1.5m`, `500ms`)은 이제 렌더에 실패합니다. `90s`처럼 쓰거나 `metrics.prometheusRule.syncStaleSeconds`를 설정하십시오.
-- v0.7.0 이후 릴리스는 `nfs_quota_used_bytes`, `nfs_quota_limit_bytes`, `nfs_quota_used_percent`에 `pv`, `pvc`, `namespace` 라벨을 추가합니다. 제거되는 라벨이나 메트릭은 없지만 Prometheus에는 새 시계열이므로, 업그레이드 시점에 이력이 나뉘고 대기 중인 `for:` 타이머가 다시 시작됩니다. 차트의 ServiceMonitor를 쓰면 claim이 있는 볼륨 시계열의 `namespace`가 에이전트의 것에서 claim의 것으로 바뀌므로, 이를 선택 조건으로 쓰는 쿼리, 대시보드, Alertmanager 라우트를 확인하십시오. 어느 PV도 지정하지 않고 basename이 같은 디렉토리들은 시계열 하나로 대표됩니다. 리밋이 있는 것, 그다음 사용률, 사용 바이트, 경로 순서로 고릅니다([자세히](#prometheus-메트릭)).
-- v0.7.0 이후 릴리스는 사용량을 scrape마다 수집하지 않고 `config.syncInterval`마다 백그라운드에서 한 번 수집합니다. 이전에는 scrape할 때만 수집했지만 이제는 scrape 여부와 관계없이 주기마다 수집합니다. 수집 1회당 명령 2개(`df`와 쿼터 리포트, 30초 주기면 시간당 240개)와 디렉토리 읽기가 실행됩니다. 시작 후 첫 샘플이 끝나기 전에는 디스크·디렉토리 사용량 시계열이 없으며, scrape는 더 이상 수집을 일으키지 않습니다([자세히](#prometheus-메트릭)). `events.enabled=true`이면 리밋에 가깝거나 도달한 볼륨에 `QuotaNearLimit`, `QuotaExceeded` Event가 새로 발행되며, 시작 직후에는 동기화 주기당 최대 50건입니다.
-- v0.7.0 이후 릴리스는 `config.metricsAddr`이 비어 있으면(`false`, `0`, `null` 포함) 메트릭 엔드포인트를 끕니다. 그전까지 이런 설치는 probe 없이 `:9090`에서 `/metrics`, `/health`, `/ready`를 제공했습니다. 업그레이드하면 더 이상 제공하지 않으며 사용량 샘플링과 사용량 Event도 멈춥니다. 엔드포인트를 유지하려면 `config.metricsAddr=:9090`을 설정하십시오(probe도 추가됩니다). 빈 주소에 `metrics.serviceMonitor.enabled`나 `metrics.prometheusRule.enabled`를 함께 쓰면 이제 렌더에 실패합니다.
-- v0.7.0 이후 릴리스는 [values를 검증](#values-검증)하므로, 이전에는 조용히 깨져 있던 값이 있으면 `helm upgrade`가 중단됩니다: 위 항목의 기간, 경로, 주소, 포트, 숫자, 열거값 중 에이전트나 Kubernetes가 받아들이지 않는 값; `--set image.tag=306`(숫자이므로 `--set-string` 사용); `"false"` 같은 문자열을 준 on/off 키(실제로는 기능이 **켜졌습니다**); 맵에 `--set key={}`(목록으로 렌더되므로 `key=null` 사용). 이전에는 렌더되었지만 이제 거부되는 일부 값은 [values 검증](#values-검증)에 적혀 있습니다.
-- v0.7.0 이후 릴리스는 알 수 없거나 범위를 벗어난 명령줄 값을 거부하고, `audit --format=json`의 `Found N audit entries:` 줄을 없앱니다. 값을 띄어 쓴 불리언 플래그(`--process-all-nfs true`, `--dry-run false`)는 이제 거부합니다. 이전에는 그 값을 인자로 보고 뒤의 모든 플래그를 조용히 버렸습니다. `--flag=true` / `--flag=false`로 쓰십시오. 스크립트와 unit 파일을 확인하십시오([자세히](#스크립트-사용-json-출력과-종료-코드)).
+- v0.7.1부터는 PV 경로가 어디를 가리키는지 확인합니다. export 전체를 가리키는 PV에는 더 이상 쿼터를 적용하지 않으며, 경로에 `..`가 있거나 export 아래에 심볼릭 링크가 있는 PV(볼륨 디렉토리 자체가 링크인 경우 포함)도 마찬가지입니다. 해당 PV는 원인 `UnsafePath`로 `failed`가 됩니다. `config.nfsServerPath`와 문자열 앞부분만 같은 경로(`/data`에 대한 `/data-other/...`)는 이제 그 밖의 다른 경로처럼 마지막 요소로 매핑됩니다. 이전에 설정한 리밋과 매핑은 남습니다([목록 확인 방법](#에이전트의-모든-리밋-제거-xfs와-ext4)). `cleanup`이 예전 접두사 매칭으로 만든 매핑을 고아로 보고할 수 있으므로 dry-run 결과를 먼저 확인하십시오.
+- v0.7.1부터는 다른 PV의 디렉토리를 포함하는 PV(예: 볼륨이 `<export>/team/...`에 있는데 `<export>/team`을 가리키는 PV)와, `config.nfsServerPath` 밖의 경로가 basename 매핑으로 다른 PV가 직접 지정한 디렉토리 자체나 그 상위에 놓이는 PV에 쿼터를 적용하지 않습니다. 해당 PV는 원인 `PathOverlap`으로 `failed`가 됩니다. 이전 버전이 그런 PV에 설정한 리밋은 남고, XFS / ext4에서는 디렉토리의 프로젝트 ID와 매핑 줄도 남으므로 직접 제거해야 합니다([XFS / ext4](#에이전트의-모든-리밋-제거-xfs와-ext4), [Btrfs](#btrfs의-리밋-제거)).
+- v0.7.1부터는 경보 시간을 `config.syncInterval`에서 계산합니다. `metrics.prometheusRule.enabled=true`인 경우, 정수 h/m/s로 쓰지 않은 값(`1.5m`, `500ms`)은 이제 렌더에 실패합니다. `90s`처럼 쓰거나 `metrics.prometheusRule.syncStaleSeconds`를 설정하십시오.
+- v0.7.1부터는 `nfs_quota_used_bytes`, `nfs_quota_limit_bytes`, `nfs_quota_used_percent`에 `pv`, `pvc`, `namespace` 라벨을 추가합니다. 제거되는 라벨이나 메트릭은 없지만 Prometheus에는 새 시계열이므로, 업그레이드 시점에 이력이 나뉘고 대기 중인 `for:` 타이머가 다시 시작됩니다. 차트의 ServiceMonitor를 쓰면 claim이 있는 볼륨 시계열의 `namespace`가 에이전트의 것에서 claim의 것으로 바뀌므로, 이를 선택 조건으로 쓰는 쿼리, 대시보드, Alertmanager 라우트를 확인하십시오. 어느 PV도 지정하지 않고 basename이 같은 디렉토리들은 시계열 하나로 대표됩니다. 리밋이 있는 것, 그다음 사용률, 사용 바이트, 경로 순서로 고릅니다([자세히](#prometheus-메트릭)).
+- v0.7.1부터는 사용량을 scrape마다 수집하지 않고 `config.syncInterval`마다 백그라운드에서 한 번 수집합니다. 이전에는 scrape할 때만 수집했지만 이제는 scrape 여부와 관계없이 주기마다 수집합니다. 수집 1회당 명령 2개(`df`와 쿼터 리포트, 30초 주기면 시간당 240개)와 디렉토리 읽기가 실행됩니다. 시작 후 첫 샘플이 끝나기 전에는 디스크·디렉토리 사용량 시계열이 없으며, scrape는 더 이상 수집을 일으키지 않습니다([자세히](#prometheus-메트릭)). `events.enabled=true`이면 리밋에 가깝거나 도달한 볼륨에 `QuotaNearLimit`, `QuotaExceeded` Event가 새로 발행되며, 시작 직후에는 동기화 주기당 최대 50건입니다.
+- v0.7.1부터는 `config.metricsAddr`이 비어 있으면(`false`, `0`, `null` 포함) 메트릭 엔드포인트를 끕니다. 그전까지 이런 설치는 probe 없이 `:9090`에서 `/metrics`, `/health`, `/ready`를 제공했습니다. 업그레이드하면 더 이상 제공하지 않으며 사용량 샘플링과 사용량 Event도 멈춥니다. 엔드포인트를 유지하려면 `config.metricsAddr=:9090`을 설정하십시오(probe도 추가됩니다). 빈 주소에 `metrics.serviceMonitor.enabled`나 `metrics.prometheusRule.enabled`를 함께 쓰면 이제 렌더에 실패합니다.
+- v0.7.1부터는 [values를 검증](#values-검증)하므로, 이전에는 조용히 깨져 있던 값이 있으면 `helm upgrade`가 중단됩니다: 위 항목의 기간, 경로, 주소, 포트, 숫자, 열거값 중 에이전트나 Kubernetes가 받아들이지 않는 값; `--set image.tag=306`(숫자이므로 `--set-string` 사용); `"false"` 같은 문자열을 준 on/off 키(실제로는 기능이 **켜졌습니다**); 맵에 `--set key={}`(목록으로 렌더되므로 `key=null` 사용). 이전에는 렌더되었지만 이제 거부되는 일부 값은 [values 검증](#values-검증)에 적혀 있습니다.
+- v0.7.1부터는 알 수 없거나 범위를 벗어난 명령줄 값을 거부하고, `audit --format=json`의 `Found N audit entries:` 줄을 없앱니다. 값을 띄어 쓴 불리언 플래그(`--process-all-nfs true`, `--dry-run false`)는 이제 거부합니다. 이전에는 그 값을 인자로 보고 뒤의 모든 플래그를 조용히 버렸습니다. `--flag=true` / `--flag=false`로 쓰십시오. 스크립트와 unit 파일을 확인하십시오([자세히](#스크립트-사용-json-출력과-종료-코드)).
+- v0.7.1부터 사용량 이력을 오래된 샘플일수록 성기게 남기는 새 형식으로 저장합니다. `history.enabled=true`인 v0.6.0과 v0.7.0은 기본값 `128Mi`에서 메모리 부족으로 종료될 수 있으며, 이 릴리스에서 해결되었습니다. 기존 파일은 읽어서 첫 스냅샷 때 변환합니다. v0.7.0은 새 파일을 읽지 못해 빈 이력으로 시작하므로, 되돌릴 가능성이 있으면 `history.json`을 먼저 복사해 두십시오([자세히](docs/feature-guide_ko.md)).
+- v0.7.1부터 볼륨 안의 하위 디렉토리는 `status`, `top`, `report`, 대시보드, 메트릭, 이력에서 별도 행이 아닙니다. 디렉토리 수와 총 사용량이 줄어들 수 있습니다. 읽을 수 없는 리밋은 "쿼터 없음"이 아니라 `unknown`(JSON에서는 `null`)입니다.
+- v0.7.1부터 `cleanup` 명령은 `/etc/projects`와 `/etc/projid`를 읽습니다. 이전에는 차트 설치에서 아무것도 찾지 못했지만, 이제 `--dry-run=false`는 고아로 판단한 프로젝트의 리밋과 매핑 줄을 제거합니다. 먼저 dry run(기본값)의 출력을 읽고 `--path`를 확인하십시오.
+- v0.7.1부터 `metrics.prometheusRule.enabled=true`이면 경보 7개가 추가됩니다([목록](#prometheus-메트릭)). 라우팅을 확인하십시오.
 - v0.4.0 이전 릴리스(`Deployment`로 실행)에서 업그레이드하면, Helm이 `Deployment`를 삭제하고 `DaemonSet`(`nodeSelector`에 맞는 노드당 파드 1개)을 만듭니다. 롤링 업데이트가 아닙니다.
 
 ### 삭제
@@ -881,7 +885,7 @@ docker run -d \
   -v /etc/projid:/etc/projid \
   -v /var/lib/nfs-quota-agent:/var/lib/nfs-quota-agent \
   -v /path/to/kubeconfig:/kubeconfig:ro \
-  ghcr.io/dasomel/nfs-quota-agent:0.7.0 \
+  ghcr.io/dasomel/nfs-quota-agent:0.7.1 \
   --kubeconfig=/kubeconfig \
   --nfs-base-path=/export \
   --nfs-server-path=/data \
@@ -976,7 +980,7 @@ nfs-quota-agent audit --format=json --fails-only | jq -r '[.timestamp, .pv_name,
 | `1` | 명령 실패(파일시스템 감지 실패, audit 로그 읽기 실패, 잘못된 `--start`, `--end`, 주기 값, 알 수 없는 명령). JSON 문서는 출력되지 않습니다 |
 | `2` | 알 수 없는 플래그이거나 허용되지 않는 값. 메시지에 플래그와 허용 값이 표시됩니다. 예상하지 않은 인자가 있는 경우도 2입니다(`completion`의 셸 이름과 `help`의 명령 이름만 인자를 받습니다). 아무 작업도 하지 않습니다. `version`과 `help`, 그리고 셸 이름 뒤의 `completion`은 알 수 없는 플래그를 무시하고 0으로 종료합니다 |
 
-**스크립트 업그레이드.** v0.7.0 이후 릴리스는 이전에 종료 코드 0이었거나 조용히 다른 값으로 처리되던 입력을 거부합니다. 알 수 없는 `audit --action`(`create`처럼 대소문자가 틀린 경우 포함)은 빈 결과였고, 알 수 없는 `audit --format`은 `text` 형식, 알 수 없는 `report --format`은 표, 음수 `top -n`은 빈 표를 출력했습니다. 플래그가 아닌 인자는 그 뒤의 모든 플래그와 함께 무시되었지만(`cleanup --dry-run false --force`는 dry run으로 실행) 이제는 거부합니다. 불리언 플래그는 `--process-all-nfs=true`, `--dry-run=false`처럼 `--flag=true` / `--flag=false`로 씁니다. `--process-all-nfs true`로 쓰면 그 값과 뒤의 모든 플래그가 조용히 버려졌습니다. 음수 `audit --limit`, 그리고 0 이하의 `--sync-interval`(해당 기능을 켠 경우의 `--cleanup-interval` / `--history-interval`)로 실행한 `run`은 비정상 종료했으며, 이제는 시작 시 메시지를 출력하고 멈춥니다. `audit --format=json`은 더 이상 항목 앞의 `Found N audit entries:` 줄이나, 항목이 없을 때의 `No audit entries found matching the filter.`를 출력하지 않습니다. 항목 줄은 그대로입니다.
+**스크립트 업그레이드.** v0.7.1부터는 이전에 종료 코드 0이었거나 조용히 다른 값으로 처리되던 입력을 거부합니다. 알 수 없는 `audit --action`(`create`처럼 대소문자가 틀린 경우 포함)은 빈 결과였고, 알 수 없는 `audit --format`은 `text` 형식, 알 수 없는 `report --format`은 표, 음수 `top -n`은 빈 표를 출력했습니다. 플래그가 아닌 인자는 그 뒤의 모든 플래그와 함께 무시되었지만(`cleanup --dry-run false --force`는 dry run으로 실행) 이제는 거부합니다. 불리언 플래그는 `--process-all-nfs=true`, `--dry-run=false`처럼 `--flag=true` / `--flag=false`로 씁니다. `--process-all-nfs true`로 쓰면 그 값과 뒤의 모든 플래그가 조용히 버려졌습니다. 음수 `audit --limit`, 그리고 0 이하의 `--sync-interval`(해당 기능을 켠 경우의 `--cleanup-interval` / `--history-interval`)로 실행한 `run`은 비정상 종료했으며, 이제는 시작 시 메시지를 출력하고 멈춥니다. `audit --format=json`은 더 이상 항목 앞의 `Found N audit entries:` 줄이나, 항목이 없을 때의 `No audit entries found matching the filter.`를 출력하지 않습니다. 항목 줄은 그대로입니다.
 
 셸 자동완성(`nfs-quota-agent completion bash|zsh|fish`)은 바이너리가 받는 플래그에서 생성됩니다. 업그레이드 후 설치한 스크립트를 다시 생성하십시오.
 
@@ -1271,7 +1275,7 @@ Prebound E2E phase 2는 히스토그램 차이를 `phase_seconds_total`, `phase_
 ```bash
 # csi-driver-nfs용 에이전트 설정
 helm install nfs-quota-agent oci://ghcr.io/dasomel/charts/nfs-quota-agent \
-  --version 0.7.0 \
+  --version 0.7.1 \
   --namespace nfs-quota-agent \
   --create-namespace \
   --set config.provisionerName=nfs.csi.k8s.io
@@ -1408,7 +1412,7 @@ spec:
 
 ```bash
 helm install nfs-quota-agent oci://ghcr.io/dasomel/charts/nfs-quota-agent \
-  --version 0.7.0 \
+  --version 0.7.1 \
   --namespace nfs-quota-agent \
   --create-namespace \
   --set quotaPolicy.enabled=true \
