@@ -1001,7 +1001,7 @@ Shell completion (`nfs-quota-agent completion bash|zsh|fish`) is generated from 
 
 It is a dry run unless you pass `--dry-run=false`, and then asks before removing (`--force` skips the question). The dry run lists ID, name, current limit and path of what would be removed, and every other unused mapping with the reason it is skipped.
 
-On a chart install, run it inside the agent pod of the NFS server node (recommended). The files record paths as the agent sees them (`/export/...`), so `--path` must be exactly the agent's `--nfs-base-path`: with a parent of it, the PV paths no longer protect their directories and only the project name does. `--nfs-server-path` must match the agent's, and `--provisioner-name` must equal the agent's value (the chart's default is `nfs.csi.k8s.io`; the binary's default is the legacy `cluster.local/nfs-subdir-external-provisioner`).
+On a chart install, run it inside the agent pod of the NFS server node (recommended). The files record paths as the agent sees them (`/export/...`), so `--path` must be exactly the agent's `--nfs-base-path`: with a parent of it, the PV paths no longer protect their directories; only the project name and the path-ending check below do. `--nfs-server-path` must match the agent's, and `--provisioner-name` must equal the agent's value (the chart's default is `nfs.csi.k8s.io`; the binary's default is the legacy `cluster.local/nfs-subdir-external-provisioner`).
 
 ```bash
 # dry run
@@ -1016,7 +1016,7 @@ kubectl exec -it -n nfs-quota-agent ds/nfs-quota-agent -- /nfs-quota-agent clean
 | Flag | Default | |
 |---|---|---|
 | `--projects-file`, `--projid-file` | `/etc/projects`, `/etc/projid` | The files the agent writes. `<path>/projects` and `<path>/projid`, read by earlier releases, are no longer read; a warning names them if they exist and differ. Both files must exist, or the command stops with an error (dry run too) |
-| `--audit-log` | empty (not recorded) | Each removal, or failure, as a `DELETE` entry with reason `cleanup_command`. With `audit.enabled`, use `/var/log/nfs-quota-agent/audit.log` |
+| `--audit-log` | empty (not recorded) | Each removal, or failure, as a `DELETE` entry with reason `cleanup_command`, or `cleanup_leftover` for a leftover name line (no limit was lifted). With `audit.enabled`, use `/var/log/nfs-quota-agent/audit.log` |
 | `--state-dir` | `/var/lib/nfs-quota-agent` | Backup of a mapping file before it is rewritten |
 | `--allow-empty-pv-list` | off | The cluster really has no PVs on this export: remove although the PV list is empty or shows none of this export (see below) |
 
@@ -1025,9 +1025,10 @@ A project is removed only if all of this holds, otherwise it is skipped:
 - its name starts with `pv_` and its ID is one the agent derives from that name; a custom `nfs.io/project-name` is never removed
 - it has exactly one name and one path, inside `--path`
 - no PV may have its data at, under or above that path, or maps to that name (checked again right before each removal)
+- its path does not end, on whole directory names, with any PV's path below the export (`<anything>/pvc-a` for the PV at `pvc-a`; for a PV path outside `--nfs-server-path`, its last directory name). Such a path looks like the PV's data under another base: check `--path`. This also keeps a real orphan whose path happens to end that way; remove it by hand
 - no CSI PV without `share` belongs to the `--provisioner-name` driver or to `nfs.csi.k8s.io`: where its data is cannot be told, so nothing is removed. Such PVs of other drivers (block storage) do not block
 
-A project whose `/etc/projects` line is already gone (removing its `/etc/projid` line failed earlier) is listed as a leftover name line, if no PV derives the name and the ID has no other name. No limit is set for a leftover: its line is removed only when the limit of its ID reads back as none (on ext4 by ID or name, and with no report row only while project quota is enforced). Otherwise it is kept and listed as skipped. The same blocks as above apply to it.
+A project whose `/etc/projects` line is already gone (removing its `/etc/projid` line failed earlier) is listed as a leftover name line, if no PV derives the name and the ID has no other name. No limit is set for a leftover: its line is removed only when the limit of its ID reads back as none (on ext4 by ID or name, and with no report row only while project quota is enforced; a failure the tool states in its output, or an ext4 row whose hard limit cannot be read, is not a read-back). Otherwise it is kept and listed as skipped. The same blocks as above apply to it.
 
 A line counts only as the agent writes it: no leading blank, and an ID in plain decimal (no sign, leading zero or surrounding blank). A project with any other line for its ID is left alone.
 
@@ -1035,7 +1036,7 @@ The whole run is refused, with a non-zero exit code, when the PV list does not l
 
 The run is also refused when a PV annotated `nfs.io/quota-status: applied` has its project recorded in `/etc/projects` at a different path from the one `--path` and `--nfs-server-path` give it: one of the flags is wrong. The message names both paths. `--allow-empty-pv-list` does not override this. A volume restored with that annotation at a new path triggers it until the agent applies it; with no applied, mapped volume, wrong flags are not detected this way.
 
-The limit is lifted first and then read back. If lifting fails, or the read-back fails or still shows a limit (on XFS also when the project quota state is not enforced), the lines stay, the failure is reported and the exit code is non-zero. A directory that is kept is unlimited afterwards.
+The limit is lifted first and then read back. If lifting fails, or the read-back fails (also when `repquota` or `xfs_quota` exits 0 but states an error in its output) or still shows a limit (on XFS also when the project quota state is not enforced), the lines stay, the failure is reported and the exit code is non-zero. A directory that is kept is unlimited afterwards.
 
 The command and the agent share no lock: run it when no PV is being created, resized or deleted, and not on an HA standby.
 

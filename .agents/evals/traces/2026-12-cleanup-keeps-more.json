@@ -1,0 +1,69 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-cleanup-keeps-more",
+  "task": "Issue #316, part: the cleanup command keeps or skips more when a read-back does not say the limit or a path looks like a PV's under another base, and records a removed leftover line under its own audit reason.",
+  "changeContext": {
+    "paths": [
+      "internal/quota/**",
+      "internal/cleanup/**",
+      "internal/audit/**",
+      "cmd/nfs-quota-agent/**",
+      "docs/**",
+      "README.md",
+      "README-ko.md"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Cleanup only. New read errors are reached only through GetExt4ProjectHardLimit, GetExt4LimitsChecked and GetXFSProjectHardLimitChecked, which only internal/cleanup calls; GetExt4Limits and GetXFSProjectHardLimit keep their behaviour. No command argv changed, internal/agent is unchanged. Not covered: by-ID matching of ext4 orphan rows, an unreadable row in the orphan read-back, the refusal rules and a lock against a running agent."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "The new cleanup tests, run before the production change on ad2f7fd, failed: leftover lines were removed on an unreadable row or a stated repquota error, orphan lines were retired on a stated repquota or XFS_GETQUOTA error, a stale path under a parent of the base path was listed as an orphan, and a leftover was audited as cleanup_command.",
+      "evidence": [
+        "artifact:internal/cleanup/review_test.go"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "The command now keeps the lines or skips the candidate in those cases, and records a removed leftover as cleanup_leftover. Removing each new guard in a scratch copy made its test fail. No existing assertion changed.",
+      "evidence": [
+        "artifact:internal/cleanup/agentrules.go",
+        "artifact:internal/cleanup/leftover.go",
+        "artifact:internal/quota/limits.go"
+      ]
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "make fmt-check vet, GOOS=linux go vet, go test -race over ./internal/... and ./cmd/..., and golangci-lint with GOOS=linux pass.",
+      "scope": "Stubbed command runner, fake API server and temporary mapping files. No real quota binary ran and nothing ran on a real quota-mounted host; the tool output formats used in the stubs were not re-observed.",
+      "evidence": [
+        "test:go-test-race-internal-cmd"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The listed items are implemented and tested against stubs; behaviour on a real host is unverified.",
+      "evidence": [
+        "test:go-test-race-internal-cmd"
+      ]
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "The change is complete on branch fix/cleanup-keeps-more within the stated verification scope.",
+      "evidence": [
+        "artifact:internal/cleanup/agentrules.go"
+      ]
+    }
+  ]
+}

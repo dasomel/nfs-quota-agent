@@ -59,6 +59,9 @@ const (
 	// ReasonCleanupCommand means the cleanup command lifted the limit of a
 	// project no PV used and removed its mapping.
 	ReasonCleanupCommand = "cleanup_command"
+	// ReasonCleanupLeftover means the cleanup command removed a leftover name
+	// line after reading back no limit for its ID. It set no limit.
+	ReasonCleanupLeftover = "cleanup_leftover"
 )
 
 // Entry represents a single audit log entry

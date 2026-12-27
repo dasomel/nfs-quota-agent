@@ -545,6 +545,7 @@ func runCleanup(parse parseFunc) {
 		fmt.Println("or shows no volume of this export (--allow-empty-pv-list overrides), or when an")
 		fmt.Println("applied PV's recorded path contradicts --path/--nfs-server-path. Both mapping")
 		fmt.Println("files must exist. A leftover name line goes only if no limit is read back for it.")
+		fmt.Println("A project whose path ends like a PV's path below the export is skipped: check --path.")
 		fmt.Println("\nFlags:")
 		fs.PrintDefaults()
 		fmt.Println("\nExamples (inside the agent pod of a chart install):")

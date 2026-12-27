@@ -80,6 +80,8 @@ func hashProjectName(name string) uint32 {
 type livePaths struct {
 	paths     map[string]bool
 	ancestors map[string]bool
+	// relative is every PV's path below the export.
+	relative map[string]bool
 	// unknown is set when some PV's data cannot be located, which leaves no
 	// path provably unused.
 	unknown error
@@ -87,7 +89,7 @@ type livePaths struct {
 
 func findLivePaths(pvs []v1.PersistentVolume, nfsServerPath, basePath, provisioner string) *livePaths {
 	base := filepath.Clean(basePath)
-	live := &livePaths{paths: map[string]bool{}, ancestors: map[string]bool{}}
+	live := &livePaths{paths: map[string]bool{}, ancestors: map[string]bool{}, relative: map[string]bool{}}
 	for i := range pvs {
 		pv := &pvs[i]
 		nfsPaths, noShare := pvpath.MountPaths(pv)
@@ -104,6 +106,10 @@ func findLivePaths(pvs []v1.PersistentVolume, nfsServerPath, basePath, provision
 			nfsPath = filepath.Clean("/" + nfsPath)
 			if nfsPath == "/" || pvpath.Contains(nfsPath, nfsServerPath) || pvpath.Contains(nfsPath, base) {
 				live.add(pv.Name, base, base)
+			}
+			local := pvpath.ToLocal(nfsPath, nfsServerPath, base)
+			if rel, err := filepath.Rel(base, local.Path); err == nil && rel != "." {
+				live.relative[rel] = true
 			}
 			parts := strings.Split(strings.Trim(nfsPath, "/"), "/")
 			for j := range parts {
@@ -145,6 +151,26 @@ func (l *livePaths) protects(path string) bool {
 		}
 		path = parent
 	}
+}
+
+// looksLikeAPVs reports whether path ends, on whole segments, with some PV's
+// path below the export.
+//
+// D13: such a path is kept wherever it lies. Reason: with --path a parent of
+// the agent's base path, the data of a PV is at base/<export>/<relative>, which
+// protects does not cover, and a stale project there, or a live volume recorded
+// under an older name, would be lifted. A server path outside
+// --nfs-server-path counts by its last segment, as pvpath.ToLocal maps it.
+// Cost: a real orphan whose path ends like a PV's (the same directory name) is
+// kept. Escape hatch: the manual procedure in the README, or a corrected
+// --path, which helps only if the orphan's path does not end that way.
+func (l *livePaths) looksLikeAPVs(path string) bool {
+	for i, c := range path {
+		if c == filepath.Separator && l.relative[path[i+1:]] {
+			return true
+		}
+	}
+	return false
 }
 
 func checkNoSymlink(base, path string) error {
@@ -207,6 +233,9 @@ func agentClaim(sets *activeSets, basePath, id, name, path string, opts Options)
 	}
 	if sets.live.protects(clean) {
 		return quota.ProjectClaim{}, errors.New("a PV's data may be at, under or above this path")
+	}
+	if sets.live.looksLikeAPVs(clean) {
+		return quota.ProjectClaim{}, errors.New("path ends like a PV's path under another base; check --path (the agent's --nfs-base-path), or remove it by hand")
 	}
 	if err := checkNoSymlink(base, clean); err != nil {
 		return quota.ProjectClaim{}, err
