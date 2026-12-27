@@ -2892,15 +2892,21 @@
             return (Date.parse(text) || 0) * 1000 + (micro ? Number(micro[1].padEnd(3, '0')) : 0);
         }
 
-        // A change shown as "-" sorts apart from a change of zero.
+        // Below every figure a cell can show, over-used limits included.
+        const NO_FIGURE = -1e300;
+
+        // A change shown as "-" (see changeCell) sorts apart from a change of zero.
         function changeValue(t, name, bytes) {
             const w = t.changeWindows?.[name];
-            return w && w.complete === false && !(w.spanSeconds > 0) ? -Number.MAX_VALUE : bytes;
+            return !(w?.spanSeconds > 0) && (bytes === 0 || w?.complete === false) ? NO_FIGURE : bytes;
         }
 
         // What a column sorts by where that is not the row's field of the same
         // name: what the cell shows, as a number where it is one.
         const SORT_KEYS = {
+            // Quotas; unread limits are set apart in fieldCompare.
+            remaining: q => q.quota > 0 ? q.quota - q.used : NO_FIGURE,
+            usedPct: q => q.quota > 0 ? q.usedPct : NO_FIGURE,
             // Policies
             min: p => p.minStr ? p.minQuota : -1,
             default: p => p.defaultStr ? p.defaultQuota : -1,
@@ -2936,14 +2942,10 @@
             let valA = key ? key(a) : a[field];
             let valB = key ? key(b) : b[field];
 
-            if (field === 'remaining') {
-                valA = a.quota > 0 ? (a.quota - a.used) : -1;
-                valB = b.quota > 0 ? (b.quota - b.used) : -1;
-            }
-            // Unknown limits sort together, apart from "none" (0 or -1).
+            // Unknown limits sort together, apart from "none".
             if (field === 'remaining' || field === 'quota' || field === 'usedPct') {
-                if (a.limitKnown === false) valA = -2;
-                if (b.limitKnown === false) valB = -2;
+                if (a.limitKnown === false) valA = -Number.MAX_VALUE;
+                if (b.limitKnown === false) valB = -Number.MAX_VALUE;
             }
 
             if (valA == null) valA = '';

@@ -205,14 +205,31 @@ assert.strictEqual(dirs(), 'dabc', 'age asc');
 sortOrphans('firstSeen');
 assert.strictEqual(dirs(), 'cbad', 'firstSeen asc');
 // A change shown as "-" is not a change of zero.
-const trend = (dirName, change, spanSeconds) => ({ dirName, path: '/x/' + dirName, currentStr: '1 B', trend: 'stable', change24h: change, change7d: change, change30d: change,
-  changeWindows: Object.fromEntries(['24h', '7d', '30d'].map(w => [w, { complete: spanSeconds === undefined, spanSeconds }])) });
-api['/api/trends'] = { enabled: true, trends: [trend('a', 0), trend('b', 0, 0), trend('c', -5)] };
+const trend = (dirName, change, spanSeconds, complete = spanSeconds > 0) => ({ dirName, path: '/x/' + dirName, currentStr: '1 B', trend: 'stable', change24h: change, change7d: change, change30d: change,
+  changeWindows: Object.fromEntries(['24h', '7d', '30d'].map(w => [w, { complete, spanSeconds }])) });
+api['/api/trends'] = { enabled: true, trends: [trend('a', 0, 60), trend('b', 0, 0), trend('c', -5, 60), trend('d', 0, 0, true)] };
 await fetchTrends();
 for (const field of ['change24h', 'change7d', 'change30d']) {
   sortTrends(field);
-  assert.strictEqual(seen('trendTable', /title="\/x\/(\w)"/g), 'bca', field);
+  assert.strictEqual(seen('trendTable', /title="\/x\/(\w)"/g), 'bdca', field);
 }
+`)
+}
+
+// "-" and the unread limits each stay together, apart from the figures.
+func TestRemainingAndUsageKeepRowsWithoutALimitTogether(t *testing.T) {
+	runRefreshPage(t, `
+const volume = (name, used, quota, o) => Object.assign({ path: '/x/' + name, used, quota, usedPct: quota ? used / quota * 100 : 0 }, o);
+const volumes = [volume('over', 30, 10), volume('none', 5, 0), volume('free', 0, 50), volume('edge', 10, 10), volume('none2', 0, 0), volume('over2', 12, 10),
+  volume('unread', 5, null, { limitKnown: false, usedPct: null })];
+const by = (field, order) => [...volumes].sort((a, b) => sortCompare(a, b, field, order)).map(q => q.path.slice(3)).join(' ');
+assert.strictEqual(by('remaining', 'asc'), 'unread none none2 over over2 edge free');
+assert.strictEqual(by('remaining', 'desc'), 'free edge over2 over none none2 unread');
+assert.strictEqual(by('usedPct', 'asc'), 'unread none none2 free edge over2 over');
+assert.strictEqual(by('usedPct', 'desc'), 'over over2 edge free none none2 unread');
+// Go cuts trailing zeros, and Date.parse stops at milliseconds.
+assert.ok(instant('2026-01-01T00:00:00.0001Z') > instant('2026-01-01T00:00:00Z'));
+assert.ok(instant('2026-01-01T09:00:00.000102+09:00') > instant('2026-01-01T00:00:00.0001Z'));
 `)
 }
 
@@ -222,13 +239,14 @@ const policy = (name, conditions) => ({ metadata: { name, namespace: 'ns' }, sta
 const c = (type, status) => ({ type, status });
 api['/api/quota-policies'] = { items: [policy('a', [c('Ready', 'True'), c('Applied', 'True')]), policy('b'),
   policy('c', [c('Ready', 'True'), c('Drifted', 'Unknown')]), policy('d', [c('Ready', 'True'), c('Degraded', 'Unknown')]),
-  policy('e', [c('Ready', 'True'), c('LimitRangeConflict', 'True')]), policy('f', [c('Degraded', 'False')])] };
+  policy('e', [c('Ready', 'True'), c('LimitRangeConflict', 'True')]), policy('f', [c('Degraded', 'False')]), policy('g', [c('Ready', 'True'), c('Applied', 'False')]),
+  policy('h', [c('Ready', 'False')]), policy('i', [c('Drifted', 'True')])] };
 await fetchQuotaPolicies();
 const names = () => [...html('quotaPolicyTable').matchAll(/<strong>(\w)<\/strong>/g)].map(m => m[1]).join('');
 sortQuotaPolicies('conditions');
-assert.strictEqual(names(), 'decafb');
+assert.strictEqual(names(), 'dhegicafb');
 sortQuotaPolicies('conditions');
-assert.strictEqual(names(), 'bafced');
+assert.strictEqual(names(), 'bafcegidh');
 `)
 }
 
