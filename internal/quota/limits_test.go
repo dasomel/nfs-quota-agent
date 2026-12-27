@@ -20,6 +20,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -133,5 +134,58 @@ func TestGetExt4ProjectHardLimit(t *testing.T) {
 	withFakeRunner(t, &fakeRunner{fn: func(string, ...string) ([]byte, error) { return nil, errors.New("exit status 1") }})
 	if _, _, err := GetExt4ProjectHardLimit("/data", "9", "vol"); err == nil {
 		t.Fatal("want the repquota error")
+	}
+}
+
+// A row of the project that does not give its hard limit is an error, not a
+// project without a limit.
+func TestGetExt4ProjectHardLimitFailsOnAnUnreadableRow(t *testing.T) {
+	for label, row := range map[string]string{
+		"not a number":          "vol -- 4 0 none 1 0 0",
+		"by id, not a number":   "#9 +- 4 0 - 1 0 0",
+		"too few columns":       "vol -- 4 0",
+		"by id, too few":        "#9-- 4",
+		"beside a readable row": "vol -- 4 0 100 1 0 0\n#9 -- 4 0",
+		"control characters":    "vol \x1b[31m " + strings.Repeat("x", 4096),
+	} {
+		t.Run(label, func(t *testing.T) {
+			withFakeRunner(t, &fakeRunner{fn: func(string, ...string) ([]byte, error) { return []byte(row + "\n"), nil }})
+			_, _, err := GetExt4ProjectHardLimit("/data", "9", "vol")
+			if err == nil || !strings.Contains(err.Error(), "cannot read the hard limit of project 9") {
+				t.Fatalf("err = %v", err)
+			}
+			if msg := err.Error(); len(msg) > 400 || strings.ContainsAny(msg, "\x1b\n") {
+				t.Errorf("row not bounded or escaped: %q", msg)
+			}
+		})
+	}
+	// Other projects' rows are not this one's.
+	withFakeRunner(t, &fakeRunner{fn: func(string, ...string) ([]byte, error) { return []byte("other -- 4\n#90 -- 4\nvol2 -- 4\n"), nil }})
+	if _, listed, err := GetExt4ProjectHardLimit("/data", "9", "vol"); err != nil || listed {
+		t.Fatalf("listed = %v, err = %v", listed, err)
+	}
+}
+
+func TestCheckedReadBacksFailOnToolErrors(t *testing.T) {
+	const extDenied = "repquota: Cannot get quota for project 9 from kernel on /dev/loop0: Operation not permitted\n"
+	restore := SetCommandRunnerForTesting(outputRunner(extDenied))
+	defer restore()
+	var toolErr *ToolError
+	if _, err := GetExt4LimitsChecked("/data", "/none/projects", "/none/projid"); !errors.As(err, &toolErr) {
+		t.Errorf("GetExt4LimitsChecked err = %v", err)
+	}
+	if _, _, err := GetExt4ProjectHardLimit("/data", "9", "vol"); !errors.As(err, &toolErr) {
+		t.Errorf("GetExt4ProjectHardLimit err = %v", err)
+	}
+	if _, err := GetExt4Limits("/data", "/none/projects", "/none/projid"); err != nil {
+		t.Errorf("GetExt4Limits err = %v, want unchanged", err)
+	}
+
+	defer SetCommandRunnerForTesting(outputRunner("XFS_GETQUOTA: Operation not permitted\n"))()
+	if _, _, err := GetXFSProjectHardLimitChecked("/data", 9); !errors.As(err, &toolErr) {
+		t.Errorf("GetXFSProjectHardLimitChecked err = %v", err)
+	}
+	if _, _, err := GetXFSProjectHardLimit("/data", 9); err != nil {
+		t.Errorf("GetXFSProjectHardLimit err = %v, want unchanged", err)
 	}
 }

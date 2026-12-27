@@ -26,7 +26,8 @@ func (e *ToolError) Error() string { return e.Line }
 
 // GetXFSQuotaReportChecked is GetXFSQuotaReport for showing limits: output
 // that carries xfs_quota's own error is a *ToolError, not a report without
-// limits. Nothing that applies or verifies quotas uses it.
+// limits. Nothing that applies or verifies quotas uses it or the other checked
+// reads.
 func GetXFSQuotaReportChecked(basePath, projectsFile, projidFile string) (map[string]uint64, map[string]uint64, error) {
 	return getXFSQuotaReport(basePath, projectsFile, projidFile, false, xfsReportError)
 }

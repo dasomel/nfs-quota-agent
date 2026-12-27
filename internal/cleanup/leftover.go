@@ -89,8 +89,9 @@ func confirmNoLimit(basePath, fsType string, o OrphanedQuota, opts Options) erro
 //
 // D7: xfs_quota exits 0 on errors too, so on XFS a missing row counts only
 // while the project quota state is also readable and enforced; repquota and
-// setquota report failure by exit status. Reason: a tool exiting 0 is not the
-// limit being gone. Cost: with enforcement off, XFS lines and leftovers without
+// setquota report failure by exit status. A failure either tool states in the
+// output of a read that exited 0 is no read-back. Reason: a tool exiting 0 is
+// not the limit being gone. Cost: with enforcement off, XFS lines and leftovers without
 // an ext4 row are kept; a non-default --projid-file naming projects differently
 // from /etc/projid hides an ext4 row. Escape hatch: the manual procedure in the
 // README.
@@ -102,7 +103,7 @@ func confirmLifted(basePath, fsType string, o OrphanedQuota, opts Options) error
 		if err != nil {
 			return err
 		}
-		got, found, err := quota.GetXFSProjectHardLimit(basePath, uint32(n))
+		got, found, err := quota.GetXFSProjectHardLimitChecked(basePath, uint32(n))
 		if err != nil {
 			return fmt.Errorf("read back: %w", err)
 		}
@@ -111,7 +112,7 @@ func confirmLifted(basePath, fsType string, o OrphanedQuota, opts Options) error
 		}
 		limit = got
 	case quota.FSTypeExt4:
-		report, err := quota.GetExt4Limits(basePath, opts.ProjectsFile, opts.ProjidFile)
+		report, err := quota.GetExt4LimitsChecked(basePath, opts.ProjectsFile, opts.ProjidFile)
 		if err != nil {
 			return fmt.Errorf("read back: %w", err)
 		}

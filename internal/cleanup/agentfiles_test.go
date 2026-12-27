@@ -28,6 +28,8 @@ type quotaStub struct {
 	stuck    bool  // the lift exits 0 but the report keeps the limit
 	readErr  error // returned by repquota once something was lifted
 	noState  bool  // xfs_quota prints no project quota state
+	// xfsReport answers xfs_quota's report commands.
+	xfsReport string
 }
 
 func (q *quotaStub) Run(name string, args ...string) ([]byte, error) {
@@ -45,6 +47,15 @@ func (q *quotaStub) Run(name string, args ...string) ([]byte, error) {
 		}
 		return []byte(q.report), nil
 	case "xfs_quota": // the enforcement state, also asked for on ext4
+		cmd := strings.Join(args, " ")
+		if id, ok := strings.CutPrefix(cmd, "-x -c limit -p bhard=0 "); ok {
+			id, _, _ = strings.Cut(id, " ")
+			q.liftedID = append(q.liftedID, id)
+			return nil, nil
+		}
+		if strings.HasPrefix(cmd, "-x -c report ") {
+			return []byte(q.xfsReport), nil
+		}
 		if q.noState {
 			return nil, nil
 		}
