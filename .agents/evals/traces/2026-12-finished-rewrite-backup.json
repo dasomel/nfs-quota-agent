@@ -1,0 +1,65 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-finished-rewrite-backup",
+  "task": "Do not recover a finished mapping file rewrite (issue #359), and the three Low follow-ups of the mapping file lock review (issue #316).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-finished-rewrite-backup.json",
+      "README-ko.md",
+      "README.md",
+      "charts/nfs-quota-agent/values.yaml",
+      "docs/security.md",
+      "internal/agent/agent.go",
+      "internal/agent/mapping_lock_test.go",
+      "internal/agent/orphan.go",
+      "internal/cleanup/cleanup.go",
+      "internal/quota/backup_test.go",
+      "internal/quota/project.go",
+      "internal/quota/project_test.go",
+      "internal/quota/retire_test.go"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "How the recovery sidecar of the two mapping files is retired and recovered, start-up and orphan removal error handling, and docs. No argv, validateQuotaArg, ID hashing, unit conversion, read-back, RBAC, mount or chart privilege change; no new lock call."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "On 44798ff new tests showed recovery undoing a removal that emptied a file and replacing a later broken file with an old backup, a start that only warned on EMFILE, a btrfs orphan removal waiting for the mapping lock, and an unreadable mapping file read as no project."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "The backup is renamed to .prev once a rewrite or restore is synced, and at start next to a well-formed file; a damaged file without a backup is logged; EMFILE and ENFILE from recovery fail the start; btrfs skips mapping removal; RemoveProjectByPath returns read errors and then changes neither file."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "Go tests with race, fmt and vet, Linux vet and lint, helm checks, CI self-tests and the citation check passed. An existing test that truncated a file after a finished rewrite and expected it restored now leaves a backup, as an interrupted rewrite does.",
+      "scope": "macOS arm64, temporary files, stubbed quota commands; crash points simulated with files and test seams; no real crash, cluster or quota filesystem.",
+      "evidence": [
+        "test:go-test-race-internal-cmd-ok",
+        "test:make-fmt-check-vet-ok",
+        "test:make-ci-selftest-ok",
+        "test:golangci-lint-linux-0-issues",
+        "test:make-helm-checks-ok"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "A finished rewrite is no longer recovered, and the three follow-ups are in place."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Implementation, tests and documentation in place; not verified on a real node."
+    }
+  ]
+}
