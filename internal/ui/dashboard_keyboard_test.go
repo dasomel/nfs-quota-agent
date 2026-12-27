@@ -138,7 +138,7 @@ const real = updateSortIcons;
 updateSortIcons = (...args) => calls.push(args.join(' '));
 winEvents.DOMContentLoaded();
 updateSortIcons = real;
-assert.deepStrictEqual(calls.sort(), ['orphanTable age desc', 'policyTable namespace asc', 'quotaPolicyTable name asc',
+assert.deepStrictEqual(calls.sort(), ['auditTable timestamp desc', 'orphanTable age desc', 'policyTable namespace asc', 'quotaPolicyTable name asc',
   'quotaTable status asc', 'trendTable current desc', 'violationTable namespace asc']);
 const header = () => ({ attributes: {}, classList: { add() {}, remove() {} }, setAttribute(k, v) { this.attributes[k] = v; }, querySelector: () => ({}) });
 const headers = [header(), header()];
