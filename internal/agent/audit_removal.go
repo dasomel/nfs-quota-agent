@@ -46,6 +46,9 @@ type quotaOwner struct {
 	path, project string
 	projectID     uint32
 	enforcedBytes int64
+	// refused: a smaller size was refused only over a sharer (D31), so this
+	// PV no longer claims enforcedBytes. The next apply replaces the record.
+	refused bool
 }
 
 // trackQuotaOwnerLocked notes an applied limit. Caller holds mu.

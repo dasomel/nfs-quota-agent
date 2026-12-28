@@ -19,6 +19,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -371,11 +372,56 @@ func TestForeignDirectoryWithAnUnreadableMapping(t *testing.T) {
 		if err := os.Mkdir(f.a.projectsFile, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		applies := f.applies()
+		applies, audited := f.applies(), len(readAuditEntries(t, f.auditPath))
 		err := f.a.ensureQuota(context.Background(), f.pv(t, "pv-0"), 0)
-		if err == nil || f.applies() != applies {
+		if err == nil || errors.Is(err, errUnsafeShrink) || f.applies() != applies {
 			t.Fatalf("err = %v, limits %q", err, f.limitArgs(applies))
 		}
-		f.statusOf(t, "pv-0", QuotaStatusFailed, f.pv(t, "pv-0").Annotations[AnnotationQuotaStatusReason])
+		// Reported as the failed apply it is.
+		f.statusOf(t, "pv-0", QuotaStatusFailed, "EnforcementFailed")
+		if got := f.events.Count("pv-0", events.QuotaApplyFailed); got != 1 {
+			t.Errorf("events = %d", got)
+		}
+		if got := len(readAuditEntries(t, f.auditPath)); got != audited+1 {
+			t.Errorf("audit entries = %d", got-audited)
+		}
 	})
+}
+
+// A PV that leaves a shared project name does not take the directory from the
+// one still applied with it, though the ID was its own. One that keeps the name
+// gets its remembered limit back beside that one.
+func TestRenamedPVDoesNotTakeASharedDirectory(t *testing.T) {
+	for _, c := range []struct{ unknown, renamed bool }{{false, true}, {true, true}, {true, false}} {
+		t.Run(fmt.Sprintf("unknown=%v/renamed=%v", c.unknown, c.renamed), func(t *testing.T) {
+			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+				id := sharing(t, f, "team", 2_048_000, 2_048_000)
+				f.syncs(t, 2)
+				// Another path's lines, so that the report hides nothing.
+				f.write(t, f.a.projectsFile, "9:/elsewhere\n")
+				f.write(t, f.a.projidFile, "x:9\n")
+				if c.renamed {
+					f.change(t, "pv-0", func(pv *v1.PersistentVolume) { delete(pv.Annotations, AnnotationProjectName) })
+				}
+				if c.unknown {
+					f.removeLimit(t, id)
+					f.a.appliedQuotas[f.paths[0]] = appliedQuota{enforcedBytes: 2_048_000, pvName: "pv-0", reapply: true}
+				}
+				applies, tag := f.applies(), f.tags[f.paths[0]]
+				_, err := f.try(t, "pv-0", c.unknown)
+				if !c.renamed {
+					if err != nil || f.limitArgs(applies) != id+"=2000" {
+						t.Fatalf("err = %v, limits %q", err, f.limitArgs(applies))
+					}
+					return
+				}
+				if err == nil || f.applies() != applies || f.tags[f.paths[0]] != tag {
+					t.Fatalf("err = %v, limits %q", err, f.limitArgs(applies))
+				}
+				if !c.unknown && (!errors.Is(err, errUnsafeShrink) || !strings.Contains(err.Error(), "PV pv-new")) {
+					t.Fatalf("err = %v", err)
+				}
+			})
+		})
+	}
 }

@@ -11,6 +11,7 @@
       "docs/troubleshooting.md",
       "docs/troubleshooting_ko.md",
       "internal/agent/agent.go",
+      "internal/agent/audit_removal.go",
       "internal/agent/claim_test.go",
       "internal/agent/foreign_directory_test.go",
       "internal/agent/pathoverlap.go",
@@ -33,7 +34,7 @@
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "Where an apply would not stop at a mapping conflict, a directory with an ID that is not the volume's own is walked through the existing measurement and refused if the data does not fit, or if another Bound PV is applied with that ID. A failed PV has no such claim, so two PVs cannot keep each other from the directory. With a report row, a smaller size is refused while another Bound PV with the same project name is on the directory, which also refuses lowering either of them."
+      "summary": "Where an apply would not stop at a mapping conflict, a directory with an ID that is not the volume's own is walked through the existing measurement and refused if the data does not fit, or if another Bound PV is applied with that ID. A failed PV has no such claim, so two PVs cannot keep each other from the directory. With a report row, a smaller size is refused while another Bound PV with the same project name on the directory claims a larger limit; a PV refused for that alone gives up its claim, so lowering them converges, with one-sync transients where the larger is lowered below another or fails its first apply after a restart. A PV that left a shared project name no longer takes the directory from one applied with it. Refusals are warned about per PV, worded neutrally, and an unreadable mapping file is reported as a failed apply."
     },
     {
       "id": "e4",

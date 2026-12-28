@@ -131,8 +131,11 @@ func syncBeforeAppend(stateDir string) {
 }
 
 // CheckProjectConflict is nil if AddProject would not refuse the triple as the
-// files are now, and writes nothing.
+// files are now, and writes nothing. Unlike AddProject it takes no lock and
+// restores no unfinished rewrite, so AddProject can still answer differently.
 func CheckProjectConflict(path, projectName string, projectID uint32, projectsFile, projidFile string) error {
+	invalidateMappingCache(projectsFile)
+	invalidateMappingCache(projidFile)
 	return checkProjectIdentityConflict(path, projectName, projectID, projectsFile, projidFile)
 }
 
