@@ -206,27 +206,3 @@ func (a *QuotaAgent) derivedProjectID(name, id string) bool {
 	n, err := strconv.ParseUint(id, 10, 32)
 	return err == nil && uint32(n)-a.hashProjectName(name) < maxProjectIDProbe
 }
-
-// usedOnDisk is the space path's files occupy, 0 if there is no directory. Any
-// part that cannot be read is an error.
-func usedOnDisk(path string) (uint64, error) {
-	var used uint64
-	err := filepath.WalkDir(path, func(_ string, entry fs.DirEntry, err error) error {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		if err != nil || entry.IsDir() {
-			return err
-		}
-		info, err := entry.Info()
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		used += status.AllocatedBytes(info)
-		return nil
-	})
-	return used, err
-}

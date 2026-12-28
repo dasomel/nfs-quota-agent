@@ -2995,10 +2995,11 @@ func sameDirectory(dir os.FileInfo, path string) error {
 	return nil
 }
 
-// walkUsage is usedOnDisk that stops when ctx is done, returning its error: a
-// partial sum is never a measurement. It also counts a hard-linked file once,
-// as the snapshot it is compared with does (status.GetDirAllocatedSize), and
-// fails if path itself is not a directory instead of reporting it empty.
+// walkUsage is the space the files under path occupy. It stops when ctx is
+// done, returning its error: a partial sum is never a measurement. A
+// hard-linked file counts once, as in the snapshot it is compared with
+// (status.GetDirAllocatedSize), and a path that is not a directory is an error
+// instead of reading as empty.
 //
 // D5 (#306): the check runs between entries, on the calling goroutine, so
 // nothing is left running. It cannot interrupt a system call that hangs, or
