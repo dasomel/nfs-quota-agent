@@ -306,7 +306,7 @@ type QuotaAgent struct {
 	policyListTried bool
 	// policyUnavailableWarned holds the PV names already warned that their
 	// policy is unknown. Guarded by mu.
-	policyUnavailableWarned map[string]bool
+	policyUnavailableWarned map[string]int
 
 	// reconcileQueue is the live pvReconcileQueue watchPVsWithBackoff (in
 	// watch.go) creates for the lifetime of the watch loop -- nil before the
@@ -480,7 +480,7 @@ func NewQuotaAgent(client kubernetes.Interface, nfsBasePath, nfsServerPath, prov
 		notEnforcedWarned:               make(map[string]struct{}),
 		unsafePathWarned:                make(map[string]struct{}),
 		overlapWarned:                   make(map[string]struct{}),
-		policyUnavailableWarned:         make(map[string]bool),
+		policyUnavailableWarned:         make(map[string]int),
 		storageClassBindingRejectWarned: make(map[string]struct{}),
 		storageClassBindingRejections:   make(map[string]int64),
 		knownProjectIDs:                 make(map[uint32]string),
@@ -2038,18 +2038,21 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	// again (which also binds a recreated directory) rather than move it.
 	unknown := pa != nil && pa.unknown
 	requested := enforcedBytes
-	var unproven, reassert bool
-	// repair says what is wrong with the projects file, "" if only the policy
-	// stands in the way.
-	withhold := func(repair string) error {
+	var unproven, reassert, noneInForce bool
+	// why says what else stands in the way, "" for nothing, and level what an
+	// operator can do about it: a higher one is warned about again.
+	withhold := func(level int, why string) error {
 		cause := errPolicyUnavailable
-		if repair != "" {
-			cause = fmt.Errorf("%w; %s", errPolicyUnavailable, repair)
+		if why != "" {
+			cause = fmt.Errorf("%w; %s", errPolicyUnavailable, why)
 		}
-		if saidRepair, warned := a.policyUnavailableWarned[pv.Name]; !warned || (repair != "" && !saidRepair) {
-			a.policyUnavailableWarned[pv.Name] = repair != ""
+		if said, warned := a.policyUnavailableWarned[pv.Name]; !warned || level > said {
+			a.policyUnavailableWarned[pv.Name] = level
 			message := "Keeping the quota limit: the governing policy is unknown and the limit differs from the PV capacity, or cannot be read"
-			if repair != "" {
+			switch level {
+			case blockedByDirectoryID:
+				message = "Keeping the quota limit: the governing policy is unknown and the directory carries another project's ID"
+			case blockedByProjectsFile:
 				message = "Keeping the quota limit: the governing policy is unknown and the projects file needs repair"
 			}
 			slog.Warn(message, "pv", pv.Name, "path", localPath, "requested", util.FormatBytes(requested),
@@ -2067,7 +2070,7 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		own := entry.pvName == pv.Name
 		if own && !entry.reapply && entry.enforcedBytes > 0 {
 			if entry.enforcedBytes != enforcedBytes {
-				return false, withhold("")
+				return false, withhold(blockedByPolicy, "")
 			}
 		} else {
 			report := snap
@@ -2076,7 +2079,7 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 			}
 			limit, ok := a.liveLimit(localPath, report)
 			if !ok {
-				return false, withhold("")
+				return false, withhold(blockedByPolicy, "")
 			}
 			// D21 (#371, #373): the report's limit, or that it has none, may
 			// be that of another project the projects file gives the path,
@@ -2086,19 +2089,21 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 			// force: the report's is dropped, and what is applied instead,
 			// the capacity or a remembered limit, is no reassert, so the
 			// shrink guard and the takeover look at the data. Otherwise, if
-			// the row may be another's, nothing is applied, except a limit
-			// this process remembers. Cost: one ioctl, and a walk where the
+			// the row may be another's, nothing is applied. A limit this
+			// process remembers is restored only where the report shows none
+			// for the path, or the directory has none in force: then whatever
+			// the file says. Cost: one ioctl, and a walk where the
 			// takeover needs one. A refused volume stays failed, keeping the
 			// limit it has, if any, as does a new one that inherited an ID
 			// from a tagged parent; a directory whose ID cannot be read may
 			// have none. Escape hatch: repair the projects file.
-			noneInForce, exempt := false, limit == 0 && own && entry.reapply
+			exempt := limit == 0 && own && entry.reapply
 			if a.fsType != quota.FSTypeBtrfs {
-				repair, none := a.foreignLines(pv, localPath, report.limitIDs[localPath])
+				level, why, none := a.foreignLines(pv, localPath, report.limitIDs[localPath])
 				if none {
 					limit, noneInForce = 0, true
-				} else if repair != "" && !exempt {
-					return false, withhold(repair)
+				} else if why != "" && !exempt {
+					return false, withhold(level, why)
 				}
 			}
 			remembered := limit == 0 && own && entry.reapply
@@ -2236,8 +2241,12 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	if currentEnforced == 0 {
 		currentEnforced = a.startupLimitLocked(localPath)
 	}
-	if unproven {
-		// The live report was just read; it outranks cache and snapshot.
+	// The live report was just read; it outranks cache and snapshot. Not
+	// where it was dropped as another project's: then the file may have been
+	// repaired since, and with no conflict left to run the takeover's check,
+	// only what is known here has the guard look at the data, as with a
+	// readable policy.
+	if unproven && !noneInForce {
 		currentEnforced = 0
 	}
 
@@ -2586,7 +2595,7 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		// The limit is in force again but is not what was asked for; the PV
 		// never says applied in between.
 		a.appliedQuotas[localPath] = newEntry
-		return true, withhold("")
+		return true, withhold(blockedByPolicy, "")
 	}
 	newEntry.statusPending = a.updateQuotaStatus(ctx, pv, QuotaStatusApplied, enforcedBytes, correlationID, policyDecision, "") != nil
 	a.appliedQuotas[localPath] = newEntry
@@ -2709,41 +2718,50 @@ func (a *QuotaAgent) rowNotOfDirectory(localPath string) string {
 		localPath, joinProjectIDs(ids, " or "), carries, advice)
 }
 
+// What keeps the limit found from being applied while the policy is unknown,
+// in the order of what an operator can do about it.
+const (
+	blockedByPolicy = iota
+	blockedByDirectoryID
+	blockedByProjectsFile
+)
+
 // foreignLines compares the project ids the projects file gives localPath with
-// the directory's own (D21). repair says why the report's row may be another
-// project's and what to do, "" if nothing stands in the way. noneInForce means
-// the row is another's and the directory has no project, so no limit: the
-// report's is not this volume's. A directory with a project ID wants that ID
-// alone. One without, or whose ID cannot be read, is judged by the ID an apply
-// for pv would use. Caller holds mu.
-func (a *QuotaAgent) foreignLines(pv *v1.PersistentVolume, localPath string, ids []uint32) (repair string, noneInForce bool) {
+// the directory's own (D21). why says why the report's row may be another
+// project's and what to do, "" if nothing stands in the way, and level which
+// of the two is at fault. noneInForce means the row is another's and the
+// directory has no project, so no limit: the report's is not this volume's. A
+// directory with a project ID wants that ID alone. One without, or whose ID
+// cannot be read, is judged by the ID an apply for pv would use. Caller holds
+// mu.
+func (a *QuotaAgent) foreignLines(pv *v1.PersistentVolume, localPath string, ids []uint32) (level int, why string, noneInForce bool) {
 	tag, tagErr := quota.DirectoryProjectID(localPath)
-	var carries string
-	switch {
-	case tagErr == nil && tag != 0:
-		if slices.Equal(ids, []uint32{tag}) {
-			return "", false
-		}
-		carries = fmt.Sprintf("carries project ID %d", tag)
-	case len(ids) == 0:
-		return "", false
-	default:
-		// 0 when no ID is left to allocate: no volume's line has that.
-		own, _ := a.generateProjectID(a.getProjectName(pv))
-		if slices.Equal(ids, []uint32{own}) {
-			return "", false
-		}
-		if tagErr == nil {
-			return "", true
-		}
-		carries = "has a project ID that cannot be read (" + tagErr.Error() + ")"
+	tagged := tagErr == nil && tag != 0
+	if tagged && slices.Equal(ids, []uint32{tag}) || !tagged && len(ids) == 0 {
+		return blockedByPolicy, "", false
 	}
-	// No line at all is possible here only for a directory with an ID.
+	// 0 when no ID is left to allocate: no volume's line has that.
+	own, _ := a.lookupProjectID(a.getProjectName(pv), nil)
+	ownLineOnly := slices.Equal(ids, []uint32{own})
 	listed := "no project ID"
 	if len(ids) > 0 {
 		listed = "project ID " + joinProjectIDs(ids, " and ")
 	}
-	return fmt.Sprintf("the projects file gives %s %s and the directory %s; repair the projects file", localPath, listed, carries), false
+	var carries string
+	switch {
+	case tagged && tag != own && (len(ids) == 0 || ownLineOnly):
+		return blockedByDirectoryID, fmt.Sprintf("the directory %s carries project ID %d, not this volume's %d, and the projects file gives it %s; the file needs no change: this clears once the policy can be read",
+			localPath, tag, own, listed), false
+	case tagged:
+		carries = fmt.Sprintf("carries project ID %d", tag)
+	case ownLineOnly:
+		return blockedByPolicy, "", false
+	case tagErr == nil:
+		return blockedByPolicy, "", true
+	default:
+		carries = "has a project ID that cannot be read (" + tagErr.Error() + ")"
+	}
+	return blockedByProjectsFile, fmt.Sprintf("the projects file gives %s %s and the directory %s; repair the projects file", localPath, listed, carries), false
 }
 
 func joinProjectIDs(ids []uint32, separator string) string {
@@ -3329,19 +3347,34 @@ func storageClassBindingRejectionKey(pvName, localPath string) string {
 // Uses the in-memory knownProjectIDs cache (refreshed once per sync cycle).
 // Must be called with a.mu held.
 func (a *QuotaAgent) generateProjectID(projectName string) (uint32, error) {
+	id, err := a.lookupProjectID(projectName, func(id uint32, conflictingName string) {
+		slog.Warn("Project ID collision detected, trying next ID",
+			"projectName", projectName,
+			"conflictingName", conflictingName,
+			"id", id,
+		)
+	})
+	if err == nil {
+		a.knownProjectIDs[id] = projectName // update cache for subsequent calls this cycle
+	}
+	return id, err
+}
+
+// lookupProjectID is the ID generateProjectID would give projectName, without
+// reserving it. collided, if not nil, hears of each ID another project has.
+// Must be called with a.mu held.
+func (a *QuotaAgent) lookupProjectID(projectName string, collided func(id uint32, conflictingName string)) (uint32, error) {
 	id := a.hashProjectName(projectName)
 
 	for attempt := 0; attempt < maxProjectIDProbe; attempt++ {
-		if existingName, taken := a.knownProjectIDs[id]; !taken || existingName == projectName {
-			a.knownProjectIDs[id] = projectName // update cache for subsequent calls this cycle
+		existingName, taken := a.knownProjectIDs[id]
+		if !taken || existingName == projectName {
 			return id, nil
 		}
 		// Collision: different project already owns this ID, try next
-		slog.Warn("Project ID collision detected, trying next ID",
-			"projectName", projectName,
-			"conflictingName", a.knownProjectIDs[id],
-			"id", id,
-		)
+		if collided != nil {
+			collided(id, existingName)
+		}
 		id++
 		if id == 0 {
 			id = 1 // avoid ID 0
