@@ -1,0 +1,74 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-refusal-needs-a-limit",
+  "task": "Refuse a size over the data, over a failed walk or before a walk only while the directory is under a hard limit; otherwise set the requested limit (D52).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-refusal-needs-a-limit.json",
+      "docs/integration-contract.md",
+      "docs/quotapolicy-design.md",
+      "docs/troubleshooting.md",
+      "docs/troubleshooting_ko.md",
+      "internal/agent/agent.go",
+      "internal/agent/agent_test.go",
+      "internal/agent/claim_test.go",
+      "internal/agent/foreign_directory_test.go",
+      "internal/agent/helpers_test.go",
+      "internal/agent/lost_mapping_test.go",
+      "internal/agent/no_limit.go",
+      "internal/agent/no_limit_test.go",
+      "internal/agent/recreated_directory_test.go",
+      "internal/agent/reuse_review_test.go",
+      "internal/agent/shrink_row_owner_test.go",
+      "internal/agent/stale_startup_limit_test.go",
+      "internal/agent/stale_startup_unowned_test.go",
+      "internal/agent/takeover.go",
+      "internal/agent/unowned_limit_test.go",
+      "internal/quota/limits.go",
+      "internal/quota/report.go"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Changes what is applied in normal operation: the shrink guard, the foreign-directory check, the takeover of stale mappings and the unreadable-policy path first ask whether the directory and the ID to be applied are under a limit. Adds read-only helpers that return the usage of one project from the existing ext4 and XFS reads. No argv, validateQuotaArg, new command line, mapping file format or writes, project ID hashing, unit conversion, read-back, RBAC or chart change."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "On 961e00c, table tests over stubbed XFS and ext4 left directories under no limit after repeated syncs where a PV was refused over data, a walk or a missing measurement."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Such a directory now gets the requested limit without a walk. The refusal stays where the limit cannot be determined, for data seen at start-up, beside another Bound PV, and where the ID to be applied holds more elsewhere under a larger limit. Existing tests that expected a refusal of a directory under no limit were changed; tests about a limit in force got one in the stubbed kernel."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "Go tests with race, fmt-check, vet, Linux vet and lint, helm lint, CI self-tests and the citation check passed. Hand-made mutants of the new conditions were run against the tests. A random multi-sync comparison with 961e00c was run.",
+      "scope": "macOS arm64 with stubbed quota commands and a stubbed kernel project ID; no cluster or quota filesystem.",
+      "evidence": [
+        "test:go-test-race-internal-cmd-ok",
+        "test:make-fmt-check-vet-ok",
+        "test:golangci-lint-linux-0-issues",
+        "test:make-helm-lint-ok",
+        "test:make-ci-selftest-ok"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "A refusal over data or a walk now rests on a limit that is in force, apart from the listed exceptions."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Implementation, tests and documentation in place; not verified on a real quota filesystem."
+    }
+  ]
+}
