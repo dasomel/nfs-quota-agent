@@ -172,6 +172,35 @@ func TestGetExt4ProjectHardLimitFailsOnAnUnreadableRow(t *testing.T) {
 	}
 }
 
+// A usage that cannot be read is an error to the readers that return it, and
+// nothing to those that return the limit alone.
+func TestProjectReportFailsOnUnreadableUsage(t *testing.T) {
+	for usage, readable := range map[string]bool{"4": true, "?": false, "-": false} {
+		withFakeRunner(t, &fakeRunner{fn: func(name string, _ ...string) ([]byte, error) {
+			if name == "repquota" {
+				return []byte("#9 -- " + usage + " 0 100 1 0 0\n\n\n"), nil
+			}
+			return []byte("#9 " + usage + " 0 100 00 [------]\n"), nil
+		}})
+		for name, report := range map[string]func() (uint64, uint64, bool, error){
+			"ext4": func() (uint64, uint64, bool, error) { return GetExt4ProjectReport("/data", "9") },
+			"xfs":  func() (uint64, uint64, bool, error) { return GetXFSProjectReportChecked("/data", 9) },
+		} {
+			limit, used, listed, err := report()
+			if readable && (err != nil || limit != 102400 || used != 4096 || !listed) ||
+				!readable && (err == nil || !strings.Contains(err.Error(), "cannot read the usage of project 9")) {
+				t.Errorf("%s, usage %q: %d, %d, %v, %v", name, usage, limit, used, listed, err)
+			}
+		}
+		if limit, _, err := GetExt4ProjectHardLimit("/data", "9"); err != nil || limit != 102400 {
+			t.Errorf("ext4 limit with usage %q: %d, %v", usage, limit, err)
+		}
+		if limit, _, err := GetXFSProjectHardLimitChecked("/data", 9); err != nil || limit != 102400 {
+			t.Errorf("xfs limit with usage %q: %d, %v", usage, limit, err)
+		}
+	}
+}
+
 // Rows as repquota -P -n -v prints them on a real ext4 host.
 func TestGetExt4ProjectHardLimitReadsByIDWithUnusedProjects(t *testing.T) {
 	const output = "*** Report for project quotas on device /dev/loop0\n" +
