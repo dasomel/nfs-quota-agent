@@ -741,16 +741,59 @@ the same budget and refusal cache; another path of the old mapping that still
 exists without a row of its own refuses the takeover. Under an unknown policy
 the report's limit is applied again, or the capacity where it shows none, only
 if the directory carries no other ID.
-A grow or an unchanged size is applied without looking at the data.
+A grow or an unchanged size is applied without looking at the data of a
+directory that carries the volume's own project ID, or none.
+
+**A directory with another project's ID is measured first (#380).** An apply
+moves the whole tree to the volume's project. So before any apply on XFS or
+ext4 that would not stop at a mapping conflict (the projects file gives the
+path only the volume's own line, or none), the agent reads the directory's ID.
+The volume's own is the one this process applied for the PV there, the one the
+projid file gives its name, or the one an apply would pick now. Any other ID
+has the directory measured, as below, and the apply is refused as
+`UnsafeShrinkRejected` if the data does not fit or cannot be measured, or if
+another `Bound` PV on the directory is applied with that ID: the one this
+process recorded for it, or after a restart its `applied` annotation with the
+ID of its project name. A `failed` PV has no such claim, so two PVs cannot keep
+each other from the directory. Such a PV also bars one that left their shared
+project name, although the ID was its own, unless it is the ID about to be
+applied. A new directory under a
+tagged one inherits that ID on XFS and gets its limit after one walk. Where
+the apply does conflict, the takeover of stale mappings judges it as above.
 
 **A limit that is not the PV's own does not refuse for ever (#318, #377).** A
 smaller size than one seen at start-up, or held by the entry of a deleted or
 `Released` PV, is measured where the report has no row to decide it. Not where
 another `Bound` PV (one being deleted included) is on the directory, by the
-same path mapping as the overlap check: the limit is that volume's. So two PVs
-of different size on one directory stay refused, with or without a readable
-policy, also when they share a `nfs.io/project-name`. A PV recreated under the
-same name is served by that name's entry as its own.
+same path mapping as the overlap check: the limit is that volume's. A PV
+recreated under the same name is served by that name's entry as its own.
+
+**Two PVs with one project name on one directory (#381)** set the same limit,
+so the smaller one would undo the larger in every sync. With a report row, a
+size below the limit in force is therefore refused while another `Bound` PV of
+the same `nfs.io/project-name` claims a limit above it, and the error names it
+(XFS and ext4). A PV claims what this process applied for it, or after a
+restart what its `applied` status and `nfs.io/enforced-limit-bytes` say. A PV
+refused for this reason alone, with data that fits, gives up its claim until a
+size is applied for it, so lowering all of them ends with all applied. One
+refused for its data, or `failed` for any other reason, keeps it.
+
+The costs. The limit can be below its final size for up to one sync when the
+larger PV is lowered below another: the other is not applied at that moment and
+is judged again afterwards. The lowered size is set only if the data fits it.
+The same happens after a restart when the larger PV's first apply fails. PVs
+lowered together to different sizes, with data between them, stay refused, as
+does a smaller one beside a larger one refused for its data: delete or re-point
+all but one, or give them different names. A PV this agent does not manage
+counts too. Under different names the first PV applied can still be lowered and
+the others fail as before. On btrfs two PVs on one subvolume still set the same
+limit whatever their names.
+
+A directory with another ID that cannot be walked within the time limit stays
+refused. Check with `du -s` that the data fits, then give the directory the ID
+the error names (`not the <ID> of PV <name>`): `chattr +P -p <ID> <dir>` on
+ext4, `xfs_quota -x -c 'project -s -p <dir> <ID>' <mount>` on XFS. The next
+sync applies it.
 
 A directory whose measurement was refused is measured again until it fits,
 whatever start-up knew and whichever PV asks, unless a limit this PV's own

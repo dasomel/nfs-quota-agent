@@ -102,6 +102,16 @@ func (a *QuotaAgent) volumeDirs(pvs []v1.PersistentVolume) *volumeDirs {
 	return out
 }
 
+// otherWhere names a PV other than name on path that match accepts, "" if none.
+func (v *volumeDirs) otherWhere(path, name string, match func(*v1.PersistentVolume) bool) string {
+	for _, d := range v.named[filepath.Clean(path)] {
+		if d.pv.Name != name && match(d.pv) {
+			return d.pv.Name
+		}
+	}
+	return ""
+}
+
 // hasOther reports whether a PV other than name is on path, one being deleted
 // included, by the paths the index holds (basename mapping too).
 func (v *volumeDirs) hasOther(path, name string) bool {
