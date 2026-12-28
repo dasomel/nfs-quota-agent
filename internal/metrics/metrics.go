@@ -232,7 +232,7 @@ func (c *Collector) usageMetrics() string {
 
 		// Unread limits give no count: 0 would read as "none".
 		if !sample.ReportFailed {
-			sb.WriteString("# HELP nfs_quota_warning_count Number of directories with >90%% usage\n")
+			sb.WriteString("# HELP nfs_quota_warning_count Number of directories with usage of 90% or more\n")
 			sb.WriteString("# TYPE nfs_quota_warning_count gauge\n")
 			fmt.Fprintf(&sb, "nfs_quota_warning_count %d\n\n", warningCount)
 

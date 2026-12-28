@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"runtime/debug"
 	"sync/atomic"
@@ -14,8 +15,9 @@ const (
 	// usageSlowIntervals is how many sync intervals one collection may take
 	// before it is logged as slow.
 	usageSlowIntervals = 5
-	// usageSlowWarnEvery limits each slow-collection warning, so that a
-	// permanently slow export does not log every round.
+	// usageSlowWarnEvery limits each slow-collection warning and the log of a
+	// repeating panic, so that a permanently slow or broken export does not log
+	// every round.
 	usageSlowWarnEvery = time.Hour
 )
 
@@ -37,6 +39,11 @@ type usageSampler struct {
 	// When each warning was last logged: skippedWarned belongs to tick's
 	// caller, slowWarned to the collection, of which there is one at a time.
 	skippedWarned, slowWarned time.Time
+	// The last panic that was logged and the ones like it since; they belong to
+	// the collection too.
+	panicLogged     string
+	panicWarned     time.Time
+	panicsNotLogged int
 }
 
 // tick starts one collection and returns a channel closed when it is over, or
@@ -76,8 +83,14 @@ func (s *usageSampler) tick(ctx context.Context) <-chan struct{} {
 func (s *usageSampler) collectRecovered() (sample *status.UsageSample) {
 	defer func() {
 		if p := recover(); p != nil {
-			slog.Error("Usage collection panicked; keeping the previous sample", "panic", p, "stack", string(debug.Stack()))
 			sample = nil
+			value, now := fmt.Sprint(p), s.now()
+			if value == s.panicLogged && now.Sub(s.panicWarned) < usageSlowWarnEvery {
+				s.panicsNotLogged++
+				return
+			}
+			slog.Error("Usage collection panicked; keeping the previous sample", "panic", p, "notLogged", s.panicsNotLogged, "stack", string(debug.Stack()))
+			s.panicLogged, s.panicWarned, s.panicsNotLogged = value, now, 0
 		}
 	}()
 	return s.collect()

@@ -117,7 +117,7 @@ func ShowStatus(basePath string, showAll bool, pvs []PVStatus) error {
 		fmt.Printf("  Total quota:       %s\n", formatTotal(totalQuota))
 	}
 	if unknown == nil && (warningCount > 0 || exceededCount > 0) {
-		fmt.Printf("  Warnings:          %d (>90%% used)\n", warningCount)
+		fmt.Printf("  Warnings:          %d (90%% or more used)\n", warningCount)
 		fmt.Printf("  Exceeded:          %d (>100%% used)\n", exceededCount)
 	}
 	if failed > 0 {

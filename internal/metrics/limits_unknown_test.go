@@ -29,6 +29,10 @@ func TestUnreadReportExportsNoCounts(t *testing.T) {
 				t.Errorf("failed=%v: %q present = %v", failed, series, failed)
 			}
 		}
+		// The count takes 90% itself, unlike the alert.
+		if help := "# HELP nfs_quota_warning_count Number of directories with usage of 90% or more\n"; strings.Contains(body, help) == failed {
+			t.Errorf("failed=%v: %q present = %v", failed, help, failed)
+		}
 		if !strings.Contains(body, "nfs_quota_directories_total 1") {
 			t.Errorf("failed=%v: the directory count is known", failed)
 		}
