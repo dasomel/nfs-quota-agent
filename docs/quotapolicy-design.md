@@ -221,7 +221,7 @@ is:
    ([`agent.go:1063`](../internal/agent/agent.go)).
 3. `resolveSizeBytes` computes the byte count to enforce (the
    QuotaPolicy-resolved value, or the PV's raw capacity when no policy
-   matched), and `ensureQuotaMutated` floors it to
+   matched), and `ensureQuotaMutated` rounds it to
    `quota.ExpectedEnforcedBytes` (`enforcedBytes`, `agent.go:1095`) before
    comparing it against what is already applied.
 4. A larger value is applied unconditionally. A smaller value first goes
@@ -702,8 +702,8 @@ identical to "brand new, empty claim."
 failure as `ok=false` instead of substituting `GetDirUsages`'
 `filepath.Walk` apparent-size fallback, and has no such fallback of its
 own. The decrease is refused when current usage exceeds the *enforced* new
-limit (`expectedEnforcedBytes`/`enforcedBytes`, floored to the same KB
-boundary `ApplyXFSQuota`/`ApplyExt4Quota` use — the same class of mismatch
+limit (`expectedEnforcedBytes`/`enforcedBytes`, rounded as the filesystem
+holds it: whole KiB, on XFS then whole blocks — the same class of mismatch
 the #10 CRITICAL rounding bug was) — not the raw requested value, and not
 some percentage margin below the old one.
 

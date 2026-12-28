@@ -31,7 +31,7 @@ The PV annotations are the per-volume interface. Find the PV through `spec.volum
 
 | `nfs.io/quota-status` | Meaning | What to show |
 |---|---|---|
-| `applied` | The limit was set and read back when it was applied, and the filesystem enforced limits at the last check. `nfs.io/enforced-limit-bytes` is the value in force; on XFS and ext4 it is rounded down to whole KiB | Limit in force |
+| `applied` | The limit was set and read back when it was applied, and the filesystem enforced limits at the last check. `nfs.io/enforced-limit-bytes` is the value in force; on XFS and ext4 the request is rounded down to whole KiB, and XFS then rounds it up to whole filesystem blocks | Limit in force |
 | `failed` | See `nfs.io/quota-status-reason` | Not enforced as requested |
 | absent | Not processed: not selected, directory not on any agent's node, or no agent running | Unknown |
 
