@@ -475,7 +475,7 @@ func TestLostMappingIDNotTakenBack(t *testing.T) {
 			c := f.a.beginMappingCheck()
 			f.a.knownProjectIDs = f.a.loadExistingProjectIDs()
 			f.a.markOrphanedProjectIDsAsTaken(f.a.knownProjectIDs)
-			f.a.checkMapping(c, f.pv(t, "pv-0"), f.paths[0], &passUsageSnapshot{})
+			f.a.checkMapping(c, f.pv(t, "pv-0"), f.paths[0], &passUsageSnapshot{}, false)
 			if got := f.a.knownProjectIDs[f.a.quotaOwners["pv-0"].projectID]; got != tc.want {
 				t.Fatalf("known = %q, want %q", got, tc.want)
 			}
@@ -572,7 +572,7 @@ func TestLostMappingOwnerOnly(t *testing.T) {
 			losses["both"](t, f)
 			for range 3 {
 				c := f.a.beginMappingCheck()
-				f.a.checkMapping(c, pv, f.paths[0], &passUsageSnapshot{})
+				f.a.checkMapping(c, pv, f.paths[0], &passUsageSnapshot{}, false)
 				f.a.finishMappingCheck(c)
 			}
 			f.wantFiles(t, "", "")
@@ -770,11 +770,55 @@ func TestLostMappingConflictWarnedAgain(t *testing.T) {
 	}
 	conflict("4343:" + f.paths[0] + "\n")
 	f.want(t, 1, 1)
-	conflict("4444:" + f.paths[0] + "\n") // another text
-	f.want(t, 1, 2)
+	conflict("4444:" + f.paths[0] + "\n") // the same kind of trouble
+	f.want(t, 1, 1)
 	conflict(f.projects) // gone
 	conflict("4444:" + f.paths[0] + "\n")
-	f.want(t, 1, 3)
+	f.want(t, 1, 2)
+}
+
+// Which of several conflicting lines the error names follows map order.
+func TestLostMappingSeveralConflictsWarnedOnce(t *testing.T) {
+	f := newMappedFixture(t, quota.FSTypeXFS, 1)
+	f.write(t, f.a.projectsFile, "4343:"+f.paths[0]+"\n4444:"+f.paths[0]+"\n4545:"+f.paths[0]+"\n")
+	for range 30 {
+		f.sync(t)
+	}
+	f.want(t, 1, 1)
+}
+
+// A sync that cannot read the policy neither ends the episode nor restarts the
+// two-sync count.
+func TestLostMappingEpisodeSurvivesAnUnknownPolicy(t *testing.T) {
+	h := newPolicyHarness(t, selectorPolicy(oneGi))
+	h.sync(t)
+	taggedAsApplied(t, h.a)
+	path := filepath.Join(h.a.nfsBasePath, "pv1")
+	projects, err := os.ReadFile(h.a.projectsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeEmptyProjectMappings(t, h.a)
+	h.sync(t) // the first miss
+	claim := h.pv(t, "pv1").Spec.ClaimRef.Name
+	setClaim := func(name string, fail bool) {
+		pv := h.pv(t, "pv1")
+		pv.Spec.ClaimRef.Name = name
+		if _, err := h.client.CoreV1().PersistentVolumes().Update(context.Background(), pv, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		h.failPVCs = fail
+	}
+	setClaim("unread", true)
+	h.sync(t)
+	if got := h.a.mappingMissing[path].pv; got != "pv1" {
+		t.Fatalf("missing = %v, want the episode kept", h.a.mappingMissing)
+	}
+	setClaim(claim, false)
+	h.sync(t)
+	if got, err := os.ReadFile(h.a.projectsFile); err != nil || string(got) != string(projects) {
+		t.Fatalf("projects = %q, %v, want %q", got, err, projects)
+	}
 }
 
 // An older mapping file gives the path to a deleted PV. The check changes
@@ -895,7 +939,7 @@ func TestLostMappingOnStandby(t *testing.T) {
 	// Taken over by another node in the middle of a pass.
 	c := f.a.beginMappingCheck()
 	standby()
-	f.a.checkMapping(c, f.pv(t, "pv-0"), f.paths[0], &passUsageSnapshot{})
+	f.a.checkMapping(c, f.pv(t, "pv-0"), f.paths[0], &passUsageSnapshot{}, false)
 	f.wantFiles(t, "", f.projid)
 }
 
@@ -1008,5 +1052,35 @@ func TestLostMappingUnderQuotaPolicy(t *testing.T) {
 		if len(c.args) > 2 && strings.HasPrefix(c.args[2], "limit ") {
 			t.Fatalf("applied: %v", c.args)
 		}
+	}
+}
+
+// Each kind of trouble is warned about once.
+func TestLostMappingOtherKindOfTroubleIsWarned(t *testing.T) {
+	f := newMappedFixture(t, quota.FSTypeXFS, 1)
+	tag := f.tags[f.paths[0]]
+	f.write(t, f.a.projectsFile, "4343:"+f.paths[0]+"\n")
+	f.tags[f.paths[0]] = 0
+	for range 3 {
+		f.sync(t)
+	}
+	f.want(t, 1, 1)
+	f.tags[f.paths[0]] = tag // now the conflict is what stops the line
+	f.sync(t)
+	f.sync(t)
+	f.want(t, 1, 2)
+}
+
+// Another PV on the path does not replace the owner's episode with the last one.
+func TestLostMappingUnknownPolicyKeepsOnlyItsOwnEpisode(t *testing.T) {
+	f := newMappedFixture(t, quota.FSTypeXFS, 1)
+	f.a.mappingMissing = map[string]missingLine{f.paths[0]: {pv: "pv-0"}}
+	other := f.pv(t, "pv-0")
+	other.Name = "other"
+	now := missingLine{pv: "pv-0", reported: "conflict"}
+	c := &mappingCheck{missing: map[string]missingLine{f.paths[0]: now}}
+	f.a.checkMapping(c, other, f.paths[0], &passUsageSnapshot{}, true)
+	if got := c.missing[f.paths[0]]; got != now {
+		t.Fatalf("missing = %+v, want %+v", got, now)
 	}
 }

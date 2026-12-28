@@ -260,7 +260,7 @@ func TestTakeover_RefusedWithoutCertainty(t *testing.T) {
 		f, before := setup(t)
 		f.a.SetHAActiveFile(filepath.Join(t.TempDir(), "absent"))
 		id := f.a.hashProjectName("pv_pvc_2222")
-		err := f.a.retireStaleMapping(context.Background(), f.pv(t, "pvc-2222"), filepath.Join(f.a.nfsBasePath, "ns/data"), "pv_pvc_2222", id, 2*oneGi, false)
+		err := f.a.retireStaleMapping(context.Background(), f.pv(t, "pvc-2222"), filepath.Join(f.a.nfsBasePath, "ns/data"), "pv_pvc_2222", id, 2*oneGi, false, nil)
 		if !errors.Is(err, ErrHAStandby) || f.mappings(t) != before {
 			t.Errorf("err = %v\n%s", err, f.mappings(t))
 		}

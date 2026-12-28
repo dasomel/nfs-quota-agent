@@ -200,6 +200,7 @@ From the agent's shrink guard:
 4. The directory could not be measured: the walk failed, or a large tree did not finish within its time limit (at most one minute, shorter with a short `syncInterval`).
 5. A PVC was recreated on the same path with a smaller size than the retained data (XFS / ext4). When the agent was about to take over the old mapping, the log says `already holds ... more than the ... requested`.
 6. Nothing was found to be too large: the directory is **not measured yet**. A PV that said `applied` turns `UnsafeShrinkRejected` when its directory must be measured before the limit is applied and this full sync's time for measuring is spent. The log line is `Failed to ensure quota for PV`, its error containing `not measured yet: this sync pass's walk time is spent, a later pass measures it`; the `current usage is unsafe or unknown` line does not appear for it. It resolves by itself once the directory is measured and fits the limit. The measurements of one full sync share one time budget (at most one minute, shorter with a short `syncInterval`) and waiting directories are served in the order they arrived, so with many of them it takes several syncs.
+7. The report row for the path is not known to be the directory's (XFS / ext4), for a smaller size. Before a row approves it, the agent asks the kernel which project the directory carries; it must be the only ID the projects file gives that path. It is not after an older projects file was restored (the path is listed under a deleted PV's ID), when the directory was removed and created again (it carries none), with a second line for the path, or when the ID cannot be read. The error says `the quota report row of <directory> is for project ID ... and the directory carries ...`. The row is then treated as absent: a limit the agent applied for this PV is refused; otherwise the directory is measured, as in 2.
 
 XFS and ext4 enforce whole KiB: a request is rounded down before it is compared.
 
@@ -209,10 +210,12 @@ XFS and ext4 enforce whole KiB: a request is rounded down before it is compared.
 kubectl -n $NS logs $POD | grep -F "current usage is unsafe or unknown"
 kubectl -n $NS logs $POD | grep -F "not measured yet"
 kubectl -n $NS logs $POD | grep -E "already holds .* requested for PV"
+kubectl -n $NS logs $POD | grep -F "rowSetAside=\"the "
 kubectl get pv $PV -o jsonpath='{.spec.capacity.storage}{"\t"}{.metadata.annotations.nfs\.io/enforced-limit-bytes}{"\n"}'
 kubectl exec -n $NS $POD -- /nfs-quota-agent audit --pv=$PV --fails-only   # only with audit.enabled
 # on the NFS server node
 sudo du -sh "$DIR"
+sudo lsattr -pd "$DIR"; grep -F ":$DIR" /etc/projects   # XFS / ext4: the directory's project ID and the IDs listed for it
 sudo xfs_quota -x -c 'report -p -b -h' "$MNT"   # XFS
 sudo repquota -P -s "$MNT"                      # ext4
 sudo btrfs qgroup show -re "$MNT"               # btrfs
@@ -221,6 +224,16 @@ sudo btrfs qgroup show -re "$MNT"               # btrfs
 #### Fix
 
 If the log says `not measured yet`, wait. Otherwise free space in the volume, or ask for more: raise the PV capacity (expand the PVC where the StorageClass allows it, otherwise an administrator changes the PV) or the `QuotaPolicy` bound. If usage cannot be read, fix the report command first (the log names the error). See [data already in the directory](integration-contract.md#data-already-in-the-directory).
+
+For cause 7, where the request is refused, either:
+
+- **Repair the projects file**: remove the lines for the directory whose ID is not the one `lsattr` shows ([before you edit a mapping file](#enforcementfailed)). If the volume's own line is then missing, the full sync writes it back after two syncs and judges the request by the kernel's figure. This is the only way out when the path has a second line the agent did not derive. A directory that carries no ID cannot be fixed this way.
+- **Raise the capacity above both the limit in force and what the directory holds** (`du -s`): the agent applies it, taking over the mapping of a deleted PV and tagging the directory again. A grow is not checked against the data, so a size below it is set all the same, and writes then fail. A smaller size requested afterwards is judged by the directory's own row.
+- **Restart the agent**, after checking with `du -s` that the directory holds less than the size to be applied: it applies every `Bound` PV again. A smaller size is applied only if the directory, measured by walking it, fits (a walk can count less than the kernel does: directory blocks, deleted files still open). An unchanged size is applied and tags the directory without looking at its data.
+
+Setting the previous size again applies nothing while the agent runs, so it tags nothing either.
+
+Known limit: the check reads the directory's own project ID only. It does not show that everything below is tagged; after an interrupted `chattr -R` or `project -s`, files can be left out of the row's usage.
 
 #### Retry and clearing
 
@@ -284,14 +297,14 @@ For a `project identity conflict`, act on the text after `(not taking over:`. **
 | `read usage:`, `measure <path>:` | The space in use could not be determined | Fix the report command or directory error named |
 | `remove project id`, `remove project name` | Writing a mapping file failed | Fix the error named |
 
-A takeover refused because the directory already holds more than requested shows as [`UnsafeShrinkRejected`](#unsafeshrinkrejected).
+A takeover refused because the directory already holds more than requested shows as [`UnsafeShrinkRejected`](#unsafeshrinkrejected). The directory is measured by walking it, within the same time limits and waits as other measurements, when the report has no row of its own project for it. A takeover is also refused, with `which the old mapping also names`, when another path listed for the old mapping still exists and has no row of its own: remove that path's lines by hand.
 
 **A lost mapping line is written back** (XFS and ext4). Removing a line from `/etc/projects` or `/etc/projid` (by hand, or by restoring an older copy) changes neither the kernel's limit nor the directory's project, but reports, metrics and the dashboard stop showing the volume, and a smaller size is refused. When the periodic full sync finds, twice in a row, that a volume the agent limited has lost its `ID:directory` line (also when the directory is listed only under another project ID) or that ID's name line, it writes the lines back, about one to two `syncInterval`s after the loss. It runs no quota command, so no limit changes, including one raised by hand on the node. The log line is `Project mapping lost, wrote its lines back`; there is no audit entry or Event. A size requested meanwhile is then handled as usual.
 
 Where it does not write:
 
-- Other lines give the path or the ID to something else (also a second line added by hand with the same ID). Nothing is overwritten and the PV stays as it is: the limit is still in the kernel. There is one `Project mapping lost, not writing it back over other lines` log line and one `QuotaDrifted` Warning Event, again only if the conflict changes or comes back. When a limit is next applied, stale mappings of deleted PVs are taken over as usual and other conflicts fail it. To fix it now, repair the file.
-- The directory does not carry the project ID (asked of the kernel): it was removed and created again, even on the same inode, or tagged with another project, or the ID cannot be read. The log says `the directory is not known to carry the project`, once. The status stays as it is although no limit may cover the directory; a smaller size is refused if the report has no row for it. Restart the agent, which applies the limit again, or delete and create the PV. If the files still hold lines that conflict, repair them first.
+- Other lines give the path or the ID to something else (also a second line added by hand with the same ID). Nothing is overwritten and the PV stays as it is: the limit is still in the kernel. There is one `Project mapping lost, not writing it back over other lines` log line and one `QuotaDrifted` Warning Event, again only if it comes back after the lines were right. When a limit is next applied, stale mappings of deleted PVs are taken over as usual and other conflicts fail it. To fix it now, repair the file.
+- The directory does not carry the project ID (asked of the kernel): it was removed and created again, even on the same inode, or tagged with another project, or the ID cannot be read. The log says `the directory is not known to carry the project`, once. The status stays as it is although no limit may cover the directory; a smaller size is refused ([`UnsafeShrinkRejected`](#unsafeshrinkrejected), cause 7). Restart the agent, which applies the limit again, or delete and create the PV; neither looks at the data, so check first with `du -s` that it is below the PV's size. If the files still hold lines that conflict, repair them first.
 - The agent was restarted after the loss: it applies every bound PV again, which restores a lost `/etc/projects` line. If only the `/etc/projid` line is lost, it no longer knows the ID, and the PV fails with `project identity conflict` (`has a path and no name`) until the line is added by hand.
 - A standby does not check, a file that cannot be read is not counted, a volume whose `QuotaPolicy` cannot be read is left alone, and a lock held by another process is tried again at the next sync.
 
@@ -409,6 +422,7 @@ The agent could not read the `QuotaPolicy` objects or PVC labels that decide thi
 
 1. A temporary API server error while listing.
 2. The agent's ServiceAccount may not list `quotapolicies` or `persistentvolumeclaims` (the chart grants both only with `quotaPolicy.enabled`).
+3. XFS / ext4, while the policy cannot be read: the limit the report shows for the path, or that it shows none, is not the directory's, because the directory carries another project ID than the one the projects file gives the path (an older file restored). Repair the file.
 
 A missing CRD does not cause this reason: the agent logs `QuotaPolicy CRD not installed` once and behaves as if no policy exists, so the PV capacity is applied. An object it cannot decode is skipped (`Failed to convert QuotaPolicy`). The agent never sets this reason with `quotaPolicy.enabled=false`.
 

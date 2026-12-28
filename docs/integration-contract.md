@@ -121,7 +121,8 @@ With a stable path such as `<namespace>/<pvc>`, recreating a PVC under the same 
 It refuses, and the new PV is `failed`, when:
 
 - another bound PV uses the path or its project, whether or not the agent manages it (`EnforcementFailed`);
-- the old project's reported usage is larger than the new limit, or it has no row in the report and the directory measures larger (`UnsafeShrinkRejected`); the old limit stays in force. A directory recreated under the old mapping can have a row that still says less than it holds; the limit is then applied and the volume reported as `UsageAboveLimit`;
+- the old project's reported usage is larger than the new limit; or the report has no row of the directory's own project (none at all, or the directory carries another project ID or none, as after it was recreated) and the directory, walked within the usual time limits, measures larger or cannot be measured (`UnsafeShrinkRejected`, or `EnforcementFailed` for a failed walk); the old limit stays in force;
+- another path listed for the old project still exists and has no row of its own (`UnsafeShrinkRejected`): remove its lines by hand;
 - the project in `/etc/projects` does not look like one the agent made: it covers several paths or one outside the export, has no name or several, its name does not start with `pv_`, or its ID is not one the agent derives from the name. That includes volumes whose old PV set `nfs.io/project-name`. An administrator then has to remove the old lines from `/etc/projects` and `/etc/projid`, or set the same `nfs.io/project-name` on the new PV (`EnforcementFailed`);
 - the PVs cannot be listed, or the space in use cannot be determined, at that moment.
 

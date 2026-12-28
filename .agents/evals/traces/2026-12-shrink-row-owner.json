@@ -1,0 +1,67 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-shrink-row-owner",
+  "task": "Approve a shrink on a report row only when the directory carries the project of that row, and fix two repeated or lost lost-mapping warnings (issue #371).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-shrink-row-owner.json",
+      "docs/quotapolicy-design.md",
+      "docs/troubleshooting.md",
+      "docs/troubleshooting_ko.md",
+      "internal/agent/agent.go",
+      "internal/agent/helpers_test.go",
+      "internal/agent/lost_mapping.go",
+      "internal/agent/lost_mapping_test.go",
+      "docs/integration-contract.md",
+      "internal/agent/mapping_lock_test.go",
+      "internal/agent/pathoverlap_review_test.go",
+      "internal/agent/reuse_review_test.go",
+      "internal/agent/takeover_test.go",
+      "internal/agent/shrink_row_owner_test.go",
+      "internal/agent/takeover.go"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Tightens what a smaller limit is compared against in the agent, plus the lost-mapping warning state and docs. No argv, validateQuotaArg, mapping file writes, project ID hashing, unit conversion, read-back, RBAC or chart change."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "On 3d8366c the new tests approved a smaller limit on XFS and ext4 stubs both after a projects file giving the path to another project and after the directory was created again."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Where a report row would approve a shrink or brownfield claim on XFS or ext4, the directory's project ID is read from the kernel and must be the only ID the projects file gives the path; otherwise the row counts as absent. Conflict warnings compare a kind, and an unknown policy keeps the lost-mapping episode. After review: the takeover measures through the bounded walk outside the agent lock with the refusal cache, an unknown policy withholds another project's limit, and the advice to raise or restart names the data size."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "Go tests with race, the event-storm benchmark, fmt-check, vet, Linux vet and lint, helm lint, CI self-tests and the citation check passed. Hand-made mutants of the new conditions each failed a test, except zeroing the unused usage figure.",
+      "scope": "macOS arm64 with stubbed quota commands and a stubbed kernel project ID; no cluster or quota filesystem.",
+      "evidence": [
+        "test:go-test-race-internal-cmd-ok",
+        "test:make-fmt-check-vet-ok",
+        "test:golangci-lint-linux-0-issues",
+        "test:make-helm-lint-ok",
+        "test:make-ci-selftest-ok"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "The shrink guard no longer approves on the row of a project the directory does not carry. A takeover of stale mappings asks the same before it trusts a row and otherwise measures the directory. A grow or an unchanged size is still applied without looking at the data."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Implementation, tests and documentation in place; not verified on a real quota filesystem."
+    }
+  ]
+}

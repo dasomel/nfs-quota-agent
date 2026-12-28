@@ -1,0 +1,821 @@
+/*
+Copyright 2024 The Kubernetes Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package agent
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/fake"
+
+	"github.com/dasomel/nfs-quota-agent/internal/events"
+	"github.com/dasomel/nfs-quota-agent/internal/quota"
+	"github.com/dasomel/nfs-quota-agent/internal/quotapolicy"
+)
+
+const (
+	setAsideLog = "Refusing quota apply: current usage is unsafe or unknown"
+	bothAbove   = "only with a size above both the limit in force and what the directory holds (du -s)"
+)
+
+// ownerFixture is a mappedFixture whose report has a Used column per project
+// and whose directories are tagged by the project commands, as the kernel's
+// are.
+type ownerFixture struct {
+	*mappedFixture
+	used   map[string]int64 // project ID -> used KiB
+	reads  int              // kernel reads of a directory's project ID
+	events *events.Fake
+	own    string // the volume's project ID
+	stale  string // the project ID of a deleted PV, "pv_old"
+}
+
+func newOwnerFixture(t *testing.T, fsType string) *ownerFixture {
+	t.Helper()
+	f := &ownerFixture{mappedFixture: newMappedFixture(t, fsType, 1), used: map[string]int64{}, events: events.NewFake(30 * time.Second)}
+	f.own = f.projectID(t)
+	f.stale = strconv.FormatUint(uint64(f.a.hashProjectName("pv_old")), 10)
+	f.a.SetEventRecorder(f.events)
+	f.a.usageWalk = func(context.Context, string) (uint64, error) { t.Fatal("walked"); return 0, nil }
+	t.Cleanup(quota.SetProjectIDReaderForTesting(func(path string) (uint32, error) {
+		f.reads++
+		return f.tags[path], f.tagErr
+	}))
+	kernel := f.runner.fn
+	f.runner.fn = func(name string, args ...string) ([]byte, error) {
+		out, err := kernel(name, args...)
+		switch {
+		case name == "chattr": // -R +P -p <id> <path>
+			f.tag(t, args[len(args)-1], args[len(args)-2])
+		case name == "xfs_quota" && len(args) > 2 && strings.HasPrefix(args[2], "project -s "):
+			fields := strings.Fields(args[2])
+			f.tag(t, f.paths[0], fields[len(fields)-1])
+		case name == "repquota", name == "xfs_quota" && len(args) > 2 && strings.HasPrefix(args[2], "report"):
+			return f.withUsage(string(out)), err
+		}
+		return out, err
+	}
+	return f
+}
+
+func (f *ownerFixture) tag(t *testing.T, path, id string) {
+	n, err := strconv.ParseUint(id, 10, 32)
+	if err != nil {
+		t.Errorf("tag %s with %q: %v", path, id, err)
+	}
+	f.tags[path] = uint32(n)
+}
+
+// withUsage puts f.used into the report's Used column.
+func (f *ownerFixture) withUsage(report string) []byte {
+	column := 2 // repquota: #id -- used soft hard
+	if f.a.fsType == quota.FSTypeXFS {
+		column = 1
+	}
+	lines := strings.Split(report, "\n")
+	for i, line := range lines {
+		fields := strings.Fields(line)
+		if len(fields) <= column || !strings.HasPrefix(fields[0], "#") {
+			continue
+		}
+		if used, ok := f.used[fields[0][1:]]; ok {
+			fields[column] = strconv.FormatInt(used, 10)
+			lines[i] = strings.Join(fields, " ")
+		}
+	}
+	return []byte(strings.Join(lines, "\n"))
+}
+
+// restoreOlder puts back a projects file that gives the path to a deleted PV,
+// whose limit the kernel still holds and whose usage is low. The volume holds
+// ownKiB.
+func (f *ownerFixture) restoreOlder(t *testing.T, ownKiB int64) {
+	t.Helper()
+	var err error
+	if f.a.fsType == quota.FSTypeXFS {
+		_, err = f.runner.Run("xfs_quota", "-x", "-c", "limit -p bhard=976k "+f.stale, "/")
+	} else {
+		_, err = f.runner.Run("setquota", "-P", f.stale, "0", "976", "0", "0", "/")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.used[f.stale], f.used[f.own] = 0, ownKiB
+	staleMapping(t, f.a, f.paths[0])
+}
+
+// recreate removes the directory and makes it again: it carries no project,
+// and the old project's row shows nothing.
+func (f *ownerFixture) recreate(t *testing.T) {
+	t.Helper()
+	if err := os.Remove(f.paths[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(f.paths[0], 0o755); err != nil {
+		t.Fatal(err)
+	}
+	delete(f.tags, f.paths[0])
+	f.used[f.own] = 0
+}
+
+// refused asks for size twice and wants nothing applied, one warning, one
+// Event and every part of want in the error.
+func (f *ownerFixture) refused(t *testing.T, size int64, want ...string) {
+	t.Helper()
+	applies, mutations := f.applies(), f.mutations()
+	projects, projid := f.read(t, f.a.projectsFile), f.read(t, f.a.projidFile)
+	setCapacity(t, f.a, "pv-0", size)
+	f.sync(t)
+	f.sync(t)
+	err := f.a.ensureQuota(context.Background(), f.pv(t, "pv-0"), 0)
+	if !errors.Is(err, errUnsafeShrink) {
+		t.Fatalf("err = %v, want a refused shrink; limits %q", err, f.limitArgs(applies))
+	}
+	for _, part := range want {
+		if !strings.Contains(err.Error(), part) {
+			t.Errorf("err = %v, want %q in it", err, part)
+		}
+	}
+	if f.applies() != applies || f.mutations() != mutations {
+		t.Fatalf("limits set: %q", f.limitArgs(applies))
+	}
+	f.wantFiles(t, projects, projid)
+	f.wantStatus(t, QuotaStatusFailed, "UnsafeShrinkRejected")
+	if got := strings.Count(f.logs.String(), setAsideLog); got != 1 {
+		t.Errorf("warned %d times:\n%s", got, f.logs.String())
+	}
+	if got := f.events.Count("pv-0", events.QuotaShrinkRejected); got != 1 {
+		t.Errorf("events = %d", got)
+	}
+	entries := readAuditEntries(t, f.auditPath)
+	if last := entries[len(entries)-1]; !strings.Contains(last.Error, err.Error()) {
+		t.Errorf("audit error = %q", last.Error)
+	}
+}
+
+// limitArgs is the limit commands after the first skip.
+func (f *ownerFixture) limitArgs(skip int) string {
+	var limits []string
+	for _, c := range f.runner.callsSnapshot() {
+		if c.name == "setquota" {
+			limits = append(limits, c.args[1]+"="+c.args[3])
+		}
+		if c.name == "xfs_quota" && len(c.args) > 2 && strings.HasPrefix(c.args[2], "limit ") {
+			fields := strings.Fields(c.args[2])
+			limits = append(limits, fields[len(fields)-1]+"="+strings.TrimSuffix(strings.TrimPrefix(fields[2], "bhard="), "k"))
+		}
+	}
+	return strings.Join(limits[skip:], " ")
+}
+
+// applied asks for size and wants only that limit set, on the volume's ID.
+func (f *ownerFixture) applied(t *testing.T, size int64) {
+	t.Helper()
+	applies := f.applies()
+	setCapacity(t, f.a, "pv-0", size)
+	f.sync(t)
+	if got, want := f.limitArgs(applies), fmt.Sprintf("%s=%d", f.own, size/1024); got != want {
+		t.Fatalf("limits = %q, want %q", got, want)
+	}
+	f.wantStatus(t, QuotaStatusApplied, "")
+}
+
+func forXFSAndExt4(t *testing.T, test func(t *testing.T, f *ownerFixture)) {
+	for _, fsType := range []string{quota.FSTypeXFS, quota.FSTypeExt4} {
+		t.Run(fsType, func(t *testing.T) { test(t, newOwnerFixture(t, fsType)) })
+	}
+}
+
+// An older projects file restored: the row is a deleted PV's.
+func TestShrinkOnTheRowOfAStaleMapping(t *testing.T) {
+	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+		f.restoreOlder(t, 800)
+		f.refused(t, 500_000, "project ID "+f.stale+" and the directory carries project ID "+f.own)
+	})
+}
+
+// The directory removed and created again: the row is not its usage.
+func TestShrinkOnTheRowOfARecreatedDirectory(t *testing.T) {
+	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+		f.recreate(t)
+		f.refused(t, 500_000, "project ID "+f.own+" and the directory carries no project ID")
+	})
+}
+
+func TestShrinkOnARowNotKnownToBeTheDirectorys(t *testing.T) {
+	cases := map[string]struct {
+		change func(t *testing.T, f *ownerFixture)
+		want   string
+	}{
+		"another tag": {func(_ *testing.T, f *ownerFixture) { f.tags[f.paths[0]] = 4242 },
+			"carries project ID 4242"},
+		"tag unreadable": {func(_ *testing.T, f *ownerFixture) { f.tagErr = errors.New("inappropriate ioctl") },
+			"could not be read (inappropriate ioctl)"},
+		// Which of the two rows the report ends with is not known.
+		"two projects on the path": {func(t *testing.T, f *ownerFixture) {
+			f.write(t, f.a.projectsFile, f.projects+"4343:"+f.paths[0]+"\n")
+		}, "project ID 4343 or "},
+		"two projects, the other first": {func(t *testing.T, f *ownerFixture) {
+			f.write(t, f.a.projectsFile, "4343:"+f.paths[0]+"\n"+f.projects)
+		}, "project ID 4343 or "},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+				c.change(t, f)
+				f.refused(t, 500_000, c.want)
+			})
+		})
+	}
+}
+
+// A symbolic link at the path is refused before the guard asks about it.
+func TestShrinkOfASymlinkedDirectory(t *testing.T) {
+	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+		applies := f.applies()
+		if err := os.Rename(f.paths[0], f.paths[0]+".real"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(f.paths[0]+".real", f.paths[0]); err != nil {
+			t.Fatal(err)
+		}
+		setCapacity(t, f.a, "pv-0", 500_000)
+		f.sync(t)
+		if f.applies() != applies || f.reads != 0 {
+			t.Fatalf("limits %q, reads %d", f.limitArgs(applies), f.reads)
+		}
+		f.wantStatus(t, QuotaStatusFailed, "UnsafePath")
+	})
+}
+
+// The kernel is asked only where a row would approve.
+func TestRowOwnerIsAskedOnlyToApprove(t *testing.T) {
+	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+		f.tags[f.paths[0]] = 4242
+		f.applied(t, 2_000_000) // grow
+		f.tags[f.paths[0]] = 4242
+		f.sync(t) // unchanged
+		if f.reads != 0 {
+			t.Fatalf("reads = %d on a grow and an unchanged size", f.reads)
+		}
+		f.used[f.own] = 800
+		f.refused(t, 500_000, "below current usage 800.0 KiB")
+		if f.reads != 0 {
+			t.Fatalf("reads = %d for a row that already refuses", f.reads)
+		}
+	})
+}
+
+// A row that exactly fits approves only with the directory's ID.
+func TestShrinkToTheUsageChecksTheOwner(t *testing.T) {
+	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+		f.used[f.own] = 488
+		f.tags[f.paths[0]] = 4242
+		f.refused(t, 500_000, "carries project ID 4242")
+		f.tags[f.paths[0]] = 0
+		f.tag(t, f.paths[0], f.own)
+		f.applied(t, 500_000)
+	})
+}
+
+func TestShrinkWithoutARowDoesNotAskTheOwner(t *testing.T) {
+	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+		f.write(t, f.a.projectsFile, "")
+		setCapacity(t, f.a, "pv-0", 500_000)
+		err := f.a.ensureQuota(context.Background(), f.pv(t, "pv-0"), 0)
+		if !errors.Is(err, errUnsafeShrink) || !strings.Contains(err.Error(), "no row in the quota report") || f.reads != 0 {
+			t.Fatalf("err = %v, reads = %d", err, f.reads)
+		}
+	})
+}
+
+// After the stale lines are removed the full sync writes the volume's back,
+// and the request is judged by the kernel's figure.
+func TestStaleMappingRepairThenShrink(t *testing.T) {
+	repair := func(t *testing.T, f *ownerFixture, ownKiB int64) {
+		f.restoreOlder(t, ownKiB)
+		f.refused(t, 500_000, "remove the projects file lines that are not this directory's", bothAbove)
+		f.write(t, f.a.projectsFile, "")
+	}
+	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+		repair(t, f, 100)
+		f.applied(t, 500_000)
+	})
+	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+		repair(t, f, 800)
+		applies := f.applies()
+		f.sync(t)
+		f.sync(t)
+		err := f.a.ensureQuota(context.Background(), f.pv(t, "pv-0"), 0)
+		if err == nil || !strings.Contains(err.Error(), "below current usage 800.0 KiB") || f.applies() != applies {
+			t.Fatalf("err = %v, limits %q", err, f.limitArgs(applies))
+		}
+	})
+}
+
+// A larger size takes the stale mapping over, as without the check.
+func TestStaleMappingTakenOverByAGrow(t *testing.T) {
+	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+		f.restoreOlder(t, 800)
+		f.refused(t, 500_000)
+		f.a.usageWalk = func(context.Context, string) (uint64, error) { return 800 * 1024, nil }
+		f.applied(t, 2_000_000)
+		if got := f.read(t, f.a.projectsFile); got != f.projects {
+			t.Fatalf("projects = %q, want %q", got, f.projects)
+		}
+	})
+}
+
+// A larger size applies again and tags the directory, so a later shrink is
+// judged by its own usage.
+func TestRecreatedDirectoryGrowThenShrink(t *testing.T) {
+	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+		f.recreate(t)
+		f.refused(t, 500_000, bothAbove)
+		f.applied(t, 2_000_000)
+		f.applied(t, 500_000)
+	})
+}
+
+// restart is a fresh agent over the same disk and cluster.
+func (f *ownerFixture) restart(t *testing.T, walk uint64) {
+	t.Helper()
+	old := f.a
+	f.a = newTestAgentWithDirs(f.client, old.nfsBasePath, t.TempDir())
+	f.a.fsType = old.fsType
+	f.a.SetProcessAllNFS(true)
+	f.a.SetEventRecorder(f.events)
+	f.a.usageWalk = func(context.Context, string) (uint64, error) { return walk, nil }
+	t.Cleanup(quota.SetProjectIDReaderForTesting(func(path string) (uint32, error) { return f.tags[path], f.tagErr }))
+	f.a.primeAppliedQuotasFromDiskOnce()
+}
+
+// After a restart a set-aside row leaves a shrink to the walk, as no row does.
+func TestRestartMeasuresADirectoryWhoseRowIsSetAside(t *testing.T) {
+	for name, change := range map[string]func(t *testing.T, f *ownerFixture){
+		"stale mapping": func(t *testing.T, f *ownerFixture) { f.restoreOlder(t, 800) },
+		"recreated":     func(t *testing.T, f *ownerFixture) { f.recreate(t) },
+	} {
+		t.Run(name+"/too large", func(t *testing.T) {
+			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+				change(t, f)
+				applies := f.applies()
+				f.restart(t, 800*1024)
+				setCapacity(t, f.a, "pv-0", 500_000)
+				f.sync(t)
+				if f.applies() != applies {
+					t.Fatalf("limits set: %q", f.limitArgs(applies))
+				}
+				f.wantStatus(t, QuotaStatusFailed, "UnsafeShrinkRejected")
+			})
+		})
+		t.Run(name+"/fits", func(t *testing.T) {
+			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+				change(t, f)
+				f.restart(t, 100*1024)
+				f.applied(t, 500_000)
+			})
+		})
+	}
+}
+
+// After a restart with an older projects file the agent knows only the deleted
+// PV's limit, so a size above that is no shrink to it. The takeover that then
+// clears the path must not trust the deleted PV's row either.
+func TestTakeoverMeasuresADirectoryWhoseRowIsSetAside(t *testing.T) {
+	const asked = 1_200_000 // above the stale 976 KiB, below the 2 MB in force
+	for name, c := range map[string]struct {
+		heldKiB int
+		tagged  bool // false: recreated, it carries no project
+		fits    bool
+	}{
+		"too large":            {1500, true, false},
+		"too large, recreated": {1500, false, false},
+		"fits":                 {100, true, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+				f.applied(t, 2_000_000)
+				f.restoreOlder(t, int64(c.heldKiB))
+				if !c.tagged {
+					f.tags[f.paths[0]] = 0
+				}
+				if err := os.WriteFile(filepath.Join(f.paths[0], "data"), bytes.Repeat([]byte{1}, c.heldKiB<<10), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				applies, projects := f.applies(), f.read(t, f.a.projectsFile)
+				f.restart(t, uint64(c.heldKiB)<<10)
+				if c.fits {
+					f.applied(t, asked)
+					return
+				}
+				setCapacity(t, f.a, "pv-0", asked)
+				f.sync(t)
+				if f.applies() != applies {
+					t.Fatalf("limits set: %q", f.limitArgs(applies))
+				}
+				if got := f.read(t, f.a.projectsFile); got != projects {
+					t.Fatalf("projects = %q, want %q", got, projects)
+				}
+				f.wantStatus(t, QuotaStatusFailed, "UnsafeShrinkRejected")
+			})
+		})
+	}
+}
+
+// A row that shows too much refuses, whosever it is.
+func TestTakeoverRefusedByAnyRow(t *testing.T) {
+	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+		f.applied(t, 2_000_000)
+		f.restoreOlder(t, 1500)
+		f.used[f.stale] = 1500
+		applies := f.applies()
+		f.restart(t, 0)
+		setCapacity(t, f.a, "pv-0", 1_200_000)
+		f.sync(t)
+		if f.applies() != applies {
+			t.Fatalf("limits set: %q", f.limitArgs(applies))
+		}
+	})
+}
+
+// A brownfield claim is not approved by another project's row either: it is
+// measured.
+func TestBrownfieldClaimWithARow(t *testing.T) {
+	brownfield := func(t *testing.T, f *ownerFixture, walk uint64) int {
+		f.a.appliedQuotas = map[string]appliedQuota{}
+		f.a.priorUsageFromDisk[f.paths[0]] = 800 * 1024
+		f.a.usageWalk = func(context.Context, string) (uint64, error) { return walk, nil }
+		setCapacity(t, f.a, "pv-0", 500_000)
+		applies := f.applies()
+		f.sync(t)
+		return applies
+	}
+	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+		f.restoreOlder(t, 800)
+		applies := brownfield(t, f, 800*1024)
+		if f.applies() != applies {
+			t.Fatalf("limits set: %q", f.limitArgs(applies))
+		}
+		f.wantStatus(t, QuotaStatusFailed, "UnsafeShrinkRejected")
+	})
+	// Its own row approves without a walk.
+	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+		f.used[f.own] = 100
+		f.a.appliedQuotas = map[string]appliedQuota{}
+		f.a.priorUsageFromDisk[f.paths[0]] = 800 * 1024
+		f.applied(t, 500_000)
+	})
+}
+
+func TestShrinkByPolicyOnARecreatedDirectory(t *testing.T) {
+	h := newPolicyHarness(t, maxPolicy(oneGi+oneGi/2))
+	h.sync(t)
+	t.Cleanup(quota.SetProjectIDReaderForTesting(func(string) (uint32, error) { return 0, nil }))
+	policies := h.dyn.Resource(quotapolicy.GroupVersionResource).Namespace("default")
+	p, err := policies.Get(context.Background(), "cap", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Object["spec"].(map[string]any)["maxQuota"] = "1Gi"
+	if _, err := policies.Update(context.Background(), p, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	h.sync(t)
+	h.want(t, oneGi+oneGi/2, QuotaStatusFailed, "UnsafeShrinkRejected")
+}
+
+// btrfs rows are by path, and no directory has a project ID.
+func TestBtrfsShrinkDoesNotAskTheOwner(t *testing.T) {
+	base := t.TempDir()
+	path := filepath.Join(base, "pv-0")
+	limit := "1000000"
+	withFakeRunner(t, &fakeRunner{fn: func(name string, args ...string) ([]byte, error) {
+		if name == "btrfs" && len(args) > 2 && args[1] == "limit" {
+			limit = args[2]
+		}
+		if name == "btrfs" && len(args) > 1 && args[1] == "show" && args[0] == "qgroup" {
+			return []byte(fmt.Sprintf("0/257 16384 16384 %s none pv-0\n", limit)), nil
+		}
+		return nil, nil
+	}})
+	pv, _ := brownfieldPV(t, base, "pv-0", 500_000, 0)
+	a := newTestAgentWithDirs(fake.NewSimpleClientset(pv), base, t.TempDir())
+	a.fsType, a.quotaPath = quota.FSTypeBtrfs, base
+	a.SetProcessAllNFS(true)
+	a.appliedQuotas[path] = appliedQuota{enforcedBytes: 1_000_000, pvName: "pv-0"}
+	t.Cleanup(quota.SetProjectIDReaderForTesting(func(string) (uint32, error) {
+		t.Error("asked for a project ID")
+		return 0, nil
+	}))
+	if err := a.ensureQuota(context.Background(), pv, 0); err != nil {
+		t.Fatal(err)
+	}
+	if limit != "500000" {
+		t.Fatalf("limit = %s", limit)
+	}
+}
+
+// Lines for other paths say nothing about this one.
+func TestShrinkBesideOtherVolumesLines(t *testing.T) {
+	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+		f.write(t, f.a.projectsFile, f.projects+"4343:"+f.paths[0]+"-other\n")
+		f.applied(t, 500_000)
+	})
+}
+
+// A projects file that can no longer be read gives the row to nobody.
+func TestRowNotOfDirectoryWithoutAProjectsFile(t *testing.T) {
+	a := newTestAgent(t, fake.NewSimpleClientset())
+	a.projectsFile = t.TempDir()
+	if got := a.rowNotOfDirectory("/x"); !strings.Contains(got, "projects file cannot be read") {
+		t.Fatalf("got %q", got)
+	}
+}
+
+// The advice fits the case: an untagged directory has no line to remove, and a
+// second line stops every apply until it is removed.
+func TestSetAsideRowAdvice(t *testing.T) {
+	const repair = "remove the projects file lines that are not this directory's"
+	cases := map[string]struct {
+		change        func(t *testing.T, f *ownerFixture)
+		repair, apply bool
+	}{
+		"untagged":  {func(t *testing.T, f *ownerFixture) { f.recreate(t) }, false, true},
+		"one other": {func(t *testing.T, f *ownerFixture) { f.restoreOlder(t, 800) }, true, true},
+		"second line": {func(t *testing.T, f *ownerFixture) {
+			f.write(t, f.a.projectsFile, f.projects+"4343:"+f.paths[0]+"\n")
+		}, true, false},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newOwnerFixture(t, quota.FSTypeXFS)
+			c.change(t, f)
+			got := f.a.rowNotOfDirectory(f.paths[0])
+			if strings.Contains(got, repair) != c.repair || strings.Contains(got, bothAbove) != c.apply {
+				t.Fatalf("advice = %q", got)
+			}
+		})
+	}
+}
+
+// staleTakeover is an agent restarted over an older projects file, the volume
+// holding 1500 KiB, asked for a size that is no shrink to the agent.
+func staleTakeover(t *testing.T, f *ownerFixture, walk func() (uint64, error)) (applies int, walks *int) {
+	t.Helper()
+	f.applied(t, 2_000_000)
+	f.restoreOlder(t, 1500)
+	applies = f.applies()
+	f.restart(t, 0)
+	walks = new(int)
+	f.a.usageWalk = func(context.Context, string) (uint64, error) {
+		*walks++
+		if !f.a.mu.TryLock() {
+			t.Error("walked under mu")
+		} else {
+			f.a.mu.Unlock()
+		}
+		return walk()
+	}
+	setCapacity(t, f.a, "pv-0", 1_200_000)
+	return applies, walks
+}
+
+// A refused takeover walks once per reuse window, without mu.
+func TestRefusedTakeoverWalksOncePerWindow(t *testing.T) {
+	for name, walk := range map[string]func() (uint64, error){
+		"too large": func() (uint64, error) { return 1500 << 10, nil },
+		"failed":    func() (uint64, error) { return 0, context.DeadlineExceeded },
+	} {
+		t.Run(name, func(t *testing.T) {
+			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+				now := time.Now()
+				applies, walks := staleTakeover(t, f, walk)
+				f.a.usageClock = func() time.Time { return now }
+				for range 3 {
+					f.sync(t)
+				}
+				if *walks != 1 || f.applies() != applies {
+					t.Fatalf("walks = %d, limits %q", *walks, f.limitArgs(applies))
+				}
+				reason := "UnsafeShrinkRejected"
+				if name == "failed" {
+					reason = "EnforcementFailed"
+				}
+				f.wantStatus(t, QuotaStatusFailed, reason)
+				now = now.Add(remeasureCeiling)
+				f.sync(t)
+				if *walks != 2 {
+					t.Fatalf("walks after the window = %d", *walks)
+				}
+			})
+		})
+	}
+}
+
+// With the pass's walk time spent the takeover waits, which is no refusal.
+func TestTakeoverWaitsForWalkTime(t *testing.T) {
+	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+		applies, walks := staleTakeover(t, f, func() (uint64, error) { return 100 << 10, nil })
+		ensure := func() error {
+			_, err := f.a.ensureQuotaMutatedWith(context.Background(), f.pv(t, "pv-0"), 0,
+				&passUsageSnapshot{walked: f.a.usageWalkLimit()}, nil)
+			return err
+		}
+		annotations := func() string { return fmt.Sprint(f.pv(t, "pv-0").Annotations) }
+		pv := f.pv(t, "pv-0")
+		delete(pv.Annotations, AnnotationQuotaStatus)
+		if _, err := f.client.CoreV1().PersistentVolumes().Update(context.Background(), pv, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		before, audited := annotations(), len(readAuditEntries(t, f.auditPath))
+		if err := ensure(); !errors.Is(err, errNotMeasuredYet) {
+			t.Fatalf("err = %v", err)
+		}
+		if *walks != 0 || f.applies() != applies || annotations() != before ||
+			len(readAuditEntries(t, f.auditPath)) != audited || f.events.Count("pv-0", events.QuotaApplyFailed) != 0 {
+			t.Fatalf("walks %d, limits %q, status %s", *walks, f.limitArgs(applies), annotations())
+		}
+		pv = f.pv(t, "pv-0")
+		pv.Annotations[AnnotationQuotaStatus] = QuotaStatusApplied
+		if _, err := f.client.CoreV1().PersistentVolumes().Update(context.Background(), pv, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := ensure(); !errors.Is(err, errNotMeasuredYet) {
+			t.Fatalf("err = %v", err)
+		}
+		f.wantStatus(t, QuotaStatusFailed, "UnsafeShrinkRejected")
+		f.sync(t)
+		if *walks != 1 || f.applies() == applies {
+			t.Fatalf("walks %d, limits %q", *walks, f.limitArgs(applies))
+		}
+	})
+}
+
+// A row that exactly fits counts only for the directory's own project.
+func TestTakeoverOnARowThatExactlyFits(t *testing.T) {
+	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+		applies, _ := staleTakeover(t, f, func() (uint64, error) { return 1500 << 10, nil })
+		f.used[f.stale] = 1_200_000 / 1024
+		f.sync(t)
+		if f.applies() != applies {
+			t.Fatalf("limits set: %q", f.limitArgs(applies))
+		}
+	})
+}
+
+// The claim also names another path: under the volume's own project name.
+func TestTakeoverWithASecondClaimPath(t *testing.T) {
+	cases := map[string]struct {
+		there       bool
+		otherUsed   int64 // KiB in the row of the other path, -1 for no row
+		taken       bool
+		wantRefusal string
+	}{
+		"gone":           {false, -1, true, ""},
+		"there, no row":  {true, -1, false, "UnsafeShrinkRejected"},
+		"row too large":  {false, 1500, false, "UnsafeShrinkRejected"},
+		"row of its own": {true, 100, true, ""},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+				other := f.paths[0] + "-old"
+				applies, walks := staleTakeover(t, f, func() (uint64, error) { return 100 << 10, nil })
+				projects := f.stale + ":" + f.paths[0] + "\n" + f.own + ":" + other + "\n"
+				f.write(t, f.a.projectsFile, projects)
+				f.write(t, f.a.projidFile, f.read(t, f.a.projidFile)+f.projid)
+				if c.there {
+					if err := os.Mkdir(other, 0o755); err != nil {
+						t.Fatal(err)
+					}
+					f.tags[other] = f.tags[f.paths[0]]
+				}
+				// The own ID's row is the other path's now.
+				if c.otherUsed >= 0 {
+					f.used[f.own] = c.otherUsed
+				} else if f.a.fsType == quota.FSTypeXFS {
+					delete(f.state.applied, f.own)
+				} else {
+					kernel := f.runner.fn
+					f.runner.fn = func(n string, args ...string) ([]byte, error) {
+						out, err := kernel(n, args...)
+						if n == "repquota" {
+							lines := strings.Split(string(out), "\n")
+							out = []byte(strings.Join(slices.DeleteFunc(lines, func(l string) bool {
+								return strings.HasPrefix(l, "#"+f.own+" ")
+							}), "\n"))
+						}
+						return out, err
+					}
+				}
+				f.sync(t)
+				if got := f.applies() != applies; got != c.taken {
+					t.Fatalf("taken over = %v, want %v: %s", got, c.taken, f.logs.String())
+				}
+				if !c.taken {
+					f.wantStatus(t, QuotaStatusFailed, c.wantRefusal)
+					if *walks != 0 {
+						t.Fatalf("walks = %d for a takeover refused elsewhere", *walks)
+					}
+				}
+			})
+		})
+	}
+}
+
+// Under an unknown policy the limit in the report is applied again only if it
+// can be the directory's.
+func TestUnknownPolicyWithAnotherProjectsLimit(t *testing.T) {
+	for name, c := range map[string]struct {
+		tag      func(f *ownerFixture)
+		withheld bool
+	}{
+		"own tag, stale row": {func(*ownerFixture) {}, true},
+		"untagged":           {func(f *ownerFixture) { delete(f.tags, f.paths[0]) }, false},
+		"tag unreadable":     {func(f *ownerFixture) { f.tagErr = errors.New("inappropriate ioctl") }, false},
+		"tag of the row":     {func(f *ownerFixture) { f.tag(t, f.paths[0], f.stale) }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+				f.applied(t, 2_000_000)
+				f.restoreOlder(t, 1500)
+				applies := f.applies()
+				f.restart(t, 0)
+				c.tag(f)
+				_, err := f.a.ensureQuotaMutatedWith(context.Background(), f.pv(t, "pv-0"), 0,
+					&passUsageSnapshot{}, &policyAttempt{unknown: true})
+				// Not withheld, the reassert runs into the stale mapping.
+				reasserted := !errors.Is(err, errPolicyUnavailable) || f.applies() != applies
+				if reasserted == c.withheld {
+					t.Fatalf("err = %v, limits %q", err, f.limitArgs(applies))
+				}
+			})
+		})
+	}
+}
+
+// The row of another project that has no limit does not show that the
+// directory has none: its own may be below the capacity.
+func TestUnknownPolicyWithAnotherProjectWithoutLimit(t *testing.T) {
+	for name, c := range map[string]struct {
+		change   func(t *testing.T, f *ownerFixture)
+		withheld bool
+	}{
+		"own tag, stale row": {func(*testing.T, *ownerFixture) {}, true},
+		"own tag, no line":   {func(t *testing.T, f *ownerFixture) { f.write(t, f.a.projectsFile, "") }, true},
+		"untagged":           {func(_ *testing.T, f *ownerFixture) { delete(f.tags, f.paths[0]) }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+				f.applied(t, 2_000_000)
+				f.restoreOlder(t, 1500)
+				var err error
+				if f.a.fsType == quota.FSTypeXFS {
+					_, err = f.runner.Run("xfs_quota", "-x", "-c", "limit -p bhard=0k "+f.stale, "/")
+				} else {
+					_, err = f.runner.Run("setquota", "-P", f.stale, "0", "0", "0", "0", "/")
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.restart(t, 0)
+				c.change(t, f)
+				setCapacity(t, f.a, "pv-0", 4_000_000)
+				applies := f.applies()
+				_, err = f.a.ensureQuotaMutatedWith(context.Background(), f.pv(t, "pv-0"), 0,
+					&passUsageSnapshot{}, &policyAttempt{unknown: true})
+				if got := errors.Is(err, errPolicyUnavailable); got != c.withheld {
+					t.Fatalf("withheld = %v, want %v: %v, limits %q", got, c.withheld, err, f.limitArgs(applies))
+				}
+				if c.withheld && f.applies() != applies {
+					t.Fatalf("limits set: %q", f.limitArgs(applies))
+				}
+			})
+		})
+	}
+}

@@ -23,6 +23,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"math"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -44,7 +45,7 @@ import (
 // the files alone. Kernel limits are never cleared, and the retried apply puts
 // its limit on the new ID before moving the directory there, so a failure
 // leaves the directory limited. Caller holds mu.
-func (a *QuotaAgent) retireStaleMapping(ctx context.Context, pv *v1.PersistentVolume, localPath, projectName string, projectID uint32, enforcedBytes int64, reassert bool) error {
+func (a *QuotaAgent) retireStaleMapping(ctx context.Context, pv *v1.PersistentVolume, localPath, projectName string, projectID uint32, enforcedBytes int64, reassert bool, fresh *usageMeasurement) error {
 	claim, err := quota.ConflictingProjects(localPath, projectName, projectID, a.projectsFile, a.projidFile)
 	if err != nil {
 		return err
@@ -121,13 +122,43 @@ func (a *QuotaAgent) retireStaleMapping(ctx context.Context, pv *v1.PersistentVo
 		if err != nil {
 			return fmt.Errorf("read usage: %w", err)
 		}
-		for _, path := range paths {
+		// The claimed path last: its walk is only made once nothing else
+		// refuses, so a refusal elsewhere does not walk it every sync.
+		claimed := paths[0]
+		others := slices.DeleteFunc(slices.Clone(paths[1:]), func(p string) bool { return p == claimed })
+		for _, path := range append(others, claimed) {
 			used, found := usage[path]
-			if !found {
-				// No row is not "empty": ask the directory.
-				if used, err = usedOnDisk(path); err != nil {
-					return fmt.Errorf("measure %s: %w", path, err)
+			// A row that refuses is taken as it is; one that would approve
+			// counts only for the directory's own project (D20).
+			if found && used <= math.MaxInt64 && int64(used) <= enforcedBytes && a.fsType != quota.FSTypeBtrfs {
+				found = a.rowNotOfDirectory(path) == ""
+			}
+			switch {
+			case found:
+			case path == claimed:
+				// No row is not "empty": ask the directory, as the guard does,
+				// without mu and within its bounds (measurementOf).
+				m, needed := a.measurementOf(pv.UID, localPath, enforcedBytes, fresh)
+				switch {
+				case needed != nil:
+					return needed
+				case errors.Is(m.err, errNotMeasuredYet):
+					return fmt.Errorf("%w: %s is %w", errUnsafeShrink, path, m.err)
+				case m.err != nil:
+					return fmt.Errorf("measure %s: %w", path, m.err)
 				}
+				used = m.used
+			default:
+				// D22 (#371): another path of the claim is usually gone, and
+				// then holds nothing. One that is there is not walked: that
+				// would be a second walk in one attempt, or one under mu.
+				// Cost: the takeover is refused. Escape hatch: remove that
+				// path's lines by hand.
+				if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+					return fmt.Errorf("%w: %s, which the old mapping also names, is there and its usage is unknown; remove its lines by hand",
+						errUnsafeShrink, path)
+				}
+				used = 0
 			}
 			if used > math.MaxInt64 {
 				return fmt.Errorf("%w: implausible usage of %s", errUnsafeShrink, path)

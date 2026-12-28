@@ -200,7 +200,7 @@ func TestTakeover_TakesTheMappingLock(t *testing.T) {
 	holdMappingLock(t, f.a)
 
 	id := f.a.hashProjectName("pv_pvc_2222")
-	err := f.a.retireStaleMapping(context.Background(), f.pv(t, "pvc-2222"), filepath.Join(f.a.nfsBasePath, "ns/data"), "pv_pvc_2222", id, 2*oneGi, false)
+	err := f.a.retireStaleMapping(context.Background(), f.pv(t, "pvc-2222"), filepath.Join(f.a.nfsBasePath, "ns/data"), "pv_pvc_2222", id, 2*oneGi, false, nil)
 	if !errors.Is(err, quota.ErrMappingFilesLocked) || f.mappings(t) != before {
 		t.Errorf("err = %v\n%s", err, f.mappings(t))
 	}

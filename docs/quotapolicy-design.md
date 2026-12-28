@@ -726,6 +726,23 @@ off writes." The guard now rejects (`ok=false || used > enforcedBytes`,
 confirmed, holding the previous quota rather than risking an unverified
 decrease.
 
+**A row approves only for the directory's own project (#371).** A report row
+is the usage of the project the projects file gives the path, which need not
+be the one the directory carries (an older file restored, or a directory
+removed and created again). So where a row would approve, on XFS and ext4, the
+agent asks the kernel for the directory's project ID, after reading the usage,
+and requires it to be the only ID the file gives that path. Otherwise the row
+counts as absent: an own limit is refused, and an unowned limit or a brownfield
+claim is measured. A directory swapped after that check is not seen, and the
+ID on the directory does not show that everything below it is tagged. A
+takeover of stale mappings asks the same before it trusts a row, and otherwise
+measures the claimed directory through the same walk, without `a.mu` and with
+the same budget and refusal cache; another path of the old mapping that still
+exists without a row of its own refuses the takeover. Under an unknown policy
+the report's limit is applied again, or the capacity where it shows none, only
+if the directory carries no other ID.
+A grow or an unchanged size is applied without looking at the data.
+
 **A directory with no project is measured (#306).** The startup snapshot
 is never refreshed, so on its own it kept refusing a directory that had been
 removed and created again. When the claim is suspected brownfield and the

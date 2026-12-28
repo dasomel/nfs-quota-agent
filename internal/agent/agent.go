@@ -31,6 +31,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1339,9 +1340,8 @@ func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 		if unknown {
 			pa.winner = independent
 		}
-		// Not while the policy is unknown: nothing then may move a limit.
-		if hasLocalDir && !unknown {
-			a.checkMapping(mappings, &pv, localPath, usageSnap)
+		if hasLocalDir {
+			a.checkMapping(mappings, &pv, localPath, usageSnap, unknown)
 		}
 		mutated, err := a.ensureQuotaMutatedWith(ctx, &pv, effectiveBytes, usageSnap, pa)
 		if errors.Is(err, errStorageClassBindingPathFallback) {
@@ -2063,8 +2063,22 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 			if !ok {
 				return false, withhold()
 			}
+			// D21 (#371): the report's limit, or that it has none, may be
+			// that of another project the projects file gives the path, and
+			// applying is checked by nothing. Only a limit this process
+			// remembers needs no report. A directory without a readable ID
+			// keeps working. Cost: one ioctl; such a volume stays failed and
+			// keeps its limit, as does a new one that inherited an ID from a
+			// tagged parent. Escape hatch: repair the projects file.
+			remembered := limit == 0 && own && entry.reapply
+			if !remembered && a.fsType != quota.FSTypeBtrfs {
+				ids, tag, fileErr, tagErr := a.rowOwner(localPath)
+				if fileErr != nil || (tagErr == nil && tag != 0 && !slices.Equal(ids, []uint32{tag})) {
+					return false, withhold()
+				}
+			}
 			// Gone from disk, but this process knows what it was.
-			if limit == 0 && own && entry.reapply {
+			if remembered {
 				limit = entry.enforcedBytes
 			}
 			unproven = true
@@ -2263,6 +2277,26 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 			used, ok, reportErr = a.usageForGuard(localPath, snap)
 		}
 
+		// D20 (#371): a row is the usage of the project the projects file
+		// gives the path, not of the directory: an older file restored names a
+		// deleted PV's project, and a recreated directory carries none. So
+		// before a row approves, the kernel is asked, after the usage was
+		// read; a row of another project is no row. Not seen: a directory
+		// swapped after this check, and a projects file rewritten between the
+		// report's read of it and this one. Cost: one ioctl per approval, and
+		// an own limit is refused until the conflict is resolved. Escape
+		// hatch: repair the projects file, or raise the capacity above both
+		// the limit in force and what the directory holds (du -s): an apply
+		// that grows or keeps a size tags the directory without looking at its
+		// data, also after a restart. retireStaleMapping asks the same before
+		// it trusts a row.
+		var otherRow string
+		if ok && used <= uint64(enforcedBytes) && a.fsType != quota.FSTypeBtrfs {
+			if otherRow = a.rowNotOfDirectory(localPath); otherRow != "" {
+				used, ok = 0, false
+			}
+		}
+
 		// D1 (#306): the startup snapshot alone refuses a directory that may
 		// since have been removed and created again. When the report was read
 		// and has no row for this path (no project), measure the directory now
@@ -2275,49 +2309,14 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		var measureErr error
 		var measured string // when the walk was made; empty without one
 		if !ok && reportErr == nil && measurable {
-			// D2 (#306): a refusal is reused only for the PV object and the
-			// directory it was measured on, and only for a while (see
-			// usageMeasurement.reusable). Only a refusal is ever reused, so a
-			// larger limit that covers it is walked without queuing behind
-			// others (D12). Cost: removed
-			// data is noticed up to remeasureCeiling late. Escape hatch:
-			// restart the agent, or
-			// delete and create the PV again.
-			var m usageMeasurement
-			last, cached := a.usageRefusals[localPath]
-			switch {
-			case measuredNow && errors.Is(fresh.err, errNotMeasuredYet) && cached && last.refuses(enforcedBytes) && last.sameSubject(pv.UID, localPath):
-				m = last // out of walk budget: the earlier refusal stands
-			case measuredNow:
-				m = *fresh
-			case cached && last.refuses(enforcedBytes) && last.reusable(pv.UID, localPath, a.usageNow()):
-				m = last
-			default:
-				// D12 (#306): the walk is still needed when the last figure
-				// fits the new limit (approvals are never reused), but it does
-				// not yield to the queue. Once the pass's walk time is spent
-				// it waits like any other. Cost: it can use time the oldest
-				// waiting path would have had, once per refusal. Escape
-				// hatch: a watch event measures it outside the budget.
-				covered := cached && !last.refuses(enforcedBytes) && last.sameSubject(pv.UID, localPath)
-				return false, &measurementNeededError{path: localPath, covered: covered}
+			m, needed := a.measurementOf(pv.UID, localPath, enforcedBytes, fresh)
+			if needed != nil {
+				return false, needed
 			}
 			measured = fmt.Sprintf("measured at %s, %s ago", m.at.UTC().Format(time.RFC3339), a.usageNow().Sub(m.at).Round(time.Second))
 			usageSource, measureErr = "directory walk", m.err
 			used, ok = m.used, m.err == nil
-			// D7 (#306): an approval holds only for the directory that was
-			// measured, so it must still be the one at this path, now that mu
-			// is held again. Cost: one lstat. Escape hatch: none needed; the
-			// next attempt measures what is there. A swap after this check and
-			// before the apply is not seen.
 			if ok && used <= uint64(enforcedBytes) {
-				if err := sameDirectory(m.dir, localPath); err != nil {
-					m.err, measureErr, ok = err, err, false
-				}
-			}
-			switch {
-			case ok && used <= uint64(enforcedBytes):
-				delete(a.usageRefusals, localPath)
 				// D6 (#306): once the limit is in force, what was measured
 				// replaces the snapshot, so a later smaller request is still
 				// guarded. A measured 0 never exceeds a limit, like a missing
@@ -2330,8 +2329,6 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 						a.priorUsageMeasuredAt[localPath] = m.at
 					}
 				}()
-			case !errors.Is(m.err, errNotMeasuredYet):
-				a.usageRefusals[localPath] = m
 			}
 		}
 
@@ -2367,6 +2364,9 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 				// ignorance.
 				shrinkErr = fmt.Errorf("%w: PV %s has no project quota associated with it yet, so its current usage can't be confirmed via a live read -- refusing because the %s at %s, which the requested %s (enforced as %s) would not cover",
 					errUnsafeShrink, pv.Name, recorded, localPath, util.FormatBytes(sizeBytes), util.FormatBytes(enforcedBytes))
+			case otherRow != "":
+				shrinkErr = fmt.Errorf("%w: current usage for PV %s could not be determined: %s",
+					errUnsafeShrink, pv.Name, otherRow)
 			case !ok && reportErr == nil:
 				hint := ""
 				if a.appliedQuotas[localPath].pvName == pv.Name && a.fsType != quota.FSTypeBtrfs {
@@ -2413,7 +2413,7 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 					"currentEnforced", util.FormatBytes(int64(currentEnforced)), "requestedQuota", util.FormatBytes(sizeBytes),
 					"usageKnown", ok, "currentUsage", util.FormatBytes(int64(used)),
 					"suspectBrownfield", suspectBrownfield, "priorUsageFromDiskSnapshot", util.FormatBytes(int64(priorUsage)),
-					"usageSource", usageSource, "measureError", measureErr,
+					"usageSource", usageSource, "measureError", measureErr, "rowSetAside", otherRow,
 					"correlation_id", correlationID)
 				// Emitted here, not from recordEnforcement, because this
 				// outcome exists independently of any QuotaPolicy claim -- and
@@ -2443,8 +2443,12 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		return a.applyQuota(localPath, projectName, projectID, sizeBytes)
 	}
 	err = apply()
+	var waiting error // the takeover needs a walk that is not made yet
 	if errors.Is(err, quota.ErrProjectConflict) {
-		switch refused := a.retireStaleMapping(ctx, pv, localPath, projectName, projectID, enforcedBytes, reassert); {
+		var needed *measurementNeededError
+		switch refused := a.retireStaleMapping(ctx, pv, localPath, projectName, projectID, enforcedBytes, reassert, fresh); {
+		case errors.As(refused, &needed), errors.Is(refused, errNotMeasuredYet):
+			waiting = refused
 		case errors.Is(refused, errUnsafePath), errors.Is(refused, errPathOverlap), errors.Is(refused, errOverlapUnknown):
 			pathErr = refused
 		case refused != nil:
@@ -2454,6 +2458,13 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		}
 	}
 	phases.end(phaseApply, applyStart)
+	if waiting != nil {
+		// Nothing was written: a conflict is refused first. D13 as above.
+		if errors.Is(waiting, errNotMeasuredYet) && pv.Annotations[AnnotationQuotaStatus] == QuotaStatusApplied {
+			a.markFailed(ctx, pv, localPath, correlationID, waiting)
+		}
+		return false, waiting
+	}
 	if errors.Is(pathErr, errOverlapUnknown) {
 		return false, pathErr // D16
 	}
@@ -2638,6 +2649,63 @@ func (a *QuotaAgent) currentUsageBytes(localPath string) (used uint64, ok bool, 
 	}
 	used, ok = usageMap[localPath]
 	return used, ok, nil
+}
+
+// rowNotOfDirectory says why the quota report row of localPath does not count
+// what the directory holds (D20) and what to do, "" if it does: the directory
+// carries the only project ID the projects file gives the path. With several
+// the report's row may be any of theirs.
+func (a *QuotaAgent) rowNotOfDirectory(localPath string) string {
+	// What applies a size does not look at the data.
+	const apply = "raise the capacity, or restart the agent, only with a size above both the limit in force and what the directory holds (du -s)"
+	const repair = "remove the projects file lines that are not this directory's"
+	ids, tag, fileErr, tagErr := a.rowOwner(localPath)
+	if fileErr != nil {
+		return "the projects file cannot be read (" + fileErr.Error() + "); make it readable"
+	}
+	var carries string
+	advice := apply
+	switch {
+	case tagErr != nil:
+		carries = "the directory's project ID could not be read (" + tagErr.Error() + ")"
+	case tag == 0:
+		carries = "the directory carries no project ID"
+	case len(ids) == 1 && ids[0] == tag:
+		return ""
+	default:
+		carries = fmt.Sprintf("the directory carries project ID %d", tag)
+		advice = repair + ", or " + apply
+	}
+	// A second line that this agent did not derive stops every apply.
+	if len(ids) > 1 {
+		advice = repair
+	}
+	listed := make([]string, len(ids))
+	for i, id := range ids {
+		listed[i] = strconv.FormatUint(uint64(id), 10)
+	}
+	return fmt.Sprintf("the quota report row of %s is for project ID %s and %s; %s",
+		localPath, strings.Join(listed, " or "), carries, advice)
+}
+
+// rowOwner is the project IDs the projects file gives localPath, sorted, and
+// the one the directory carries, 0 for none.
+func (a *QuotaAgent) rowOwner(localPath string) (ids []uint32, tag uint32, fileErr, tagErr error) {
+	projects, fileErr := quota.ReadProjectsFile(a.projectsFile)
+	if fileErr != nil {
+		return nil, 0, fileErr, nil
+	}
+	for id, path := range projects {
+		if path != localPath {
+			continue
+		}
+		if n, err := strconv.ParseUint(id, 10, 32); err == nil {
+			ids = append(ids, uint32(n))
+		}
+	}
+	slices.Sort(ids)
+	tag, tagErr = quota.DirectoryProjectID(localPath)
+	return ids, tag, nil, tagErr
 }
 
 // usageForGuard answers the shrink guard's "what is localPath's current
@@ -2830,6 +2898,56 @@ func (a *QuotaAgent) measureForPass(ctx context.Context, path string, uid types.
 	a.usageDeferred[path] = joined
 	a.mu.Unlock()
 	return usageMeasurement{path: path, uid: uid, err: errNotMeasuredYet, at: a.usageNow()}
+}
+
+// measurementOf is what is known about path for the PV uid against
+// enforcedBytes: fresh, the walk made for this call, or a kept refusal.
+// Without either it asks for a walk (D3). The shrink guard and the takeover of
+// stale mappings both go through it. Caller holds mu.
+//
+// D2 (#306): a refusal is reused only for the PV object and the directory it
+// was measured on, and only for a while (see usageMeasurement.reusable). Only a
+// refusal is ever reused, so a larger limit that covers it is walked without
+// queuing behind others (D12). Cost: removed data is noticed up to
+// remeasureCeiling late. Escape hatch: restart the agent, or delete and create
+// the PV again.
+func (a *QuotaAgent) measurementOf(uid types.UID, path string, enforcedBytes int64, fresh *usageMeasurement) (usageMeasurement, error) {
+	var m usageMeasurement
+	now := fresh != nil && fresh.path == path
+	last, cached := a.usageRefusals[path]
+	switch {
+	case now && errors.Is(fresh.err, errNotMeasuredYet) && cached && last.refuses(enforcedBytes) && last.sameSubject(uid, path):
+		m = last // out of walk budget: the earlier refusal stands
+	case now:
+		m = *fresh
+	case cached && last.refuses(enforcedBytes) && last.reusable(uid, path, a.usageNow()):
+		m = last
+	default:
+		// D12 (#306): the walk is still needed when the last figure fits the
+		// new limit (approvals are never reused), but it does not yield to the
+		// queue. Once the pass's walk time is spent it waits like any other.
+		// Cost: it can use time the oldest waiting path would have had, once
+		// per refusal. Escape hatch: a watch event measures it outside the
+		// budget.
+		covered := cached && !last.refuses(enforcedBytes) && last.sameSubject(uid, path)
+		return m, &measurementNeededError{path: path, covered: covered}
+	}
+	// D7 (#306): an approval holds only for the directory that was measured,
+	// so it must still be the one at this path, now that mu is held again.
+	// Cost: one lstat. Escape hatch: none needed; the next attempt measures
+	// what is there. A swap after this check and before the apply is not seen.
+	if m.err == nil && m.used <= uint64(enforcedBytes) {
+		if err := sameDirectory(m.dir, path); err != nil {
+			m.err = err
+		}
+	}
+	switch {
+	case m.err == nil && m.used <= uint64(enforcedBytes):
+		delete(a.usageRefusals, path)
+	case !errors.Is(m.err, errNotMeasuredYet):
+		a.usageRefusals[path] = m
+	}
+	return m, nil
 }
 
 // measureUsage walks path for at most timeout. path must be the same real

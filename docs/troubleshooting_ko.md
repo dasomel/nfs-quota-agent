@@ -200,6 +200,7 @@ modinfo quota_tree && modinfo quota_v2      # ext4 전용: 둘 다 있어야 함
 4. 디렉토리를 측정하지 못했습니다. 순회가 실패했거나 큰 트리가 제한 시간(최대 1분, `syncInterval`이 짧으면 더 짧음) 안에 끝나지 않았습니다.
 5. 같은 경로에 남은 데이터보다 작은 크기로 PVC를 다시 만들었습니다(XFS / ext4). 에이전트가 이전 매핑을 넘겨받으려던 경우에는 로그에 `already holds ... more than the ... requested`가 남습니다.
 6. 큰 데이터가 발견된 것이 아니라 디렉토리를 **아직 측정하지 않은** 경우입니다. 한도를 적용하기 전에 디렉토리를 측정해야 하는데 이번 전체 동기화의 측정 시간이 소진되면, `applied`였던 PV가 `UnsafeShrinkRejected`가 됩니다. 로그 줄은 `Failed to ensure quota for PV`이며 오류에 `not measured yet: this sync pass's walk time is spent, a later pass measures it`가 들어 있습니다. 이 경우에는 `current usage is unsafe or unknown` 줄이 남지 않습니다. 디렉토리를 측정해 한도에 맞으면 저절로 해소됩니다. 전체 동기화 한 번의 측정은 하나의 시간 예산(최대 1분, `syncInterval`이 짧으면 더 짧음)을 나눠 쓰고 대기 중인 디렉토리는 도착한 순서로 처리하므로, 대기가 많으면 여러 번의 동기화가 걸립니다.
+7. 더 작은 크기를 요청했는데, 리포트의 행이 그 디렉토리의 것인지 확인되지 않는 경우입니다(XFS / ext4). 에이전트는 행을 근거로 승인하기 전에 디렉토리의 프로젝트를 커널에 확인하며, 그 값은 projects 파일이 이 경로에 부여한 단 하나의 ID여야 합니다. 예전 projects 파일을 복원했거나(경로가 삭제된 PV의 ID로 적혀 있음), 디렉토리를 지우고 다시 만들었거나(ID 없음), 같은 경로의 줄이 둘 이상이거나, ID를 읽을 수 없으면 그렇지 않습니다. 오류에는 `the quota report row of <디렉토리> is for project ID ... and the directory carries ...`가 들어 있습니다. 이때는 행이 없는 것으로 봅니다. 에이전트가 이 PV에 적용한 한도라면 거부하고, 그 밖에는 2번처럼 디렉토리를 측정합니다.
 
 XFS와 ext4는 KiB 단위로 강제하므로 요청값을 내림한 뒤 비교합니다.
 
@@ -209,10 +210,12 @@ XFS와 ext4는 KiB 단위로 강제하므로 요청값을 내림한 뒤 비교�
 kubectl -n $NS logs $POD | grep -F "current usage is unsafe or unknown"
 kubectl -n $NS logs $POD | grep -F "not measured yet"
 kubectl -n $NS logs $POD | grep -E "already holds .* requested for PV"
+kubectl -n $NS logs $POD | grep -F "rowSetAside=\"the "
 kubectl get pv $PV -o jsonpath='{.spec.capacity.storage}{"\t"}{.metadata.annotations.nfs\.io/enforced-limit-bytes}{"\n"}'
 kubectl exec -n $NS $POD -- /nfs-quota-agent audit --pv=$PV --fails-only   # audit.enabled일 때만
 # NFS 서버 노드에서
 sudo du -sh "$DIR"
+sudo lsattr -pd "$DIR"; grep -F ":$DIR" /etc/projects   # XFS / ext4: 디렉토리의 프로젝트 ID와 파일에 적힌 ID
 sudo xfs_quota -x -c 'report -p -b -h' "$MNT"   # XFS
 sudo repquota -P -s "$MNT"                      # ext4
 sudo btrfs qgroup show -re "$MNT"               # btrfs
@@ -221,6 +224,16 @@ sudo btrfs qgroup show -re "$MNT"               # btrfs
 #### 해결 방법
 
 로그에 `not measured yet`이 있으면 기다리십시오. 그 밖에는 볼륨의 공간을 비우거나 더 큰 용량을 요청하십시오. PV 용량을 늘리거나(StorageClass가 허용하면 PVC 확장, 아니면 관리자가 PV 변경) `QuotaPolicy` 한도를 조정합니다. 사용량을 읽지 못하면 먼저 리포트 명령 문제를 해결합니다(로그에 오류가 있음). [data already in the directory](integration-contract.md#data-already-in-the-directory) 참고.
+
+7번 원인으로 거부된 경우에는 다음 중 하나를 선택합니다.
+
+- **projects 파일 수정**: 이 디렉토리의 줄 가운데 ID가 `lsattr`에 나온 값과 다른 줄을 제거합니다([매핑 파일을 편집하기 전에](#enforcementfailed)). 그러고 나서 볼륨 자신의 줄이 없으면 전체 동기화가 두 번의 동기화 뒤에 다시 기록하고, 커널이 보고하는 사용량으로 요청을 판단합니다. 에이전트가 만들지 않은 두 번째 줄이 같은 경로에 있으면 이 방법으로만 해결됩니다. 디렉토리에 ID가 없는 경우는 이 방법으로 해결되지 않습니다.
+- **현재 적용된 한도와 디렉토리의 데이터(`du -s`)보다 모두 큰 용량으로 올리기**: 에이전트가 적용하면서 삭제된 PV의 매핑을 넘겨받고 디렉토리를 다시 태그합니다. 용량 확장은 데이터와 비교하지 않으므로, 데이터보다 작은 크기도 그대로 설정되어 쓰기가 실패합니다. 그 뒤에 요청한 더 작은 크기는 디렉토리 자신의 행으로 판단합니다.
+- **에이전트 재시작**: 먼저 `du -s`로 디렉토리의 데이터가 적용될 크기보다 작은지 확인합니다. 재시작하면 `Bound` PV를 모두 다시 적용합니다. 더 작은 크기는 디렉토리를 순회해 측정한 값이 한도에 맞을 때만 적용합니다(순회 결과는 커널이 세는 값보다 작을 수 있습니다: 디렉토리 블록, 삭제했지만 열려 있는 파일). 바뀌지 않은 크기는 데이터를 보지 않고 적용하며 디렉토리를 태그합니다.
+
+에이전트가 실행 중일 때 이전 크기로 되돌리면 아무것도 적용하지 않으므로 태그도 다시 하지 않습니다.
+
+알려진 한계: 확인은 디렉토리 자체의 프로젝트 ID만 읽습니다. 그 아래가 모두 태그되었다는 뜻은 아닙니다. `chattr -R`이나 `project -s`가 중간에 끊기면 일부 파일이 행의 사용량에서 빠질 수 있습니다.
 
 #### 재시도와 해제
 
@@ -284,14 +297,14 @@ kubectl get pv -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.phas
 | `read usage:`, `measure <path>:` | 사용 중인 용량을 알 수 없음 | 표시된 리포트 명령 또는 디렉토리 오류를 해결합니다 |
 | `remove project id`, `remove project name` | 매핑 파일 쓰기 실패 | 표시된 오류를 해결합니다 |
 
-디렉토리에 요청값보다 많은 데이터가 있어 넘겨받기를 거부한 경우는 [`UnsafeShrinkRejected`](#unsafeshrinkrejected)로 표시됩니다.
+디렉토리에 요청값보다 많은 데이터가 있어 넘겨받기를 거부한 경우는 [`UnsafeShrinkRejected`](#unsafeshrinkrejected)로 표시됩니다. 리포트에 디렉토리 자신의 프로젝트 행이 없으면 디렉토리를 순회해 측정하며, 다른 측정과 같은 시간 제한과 대기 규칙을 따릅니다. 이전 매핑에 적힌 다른 경로가 아직 있는데 그 경로 자신의 행이 없는 경우에도 `which the old mapping also names`와 함께 거부합니다. 그 경로의 줄을 손으로 제거하십시오.
 
 **사라진 매핑 줄은 다시 기록됩니다**(XFS와 ext4). `/etc/projects`나 `/etc/projid`에서 줄을 지워도(손으로 지웠거나 예전 사본을 복원한 경우) 커널의 한도와 디렉토리의 프로젝트는 그대로입니다. 다만 리포트, 메트릭, 대시보드에서 볼륨이 보이지 않게 되고 더 작은 크기 요청은 거부됩니다. 주기적인 전체 동기화는 에이전트가 한도를 적용한 볼륨의 `ID:디렉토리` 줄(디렉토리가 다른 프로젝트 ID로만 적힌 경우 포함)이나 그 ID의 이름 줄이 두 번 연속으로 없으면 줄을 다시 기록합니다. 줄이 사라지고 대략 `syncInterval`의 1~2배 뒤입니다. 쿼타 명령은 실행하지 않으므로 노드에서 손으로 올려 둔 한도를 포함해 어떤 한도도 바뀌지 않습니다. 로그에는 `Project mapping lost, wrote its lines back`이 남고, 감사 로그와 Event는 남지 않습니다. 그사이에 요청한 크기는 이어서 평소대로 처리합니다.
 
 다음 경우에는 기록하지 않습니다.
 
-- 다른 줄이 경로나 ID를 다른 것에 할당하고 있는 경우(같은 ID로 손으로 추가한 두 번째 줄 포함). 아무것도 덮어쓰지 않고 PV 상태는 그대로입니다. 한도가 커널에 남아 있기 때문입니다. `Project mapping lost, not writing it back over other lines` 로그 한 줄과 `QuotaDrifted` Warning Event 하나가 남고, 충돌 내용이 바뀌거나 다시 생길 때만 또 남습니다. 다음에 한도를 적용할 때 삭제된 PV의 남은 매핑은 평소처럼 넘겨받고, 그 밖의 충돌은 적용을 실패시킵니다. 바로 고치려면 파일을 수정하십시오.
-- 디렉토리에 그 프로젝트 ID가 없는 경우(커널에 직접 확인). 지우고 다시 만들었거나(inode 번호가 같아도 해당), 다른 프로젝트로 태그했거나, ID를 읽을 수 없는 경우입니다. 로그에 `the directory is not known to carry the project`가 한 번 남습니다. 디렉토리에 한도가 없을 수 있는데도 상태는 그대로이며, 리포트에 해당 행이 없으면 더 작은 크기는 거부됩니다. 에이전트를 재시작하면 한도를 다시 적용합니다. PV를 지우고 다시 만들어도 됩니다. 파일에 충돌하는 줄이 남아 있으면 먼저 고치십시오.
+- 다른 줄이 경로나 ID를 다른 것에 할당하고 있는 경우(같은 ID로 손으로 추가한 두 번째 줄 포함). 아무것도 덮어쓰지 않고 PV 상태는 그대로입니다. 한도가 커널에 남아 있기 때문입니다. `Project mapping lost, not writing it back over other lines` 로그 한 줄과 `QuotaDrifted` Warning Event 하나가 남고, 줄이 정상으로 돌아온 뒤 충돌이 다시 생길 때만 또 남습니다. 다음에 한도를 적용할 때 삭제된 PV의 남은 매핑은 평소처럼 넘겨받고, 그 밖의 충돌은 적용을 실패시킵니다. 바로 고치려면 파일을 수정하십시오.
+- 디렉토리에 그 프로젝트 ID가 없는 경우(커널에 직접 확인). 지우고 다시 만들었거나(inode 번호가 같아도 해당), 다른 프로젝트로 태그했거나, ID를 읽을 수 없는 경우입니다. 로그에 `the directory is not known to carry the project`가 한 번 남습니다. 디렉토리에 한도가 없을 수 있는데도 상태는 그대로이며, 더 작은 크기는 거부됩니다([`UnsafeShrinkRejected`](#unsafeshrinkrejected) 7번 원인). 에이전트를 재시작하면 한도를 다시 적용합니다. PV를 지우고 다시 만들어도 됩니다. 두 방법 모두 데이터를 보지 않으므로, 먼저 `du -s`로 PV 크기보다 작은지 확인하십시오. 파일에 충돌하는 줄이 남아 있으면 먼저 고치십시오.
 - 줄이 사라진 뒤 에이전트를 재시작한 경우. `Bound` PV를 모두 다시 적용하므로 사라진 `/etc/projects` 줄은 복구됩니다. `/etc/projid` 줄만 사라졌다면 ID를 더는 알 수 없어, 줄을 손으로 추가할 때까지 PV가 `project identity conflict`(`has a path and no name`)로 실패합니다.
 - 대기(standby) 인스턴스는 확인하지 않고, 읽을 수 없는 파일은 횟수에 넣지 않으며, `QuotaPolicy`를 읽을 수 없는 볼륨은 건드리지 않습니다. 다른 프로세스가 잠금을 잡고 있으면 다음 동기화에서 다시 시도합니다.
 
@@ -409,6 +422,7 @@ kubectl get pv -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.phas
 
 1. 목록 조회 중 일시적인 API 서버 오류.
 2. 에이전트의 ServiceAccount가 `quotapolicies` 또는 `persistentvolumeclaims`를 list할 수 없습니다(차트는 `quotaPolicy.enabled`일 때만 부여).
+3. XFS / ext4에서 정책을 읽지 못하는 동안, 리포트에 나온 한도(또는 한도 없음)가 그 디렉토리의 것이 아닌 경우입니다. 디렉토리의 프로젝트 ID가 projects 파일이 경로에 부여한 ID와 다릅니다(예전 파일을 복원한 경우). 파일을 수정하십시오.
 
 CRD가 없는 것은 이 원인이 되지 않습니다. 에이전트는 `QuotaPolicy CRD not installed`를 한 번 기록하고 정책이 없는 것처럼 동작하므로 PV 용량이 적용됩니다. 해석할 수 없는 객체는 건너뜁니다(`Failed to convert QuotaPolicy`). `quotaPolicy.enabled=false`이면 에이전트는 이 원인을 설정하지 않습니다.
 
