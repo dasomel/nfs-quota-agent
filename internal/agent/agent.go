@@ -2762,7 +2762,7 @@ func (a *QuotaAgent) foreignLines(pv *v1.PersistentVolume, localPath string, ids
 	own, _ := a.lookupProjectID(a.getProjectName(pv), nil)
 	anothers := tagged && tag != own
 	itsLineOnly := tagged && slices.Equal(ids, []uint32{tag})
-	if itsLineOnly && !(remembered && anothers) || !tagged && len(ids) == 0 {
+	if itsLineOnly && (!remembered || !anothers) || !tagged && len(ids) == 0 {
 		return blockedByPolicy, "", false
 	}
 	ownLineOnly := slices.Equal(ids, []uint32{own})
