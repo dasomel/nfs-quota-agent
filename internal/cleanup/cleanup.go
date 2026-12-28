@@ -226,8 +226,9 @@ type Options struct {
 	// export (see refusal).
 	AllowEmptyPVList bool
 
-	// confirmed is set when the agent's record agrees with the values (D16).
-	confirmed bool
+	// recorded is set when the agent's record was there and agreed with the
+	// values.
+	recorded bool
 }
 
 const pvListTimeout = 30 * time.Second

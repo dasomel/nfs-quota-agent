@@ -40,7 +40,7 @@ import (
 // override this.
 func useAgentSettings(opts *Options) (fromAgent map[string]bool, refused error) {
 	fromAgent = map[string]bool{}
-	opts.confirmed = false
+	opts.recorded = false
 	rec, found, err := quota.ReadAgentSettings(opts.StateDir)
 	if err != nil {
 		return fromAgent, fmt.Errorf("cannot use the agent's recorded settings: %w", err)
@@ -85,7 +85,7 @@ func useAgentSettings(opts *Options) (fromAgent map[string]bool, refused error) 
 		return fromAgent, errors.New(strings.Join(differ, "; ") + " in " + quota.AgentSettingsPath(opts.StateDir) +
 			"; drop the flag, or delete that file if it is stale (for example after a rollback to an older agent)")
 	}
-	opts.confirmed = true
+	opts.recorded = true
 	return fromAgent, nil
 }
 
@@ -97,7 +97,7 @@ func recheckAgentSettings(opts Options) error {
 	if _, err := useAgentSettings(&now); err != nil {
 		return err
 	}
-	if now.confirmed != opts.confirmed {
+	if now.recorded != opts.recorded {
 		return errors.New("the agent's recorded settings appeared or disappeared since the run started")
 	}
 	return nil

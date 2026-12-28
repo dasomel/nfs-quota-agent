@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -33,41 +32,6 @@ func boundPV(name, path string) v1.PersistentVolume {
 	pv := nfsPV(name, path)
 	pv.Status.Phase = v1.VolumeBound
 	return pv
-}
-
-// restoredPV is a Released volume restored with its annotations at a new path,
-// which the agent never applies, and the project it had at its old path.
-func restoredPV(t *testing.T, h *hostLayout) (v1.PersistentVolume, entry) {
-	t.Helper()
-	pv := nfsPV("restored", "/exports/new")
-	pv.Status.Phase = v1.VolumeReleased
-	pv.Annotations = map[string]string{quotaStatusAnnotation: quotaStatusApplied}
-	return pv, h.agentEntry("pv_restored", "old")
-}
-
-// d12Host is a host with a live Bound volume, the restored volume phase and one
-// unused project.
-func d12Host(t *testing.T, phase v1.PersistentVolumePhase) (hostLayout, entry, *quotaStub) {
-	t.Helper()
-	h := hostLayout{}
-	restored, old := restoredPV(t, &h)
-	restored.Status.Phase = phase
-	h, gone, q := goneOnDisk(t, boundPV("here", "/exports/here"), restored)
-	old.path = filepath.Join(h.base, "old")
-	if err := os.Mkdir(filepath.Join(h.base, "here"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	h.write(t, gone, old)
-	return h, gone, q
-}
-
-func TestCleanupIgnoresAVolumeThatIsNotBoundOnceTheRecordConfirmsTheFlags(t *testing.T) {
-	h, gone, q := d12Host(t, v1.VolumeReleased)
-	h.opts.StateDir = record(t, recordOf(h.base, "/exports", DefaultProvisionerName))
-	res, out, err := run(t, h.opts)
-	if err != nil || res.CleanedCount != 1 || len(q.liftedID) != 1 || q.liftedID[0] != gone.id {
-		t.Fatalf("err = %v, lifted %v\n%s", err, q.liftedID, out)
-	}
 }
 
 // Without the flags, the recorded values are the ones used.
@@ -199,39 +163,6 @@ func TestCleanupCannotReadTheRecord(t *testing.T) {
 	wantKept(t, h, gone)
 }
 
-// Only the confirmation of the record drops a volume that is not Bound from the
-// contradiction check.
-func TestCleanupContradictionAndTheRecord(t *testing.T) {
-	cases := []struct {
-		name            string
-		phase           v1.PersistentVolumePhase
-		record, removed bool
-		refusal         string
-	}{
-		{"Released, confirmed", v1.VolumeReleased, true, true, ""},
-		{"Available, confirmed", v1.VolumeAvailable, true, true, ""},
-		{"Released, no record", v1.VolumeReleased, false, false, "check both flags"},
-		{"Bound, confirmed", v1.VolumeBound, true, false, "check both flags"},
-		{"Bound, no record", v1.VolumeBound, false, false, "check both flags"},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			h, gone, q := d12Host(t, c.phase)
-			if c.record {
-				h.opts.StateDir = record(t, recordOf(h.base, "/exports", DefaultProvisionerName))
-			}
-			_, out, err := run(t, h.opts)
-			if c.removed != (len(q.liftedID) == 1) || c.removed != (err == nil) ||
-				!c.removed && !strings.Contains(err.Error(), c.refusal) {
-				t.Fatalf("err = %v, lifted %v\n%s", err, q.liftedID, out)
-			}
-			if !c.removed {
-				wantKept(t, h, gone)
-			}
-		})
-	}
-}
-
 // The record is read again before each removal.
 func TestCleanupRechecksTheRecord(t *testing.T) {
 	for name, change := range map[string]func(t *testing.T, file, base string){
@@ -243,14 +174,20 @@ func TestCleanupRechecksTheRecord(t *testing.T) {
 				t.Error(err)
 			}
 		},
+		"appeared": func(t *testing.T, file, base string) {
+			writeFile(t, file, recordOf(base, "/exports", DefaultProvisionerName))
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, gone, q := goneOnDisk(t)
 			if err := os.Mkdir(filepath.Join(h.base, "here"), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			h.opts.StateDir = record(t, recordOf(h.base, "/exports", DefaultProvisionerName))
+			h.opts.StateDir = t.TempDir()
 			file := filepath.Join(h.opts.StateDir, "agent-settings.json")
+			if name != "appeared" {
+				writeFile(t, file, recordOf(h.base, "/exports", DefaultProvisionerName))
+			}
 			srv := apiServer(t, func(n int, _ *http.Request) *v1.PersistentVolumeList {
 				if n == 2 {
 					change(t, file, h.base)
@@ -267,109 +204,107 @@ func TestCleanupRechecksTheRecord(t *testing.T) {
 	}
 }
 
-// A PV that D16 discounts says nothing for D6 either: a restore or staging
-// cluster holding a restored copy of one volume must not pass for this export's.
-func TestCleanupDiscountedVolumeDoesNotProveTheCluster(t *testing.T) {
-	// restored is the discounted volume; its project name is in the files.
-	restored := func(phase v1.PersistentVolumePhase, path string) v1.PersistentVolume {
-		pv := nfsPV("restored", path)
-		pv.Status.Phase = phase
-		pv.Annotations = map[string]string{quotaStatusAnnotation: quotaStatusApplied}
-		return pv
+// misplacedPV is a volume restored with its annotations at a new path, and the
+// project it had at its old path.
+func misplacedPV(phase v1.PersistentVolumePhase) v1.PersistentVolume {
+	pv := nfsPV("restored", "/exports/new")
+	pv.Status.Phase = phase
+	pv.Annotations = map[string]string{quotaStatusAnnotation: quotaStatusApplied}
+	return pv
+}
+
+// misplacedHost is a host with one unused project, the old project of the
+// misplaced volume and a directory for a volume "here".
+func misplacedHost(t *testing.T, pvs ...v1.PersistentVolume) (hostLayout, entry, entry, *quotaStub) {
+	t.Helper()
+	h, gone, q := goneOnDisk(t, pvs...)
+	old := h.agentEntry("pv_restored", "old")
+	h.write(t, gone, old)
+	if err := os.Mkdir(filepath.Join(h.base, "here"), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	cases := []struct {
-		name string
-		pv   v1.PersistentVolume
-		// dir is a directory under the base path the discounted PV maps to.
-		dir string
-	}{
-		{"by project name, Released", restored(v1.VolumeReleased, "/exports/new"), ""},
-		{"by project name, Available", restored(v1.VolumeAvailable, "/exports/new"), ""},
-		{"by directory", restored(v1.VolumeReleased, "/exports/new"), "new"},
-	}
-	for _, c := range cases {
-		for _, dryRun := range []bool{false, true} {
-			for _, allowEmpty := range []bool{false, true} {
-				t.Run(fmt.Sprintf("%s/dry=%v/allow=%v", c.name, dryRun, allowEmpty), func(t *testing.T) {
-					h, gone, q := goneOnDisk(t, c.pv)
-					old := h.agentEntry("pv_restored", "old")
-					h.write(t, gone, old)
-					if c.dir != "" {
-						if err := os.Mkdir(filepath.Join(h.base, c.dir), 0o755); err != nil {
-							t.Fatal(err)
-						}
+	return h, gone, old, q
+}
+
+// An applied PV recorded at another path refuses the run whatever its phase and
+// the record say, and whatever other volumes match; removing the annotation is
+// the way on.
+func TestCleanupMisplacedAppliedVolume(t *testing.T) {
+	const hint = "kubectl annotate pv restored nfs.io/quota-status-"
+	for _, phase := range []v1.PersistentVolumePhase{v1.VolumeBound, v1.VolumeReleased, v1.VolumeAvailable} {
+		for _, recorded := range []bool{false, true} {
+			for _, other := range []bool{false, true} {
+				for _, allowEmpty := range []bool{false, true} {
+					for _, dryRun := range []bool{false, true} {
+						name := fmt.Sprintf("%s/record=%v/other=%v/allow=%v/dry=%v", phase, recorded, other, allowEmpty, dryRun)
+						t.Run(name, func(t *testing.T) {
+							pvs := []v1.PersistentVolume{misplacedPV(phase)}
+							if other {
+								pvs = append(pvs, boundPV("here", "/exports/here"))
+							}
+							h, gone, old, q := misplacedHost(t, pvs...)
+							if recorded {
+								h.opts.StateDir = record(t, recordOf(h.base, "/exports", DefaultProvisionerName))
+							}
+							h.opts.AllowEmptyPVList, h.opts.DryRun = allowEmpty, dryRun
+							_, out, err := run(t, h.opts)
+							said := out
+							if !dryRun {
+								if err == nil {
+									t.Fatalf("not refused\n%s", out)
+								}
+								said = err.Error()
+							}
+							if !strings.Contains(out, "REFUSED: ") || !strings.Contains(said, "check both flags") {
+								t.Fatalf("err = %v\n%s", err, out)
+							}
+							if got := strings.Contains(said, hint); got != (phase != v1.VolumeBound) {
+								t.Errorf("annotation hint given: %v\n%s", got, said)
+							}
+							if len(q.liftedID) != 0 {
+								t.Errorf("lifted %v\n%s", q.liftedID, out)
+							}
+							wantKept(t, h, gone)
+							wantKept(t, h, old)
+
+							delete(pvs[0].Annotations, quotaStatusAnnotation)
+							h.opts.Kubeconfig = newHostLayout(t, pvs...).opts.Kubeconfig
+							_, out, err = run(t, h.opts)
+							if err != nil || strings.Contains(out, "REFUSED") || dryRun != (len(q.liftedID) == 0) {
+								t.Fatalf("without the annotation: err = %v, lifted %v\n%s", err, q.liftedID, out)
+							}
+						})
 					}
-					h.opts.StateDir = record(t, recordOf(h.base, "/exports", DefaultProvisionerName))
-					h.opts.DryRun, h.opts.AllowEmptyPVList = dryRun, allowEmpty
-					_, out, err := run(t, h.opts)
-					const why = "none of the 1 listed PersistentVolumes"
-					switch {
-					case allowEmpty:
-						if err != nil || strings.Contains(out, "REFUSED") || dryRun != (len(q.liftedID) == 0) {
-							t.Fatalf("err = %v, lifted %v\n%s", err, q.liftedID, out)
-						}
-						return
-					case dryRun:
-						if err != nil || !strings.Contains(out, "REFUSED: ") || !strings.Contains(out, why) {
-							t.Fatalf("err = %v\n%s", err, out)
-						}
-					default:
-						if err == nil || !strings.Contains(err.Error(), why) {
-							t.Fatalf("err = %v\n%s", err, out)
-						}
-					}
-					if len(q.liftedID) != 0 {
-						t.Errorf("lifted %v\n%s", q.liftedID, out)
-					}
-					wantKept(t, h, gone)
-					wantKept(t, h, old)
-				})
+				}
 			}
 		}
 	}
 }
 
-// A PV that is not Bound and does not contradict the flags still shows that this
-// is the export's cluster.
-func TestCleanupVolumeThatIsNotBoundStillProvesTheCluster(t *testing.T) {
-	restored := nfsPV("restored", "/exports/new")
-	restored.Status.Phase = v1.VolumeReleased
-	restored.Annotations = map[string]string{quotaStatusAnnotation: quotaStatusApplied}
-	here := nfsPV("here", "/exports/here")
-	here.Status.Phase = v1.VolumeReleased
-	h, gone, q := goneOnDisk(t, restored, here)
-	h.write(t, gone, h.agentEntry("pv_restored", "old"))
-	if err := os.Mkdir(filepath.Join(h.base, "here"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	h.opts.StateDir = record(t, recordOf(h.base, "/exports", DefaultProvisionerName))
-	_, out, err := run(t, h.opts)
-	if err != nil || !slices.Contains(q.liftedID, gone.id) {
-		t.Fatalf("err = %v, lifted %v\n%s", err, q.liftedID, out)
-	}
-}
-
-// The check right before each removal discounts the same PVs.
-func TestCleanupRecheckDoesNotCountADiscountedVolume(t *testing.T) {
-	restored := nfsPV("restored", "/exports/new")
-	restored.Status.Phase = v1.VolumeReleased
-	restored.Annotations = map[string]string{quotaStatusAnnotation: quotaStatusApplied}
-	h, gone, q := goneOnDisk(t)
-	h.write(t, gone, h.agentEntry("pv_restored", "old"))
-	h.opts.StateDir = record(t, recordOf(h.base, "/exports", DefaultProvisionerName))
-	if err := os.Mkdir(filepath.Join(h.base, "here"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	srv := apiServer(t, func(n int, _ *http.Request) *v1.PersistentVolumeList {
-		if n == 1 {
-			return &v1.PersistentVolumeList{Items: []v1.PersistentVolume{boundPV("here", "/exports/here"), restored}}
+// The check right before each removal refuses as well.
+func TestCleanupRechecksForAMisplacedVolume(t *testing.T) {
+	for _, recorded := range []bool{false, true} {
+		for _, allowEmpty := range []bool{false, true} {
+			t.Run(fmt.Sprintf("record=%v/allow=%v", recorded, allowEmpty), func(t *testing.T) {
+				h, gone, _, q := misplacedHost(t)
+				if recorded {
+					h.opts.StateDir = record(t, recordOf(h.base, "/exports", DefaultProvisionerName))
+				}
+				h.opts.AllowEmptyPVList = allowEmpty
+				srv := apiServer(t, func(n int, _ *http.Request) *v1.PersistentVolumeList {
+					items := []v1.PersistentVolume{boundPV("here", "/exports/here")}
+					if n > 1 {
+						items = append(items, misplacedPV(v1.VolumeReleased))
+					}
+					return &v1.PersistentVolumeList{Items: items}
+				})
+				h.opts.Kubeconfig = writeKubeconfig(t, srv.URL)
+				res, out, err := run(t, h.opts)
+				if err == nil || res.FailedCount == 0 || len(q.liftedID) != 0 || !strings.Contains(out, "check both flags") {
+					t.Fatalf("err = %v, result %+v, lifted %v\n%s", err, res, q.liftedID, out)
+				}
+				wantKept(t, h, gone)
+			})
 		}
-		return &v1.PersistentVolumeList{Items: []v1.PersistentVolume{restored}}
-	})
-	h.opts.Kubeconfig = writeKubeconfig(t, srv.URL)
-	res, out, err := run(t, h.opts)
-	if err == nil || res.FailedCount == 0 || len(q.liftedID) != 0 || !strings.Contains(out, "none of the 1 listed") {
-		t.Fatalf("err = %v, result %+v, lifted %v\n%s", err, res, q.liftedID, out)
 	}
-	wantKept(t, h, gone)
 }
