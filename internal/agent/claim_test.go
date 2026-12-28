@@ -198,20 +198,70 @@ func TestClaimOfARecordedPV(t *testing.T) {
 // A foreign directory too large to walk in time stays refused until it is given
 // the volume's ID by hand, as the error names it.
 func TestForeignDirectoryTooLargeToWalkIsTaggedByHand(t *testing.T) {
-	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
-		f.tags[f.paths[0]] = foreignID
-		f.a.usageWalk = func(context.Context, string) (uint64, error) { return 0, context.DeadlineExceeded }
-		setCapacity(t, f.a, "pv-0", 2_000_000)
-		applies := f.applies()
-		f.sync(t)
-		err := f.a.ensureQuota(context.Background(), f.pv(t, "pv-0"), 0)
-		if !errors.Is(err, errUnsafeShrink) || !strings.Contains(err.Error(), "not the "+f.own+" of PV pv-0") || f.applies() != applies {
-			t.Fatalf("err = %v, limits %q", err, f.limitArgs(applies))
-		}
-		f.tag(t, f.paths[0], f.own)
-		f.sync(t)
-		f.statusOf(t, "pv-0", QuotaStatusApplied, "")
-	})
+	for name, before := range map[string]func(t *testing.T, f *ownerFixture){
+		"applied before": func(*testing.T, *ownerFixture) {},
+		"new, no line":   func(t *testing.T, f *ownerFixture) { f.forget(t) },
+		"new, own line, no row": func(t *testing.T, f *ownerFixture) {
+			f.forget(t)
+			f.write(t, f.a.projectsFile, f.projects)
+			f.write(t, f.a.projidFile, f.projid)
+			f.removeLimit(t, f.own)
+			f.dropRow(f.own)
+		},
+		"restarted, no line": func(t *testing.T, f *ownerFixture) {
+			f.forget(t)
+			f.restart(t, 0)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+				before(t, f)
+				f.tags[f.paths[0]] = foreignID
+				f.a.usageWalk = func(context.Context, string) (uint64, error) { return 0, context.DeadlineExceeded }
+				setCapacity(t, f.a, "pv-0", 2_000_000)
+				applies := f.applies()
+				f.syncs(t, 3)
+				err := f.a.ensureQuota(context.Background(), f.pv(t, "pv-0"), 0)
+				if !errors.Is(err, errUnsafeShrink) || !strings.Contains(err.Error(), "not the "+f.own+" of PV pv-0") || f.applies() != applies {
+					t.Fatalf("err = %v, limits %q", err, f.limitArgs(applies))
+				}
+				f.tag(t, f.paths[0], f.own)
+				f.sync(t)
+				f.statusOf(t, "pv-0", QuotaStatusApplied, "")
+			})
+		})
+	}
+}
+
+// A walk that found too much is not overruled by the volume's ID on the
+// directory, nor a failed one by another ID or none.
+func TestTaggingByHandOverrulesOnlyAFailedWalk(t *testing.T) {
+	for name, c := range map[string]struct {
+		used uint64
+		err  error
+		tag  func(f *ownerFixture) string
+	}{
+		"too much, own ID": {used: 3_000_000, tag: func(f *ownerFixture) string { return f.own }},
+		"failed, other ID": {err: context.DeadlineExceeded, tag: func(*ownerFixture) string { return "4343" }},
+		"failed, no ID":    {err: context.DeadlineExceeded, tag: func(*ownerFixture) string { return "0" }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+				f.forget(t)
+				f.tags[f.paths[0]] = foreignID
+				f.a.usageWalk = func(context.Context, string) (uint64, error) { return c.used, c.err }
+				setCapacity(t, f.a, "pv-0", 2_000_000)
+				f.sync(t)
+				applies := f.applies()
+				f.tag(t, f.paths[0], c.tag(f))
+				f.syncs(t, 3)
+				if f.applies() != applies {
+					t.Fatalf("limits %q", f.limitArgs(applies))
+				}
+				f.statusOf(t, "pv-0", QuotaStatusFailed, "UnsafeShrinkRejected")
+			})
+		})
+	}
 }
 
 // A limit in force is applied again without a walk (D21), also when the lines

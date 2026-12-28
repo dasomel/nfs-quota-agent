@@ -2327,6 +2327,15 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	// refusal. Cost: a directory no walk can finish stays refused. Escape
 	// hatch: restart the agent once the mapping is repaired.
 	last, refused := a.usageRefusals[localPath]
+	// The way out of D30 where no walk finishes: an administrator has checked
+	// the data and given the directory this volume's ID. Only for a walk that
+	// failed; one that found too much is made again.
+	if refused && last.err != nil && last.tag != 0 && !a.isProjectIDOf(pv, localPath, last.tag) {
+		if tag, err := quota.DirectoryProjectID(localPath); err == nil && a.isProjectIDOf(pv, localPath, tag) {
+			delete(a.usageRefusals, localPath)
+			refused = false
+		}
+	}
 	refused = refused && last.sameSubject(last.uid, localPath) &&
 		(nothingInForce || a.appliedQuotas[localPath].pvName != pv.Name)
 	suspectBrownfield := nothingInForce && a.priorUsageFromDisk[localPath] > uint64(enforcedBytes) || refused
@@ -3057,6 +3066,10 @@ type usageMeasurement struct {
 
 	uid types.UID   // the PV object it was measured for
 	dir os.FileInfo // path as it was before the walk
+
+	// tag is the project ID the directory carried when a refusal was kept, 0
+	// for none or unknown.
+	tag uint32
 }
 
 // refuses says whether m, a kept measurement, rules out enforcedBytes.
@@ -3205,6 +3218,9 @@ func (a *QuotaAgent) measurementOf(uid types.UID, path string, enforcedBytes int
 	case m.err == nil && m.used <= uint64(enforcedBytes):
 		delete(a.usageRefusals, path)
 	case !errors.Is(m.err, errNotMeasuredYet):
+		if a.fsType != quota.FSTypeBtrfs {
+			m.tag, _ = quota.DirectoryProjectID(path)
+		}
 		a.usageRefusals[path] = m
 	}
 	return m, nil
