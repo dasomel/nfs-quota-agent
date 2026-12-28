@@ -196,7 +196,7 @@ From the agent's shrink guard:
 
 1. The PV capacity or a `QuotaPolicy` `maxQuota` was lowered below current usage.
 2. A directory that already held more than the limit when the agent started, and had no limit yet. Such data is measured by walking the directory.
-3. The quota report failed, or has no row for the path, so current usage is unknown.
+3. The quota report failed, or has no row for the path, so current usage is unknown. A limit the agent applied loses its row when its mapping line is removed (XFS / ext4): the full sync [writes the line back](#enforcementfailed) and then judges the request by the usage the kernel reports.
 4. The directory could not be measured: the walk failed, or a large tree did not finish within its time limit (at most one minute, shorter with a short `syncInterval`).
 5. A PVC was recreated on the same path with a smaller size than the retained data (XFS / ext4). When the agent was about to take over the old mapping, the log says `already holds ... more than the ... requested`.
 6. Nothing was found to be too large: the directory is **not measured yet**. A PV that said `applied` turns `UnsafeShrinkRejected` when its directory must be measured before the limit is applied and this full sync's time for measuring is spent. The log line is `Failed to ensure quota for PV`, its error containing `not measured yet: this sync pass's walk time is spent, a later pass measures it`; the `current usage is unsafe or unknown` line does not appear for it. It resolves by itself once the directory is measured and fits the limit. The measurements of one full sync share one time budget (at most one minute, shorter with a short `syncInterval`) and waiting directories are served in the order they arrived, so with many of them it takes several syncs.
@@ -285,6 +285,17 @@ For a `project identity conflict`, act on the text after `(not taking over:`. **
 | `remove project id`, `remove project name` | Writing a mapping file failed | Fix the error named |
 
 A takeover refused because the directory already holds more than requested shows as [`UnsafeShrinkRejected`](#unsafeshrinkrejected).
+
+**A lost mapping line is written back** (XFS and ext4). Removing a line from `/etc/projects` or `/etc/projid` (by hand, or by restoring an older copy) changes neither the kernel's limit nor the directory's project, but reports, metrics and the dashboard stop showing the volume, and a smaller size is refused. When the periodic full sync finds, twice in a row, that a volume the agent limited has lost its `ID:directory` line (also when the directory is listed only under another project ID) or that ID's name line, it writes the lines back, about one to two `syncInterval`s after the loss. It runs no quota command, so no limit changes, including one raised by hand on the node. The log line is `Project mapping lost, wrote its lines back`; there is no audit entry or Event. A size requested meanwhile is then handled as usual.
+
+Where it does not write:
+
+- Other lines give the path or the ID to something else (also a second line added by hand with the same ID). Nothing is overwritten and the PV stays as it is: the limit is still in the kernel. There is one `Project mapping lost, not writing it back over other lines` log line and one `QuotaDrifted` Warning Event, again only if the conflict changes or comes back. When a limit is next applied, stale mappings of deleted PVs are taken over as usual and other conflicts fail it. To fix it now, repair the file.
+- The directory does not carry the project ID (asked of the kernel): it was removed and created again, even on the same inode, or tagged with another project, or the ID cannot be read. The log says `the directory is not known to carry the project`, once. The status stays as it is although no limit may cover the directory; a smaller size is refused if the report has no row for it. Restart the agent, which applies the limit again, or delete and create the PV. If the files still hold lines that conflict, repair them first.
+- The agent was restarted after the loss: it applies every bound PV again, which restores a lost `/etc/projects` line. If only the `/etc/projid` line is lost, it no longer knows the ID, and the PV fails with `project identity conflict` (`has a path and no name`) until the line is added by hand.
+- A standby does not check, a file that cannot be read is not counted, a volume whose `QuotaPolicy` cannot be read is left alone, and a lock held by another process is tried again at the next sync.
+
+Lines removed on purpose come back while the PV is `Bound`, so stop the agent before editing them.
 
 Before you edit a mapping file: the lock the agent holds while writing them does not exclude an editor, so do it while no volumes are being provisioned, and they are mounted into the pod as single files, so edit them in place (`cp` over them, not `sed -i` or `mv`). See [remove the quick-start test volume's limit](../README.md#remove-the-quick-start-test-volumes-limit) for the commands (they name the quick-start project and `/srv/nfs/k8s`; substitute your own project and export) and [remove all the agent's limits](../README.md#remove-all-the-agents-limits-xfs-and-ext4) for the cautions. Unused mappings of deleted PVs can be listed with the [`cleanup` command](../README.md#cleanup-command), which is a dry run by default.
 
@@ -620,7 +631,7 @@ Warning: see [`StorageClassBindingPathFallbackRejected`](#storageclassbindingpat
 
 ### QuotaDrifted
 
-Warning: a periodic check for a `QuotaPolicy`-governed volume found the on-disk limit differs from what the agent applied, or has no row. Compare with the report command of your filesystem (see [`EnforcementFailed`](#enforcementfailed)) and find who changed it. The agent does not re-read an unchanged limit otherwise; restart it to apply again.
+Warning: a periodic check for a `QuotaPolicy`-governed volume found the on-disk limit differs from what the agent applied, or has no row. Compare with the report command of your filesystem (see [`EnforcementFailed`](#enforcementfailed)) and find who changed it. The agent does not re-read an unchanged limit otherwise; restart it to apply again. A lost mapping line is the exception on XFS and ext4: the full sync [writes it back](#enforcementfailed), and the condition clears. The Event is also sent once, with `Quota mapping for PV ... is not restored`, when a lost line cannot be written back because other lines conflict, whether or not a policy governs the volume.
 
 ### UsageAboveLimit
 

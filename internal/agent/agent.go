@@ -154,7 +154,10 @@ type QuotaAgent struct {
 	// there is only one entry to write, delete, or reset per path.
 	appliedQuotas map[string]appliedQuota
 	// quotaOwners is keyed by PV name and guarded by mu; see quotaOwner.
-	quotaOwners     map[string]quotaOwner
+	quotaOwners map[string]quotaOwner
+	// mappingMissing is what the last full sync that read the mapping files
+	// found without a line, by path; guarded by mu, see beginMappingCheck.
+	mappingMissing  map[string]missingLine
 	knownProjectIDs map[uint32]string // cache of projid file; refreshed once per sync cycle
 	auditLogger     *audit.Logger
 
@@ -1257,6 +1260,7 @@ func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 	// changes.
 	usageSnap := &passUsageSnapshot{volumes: a.volumeDirs(pvList.Items)}
 
+	mappings := a.beginMappingCheck()
 	syncedCount := 0
 	haSkippedCount := 0
 	unlabelled := make(map[string]bool) // see volumeLabels
@@ -1335,6 +1339,10 @@ func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 		if unknown {
 			pa.winner = independent
 		}
+		// Not while the policy is unknown: nothing then may move a limit.
+		if hasLocalDir && !unknown {
+			a.checkMapping(mappings, &pv, localPath, usageSnap)
+		}
 		mutated, err := a.ensureQuotaMutatedWith(ctx, &pv, effectiveBytes, usageSnap, pa)
 		if errors.Is(err, errStorageClassBindingPathFallback) {
 			unlabelled[pv.Name] = true
@@ -1377,7 +1385,8 @@ func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 			// leave the net cache value looking unchanged even though a
 			// mutation genuinely happened during this window.
 			var drift driftCheck
-			if err == nil && winner != nil && !mutated {
+			// Nor with a report read before the line came back.
+			if err == nil && winner != nil && !mutated && usageSnap.restored != localPath {
 				if !driftReportFetched {
 					driftReportFetched = true
 					driftReport, driftReportErr = a.fetchQuotaReport()
@@ -1442,6 +1451,7 @@ func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 			"count", haSkippedCount, "activeFile", a.haActiveFile)
 	}
 
+	a.finishMappingCheck(mappings)
 	a.pruneAppliedQuotas(live, liveNames)
 	a.pruneStartupLimits(named)
 	if rq := a.reconcileQueue.Load(); rq != nil {
@@ -1728,7 +1738,10 @@ type passUsageSnapshot struct {
 	// the previous pass's usageDeferred, nil until the first walk is needed;
 	// oldest is the earliest join in it and turn this pass's own number (see
 	// measureForPass).
-	walked       time.Duration
+	walked time.Duration
+	// restored is a path whose mapping lines this pass wrote back, maybe after
+	// the report was read: its usage is read again.
+	restored     string
 	waiting      map[string]uint64
 	oldest, turn uint64
 }
@@ -2354,6 +2367,13 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 				// ignorance.
 				shrinkErr = fmt.Errorf("%w: PV %s has no project quota associated with it yet, so its current usage can't be confirmed via a live read -- refusing because the %s at %s, which the requested %s (enforced as %s) would not cover",
 					errUnsafeShrink, pv.Name, recorded, localPath, util.FormatBytes(sizeBytes), util.FormatBytes(enforcedBytes))
+			case !ok && reportErr == nil:
+				hint := ""
+				if a.appliedQuotas[localPath].pvName == pv.Name && a.fsType != quota.FSTypeBtrfs {
+					hint = "; if its mapping line is lost, the full sync writes it back"
+				}
+				shrinkErr = fmt.Errorf("%w: current usage for PV %s could not be determined: the volume has no row in the quota report%s",
+					errUnsafeShrink, pv.Name, hint)
 			case !ok:
 				shrinkErr = fmt.Errorf("%w: current usage for PV %s could not be determined (usage report failed or has no entry for this path)",
 					errUnsafeShrink, pv.Name)
@@ -2641,7 +2661,7 @@ func (a *QuotaAgent) currentUsageBytes(localPath string) (used uint64, ok bool, 
 // every subsequent caller this pass, logged once here instead of once per
 // PV.
 func (a *QuotaAgent) usageForGuard(localPath string, snap *passUsageSnapshot) (used uint64, ok bool, reportErr error) {
-	if snap == nil {
+	if snap == nil || snap.restored == localPath {
 		return a.currentUsageBytes(localPath)
 	}
 	if !snap.fetched {

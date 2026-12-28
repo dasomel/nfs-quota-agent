@@ -1,0 +1,62 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-lost-mapping-row",
+  "task": "#320: a PV whose applied limit lost its mapping line is refused every smaller size as usage unknown, and with an unchanged size never gets the line back.",
+  "changeContext": {
+    "paths": [
+      "internal/agent/agent.go",
+            "internal/agent/lost_mapping.go",
+      "internal/agent/lost_mapping_test.go",
+      "internal/events/events.go",
+      "internal/quota/project_id.go",
+      "internal/quota/project_id_linux.go",
+      "internal/quota/project_id_other.go",
+      "internal/quota/project_id_test.go",
+      "internal/quota/testing.go",
+      "docs/integration-contract.md",
+      "docs/quotapolicy-design.md",
+      "docs/troubleshooting.md",
+      "docs/troubleshooting_ko.md",
+      ".agents/evals/traces/2026-12-lost-mapping-row.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "High-risk tier: /etc/projects and /etc/projid are written outside an apply. Only quota.AddProject, with the path, project name and ID this process applied; no quota command, no limit change. Added: a read-only FS_IOC_FSGETXATTR ioctl on the volume directory. Not touched: argv, validateQuotaArg, ID hashing, unit conversion, read-back, RBAC, chart."
+    },
+    {
+      "id": "e1b",
+      "type": "reproduction",
+      "summary": "With the new behaviour tests and the production code of 018340b, a lost line was never written back and a shrink over it stayed refused. Two earlier designs were withdrawn: judging an owned shrink by a directory walk set limits below kernel usage (15d6f03, real node), and applying the remembered limit again could lower one raised in the kernel (2c8ec17, review)."
+    },
+    {
+      "id": "e2b",
+      "type": "bug_fix",
+      "summary": "When a line is missing in two full syncs in a row, the sync writes back only the lines, only while the directory carries the project ID read from the kernel, then handles the request as before with a fresh usage read. A conflict with other lines is a log line and a Warning Event; the PV and the apply are as before. Review of the previous head found that an inode comparison accepts a recreated directory and that failing the PV on a conflict kept stale mappings from being taken over."
+    },
+    {
+      "id": "e2",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "The write-back tests fail against 018340b and 2c8ec17 and pass now; the conflict-with-apply and enforcement-off tests pass on both 018340b and this change. Conditions of the new code were proven by hand mutation.",
+      "scope": "Stubbed command runner and temporary mapping files on macOS. The project ID read is stubbed: the real ioctl was compiled for linux amd64 and arm64 but not run. No real filesystem, kernel, cluster or HA pair.",
+      "evidence": [
+        "test:go-test-race-internal-cmd"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "completion_claim",
+      "summary": "#320's two symptoms are addressed: the lines are written back, after which a covered shrink applies and an uncovered one is refused naming the kernel's figure."
+    },
+    {
+      "id": "e4",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Not addressed: after an agent restart a lost projid line alone still ends in a project identity conflict; a recreated or re-tagged directory gets no line."
+    }
+  ]
+}
