@@ -2080,26 +2080,35 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 			}
 			// D21 (#371, #373): the report's limit, or that it has none, may
 			// be that of another project the projects file gives the path,
-			// and applying is checked by nothing. Judged by the lines the
-			// report was placed with, not by the file as it is now. Only a
-			// limit this process remembers needs no report. Cost: one ioctl;
-			// such a volume stays failed, keeping the limit it has, if any:
-			// new files in a directory without a project ID are under none.
-			// So does a new one that inherited an ID from a tagged parent.
-			// Escape hatch: repair the projects file.
-			remembered := limit == 0 && own && entry.reapply
-			if !remembered && a.fsType != quota.FSTypeBtrfs {
-				if repair := a.foreignLines(pv, localPath, report.limitIDs[localPath]); repair != "" {
+			// and applying it again is checked by nothing. Judged by the
+			// lines the report was placed with, not by the file as it is now.
+			// A directory the kernel says has no project has no limit in
+			// force: the report's is dropped, and what is applied instead,
+			// the capacity or a remembered limit, is no reassert, so the
+			// shrink guard and the takeover look at the data. Otherwise, if
+			// the row may be another's, nothing is applied, except a limit
+			// this process remembers. Cost: one ioctl, and a walk where the
+			// takeover needs one. A refused volume stays failed, keeping the
+			// limit it has, if any, as does a new one that inherited an ID
+			// from a tagged parent; a directory whose ID cannot be read may
+			// have none. Escape hatch: repair the projects file.
+			noneInForce, exempt := false, limit == 0 && own && entry.reapply
+			if a.fsType != quota.FSTypeBtrfs {
+				repair, none := a.foreignLines(pv, localPath, report.limitIDs[localPath])
+				if none {
+					limit, noneInForce = 0, true
+				} else if repair != "" && !exempt {
 					return false, withhold(repair)
 				}
 			}
+			remembered := limit == 0 && own && entry.reapply
 			// Gone from disk, but this process knows what it was.
 			if remembered {
 				limit = entry.enforcedBytes
 			}
 			unproven = true
 			if limit > 0 {
-				reassert = true
+				reassert = !noneInForce
 				sizeBytes, enforcedBytes = limit, limit
 			}
 		}
@@ -2700,38 +2709,41 @@ func (a *QuotaAgent) rowNotOfDirectory(localPath string) string {
 		localPath, joinProjectIDs(ids, " or "), carries, advice)
 }
 
-// foreignLines says why the lines that give localPath the project ids do not
-// show the report's row to be this volume's (D21), "" if they do. A directory
-// with a project ID wants that ID alone. One without, or whose ID cannot be
-// read, wants no ID but the one an apply for pv would use. Caller holds mu.
-func (a *QuotaAgent) foreignLines(pv *v1.PersistentVolume, localPath string, ids []uint32) string {
+// foreignLines compares the project ids the projects file gives localPath with
+// the directory's own (D21). repair says why the report's row may be another
+// project's and what to do, "" if nothing stands in the way. noneInForce means
+// the row is another's and the directory has no project, so no limit: the
+// report's is not this volume's. A directory with a project ID wants that ID
+// alone. One without, or whose ID cannot be read, is judged by the ID an apply
+// for pv would use. Caller holds mu.
+func (a *QuotaAgent) foreignLines(pv *v1.PersistentVolume, localPath string, ids []uint32) (repair string, noneInForce bool) {
 	tag, tagErr := quota.DirectoryProjectID(localPath)
 	var carries string
 	switch {
 	case tagErr == nil && tag != 0:
 		if slices.Equal(ids, []uint32{tag}) {
-			return ""
+			return "", false
 		}
 		carries = fmt.Sprintf("carries project ID %d", tag)
 	case len(ids) == 0:
-		return ""
+		return "", false
 	default:
 		// 0 when no ID is left to allocate: no volume's line has that.
 		own, _ := a.generateProjectID(a.getProjectName(pv))
 		if slices.Equal(ids, []uint32{own}) {
-			return ""
+			return "", false
 		}
-		carries = "carries no project ID"
-		if tagErr != nil {
-			carries = "has a project ID that cannot be read (" + tagErr.Error() + ")"
+		if tagErr == nil {
+			return "", true
 		}
+		carries = "has a project ID that cannot be read (" + tagErr.Error() + ")"
 	}
 	// No line at all is possible here only for a directory with an ID.
 	listed := "no project ID"
 	if len(ids) > 0 {
 		listed = "project ID " + joinProjectIDs(ids, " and ")
 	}
-	return fmt.Sprintf("the projects file gives %s %s and the directory %s; repair the projects file", localPath, listed, carries)
+	return fmt.Sprintf("the projects file gives %s %s and the directory %s; repair the projects file", localPath, listed, carries), false
 }
 
 func joinProjectIDs(ids []uint32, separator string) string {
