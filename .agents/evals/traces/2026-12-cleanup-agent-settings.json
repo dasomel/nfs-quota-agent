@@ -42,7 +42,7 @@
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "The agent writes agent-settings.json after recovery and before the first quota write; cleanup takes omitted flags from it, refuses differing flags, unreadable records and a live run with neither a record nor --path; D16 skips PVs that are not Bound when the record confirms the flags. Only a backup made by the call is retired, and no unlocked write is announced for a state directory that cannot be searched."
+      "summary": "The agent writes agent-settings.json after recovery and before the first quota write; cleanup takes omitted flags from it, refuses differing flags, unreadable records and a live run with neither a record nor --path; D16 skips PVs that are not Bound when the record confirms the flags, and a PV so skipped is no proof of the cluster for D6 either (review of 641409e). Values that are not valid UTF-8 are not recorded, and a stale record that stays is reported as one cleanup may use. Only a backup made by the call is retired, and no unlocked write is announced for a state directory that cannot be searched."
     },
     {
       "id": "e4",
