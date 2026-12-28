@@ -25,6 +25,7 @@ import (
 
 	v1 "k8s.io/api/core/v1"
 
+	"github.com/dasomel/nfs-quota-agent/internal/apis/quota/v1alpha1"
 	"github.com/dasomel/nfs-quota-agent/internal/quota"
 	"github.com/dasomel/nfs-quota-agent/internal/util"
 )
@@ -36,15 +37,22 @@ import (
 // D51 (#385): before the first apply of a PV that was not Bound in this
 // process's first full list, with no limit known to be in force, a directory
 // that is not empty is measured, unless its own report row shows usage (then
-// refused if that does not fit) or a limit. Only evidence refuses: more bytes
-// than the limit, a sum cut short included. A walk that fails with a sum that
+// refused if that does not fit) or a limit. The same goes for a PV whose
+// status says failed, UnsafeShrinkRejected, in that list or now, and whose path
+// has no limit in the report: a restart must not apply what was refused.
+//
+// Only evidence refuses: more bytes than the limit, a sum cut short included. A walk that fails with a sum that
 // fits applies the limit as before, with a warning, and is not made again.
 // Nothing here enters usageRefusals, whose refusals are strict (#379).
 // Cost: one directory read per new PV, and one walk for one with data. Data
 // that a failed walk did not reach can end up above the limit
 // (UsageAboveLimit). A PV created while the agent was down is in the first
-// list and is left to the start-up snapshot. Escape hatch: raise the capacity;
-// or restart the agent, which then treats the PV as any other.
+// list and, unless refused, is left to the start-up snapshot. A status written
+// over the refusal before a restart loses it. A status set by hand costs a look,
+// and can leave a PV without a limit only where its data is over the size.
+// Escape hatch: raise the capacity; or remove the status annotations and
+// restart the agent. A restart alone helps only where no walk can finish, what
+// it counted fits and the start-up snapshot saw no more than the size.
 
 // newPVLocked says whether pv appeared after the first full list and nothing
 // was applied for it yet. Without that list nothing is new. Caller holds mu.
@@ -55,8 +63,36 @@ func (a *QuotaAgent) newPVLocked(pv *v1.PersistentVolume) bool {
 	if _, ok := a.boundAtStart[pv.UID]; ok {
 		return false
 	}
+	return !a.appliedHereLocked(pv)
+}
+
+func (a *QuotaAgent) appliedHereLocked(pv *v1.PersistentVolume) bool {
 	owner, ok := a.quotaOwners[pv.Name]
-	return !ok || owner.uid != pv.UID
+	return ok && owner.uid == pv.UID
+}
+
+// shrinkRefused says whether pv's status keeps a refusal over its data.
+func shrinkRefused(pv *v1.PersistentVolume) bool {
+	return pv.Annotations[AnnotationQuotaStatus] == QuotaStatusFailed &&
+		pv.Annotations[AnnotationQuotaStatusReason] == v1alpha1.ReasonUnsafeShrinkRejected
+}
+
+// looksAtLocked says whether D51 applies to pv, asked only where nothing is
+// known to be in force for localPath. Caller holds mu.
+func (a *QuotaAgent) looksAtLocked(pv *v1.PersistentVolume, localPath string, snap *passUsageSnapshot) bool {
+	if a.boundAtStart == nil || a.appliedHereLocked(pv) {
+		return false
+	}
+	refusedAtStart, atStart := a.boundAtStart[pv.UID]
+	if !atStart {
+		return true
+	}
+	if !refusedAtStart && !shrinkRefused(pv) {
+		return false
+	}
+	// Without a start-up snapshot a limit in force is only in the report.
+	limit, _ := a.liveLimit(localPath, snap)
+	return limit == 0
 }
 
 // emptyDirectory reads at most one entry, so its cost does not grow with the
@@ -100,7 +136,7 @@ func (a *QuotaAgent) checkNewPV(pv *v1.PersistentVolume, localPath string, sizeB
 		if m.err != nil {
 			holds = "at least " + holds
 		}
-		return refuseApply("PV %s appeared after the agent started and its directory %s holds %s, more than the requested %s (enforced as %s)",
+		return refuseApply("PV %s has no limit and its directory %s holds %s, more than the requested %s (enforced as %s)",
 			pv.Name, localPath, holds, util.FormatBytes(sizeBytes), util.FormatBytes(enforcedBytes))
 	}
 	last, looked := a.usageLooks[localPath]
@@ -133,7 +169,7 @@ func (a *QuotaAgent) checkNewPV(pv *v1.PersistentVolume, localPath string, sizeB
 		if looked && last.used > limit {
 			return tooMuch(last), nil
 		}
-		return refuseApply("PV %s appeared after the agent started and its directory %s is %w", pv.Name, localPath, m.err), nil
+		return refuseApply("PV %s has no limit and its directory %s is %w", pv.Name, localPath, m.err), nil
 	}
 	if m.dir != nil {
 		if err := sameDirectory(m.dir, localPath); err != nil {

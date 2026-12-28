@@ -799,8 +799,9 @@ A directory whose measurement was refused is measured again until it fits,
 whatever start-up knew and whichever PV asks, unless a limit this PV's own
 entry holds is in force. Otherwise repairing the projects file after the
 refusal would have the size applied without a look at the data. The refusal is
-kept in memory: a restart or a fail-over forgets it. A directory that no walk
-can finish in time stays refused until then.
+kept in memory: a restart or a fail-over forgets it, and the PV's status then
+has it looked at under D51 (below). A directory that no walk can finish in time
+stays refused until then.
 
 **A new PV's directory is looked at (D51, #385).** A PV that appears after the
 agent started can be put on data nobody has looked at: the old PV is deleted,
@@ -829,10 +830,20 @@ too a row with nothing used and no limit does not approve for a new PV.
 The cost for an empty directory is that one read. A new PV with data costs one
 report command, two if its row shows nothing used, and one walk.
 
-Not looked at: PVs of the first list, restarts and grows. A PV created while the
-agent was down is in that list and is left to the start-up snapshot; with data
-that arrived after the start it gets its limit, and a restart makes every PV one
-of the first list.
+**A refusal outlasts a restart.** A PV whose status says `failed` with
+`UnsafeShrinkRejected`, in the first list or later, is looked at the same way
+while the start-up snapshot and the report show no limit on its path. Waiting
+for its walk, it keeps that status. A walk that fails with a sum that fits
+applies the limit, so a restart stays the way out for a tree no walk can finish,
+unless the start-up snapshot saw more than the size: that stays strict.
+A status written over the refusal (`PolicyUnavailable`, `LimitsNotEnforced`, an
+apply error) before a second restart loses it. PV annotations are cluster-scoped
+writes; a wrong one costs a report read and a walk, and leaves a PV without a
+limit only where its data is over the size.
+
+Not looked at: other PVs of the first list, restarts and grows. A PV created
+while the agent was down is in that list and is left to the start-up snapshot;
+with data that arrived after the start it gets its limit.
 
 **A directory with no project is measured (#306).** The startup snapshot
 is never refreshed, so on its own it kept refusing a directory that had been

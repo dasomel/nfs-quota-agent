@@ -618,6 +618,162 @@ func TestNewPVDirectoryReplacedDuringTheWalk(t *testing.T) {
 	})
 }
 
+// refused leaves pv-0 as a restart finds a refused volume: data, no line, no
+// limit, and the status that says why. The agent is new, before its first list.
+func (f *ownerFixture) refusedBeforeRestart(t *testing.T, reason string) {
+	t.Helper()
+	f.removeLimit(t, f.own)
+	f.write(t, f.a.projectsFile, "")
+	f.write(t, f.a.projidFile, "")
+	delete(f.tags, f.paths[0])
+	put(t, f.paths[0])
+	f.says(t, QuotaStatusFailed, reason)
+	f.restart(t, 0)
+}
+
+func (f *ownerFixture) says(t *testing.T, status, reason string) {
+	t.Helper()
+	f.change(t, "pv-0", func(pv *v1.PersistentVolume) {
+		pv.Annotations = map[string]string{AnnotationQuotaStatus: status, AnnotationQuotaStatusReason: reason}
+	})
+}
+
+func (f *ownerFixture) list(t *testing.T) {
+	t.Helper()
+	pvs, err := f.client.CoreV1().PersistentVolumes().List(context.Background(), metav1.ListOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.a.noteBoundPaths(pvs.Items)
+}
+
+const shrinkReason = "UnsafeShrinkRejected"
+
+func TestRefusedPVIsLookedAtAfterARestart(t *testing.T) {
+	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+		f.refusedBeforeRestart(t, shrinkReason)
+		data := uint64(1_500_000)
+		walks, clock := f.walking(&data)
+		applies := f.applies()
+		f.syncs(t, 3)
+		if f.applies() != applies || *walks != 1 {
+			t.Fatalf("limits %q, walks %d", f.limitArgs(applies), *walks)
+		}
+		f.statusOf(t, "pv-0", QuotaStatusFailed, shrinkReason)
+		*clock = clock.Add(remeasureCeiling)
+		data = 500_000
+		f.syncs(t, 3)
+		if got := f.limitArgs(applies); got != f.own+"=976" || *walks != 2 {
+			t.Fatalf("limits %q, walks %d", got, *walks)
+		}
+		f.statusOf(t, "pv-0", QuotaStatusApplied, "")
+	})
+}
+
+// The restart stays the way out for a tree no walk can finish.
+func TestRefusedPVOnAnUnfinishedWalkThatFits(t *testing.T) {
+	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+		f.refusedBeforeRestart(t, shrinkReason)
+		data := uint64(500_000)
+		walks, _ := f.walkingPartly(&data)
+		f.syncs(t, 3)
+		f.statusOf(t, "pv-0", QuotaStatusApplied, "")
+		if got := strings.Count(f.logs.String(), unmeasuredLog); *walks != 1 || got != 1 {
+			t.Fatalf("walks %d, warned %d times", *walks, got)
+		}
+	})
+}
+
+// Waiting for its walk, the PV goes on saying why it has no limit.
+func TestRefusedPVKeepsItsStatusWhileWaiting(t *testing.T) {
+	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+		f.refusedBeforeRestart(t, shrinkReason)
+		data := uint64(500_000)
+		walks, _ := f.walking(&data)
+		f.a.usageDeferred, f.a.usagePass = map[string]uint64{"/elsewhere": 1}, 1
+		applies := f.applies()
+		f.sync(t)
+		if f.applies() != applies || *walks != 0 {
+			t.Fatalf("limits %q, walks %d", f.limitArgs(applies), *walks)
+		}
+		f.statusOf(t, "pv-0", QuotaStatusFailed, shrinkReason)
+		f.syncs(t, 2)
+		f.statusOf(t, "pv-0", QuotaStatusApplied, "")
+	})
+}
+
+// The first list remembers the refusal through a later reason, and one that
+// appears after it (another node, before a fail-over) counts as well.
+func TestRefusalOnThePVIsSeenInTheFirstListOrNow(t *testing.T) {
+	for name, after := range map[string]struct{ atStart, later string }{
+		"overwritten": {shrinkReason, "PolicyUnavailable"},
+		"appears":     {"PolicyUnavailable", shrinkReason},
+	} {
+		t.Run(name, func(t *testing.T) {
+			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+				f.refusedBeforeRestart(t, after.atStart)
+				f.list(t)
+				f.says(t, QuotaStatusFailed, after.later)
+				data := uint64(1_500_000)
+				walks, _ := f.walking(&data)
+				if limits, err := f.try(t, "pv-0", false); !errors.Is(err, errUnsafeShrink) || limits != "" || *walks != 1 {
+					t.Fatalf("limits %q, walks %d, err %v", limits, *walks, err)
+				}
+			})
+		})
+	}
+}
+
+func TestOtherStatusesOfTheFirstListAreNotLookedAt(t *testing.T) {
+	for name, status := range map[string]struct{ status, reason string }{
+		"none":          {},
+		"applied":       {QuotaStatusApplied, ""},
+		"other reason":  {QuotaStatusFailed, "EnforcementFailed"},
+		"reason, stale": {QuotaStatusApplied, shrinkReason},
+	} {
+		t.Run(name, func(t *testing.T) {
+			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+				f.refusedBeforeRestart(t, "")
+				f.says(t, status.status, status.reason)
+				f.a.usageWalk = func(context.Context, string) (uint64, error) { t.Fatal("walked"); return 0, nil }
+				f.sync(t)
+				f.statusOf(t, "pv-0", QuotaStatusApplied, "")
+			})
+		})
+	}
+}
+
+// A limit in force is never held back by what the status says: one the start-up
+// snapshot saw, or, without a snapshot, one the report shows now.
+func TestRefusedPVWithALimitInForceIsNotLookedAt(t *testing.T) {
+	// Without the snapshot the size is applied as before, here below what the
+	// row shows.
+	for name, primed := range map[string]bool{"seen at start": true, "no snapshot": false} {
+		t.Run(name, func(t *testing.T) {
+			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+				f.setLimit(t, f.own, 500)
+				f.used[f.own] = 100
+				if !primed {
+					f.setLimit(t, f.own, 2000)
+					f.used[f.own] = 1500
+				}
+				put(t, f.paths[0])
+				f.says(t, QuotaStatusFailed, shrinkReason)
+				f.restart(t, 0)
+				if !primed {
+					clear(f.a.priorEnforcedFromDisk)
+					clear(f.a.priorUsageFromDisk)
+				}
+				f.list(t)
+				f.a.usageWalk = func(context.Context, string) (uint64, error) { t.Fatal("walked"); return 0, nil }
+				if limits, err := f.try(t, "pv-0", false); err != nil || limits != f.own+"=976" {
+					t.Fatalf("limits %q, err %v", limits, err)
+				}
+			})
+		})
+	}
+}
+
 func TestEmptyDirectory(t *testing.T) {
 	dir := t.TempDir()
 	if !emptyDirectory(dir) {

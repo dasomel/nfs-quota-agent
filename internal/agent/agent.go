@@ -243,9 +243,10 @@ type QuotaAgent struct {
 	usageRefusals map[string]usageMeasurement
 	// usageLooks holds, per localPath, what a new PV's look found too large or
 	// could not measure (D51), and boundAtStart the UIDs that were Bound in the
-	// first full list, nil before it. Guarded by mu.
+	// first full list, true where the PV then said it was refused over its
+	// data; nil before that list. Guarded by mu.
 	usageLooks   map[string]usageMeasurement
-	boundAtStart map[types.UID]struct{}
+	boundAtStart map[types.UID]bool
 	// usageDeferred queues the paths the current sync pass did not walk, each
 	// with the usagePass in which it joined (D8, measureForPass).
 	// priorUsageMeasuredAt says when a priorUsageFromDisk entry was measured;
@@ -2336,7 +2337,8 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	// refusal would have the size applied unseen. A limit this PV's own entry
 	// holds is in force and stays as it is. An approving walk forgets the
 	// refusal. Cost: a directory no walk can finish stays refused. Escape
-	// hatch: restart the agent once the mapping is repaired.
+	// hatch: restart the agent once the mapping is repaired; a PV that says it
+	// was refused is then looked at under D51, where only evidence refuses.
 	last, refused := a.usageRefusals[localPath]
 	// The way out of D30 where no walk finishes: an administrator has checked
 	// the data and given the directory this volume's ID. Only for a walk that
@@ -2415,7 +2417,7 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	}
 
 	// D51 (#385): what none of the above has a reason to look at.
-	if !reassert && !isShrink && !suspectBrownfield && nothingInForce && a.newPVLocked(pv) {
+	if !reassert && !isShrink && !suspectBrownfield && nothingInForce && a.looksAtLocked(pv, localPath, snap) {
 		refusal, err := a.checkNewPV(pv, localPath, sizeBytes, enforcedBytes, fresh)
 		if err != nil {
 			return false, err
@@ -3316,7 +3318,9 @@ func sameDirectory(dir os.FileInfo, path string) error {
 // nothing is left running. It cannot interrupt a system call that hangs, or
 // the listing of one very large directory, which WalkDir reads whole before
 // visiting it. Cost: a tree that cannot be walked in time stays refused.
-// Escape hatch: restart the agent, whose startup snapshot has no deadline.
+// Escape hatch: restart the agent, whose startup snapshot has no deadline; a
+// PV that says it was refused is walked again (D51), and then only a sum over
+// the size refuses, unless the snapshot saw more than the size.
 func walkUsage(ctx context.Context, path string) (uint64, error) {
 	var used uint64
 	seen := make(map[[2]uint64]bool)

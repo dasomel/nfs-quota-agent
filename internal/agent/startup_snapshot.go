@@ -76,14 +76,14 @@ func (a *QuotaAgent) pruneStartupLimits(named map[string]struct{}) {
 
 // noteBoundPaths records which path each Bound PV in a full list is on,
 // whether or not this agent manages it, and from the first list which PVs
-// were there at start (D51).
+// were there at start and which of them said they were refused (D51).
 func (a *QuotaAgent) noteBoundPaths(pvs []v1.PersistentVolume) {
 	paths := make(map[string]string, len(pvs))
-	uids := make(map[types.UID]struct{}, len(pvs))
+	uids := make(map[types.UID]bool, len(pvs))
 	for i := range pvs {
 		if pvs[i].Status.Phase == v1.VolumeBound {
 			paths[pvs[i].Name] = a.mapPV(&pvs[i]).Path
-			uids[pvs[i].UID] = struct{}{}
+			uids[pvs[i].UID] = shrinkRefused(&pvs[i])
 		}
 	}
 	a.mu.Lock()

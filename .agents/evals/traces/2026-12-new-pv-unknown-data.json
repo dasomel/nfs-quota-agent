@@ -20,7 +20,7 @@
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "Changes what is applied in normal operation, only for a PV that was not Bound in the first full list and has no limit known in force: a non-empty directory is judged by its own report row or measured before the first apply. No argv, validateQuotaArg, new command, mapping file format or writes, project ID hashing, unit conversion, read-back, RBAC or chart change."
+      "summary": "Changes what is applied in normal operation, only for a PV with no limit known in force that was not Bound in the first full list, or whose status says it was refused over its data: a non-empty directory is judged by its own report row or measured before the first apply. No argv, validateQuotaArg, new command, mapping file format or writes, project ID hashing, unit conversion, read-back, RBAC or chart change."
     },
     {
       "id": "e2",
@@ -30,7 +30,7 @@
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "D51: one bounded directory read; an empty directory applies as before. Otherwise the own row decides if it shows usage or a limit, else the existing measurement runs, outside the lock and within the pass budget. Only more bytes than the limit refuse, a cut-short sum included; a failed walk with a sum that fits applies with one warning and is not repeated. Older suspicions keep their strict rule, under which a row with nothing used no longer approves for a new PV."
+      "summary": "D51: one bounded directory read; an empty directory applies as before. Otherwise the own row decides if it shows usage or a limit, else the existing measurement runs, outside the lock and within the pass budget. Only more bytes than the limit refuse, a cut-short sum included; a failed walk with a sum that fits applies with one warning and is not repeated. Older suspicions keep their strict rule, under which a row with nothing used no longer approves for a new PV. A PV that says UnsafeShrinkRejected is looked at the same way after a restart, unless the report shows a limit on its path."
     },
     {
       "id": "e4",
@@ -49,7 +49,7 @@
     {
       "id": "e5",
       "type": "completion_claim",
-      "summary": "A PV that appears after the agent started is no longer given a limit below data that the report or a walk can show."
+      "summary": "A PV that appears after the agent started, or was refused before a restart, is no longer given a limit below data that the report or a walk can show."
     },
     {
       "id": "e6",
