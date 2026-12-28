@@ -16,7 +16,10 @@ limitations under the License.
 package agent
 
 import (
+	"errors"
 	"log/slog"
+	"os"
+	"slices"
 	"strconv"
 
 	v1 "k8s.io/api/core/v1"
@@ -36,18 +39,21 @@ type mappingCheck struct {
 // check.
 //
 // D1 (#320): a limit whose mapping line is gone (removed by hand, an older
-// mapping file restored) is no longer reported, and an unchanged size is a
-// cache hit that never writes the line back. So the full sync applies again a
-// limit this process applied for a PV once its path is in no line of the
-// projects file, or none of those lines' IDs has a name in projid, in two full
-// syncs in a row: another process rewriting a file in place shows it cut short
-// for a moment. The apply is the ordinary one, with its guards and conflict
-// handling, and is audited as such; the drift condition and Event are those of
-// any other drifted limit. A file that cannot be read says nothing: it neither
-// counts nor resets. Only on XFS and ext4, not on a standby, and not in the
-// watch path. Cost: two reads per sync, and the line is back one sync interval
-// late at best. Lines removed on purpose come back while the PV is bound.
-// Escape hatch: stop the agent before editing the files, or delete the PV.
+// mapping file restored) is no longer reported, a smaller request is refused
+// for want of its usage, and an unchanged one is a cache hit that never writes
+// the line back. So the full sync applies again a limit this process applied
+// for a PV once the line giving its path the ID it applied is gone, or that ID
+// has no name in projid, in two full syncs in a row: another process
+// rewriting a file in place shows it cut short for a moment. The limit applied
+// is the one in force (D4), with the checks of every apply (HA, path, overlap,
+// enforcement, conflicts) but without the shrink guard, which an unchanged
+// limit does not need; a replaced directory gets the guard (D3). A file that
+// cannot be read says nothing: it neither counts nor resets. Only on XFS and
+// ext4, not on a standby, and detected only by the full sync. Cost: two reads
+// per sync, and the line is back one sync interval late at best. What keeps
+// reverting a file, or removes lines on purpose, causes an apply every other
+// sync while the PV is bound. Escape hatch: stop the agent before editing the
+// files, or delete the PV.
 func (a *QuotaAgent) beginMappingCheck() *mappingCheck {
 	if a.fsType != quota.FSTypeXFS && a.fsType != quota.FSTypeExt4 {
 		return nil
@@ -75,12 +81,20 @@ func (a *QuotaAgent) beginMappingCheck() *mappingCheck {
 	return c
 }
 
-// lost says which line localPath lacks, "" if none. A line under any ID counts:
-// whose it is belongs to the apply's conflict handling.
-func (c *mappingCheck) lost(localPath string) string {
+// lost says which line localPath lacks, "" if none. id is the ID this process
+// applied to it: lines of other IDs neither replace that one nor, beside it,
+// count against it. A path held only by others is for the apply's conflict
+// handling, which overwrites nothing. With no id ("") any named line counts.
+func (c *mappingCheck) lost(localPath, id string) string {
 	ids := c.ids[localPath]
 	if len(ids) == 0 {
 		return "no line for the path in the projects file"
+	}
+	if id != "" {
+		if !slices.Contains(ids, id) {
+			return "the projects file gives the path only to other project IDs"
+		}
+		ids = []string{id}
 	}
 	for _, id := range ids {
 		if _, named := c.names[id]; named {
@@ -90,9 +104,10 @@ func (c *mappingCheck) lost(localPath string) string {
 	return "no name line for its project ID in the projid file"
 }
 
-// checkMapping makes the coming attempt for pv apply again if its mapping was
-// already missing in the previous full sync (D1). An entry that is to be
-// applied again anyway is left alone.
+// checkMapping makes the coming attempt for pv restore its mapping if that was
+// already missing in the previous full sync (D1). An entry that was to be
+// applied again anyway counts too: its request may be one the shrink guard
+// cannot judge without the line.
 func (a *QuotaAgent) checkMapping(c *mappingCheck, pv *v1.PersistentVolume, localPath string) {
 	if c == nil {
 		return
@@ -100,16 +115,21 @@ func (a *QuotaAgent) checkMapping(c *mappingCheck, pv *v1.PersistentVolume, loca
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	entry, ok := a.appliedQuotas[localPath]
-	if !ok || entry.pvName != pv.Name || entry.enforcedBytes == 0 || entry.reapply {
+	if !ok || entry.pvName != pv.Name || entry.enforcedBytes == 0 || entry.restore {
 		return
 	}
-	reason := c.lost(localPath)
+	var id string
+	if owner, ok := a.quotaOwners[pv.Name]; ok && owner.uid == pv.UID && owner.path == localPath {
+		id = strconv.FormatUint(uint64(owner.projectID), 10)
+	}
+	reason := c.lost(localPath, id)
 	switch {
 	case reason == "":
 	case a.mappingMissing[localPath] != pv.Name:
 		c.missing[localPath] = pv.Name
 	default:
-		a.requireReapply(localPath)
+		entry.reapply, entry.restore = true, true
+		a.appliedQuotas[localPath] = entry
 		slog.Warn("Project mapping lost, applying the quota again", "pv", pv.Name, "path", localPath, "reason", reason)
 	}
 }
@@ -122,6 +142,33 @@ func (a *QuotaAgent) finishMappingCheck(c *mappingCheck) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.mappingMissing = c.missing
+}
+
+// errMappingRestored ends an attempt that wrote a lost mapping line back with
+// the limit in force; the request is another attempt's (D4).
+var errMappingRestored = errors.New("project mapping restored")
+
+// ownerOf is the quotaOwner of a limit just applied to path.
+func (a *QuotaAgent) ownerOf(path, projectName string, projectID uint32, enforcedBytes int64) quotaOwner {
+	dir, _ := os.Lstat(path)
+	return quotaOwner{path: path, project: projectName, projectID: projectID, enforcedBytes: enforcedBytes, dir: dir}
+}
+
+// replacedSinceApplyLocked says whether another directory is at path than the
+// one this process applied pvName's limit to.
+//
+// D3 (#320): such a directory may hold more than the limit, so it is judged as
+// after a restart, by measuring it, and is not given the limit blindly. Cost:
+// one lstat per apply; a remount that renumbers the device costs one walk; a
+// new directory with the old inode number is not told apart. Escape hatch:
+// restart the agent, or restore the mapping line by hand. Caller holds mu.
+func (a *QuotaAgent) replacedSinceApplyLocked(pvName, path string) bool {
+	owner, ok := a.quotaOwners[pvName]
+	if !ok || owner.path != path || owner.dir == nil {
+		return false
+	}
+	info, err := os.Lstat(path)
+	return err == nil && !os.SameFile(owner.dir, info)
 }
 
 // ownProjectIDLocked returns the ID this process applied to pv's directory when

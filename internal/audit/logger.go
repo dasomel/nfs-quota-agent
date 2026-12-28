@@ -255,6 +255,32 @@ func (l *Logger) LogQuotaUpdate(pvName, path, projectName string, projectID uint
 	}
 }
 
+// LogQuotaRestore logs an apply that writes a lost mapping line back with the
+// limit in force: an UPDATE from that limit to itself.
+func (l *Logger) LogQuotaRestore(pvName, path, projectName string, projectID uint32, quotaBytes int64, fsType string, err error, attempt AttemptContext) {
+	entry := Entry{
+		Action:        ActionUpdate,
+		Reason:        ReasonMappingRestored,
+		CorrelationID: attempt.CorrelationID,
+		PVName:        pvName,
+		Path:          path,
+		ProjectID:     projectID,
+		ProjectName:   projectName,
+		OldQuota:      quotaBytes,
+		NewQuota:      quotaBytes,
+		EnforcedQuota: attempt.EnforcedQuota,
+		FSType:        fsType,
+		Success:       err == nil,
+		Policy:        attempt.Policy,
+	}
+	if err != nil {
+		entry.Error = err.Error()
+	}
+	if err := l.Log(entry); err != nil {
+		slog.Warn("Failed to write audit log entry", "action", entry.Action, "error", err)
+	}
+}
+
 // LogBindingRejected logs a StorageClass-restricted policy rejection
 // caused by an ambiguous path fallback (Fallback=true) (#14).
 // Success is always false, and path records the original NFS export path,

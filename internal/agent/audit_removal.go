@@ -46,6 +46,7 @@ type quotaOwner struct {
 	path, project string
 	projectID     uint32
 	enforcedBytes int64
+	dir           os.FileInfo // path at the apply, nil if it could not be read
 }
 
 // trackQuotaOwnerLocked notes an applied limit. Caller holds mu.

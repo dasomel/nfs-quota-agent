@@ -27,7 +27,8 @@ type mappedFixture struct {
 	runner           *fakeRunner
 	client           *fake.Clientset
 	paths            []string
-	projects, projid string // the content as applied
+	projects, projid string         // the content as applied
+	state            *xfsQuotaState // XFS only
 	logs             *bytes.Buffer
 	auditPath        string
 }
@@ -36,8 +37,9 @@ type mappedFixture struct {
 func newMappedFixture(t *testing.T, fsType string, n int) *mappedFixture {
 	t.Helper()
 	runner := ext4HappyRunner()
+	var state *xfsQuotaState
 	if fsType == quota.FSTypeXFS {
-		runner = xfsHappyRunner()
+		runner, state = xfsHappyRunnerWithState()
 	}
 	withFakeRunner(t, runner)
 
@@ -47,7 +49,7 @@ func newMappedFixture(t *testing.T, fsType string, n int) *mappedFixture {
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
 	base := t.TempDir()
-	f := &mappedFixture{runner: runner, logs: logs, auditPath: filepath.Join(t.TempDir(), "audit.log")}
+	f := &mappedFixture{runner: runner, state: state, logs: logs, auditPath: filepath.Join(t.TempDir(), "audit.log")}
 	var objects []runtime.Object
 	for i := range n {
 		pv, path := brownfieldPV(t, base, fmt.Sprintf("pv-%d", i), 1_000_000, 0)
@@ -259,18 +261,51 @@ func TestLostMappingWithPendingRewrite(t *testing.T) {
 // Lines that give the path or the ID to something else are left to the
 // conflict handling.
 func TestLostMappingConflict(t *testing.T) {
+	// The path's only line is another project's, named or not: the volume is
+	// not limited under its own ID any more.
 	t.Run("path under another ID", func(t *testing.T) {
 		f := newMappedFixture(t, quota.FSTypeXFS, 1)
-		projects, projid := "7:"+f.paths[0]+"\n", "theirs:7\n"
+		projects, projid := "4343:"+f.paths[0]+"\n", "other_4343:4343\n"
 		f.write(t, f.a.projectsFile, projects)
 		f.write(t, f.a.projidFile, projid)
-		for range 3 {
+		f.sync(t)
+		f.want(t, 1, 0)
+		for range 5 {
 			f.sync(t)
 		}
-		f.want(t, 1, 0)
+		f.want(t, 1, 1)
 		if f.read(t, f.a.projectsFile) != projects || f.read(t, f.a.projidFile) != projid {
 			t.Fatal("overwritten")
 		}
+		f.wantConflict(t)
+	})
+	t.Run("path under another ID, own name line kept", func(t *testing.T) {
+		f := newMappedFixture(t, quota.FSTypeXFS, 1)
+		projects, projid := "4343:"+f.paths[0]+"\n", f.projid+"other_4343:4343\n"
+		f.write(t, f.a.projectsFile, projects)
+		f.write(t, f.a.projidFile, projid)
+		for range 4 {
+			f.sync(t)
+		}
+		f.want(t, 1, 1)
+		if f.read(t, f.a.projectsFile) != projects || f.read(t, f.a.projidFile) != projid {
+			t.Fatal("overwritten")
+		}
+		f.wantConflict(t)
+	})
+	t.Run("own name line lost beside another ID", func(t *testing.T) {
+		f := newMappedFixture(t, quota.FSTypeXFS, 1)
+		projects, projid := f.projects+"4343:"+f.paths[0]+"\n", "other_4343:4343\n"
+		f.write(t, f.a.projectsFile, projects)
+		f.write(t, f.a.projidFile, projid)
+		for range 4 {
+			f.sync(t)
+		}
+		f.want(t, 1, 1)
+		if f.read(t, f.a.projectsFile) != projects || f.read(t, f.a.projidFile) != projid {
+			t.Fatal("overwritten")
+		}
+		f.wantConflict(t)
 	})
 	t.Run("ID under another path", func(t *testing.T) {
 		f := newMappedFixture(t, quota.FSTypeXFS, 1)
@@ -285,13 +320,7 @@ func TestLostMappingConflict(t *testing.T) {
 		if f.read(t, f.a.projectsFile) != projects || f.read(t, f.a.projidFile) != f.projid {
 			t.Fatal("overwritten")
 		}
-		pvs, err := f.client.CoreV1().PersistentVolumes().List(context.Background(), metav1.ListOptions{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := pvs.Items[0].Annotations[AnnotationQuotaStatus]; got != QuotaStatusFailed {
-			t.Fatalf("status = %q, want failed", got)
-		}
+		f.wantConflict(t)
 	})
 }
 
@@ -375,4 +404,50 @@ func TestLostMappingOrphanedIDOfAnotherPath(t *testing.T) {
 	if !strings.HasPrefix(got, theirs) || !strings.HasSuffix(got, ":"+f.paths[0]+"\n") || strings.Count(got, "\n") != 2 {
 		t.Fatalf("projects = %q", got)
 	}
+}
+
+// wantConflict is the ordinary conflict outcome, on the first volume.
+func (f *mappedFixture) wantConflict(t *testing.T) {
+	t.Helper()
+	status := f.pv(t, "pv-0").Annotations
+	if status[AnnotationQuotaStatus] != QuotaStatusFailed || status[AnnotationQuotaStatusReason] != "EnforcementFailed" {
+		t.Fatalf("status = %v, want failed with EnforcementFailed", status)
+	}
+	entries := readAuditEntries(t, f.auditPath)
+	if last := entries[len(entries)-1]; last.Success || !strings.Contains(last.Error, "project identity conflict") {
+		t.Fatalf("last audit entry = %+v, want the conflict", last)
+	}
+}
+
+// Another project's line beside the right one takes nothing from the volume,
+// whichever comes first.
+func TestLostMappingSecondLineBesideTheRightOne(t *testing.T) {
+	for name, order := range map[string]bool{"before": true, "after": false} {
+		t.Run(name, func(t *testing.T) {
+			f := newMappedFixture(t, quota.FSTypeXFS, 1)
+			theirs := "4343:" + f.paths[0] + "\n"
+			projects := f.projects + theirs
+			if order {
+				projects = theirs + f.projects
+			}
+			f.write(t, f.a.projectsFile, projects)
+			f.write(t, f.a.projidFile, f.projid+"other_4343:4343\n")
+			for range 4 {
+				f.sync(t)
+			}
+			f.want(t, 1, 0)
+		})
+	}
+}
+
+// Without the ID it applied, any named line for the path counts.
+func TestLostMappingWithoutKnownID(t *testing.T) {
+	f := newMappedFixture(t, quota.FSTypeXFS, 1)
+	delete(f.a.quotaOwners, "pv-0")
+	f.write(t, f.a.projectsFile, "4343:"+f.paths[0]+"\n")
+	f.write(t, f.a.projidFile, "other_4343:4343\n")
+	for range 4 {
+		f.sync(t)
+	}
+	f.want(t, 1, 0)
 }
