@@ -1,0 +1,62 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-unknown-policy-owner",
+  "task": "While the governing QuotaPolicy cannot be read, do not apply another project's limit to a directory without a readable project ID, judge by the lines the report was placed with, and name the projects file in the warning and error (issue #373).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-unknown-policy-owner.json",
+      "docs/quotapolicy-design.md",
+      "docs/troubleshooting.md",
+      "docs/troubleshooting_ko.md",
+      "internal/agent/agent.go",
+      "internal/agent/reuse_review_test.go",
+      "internal/agent/shrink_row_owner_test.go",
+      "internal/agent/takeover.go",
+      "internal/quota/limits.go",
+      "internal/quota/limits_test.go"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Tightens when the report's limit is applied again under an unknown policy, carries project IDs out of the limit report, removes a test-only function, plus docs. No argv, validateQuotaArg, new command, mapping file writes, project ID hashing, unit conversion, read-back, RBAC or chart change."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "On cae0b6c the new tests applied another project's limit on XFS and ext4 stubs to an untagged directory, to one whose ID could not be read, and to one whose projects file was repaired after the report was read."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "The limit report carries the project IDs each path had in the mapping read that placed its rows. Under an unknown policy a directory with a project ID wants that ID alone; one without, or unreadable, wants no ID but the one an apply would use. Otherwise nothing is applied and the warning and error name the IDs."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "Go tests with race, fmt-check, vet, Linux vet and lint, helm lint, CI self-tests and the citation check passed. Hand-made mutants of each new condition each failed a test.",
+      "scope": "macOS arm64 with stubbed quota commands and a stubbed kernel project ID; no cluster or quota filesystem.",
+      "evidence": [
+        "test:go-test-race-internal-cmd-ok",
+        "test:make-fmt-check-vet-ok",
+        "test:golangci-lint-linux-0-issues",
+        "test:make-helm-lint-ok",
+        "test:make-ci-selftest-ok"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "An unknown policy no longer re-applies the report's limit where the projects file gives the path a project that may not be the directory's. A new volume without such a line still gets its capacity."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Implementation, tests and documentation in place; not verified on a real quota filesystem."
+    }
+  ]
+}

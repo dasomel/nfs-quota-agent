@@ -422,7 +422,7 @@ The agent could not read the `QuotaPolicy` objects or PVC labels that decide thi
 
 1. A temporary API server error while listing.
 2. The agent's ServiceAccount may not list `quotapolicies` or `persistentvolumeclaims` (the chart grants both only with `quotaPolicy.enabled`).
-3. XFS / ext4, while the policy cannot be read: the limit the report shows for the path, or that it shows none, is not the directory's, because the directory carries another project ID than the one the projects file gives the path (an older file restored). Repair the file.
+3. XFS / ext4, while the policy cannot be read: the limit the report shows for the path, or that it shows none, may not be the directory's. The projects file gives the path a project ID other than the one the directory carries. For a directory that carries no ID, or one that cannot be read, this means any ID other than the volume's own (lines left by a deleted PV, an older file restored). The warning and the error name the IDs. Repair the file: remove the lines that are not this volume's. Such a directory can be without any limit until then, or until the policy can be read.
 
 A missing CRD does not cause this reason: the agent logs `QuotaPolicy CRD not installed` once and behaves as if no policy exists, so the PV capacity is applied. An object it cannot decode is skipped (`Failed to convert QuotaPolicy`). The agent never sets this reason with `quotaPolicy.enabled=false`.
 

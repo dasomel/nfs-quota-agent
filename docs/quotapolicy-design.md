@@ -863,6 +863,14 @@ that same value again: the number does not move, but a directory that was
 deleted and recreated under the same path is bound to it. The startup snapshot
 is not used, because paths are removed and reused after it was taken.
 
+On XFS and ext4 the on-disk limit is found through `/etc/projects`, so it is
+applied again only if it can be the directory's. A directory with a project ID
+needs the file to give the path that ID alone. A directory without one, or
+whose ID cannot be read, needs no ID there but the one an apply for the PV
+would use; no line at all is fine, so a new volume gets its capacity. The IDs
+are those the report was placed with. Otherwise nothing is applied, and the
+warning and the error name the IDs and ask for the file to be repaired.
+
 A PV whose requested size differs from the limit kept in force is `failed`
 with reason `PolicyUnavailable` until policies can be read again. The status of a
 `QuotaPolicy` is not written from stale or missing input.

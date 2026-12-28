@@ -422,7 +422,7 @@ kubectl get pv -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.phas
 
 1. 목록 조회 중 일시적인 API 서버 오류.
 2. 에이전트의 ServiceAccount가 `quotapolicies` 또는 `persistentvolumeclaims`를 list할 수 없습니다(차트는 `quotaPolicy.enabled`일 때만 부여).
-3. XFS / ext4에서 정책을 읽지 못하는 동안, 리포트에 나온 한도(또는 한도 없음)가 그 디렉토리의 것이 아닌 경우입니다. 디렉토리의 프로젝트 ID가 projects 파일이 경로에 부여한 ID와 다릅니다(예전 파일을 복원한 경우). 파일을 수정하십시오.
+3. XFS / ext4에서 정책을 읽지 못하는 동안, 리포트에 나온 한도(또는 한도 없음)가 그 디렉토리의 것이 아닐 수 있는 경우입니다. projects 파일이 경로에 디렉토리의 프로젝트 ID와 다른 ID를 부여합니다. 디렉토리에 ID가 없거나 읽을 수 없으면, 볼륨 자신의 ID가 아닌 모든 ID가 여기에 해당합니다(삭제한 PV가 남긴 줄, 예전 파일 복원). 경고 로그와 오류에 ID가 나옵니다. 파일에서 이 볼륨의 것이 아닌 줄을 제거하십시오. 그때까지 또는 정책을 다시 읽을 때까지 그 디렉토리에는 한도가 전혀 없을 수 있습니다.
 
 CRD가 없는 것은 이 원인이 되지 않습니다. 에이전트는 `QuotaPolicy CRD not installed`를 한 번 기록하고 정책이 없는 것처럼 동작하므로 PV 용량이 적용됩니다. 해석할 수 없는 객체는 건너뜁니다(`Failed to convert QuotaPolicy`). `quotaPolicy.enabled=false`이면 에이전트는 이 원인을 설정하지 않습니다.
 
