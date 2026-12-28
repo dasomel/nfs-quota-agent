@@ -148,20 +148,6 @@ func TestStaleStartupUnownedLimitWalkFails(t *testing.T) {
 	}
 }
 
-// A limit this process applied for this PV is not doubted: no walk.
-func TestStaleStartupOwnedLimitWithoutRowStillRefuses(t *testing.T) {
-	f := newRestarted(t, 0)
-	walked := false
-	f.a.usageWalk = func(context.Context, string) (uint64, error) { walked = true; return 0, nil }
-	writeEmptyProjectMappings(t, f.a)
-	setCapacity(t, f.a, "pv-a", mib)
-	f.sync(t)
-	f.wantShrinkRefused(t, "pv-a")
-	if walked {
-		t.Fatal("walked a directory whose limit is this PV's own")
-	}
-}
-
 // The start-up snapshot alone: mapping lines removed by hand, no restart since.
 func TestStaleStartupLimitWithoutRowIsMeasured(t *testing.T) {
 	for name, tc := range map[string]struct {

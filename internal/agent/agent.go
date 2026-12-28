@@ -2219,15 +2219,13 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	// ever been recorded for this claim at all, in this process or on disk.
 	isShrink := currentEnforced > 0 && uint64(enforcedBytes) < currentEnforced
 	suspectBrownfield := currentEnforced == 0 && a.priorUsageFromDisk[localPath] > uint64(enforcedBytes)
-	// D4 (#318): a limit no PV's entry owns (the start-up snapshot, or a
-	// deleted PV's) may outlive its mapping, and a report without a row can
-	// then never confirm it: measure the directory, like a brownfield claim.
-	// Until measured, nothing is applied (the report shows no row either), and
-	// per D13 a PV saying applied turns failed, any other keeps its status.
-	// Cost: a directory walk. Escape hatch: restart the agent.
-	unownedShrink := isShrink && a.appliedQuotas[localPath].pvName == ""
-	measurable := suspectBrownfield || unownedShrink
-
+	// D4 (#318, #320): a limit in force may have lost its mapping line (by hand,
+	// an older mapping file, a deleted PV), and a report without a row can then
+	// never confirm it: a shrink, like a brownfield claim, measures the
+	// directory, whoever the limit belongs to. Until measured, nothing is
+	// applied, and per D13 a PV saying applied turns failed, any other keeps its
+	// status. Cost: a directory walk. Escape hatch: a larger limit, or restore
+	// the mapping line.
 	// Re-applying the limit already in force cannot make anything worse.
 	if !reassert && (isShrink || suspectBrownfield) {
 		// #90(b): a report failure (or, for suspectBrownfield, a path the
@@ -2242,7 +2240,7 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		// comment for why that's safe here.
 		// A measurement exists only because the first pass read the report and
 		// found no row, so it is not read again (#92: one read per attempt).
-		measuredNow := fresh != nil && fresh.path == localPath && measurable
+		measuredNow := fresh != nil && fresh.path == localPath
 		var used uint64
 		var ok bool
 		var reportErr error
@@ -2254,14 +2252,13 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		// since have been removed and created again. When the report was read
 		// and has no row for this path (no project), measure the directory now
 		// and decide on that. Only then: a failed report still refuses (#90(b)),
-		// a path with a row keeps using it, and a shrink of a limit this
-		// process applied for a PV is unchanged (D4, #318).
+		// and a path with a row keeps using it.
 		// Cost: a directory walk. Escape hatch: a failed or partial walk
 		// refuses, as before.
 		usageSource := "quota report"
 		var measureErr error
 		var measured string // when the walk was made; empty without one
-		if !ok && reportErr == nil && measurable {
+		if !ok && reportErr == nil {
 			// D2 (#306): a refusal is reused only for the PV object and the
 			// directory it was measured on, and only for a while (see
 			// usageMeasurement.reusable). Only a refusal is ever reused, so a
@@ -2329,20 +2326,24 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 				priorSource = "measured at " + at.UTC().Format(time.RFC3339)
 			}
 			recorded := fmt.Sprintf("last recorded usage (%s) is %s", priorSource, util.FormatBytes(int64(priorUsage)))
-			if unownedShrink {
+			// A brownfield claim has no limit yet; a shrink has one the report
+			// no longer shows.
+			subject := fmt.Sprintf("PV %s has no project quota associated with it yet", pv.Name)
+			if isShrink {
+				subject = fmt.Sprintf("PV %s has no row in the quota report", pv.Name)
 				recorded = "last known limit is " + util.FormatBytes(int64(currentEnforced))
 			}
 			var shrinkErr error
 			switch {
 			case errors.Is(measureErr, errNotMeasuredYet):
-				shrinkErr = fmt.Errorf("%w: PV %s has no project quota associated with it yet, and %s is %w -- not applied until then because the %s there, which the requested %s (enforced as %s) may not cover",
-					errUnsafeShrink, pv.Name, localPath, measureErr, recorded, util.FormatBytes(sizeBytes), util.FormatBytes(enforcedBytes))
+				shrinkErr = fmt.Errorf("%w: %s, and %s is %w -- not applied until then because the %s there, which the requested %s (enforced as %s) may not cover",
+					errUnsafeShrink, subject, localPath, measureErr, recorded, util.FormatBytes(sizeBytes), util.FormatBytes(enforcedBytes))
 			case measureErr != nil:
-				shrinkErr = fmt.Errorf("%w: PV %s has no project quota associated with it yet, and measuring %s failed (%s): %w -- refusing because the %s there, which the requested %s (enforced as %s) may not cover",
-					errUnsafeShrink, pv.Name, localPath, measured, measureErr, recorded, util.FormatBytes(sizeBytes), util.FormatBytes(enforcedBytes))
+				shrinkErr = fmt.Errorf("%w: %s, and measuring %s failed (%s): %w -- refusing because the %s there, which the requested %s (enforced as %s) may not cover",
+					errUnsafeShrink, subject, localPath, measured, measureErr, recorded, util.FormatBytes(sizeBytes), util.FormatBytes(enforcedBytes))
 			case usageSource == "directory walk":
-				shrinkErr = fmt.Errorf("%w: PV %s has no project quota associated with it yet, and its directory %s holds %s (%s), more than the requested %s (enforced as %s)",
-					errUnsafeShrink, pv.Name, localPath, util.FormatBytes(int64(used)), measured, util.FormatBytes(sizeBytes), util.FormatBytes(enforcedBytes))
+				shrinkErr = fmt.Errorf("%w: %s, and its directory %s holds %s (%s), more than the requested %s (enforced as %s)",
+					errUnsafeShrink, subject, localPath, util.FormatBytes(int64(used)), measured, util.FormatBytes(sizeBytes), util.FormatBytes(enforcedBytes))
 			case !ok && suspectBrownfield:
 				// The headline #90(a) case: there's no project ID associated
 				// with this path yet, so a live report read can never find
@@ -2355,7 +2356,7 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 				shrinkErr = fmt.Errorf("%w: PV %s has no project quota associated with it yet, so its current usage can't be confirmed via a live read -- refusing because the %s at %s, which the requested %s (enforced as %s) would not cover",
 					errUnsafeShrink, pv.Name, recorded, localPath, util.FormatBytes(sizeBytes), util.FormatBytes(enforcedBytes))
 			case !ok:
-				shrinkErr = fmt.Errorf("%w: current usage for PV %s could not be determined (usage report failed or has no entry for this path)",
+				shrinkErr = fmt.Errorf("%w: current usage for PV %s could not be determined (usage report failed)",
 					errUnsafeShrink, pv.Name)
 			default:
 				shrinkErr = fmt.Errorf("%w: new quota %s (enforced as %s) is below current usage %s for PV %s",
@@ -2582,10 +2583,9 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 // caught this guard trusting that silently-substituted value as if it were
 // authoritative. ok is false both when the report command itself failed and
 // when it succeeded but has no entry for localPath (e.g. no project ID has
-// ever been associated with it); ensureQuota's caller treats either as
-// "unknown" and fails closed (rejects), not "zero usage, safe to proceed" --
-// see ensureQuota's shrink guard for why unknown must not be treated as
-// safe.
+// ever been associated with it). Neither means "zero usage, safe to proceed":
+// the shrink guard refuses on a failed report and measures the directory of a
+// path without a row (D1, D4).
 //
 // Two accepted, undocumented-elsewhere limitations: (1) called from
 // ensureQuota, this runs while a.mu is held and invokes a real quota-report
@@ -2629,11 +2629,9 @@ func (a *QuotaAgent) currentUsageBytes(localPath string) (used uint64, ok bool, 
 // pass (lazily, on the first PV that reaches this guard at all) and
 // memoizes only which localPaths it contains -- never a usage value. A
 // path ABSENT from that membership set answers (0, false) immediately,
-// with no further I/O: absence is exactly what the guard already treats
-// as "reject" regardless of freshness (no project ID has ever been
-// associated with the path, so a live re-read could never find it
-// either), which is what makes reusing this answer across every
-// brownfield PV in the pass safe. A path PRESENT in the report still
+// with no further I/O: an absent row never approves anything, the guard
+// then measures the directory instead, which is what makes reusing this
+// answer across every PV in the pass safe. A path PRESENT in the report still
 // falls through to its own live currentUsageBytes call -- a real shrink
 // candidate's approval depends on a value that can change from one PV to
 // the next, so presence is never served from cache. A memoized fetch

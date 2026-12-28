@@ -728,7 +728,8 @@ decrease.
 
 **A directory with no project is measured (#306).** The startup snapshot
 is never refreshed, so on its own it kept refusing a directory that had been
-removed and created again. When the claim is suspected brownfield and the
+removed and created again. When the claim is suspected brownfield, or the
+request is a shrink (of any limit, the agent's own included, #320), and the
 report was read but has no row for the path, the agent walks the directory
 now, without holding `a.mu`, runs the attempt again and decides on what it
 measured: at or below the enforced limit it applies, and the measured usage
