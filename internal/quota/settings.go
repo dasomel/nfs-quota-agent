@@ -62,14 +62,21 @@ func AgentSettingsPath(stateDir string) string {
 // replaced nor removed.
 var ErrStaleSettings = errors.New("an earlier record remains, delete it")
 
+// removeSettingsForTest is os.Remove outside tests.
+var removeSettingsForTest = os.Remove
+
 // WriteAgentSettings records s, its paths cleaned, under stateDir. On an error
 // no record is left, unless it wraps ErrStaleSettings.
 func WriteAgentSettings(stateDir string, s AgentSettings) error {
 	path := AgentSettingsPath(stateDir)
 	err := writeAgentSettings(path, s)
 	if err != nil {
-		if rmErr := os.Remove(path); rmErr != nil && !absent(rmErr) {
-			return errors.Join(err, fmt.Errorf("%w: %w", ErrStaleSettings, rmErr))
+		if rmErr := removeSettingsForTest(path); rmErr != nil && !absent(rmErr) {
+			// A read-only file system gives EROFS for a file that is not
+			// there as well.
+			if _, statErr := os.Lstat(path); statErr == nil {
+				return errors.Join(err, fmt.Errorf("%w: %w", ErrStaleSettings, rmErr))
+			}
 		}
 	}
 	return err

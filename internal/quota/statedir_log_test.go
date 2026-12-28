@@ -1,6 +1,7 @@
 package quota
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -156,4 +157,25 @@ func TestBackupMadeByTheRetryIsRetired(t *testing.T) {
 		t.Fatalf("backup attempts = %d, want 2", calls)
 	}
 	wantState(t, projects, state, "2:/b\n", "-", goodProjects)
+}
+
+// A read-only file system refuses the unlink of a file that is not there, too;
+// only a record that exists may be called stale.
+func TestStaleSettingsOnlyWhereARecordIs(t *testing.T) {
+	for name, present := range map[string]bool{"no record": false, "record": true} {
+		t.Run(name, func(t *testing.T) {
+			state := t.TempDir()
+			if present {
+				writeString(t, AgentSettingsPath(state), "{}")
+			}
+			prev := removeSettingsForTest
+			t.Cleanup(func() { removeSettingsForTest = prev })
+			removeSettingsForTest = func(string) error { return syscall.EROFS }
+			// A relative server path cannot be recorded.
+			err := WriteAgentSettings(state, AgentSettings{NFSBasePath: "/data", NFSServerPath: "exports", ProvisionerName: "p"})
+			if err == nil || errors.Is(err, ErrStaleSettings) != present {
+				t.Errorf("err = %v", err)
+			}
+		})
+	}
 }
