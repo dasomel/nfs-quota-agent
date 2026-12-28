@@ -98,12 +98,12 @@ type Entry struct {
 	// reading new_quota_bytes as "what was asked for". See EnforcedQuota
 	// for what the filesystem actually enforces.
 	NewQuota int64 `json:"new_quota_bytes,omitempty"`
-	// EnforcedQuota is quota.ExpectedEnforcedBytes(FSType, requested size)
+	// EnforcedQuota is quota.ExpectedEnforcedBytes of the requested size
 	// -- the value the apply INTENDED to enforce, the same one written to
 	// the nfs.io/enforced-limit-bytes annotation on a successful CREATE/
-	// UPDATE. XFS/ext4 floor to whole KB, so this can differ from NewQuota
-	// whenever the requested size isn't already a 1024-byte multiple; for
-	// btrfs it always equals NewQuota.
+	// UPDATE. XFS/ext4 are given whole KB and XFS rounds up to filesystem
+	// blocks, so this can differ from NewQuota, in either direction on XFS;
+	// for btrfs it always equals NewQuota.
 	//
 	// On a failed CREATE/UPDATE (Success=false) this is omitted/zero:
 	// nothing was enforced to record. On a VERIFY_FAILED entry, though, it

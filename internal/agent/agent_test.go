@@ -665,7 +665,7 @@ func TestEnsureQuota_XFS_VerifyUsesSingleProjectReadBack(t *testing.T) {
 	}
 
 	// verifyQuotaOnDisk directly with nonexistent mapping files
-	if _, err := a.verifyQuotaOnDisk(localPath, projectID, 1024*1024*1024); err != nil {
+	if _, err := a.verifyQuotaOnDisk(localPath, projectID, 1024*1024*1024, 1024*1024*1024); err != nil {
 		t.Fatalf("verifyQuotaOnDisk should not depend on projects/projid files, but failed with: %v", err)
 	}
 }
@@ -1588,9 +1588,9 @@ func TestEnsureQuota_AllowsGrowThatDoesNotFullyClearOverQuota(t *testing.T) {
 	if err := a.ensureQuota(ctx, pv, 120_000); err != nil {
 		t.Fatalf("expected a grow that doesn't fully clear an existing over-quota condition to succeed, got %v", err)
 	}
-	// 120,000 bytes floors to 117*1024 = 119,808 for XFS (#90(c)).
-	if got := a.appliedQuotas[localPath].enforcedBytes; got != 119_808 {
-		t.Fatalf("appliedQuotas after grow = %d, want 119808", got)
+	// 120,000 bytes is sent as 117 KiB, which XFS holds as 30 blocks of 4 KiB.
+	if got := a.appliedQuotas[localPath].enforcedBytes; got != 122_880 {
+		t.Fatalf("appliedQuotas after grow = %d, want 122880", got)
 	}
 }
 
@@ -1819,8 +1819,8 @@ func TestEnsureQuota_RejectsShrinkWhenUsageReportFails(t *testing.T) {
 // -- unlike an earlier version of this test named for "not misclassified as
 // a shrink" -- is honest that it exercises the cache short-circuit at the
 // top of ensureQuota (`existingQuota == enforcedBytes` -> return early), not
-// the shrink guard: 1,000,000,000 and 1,000,000,200 both floor to the same
-// 999,999,488-byte XFS enforced value, so the second call's enforcedBytes
+// the shrink guard: 1,000,000,000 and 1,000,000,200 both give the same
+// 1,000,001,536-byte XFS enforced value, so the second call's enforcedBytes
 // exactly matches the cached appliedQuotas entry and ensureQuota returns
 // before ever reaching isShrink/suspectBrownfield. Before the fix,
 // appliedQuotas stored the raw 1,000,000,000 request instead of the
@@ -1840,8 +1840,8 @@ func TestEnsureQuota_SubKBRequestWithinSameKBBucketIsNoOp(t *testing.T) {
 		t.Fatalf("initial ensureQuota: %v", err)
 	}
 	localPath := a.nfsPathToLocal("/exports/pvc-1")
-	if got := a.appliedQuotas[localPath].enforcedBytes; got != 999_999_488 {
-		t.Fatalf("appliedQuotas after initial apply = %d, want 999999488", got)
+	if got := a.appliedQuotas[localPath].enforcedBytes; got != 1_000_001_536 {
+		t.Fatalf("appliedQuotas after initial apply = %d, want 1000001536", got)
 	}
 
 	callsBefore := len(runner.calls)
@@ -1862,8 +1862,8 @@ func TestEnsureQuota_SubKBRequestWithinSameKBBucketIsNoOp(t *testing.T) {
 	if got := len(runner.calls) - callsBefore; got != 0 {
 		t.Fatalf("runner calls for the no-op = %d, want 0 (short-circuit, no guard, no apply)", got)
 	}
-	if got := a.appliedQuotas[localPath].enforcedBytes; got != 999_999_488 {
-		t.Fatalf("appliedQuotas after no-op = %d, want unchanged 999999488", got)
+	if got := a.appliedQuotas[localPath].enforcedBytes; got != 1_000_001_536 {
+		t.Fatalf("appliedQuotas after no-op = %d, want unchanged 1000001536", got)
 	}
 
 	updated, getErr := client.CoreV1().PersistentVolumes().Get(ctx, pv.Name, metav1.GetOptions{})
@@ -1877,8 +1877,8 @@ func TestEnsureQuota_SubKBRequestWithinSameKBBucketIsNoOp(t *testing.T) {
 
 // TestEnsureQuota_SubKBDeltaAcrossKBBoundaryReachesShrinkGuard is
 // TestEnsureQuota_SubKBRequestWithinSameKBBucketIsNoOp's companion: a sub-KB
-// raw delta that crosses a KB bucket boundary produces a real, if tiny
-// (exactly 1,024 bytes), decrease in the enforced value -- unlike the
+// raw delta that crosses a KB boundary at the end of a 4 KiB block produces a
+// real, if small (one block), decrease in the enforced value -- unlike the
 // same-bucket case, enforcedBytes here does NOT match the cached
 // appliedQuotas entry, so ensureQuota's cache short-circuit does not fire
 // and the request actually reaches isShrink/the live usage read. This
@@ -1891,32 +1891,32 @@ func TestEnsureQuota_SubKBDeltaAcrossKBBoundaryReachesShrinkGuard(t *testing.T) 
 	a.fsType = quota.FSTypeXFS
 	ctx := context.Background()
 
-	// 1,000,000,600 floors to 976563*1024 = 1,000,000,512.
-	if err := a.ensureQuota(ctx, pv, 1_000_000_600); err != nil {
+	// 1,000,002,600 is sent as 976565 KiB, held as 244142 blocks = 1,000,005,632.
+	if err := a.ensureQuota(ctx, pv, 1_000_002_600); err != nil {
 		t.Fatalf("initial ensureQuota: %v", err)
 	}
 	localPath := a.nfsPathToLocal("/exports/pvc-1")
-	if got := a.appliedQuotas[localPath].enforcedBytes; got != 1_000_000_512 {
-		t.Fatalf("appliedQuotas after initial apply = %d, want 1000000512", got)
+	if got := a.appliedQuotas[localPath].enforcedBytes; got != 1_000_005_632 {
+		t.Fatalf("appliedQuotas after initial apply = %d, want 1000005632", got)
 	}
 
-	// Usage sits exactly at the old 1,000,000,512-byte enforced limit --
+	// Usage sits exactly at the old 1,000,005,632-byte enforced limit --
 	// legitimate under the current quota, not yet over it.
-	state.setUsedBytes(1_000_000_512)
+	state.setUsedBytes(1_000_005_632)
 
-	// 1,000,000,500 is only 100 bytes less than 1,000,000,600 (sub-KB), but
-	// floors to 976562*1024 = 999,999,488 -- one whole KB bucket below the
-	// cached 1,000,000,512, so this is a real (if minimal) enforced shrink
+	// 1,000,002,500 is only 100 bytes less than 1,000,002,600 (sub-KB), but is
+	// sent as 976564 KiB = 244141 blocks = 1,000,001,536, one block below the
+	// cached 1,000,005,632, so this is a real (if minimal) enforced shrink
 	// and must reach the guard, not the short-circuit.
-	err := a.ensureQuota(ctx, pv, 1_000_000_500)
+	err := a.ensureQuota(ctx, pv, 1_000_002_500)
 	if err == nil {
-		t.Fatalf("expected the guard to reject: usage (1,000,000,512) exceeds the new 999,999,488-byte enforced limit")
+		t.Fatalf("expected the guard to reject: usage (1,000,005,632) exceeds the new 1,000,001,536-byte enforced limit")
 	}
 	if !errors.Is(err, errUnsafeShrink) {
 		t.Fatalf("expected errUnsafeShrink, got %v", err)
 	}
-	if got := a.appliedQuotas[localPath].enforcedBytes; got != 1_000_000_512 {
-		t.Fatalf("appliedQuotas after refused shrink = %d, want unchanged 1000000512", got)
+	if got := a.appliedQuotas[localPath].enforcedBytes; got != 1_000_005_632 {
+		t.Fatalf("appliedQuotas after refused shrink = %d, want unchanged 1000005632", got)
 	}
 
 	updated, getErr := client.CoreV1().PersistentVolumes().Get(ctx, pv.Name, metav1.GetOptions{})
@@ -2435,7 +2435,7 @@ func TestSyncAllQuotas_PresentPathStillGetsLiveUsageRead(t *testing.T) {
 	// The shrink must have been rejected against the LIVE value
 	// (1,500,000), not silently allowed through -- appliedQuotas must
 	// still hold the original quota, unchanged.
-	wantEnforced := uint64(quota.ExpectedEnforcedBytes(quota.FSTypeXFS, 2_000_000))
+	wantEnforced := uint64(quota.ExpectedEnforcedBytes(quota.FSTypeXFS, 2_000_000, testBlockSize))
 	if got := uint64(a.appliedQuotas[shrinkPath].enforcedBytes); got != wantEnforced {
 		t.Fatalf("appliedQuotas[pv-shrink] = %d, want unchanged %d (rejected shrink must not overwrite the prior quota)", got, wantEnforced)
 	}

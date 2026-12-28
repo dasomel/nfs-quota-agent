@@ -99,6 +99,16 @@ type xfsQuotaState struct {
 	usedBytes int64
 }
 
+// testBlockSize is the XFS block size every agent test runs on (TestMain).
+const testBlockSize = 4096
+
+// TestMain keeps the block size from depending on the filesystem of the
+// machine's temp directory.
+func TestMain(m *testing.M) {
+	quota.SetBlockSizeReaderForTesting(func(string) (int64, error) { return testBlockSize, nil })
+	os.Exit(m.Run())
+}
+
 // setUsedBytes sets the value the report handler below reports as "Used"
 // for every project it knows about.
 func (s *xfsQuotaState) setUsedBytes(bytes int64) {
@@ -119,7 +129,8 @@ func (s *xfsQuotaState) handle(cmd string) (out []byte, ok bool) {
 		for _, f := range fields[2:] {
 			if strings.HasPrefix(f, "bhard=") {
 				if kb, err := strconv.ParseInt(strings.TrimSuffix(strings.TrimPrefix(f, "bhard="), "k"), 10, 64); err == nil {
-					bhardBytes = kb * 1024
+					// The kernel holds whole blocks (XFS_B_TO_FSB).
+					bhardBytes = (kb*1024 + testBlockSize - 1) / testBlockSize * testBlockSize
 				}
 			} else {
 				projectID = f

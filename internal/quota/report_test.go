@@ -358,27 +358,65 @@ func TestGetExt4QuotaReport_ResolvesNameKeyedRow(t *testing.T) {
 	}
 }
 
+// Expected values come from measurements on XFS with 4 KiB blocks (#374:
+// 2000000 is held as 2002944, 1200000 as 1200128) and from the kernel rule:
+// the KiB sent, rounded up to whole filesystem blocks (XFS_B_TO_FSB).
 func TestExpectedEnforcedBytes(t *testing.T) {
-	tests := []struct {
-		name      string
-		fsType    string
-		sizeBytes int64
-		want      int64
+	// want for XFS blocks of 1K, 4K and 64K; ext4 ignores the block size.
+	sizes := []struct {
+		name                 string
+		sizeBytes            int64
+		ext4                 int64
+		xfs1k, xfs4k, xfs64k int64
 	}{
-		{"xfs floors to whole KB", FSTypeXFS, 1000000000, 999999488}, // 1G decimal SI, not a 1024 multiple
-		{"xfs exact KB multiple unchanged", FSTypeXFS, 1073741824, 1073741824},
-		{"xfs sub-1KB request floors to 1KB minimum", FSTypeXFS, 500, 1024},
-		{"ext4 floors to whole KB", FSTypeExt4, 1000000000, 999999488},
-		{"ext4 sub-1KB request floors to 1KB minimum", FSTypeExt4, 1, 1024},
-		{"btrfs uses raw bytes, no rounding", FSTypeBtrfs, 1000000000, 1000000000},
-		{"unknown fsType uses raw bytes", "zfs", 1000000000, 1000000000},
+		{"1G", 1000000000, 999999488, 999999488, 1000001536, 1000013824},
+		{"10G", 10000000000, 10000000000, 10000000000, 10000003072, 10000007168},
+		{"2M", 2000000, 1999872, 1999872, 2002944, 2031616},
+		{"3M", 3000000, 2999296, 2999296, 3002368, 3014656},
+		{"1.2M", 1200000, 1199104, 1199104, 1200128, 1245184},
+		{"below 1 KiB", 500, 1024, 1024, 4096, 65536},
+		{"1Gi", 1073741824, 1073741824, 1073741824, 1073741824, 1073741824},
 	}
-	for _, tc := range tests {
+	for _, tc := range sizes {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := ExpectedEnforcedBytes(tc.fsType, tc.sizeBytes); got != tc.want {
-				t.Errorf("ExpectedEnforcedBytes(%q, %d) = %d, want %d", tc.fsType, tc.sizeBytes, got, tc.want)
+			check := func(fsType string, blockSize, want int64) {
+				if got := ExpectedEnforcedBytes(fsType, tc.sizeBytes, blockSize); got != want {
+					t.Errorf("ExpectedEnforcedBytes(%q, %d, %d) = %d, want %d", fsType, tc.sizeBytes, blockSize, got, want)
+				}
 			}
+			// 512-byte blocks never change a whole KiB.
+			check(FSTypeXFS, 512, tc.ext4)
+			check(FSTypeXFS, 1024, tc.xfs1k)
+			check(FSTypeXFS, 4096, tc.xfs4k)
+			check(FSTypeXFS, 65536, tc.xfs64k)
+			check(FSTypeExt4, 65536, tc.ext4)
+			check(FSTypeExt4, 0, tc.ext4)
+			check(FSTypeBtrfs, 65536, tc.sizeBytes)
+			check("zfs", 0, tc.sizeBytes)
 		})
+	}
+}
+
+func TestBlockSize(t *testing.T) {
+	// The real statfs, on whatever holds the temp directory.
+	if size, err := BlockSize(t.TempDir()); err != nil || size < 512 || size&(size-1) != 0 {
+		t.Errorf("BlockSize(temp dir) = %d, %v, want a power of two of at least 512", size, err)
+	}
+	if _, err := BlockSize(filepath.Join(t.TempDir(), "missing")); err == nil {
+		t.Error("BlockSize of a missing path succeeded")
+	}
+	for _, reported := range []int64{0, -1} {
+		restore := SetBlockSizeReaderForTesting(func(string) (int64, error) { return reported, nil })
+		if size, err := BlockSize("/data"); err == nil {
+			t.Errorf("BlockSize with statfs reporting %d = %d, want an error", reported, size)
+		}
+		restore()
+	}
+	// A failed statfs is an error whatever size comes with it.
+	failed := errors.New("input/output error")
+	t.Cleanup(SetBlockSizeReaderForTesting(func(string) (int64, error) { return 4096, failed }))
+	if size, err := BlockSize("/data"); !errors.Is(err, failed) {
+		t.Errorf("BlockSize with a failing statfs = %d, %v, want its error", size, err)
 	}
 }
 
@@ -644,9 +682,10 @@ func TestParseXFSProjectHardLimitOutput(t *testing.T) {
 
 	t.Run("unit edge - non-1024-multiple via ExpectedEnforcedBytes", func(t *testing.T) {
 		// Decimal SI size: 1,000,000 bytes (not a 1024 multiple).
-		// ExpectedEnforcedBytes floors 1000000 / 1024 = 976 KB -> 999424 bytes.
+		// ExpectedEnforcedBytes floors 1000000 / 1024 = 976 KB -> 999424 bytes,
+		// which is 244 blocks of 4 KiB.
 		requestedBytes := int64(1_000_000)
-		expectedEnforced := uint64(ExpectedEnforcedBytes(FSTypeXFS, requestedBytes))
+		expectedEnforced := uint64(ExpectedEnforcedBytes(FSTypeXFS, requestedBytes, 4096))
 		if expectedEnforced != 999424 {
 			t.Fatalf("ExpectedEnforcedBytes(XFS, %d) = %d, want 999424", requestedBytes, expectedEnforced)
 		}

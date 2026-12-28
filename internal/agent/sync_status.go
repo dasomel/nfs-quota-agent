@@ -40,7 +40,7 @@ import (
 func addSyncOutcome(c *status.PVStatusCounts, err error, missing bool, annotated string) {
 	switch {
 	case errors.Is(err, ErrHAStandby):
-	case errors.Is(err, errOverlapUnknown),
+	case errors.Is(err, errOverlapUnknown), errors.Is(err, errBlockSizeUnknown),
 		errors.Is(err, errNotMeasuredYet) && annotated != QuotaStatusApplied && annotated != QuotaStatusFailed:
 		c.Pending++
 	case err != nil:

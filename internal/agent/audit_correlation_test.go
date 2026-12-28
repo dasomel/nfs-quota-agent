@@ -188,7 +188,7 @@ func TestEnsureQuota_EnforcedQuotaBytes_XFS(t *testing.T) {
 	if len(entries) != 1 {
 		t.Fatalf("expected 1 audit entry, got %d", len(entries))
 	}
-	wantEnforced := quota.ExpectedEnforcedBytes(quota.FSTypeXFS, nonAlignedSizeBytes)
+	wantEnforced := quota.ExpectedEnforcedBytes(quota.FSTypeXFS, nonAlignedSizeBytes, testBlockSize)
 	if entries[0].NewQuota != nonAlignedSizeBytes {
 		t.Fatalf("NewQuota = %d, want the raw requested %d", entries[0].NewQuota, nonAlignedSizeBytes)
 	}
@@ -229,7 +229,7 @@ func TestEnsureQuota_EnforcedQuotaBytes_Ext4(t *testing.T) {
 	if len(entries) != 1 {
 		t.Fatalf("expected 1 audit entry, got %d", len(entries))
 	}
-	wantEnforced := quota.ExpectedEnforcedBytes(quota.FSTypeExt4, nonAlignedSizeBytes)
+	wantEnforced := quota.ExpectedEnforcedBytes(quota.FSTypeExt4, nonAlignedSizeBytes, testBlockSize)
 	if entries[0].EnforcedQuota != wantEnforced {
 		t.Fatalf("EnforcedQuota = %d, want %d (ExpectedEnforcedBytes)", entries[0].EnforcedQuota, wantEnforced)
 	}
@@ -294,7 +294,7 @@ func TestEnsureQuota_EnforcedQuotaBytes_Btrfs(t *testing.T) {
 	if len(entries) != 1 {
 		t.Fatalf("expected 1 audit entry, got %d", len(entries))
 	}
-	wantEnforced := quota.ExpectedEnforcedBytes(quota.FSTypeBtrfs, nonAlignedSizeBytes)
+	wantEnforced := quota.ExpectedEnforcedBytes(quota.FSTypeBtrfs, nonAlignedSizeBytes, testBlockSize)
 	if wantEnforced != nonAlignedSizeBytes {
 		t.Fatalf("test fixture bug: ExpectedEnforcedBytes floored a btrfs value (%d != %d); btrfs must not floor", wantEnforced, nonAlignedSizeBytes)
 	}
