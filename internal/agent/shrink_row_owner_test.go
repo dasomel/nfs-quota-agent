@@ -778,3 +778,44 @@ func TestUnknownPolicyWithAnotherProjectsLimit(t *testing.T) {
 		})
 	}
 }
+
+// The row of another project that has no limit does not show that the
+// directory has none: its own may be below the capacity.
+func TestUnknownPolicyWithAnotherProjectWithoutLimit(t *testing.T) {
+	for name, c := range map[string]struct {
+		change   func(t *testing.T, f *ownerFixture)
+		withheld bool
+	}{
+		"own tag, stale row": {func(*testing.T, *ownerFixture) {}, true},
+		"own tag, no line":   {func(t *testing.T, f *ownerFixture) { f.write(t, f.a.projectsFile, "") }, true},
+		"untagged":           {func(_ *testing.T, f *ownerFixture) { delete(f.tags, f.paths[0]) }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+				f.applied(t, 2_000_000)
+				f.restoreOlder(t, 1500)
+				var err error
+				if f.a.fsType == quota.FSTypeXFS {
+					_, err = f.runner.Run("xfs_quota", "-x", "-c", "limit -p bhard=0k "+f.stale, "/")
+				} else {
+					_, err = f.runner.Run("setquota", "-P", f.stale, "0", "0", "0", "0", "/")
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.restart(t, 0)
+				c.change(t, f)
+				setCapacity(t, f.a, "pv-0", 4_000_000)
+				applies := f.applies()
+				_, err = f.a.ensureQuotaMutatedWith(context.Background(), f.pv(t, "pv-0"), 0,
+					&passUsageSnapshot{}, &policyAttempt{unknown: true})
+				if got := errors.Is(err, errPolicyUnavailable); got != c.withheld {
+					t.Fatalf("withheld = %v, want %v: %v, limits %q", got, c.withheld, err, f.limitArgs(applies))
+				}
+				if c.withheld && f.applies() != applies {
+					t.Fatalf("limits set: %q", f.limitArgs(applies))
+				}
+			})
+		})
+	}
+}

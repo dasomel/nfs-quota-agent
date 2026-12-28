@@ -2063,19 +2063,22 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 			if !ok {
 				return false, withhold()
 			}
-			// D21 (#371): the report's limit may be that of another project
-			// the projects file gives the path, and applying it again is
-			// checked by nothing. A directory without a readable ID keeps
-			// working. Cost: one ioctl; such a volume stays failed and keeps
-			// its limit. Escape hatch: repair the projects file.
-			if limit > 0 && a.fsType != quota.FSTypeBtrfs {
+			// D21 (#371): the report's limit, or that it has none, may be
+			// that of another project the projects file gives the path, and
+			// applying is checked by nothing. Only a limit this process
+			// remembers needs no report. A directory without a readable ID
+			// keeps working. Cost: one ioctl; such a volume stays failed and
+			// keeps its limit, as does a new one that inherited an ID from a
+			// tagged parent. Escape hatch: repair the projects file.
+			remembered := limit == 0 && own && entry.reapply
+			if !remembered && a.fsType != quota.FSTypeBtrfs {
 				ids, tag, fileErr, tagErr := a.rowOwner(localPath)
 				if fileErr != nil || (tagErr == nil && tag != 0 && !slices.Equal(ids, []uint32{tag})) {
 					return false, withhold()
 				}
 			}
 			// Gone from disk, but this process knows what it was.
-			if limit == 0 && own && entry.reapply {
+			if remembered {
 				limit = entry.enforcedBytes
 			}
 			unproven = true

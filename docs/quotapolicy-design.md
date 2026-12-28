@@ -739,7 +739,8 @@ takeover of stale mappings asks the same before it trusts a row, and otherwise
 measures the claimed directory through the same walk, without `a.mu` and with
 the same budget and refusal cache; another path of the old mapping that still
 exists without a row of its own refuses the takeover. Under an unknown policy
-the report's limit is applied again only if the directory carries no other ID.
+the report's limit is applied again, or the capacity where it shows none, only
+if the directory carries no other ID.
 A grow or an unchanged size is applied without looking at the data.
 
 **A directory with no project is measured (#306).** The startup snapshot
