@@ -548,7 +548,7 @@ for (let i = 0; i < 2; i++) { // a later refresh neither loses nor doubles it
 }
 assert.ok(document.activeElement && document.activeElement !== document.body);
 exportQuotasCSV();
-assert.ok(/\none,\/x\/one,pv-one,claim-one,team-a,-,-,-,No quota,failed,as of /.test(csv), csv);
+assert.ok(/\none,\/x\/one,pv-one,claim-one,team-a,-,-,-,Failed,failed,as of /.test(csv), csv);
 
 // A directory that goes with a volume that had not failed stays gone.
 api['/api/quotas'] = emptyUnread;
@@ -695,7 +695,7 @@ assert.ok(lost.includes('as of'), lost);
 assert.ok(/^1 \(as of/.test(text('failedCount')), text('failedCount'));
 assert.deepStrictEqual([text('exceededCount'), text('warningCount')], ['0', '0']);
 exportQuotasCSV();
-assert.ok(/\none,\/x\/one,pv-one,claim-one,team-a,-,-,-,No quota,failed,as of /.test(csv), csv);
+assert.ok(/\none,\/x\/one,pv-one,claim-one,team-a,-,-,-,Failed,failed,as of /.test(csv), csv);
 `)
 }
 

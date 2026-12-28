@@ -160,3 +160,15 @@ func TestJSONSaysUnknown(t *testing.T) {
 		}
 	}
 }
+
+// A tool's colour codes and carriage returns do not reach the cause text.
+func TestLimitsErrorDetailHasNoControlCharacters(t *testing.T) {
+	e := &LimitsError{Cause: CauseReport, Err: errors.New("\x1b[31mred\x1b[0m\rover\tthere\x00\x7f\r\nsecond line")}
+	if got, want := e.Detail(), "[31mred[0mover there"; got != want {
+		t.Errorf("Detail() = %q, want %q", got, want)
+	}
+	e.Err = errors.New(strings.Repeat("\x1b", maxDetail) + strings.Repeat("a", maxDetail))
+	if got := e.Detail(); got != strings.Repeat("a", maxDetail) {
+		t.Errorf("the limit counts dropped characters: %q", got)
+	}
+}

@@ -3223,7 +3223,7 @@
                 usedText(q),
                 q.limitKnown === false ? translations[currentLang].unknownValue : q.quota > 0 ? q.quotaStr : '-',
                 q.limitKnown === false ? translations[currentLang].unknownValue : q.quota > 0 ? q.usedPct.toFixed(1) + '%' : '-',
-                formatStatus(q.limitKnown === false ? rowState(q) : q.status),
+                formatStatus(rowState(q)),
                 pvText(q, q.quotaStatus),
                 ...(pvUnread ? [q.pvAsOf ? kept : translations[currentLang].unknownValue] : [])
             ]);

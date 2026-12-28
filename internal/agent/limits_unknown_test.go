@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -42,12 +43,14 @@ func TestHistorySkipsASampleWithoutLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.historyStore = store
+	logs := captureLog(t)
 	points := func() int {
 		return len(store.Query(filepath.Join(base, "pv"), time.Time{}, time.Now().Add(time.Hour)))
 	}
 	a.recordHistory()
 	fail = true
 	a.recordHistory() // report command failed
+	a.recordHistory() // and again
 	fail = false
 	if err := os.Mkdir(a.projidFile, 0o750); err != nil {
 		t.Fatal(err)
@@ -62,6 +65,18 @@ func TestHistorySkipsASampleWithoutLimits(t *testing.T) {
 	a.recordHistory()
 	if got := points(); got != 2 {
 		t.Errorf("%d samples after recovery, want 2", got)
+	}
+	a.recordHistory()
+	// Said once per change, not on every tick: the two failures above are one.
+	for msg, want := range map[string]int{"Skipping the history sample": 1, "History samples are recorded again": 1} {
+		if got := strings.Count(logs.String(), msg); got != want {
+			t.Errorf("%q logged %d times, want %d:\n%s", msg, got, want, logs)
+		}
+	}
+	fail = true
+	a.recordHistory()
+	if got := strings.Count(logs.String(), "Skipping the history sample"); got != 2 {
+		t.Errorf("a new outage was logged %d times in all, want 2", got)
 	}
 }
 

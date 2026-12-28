@@ -226,7 +226,7 @@ func (c *Collector) usageMetrics() string {
 			}
 		}
 
-		sb.WriteString("# HELP nfs_quota_directories_total Total number of directories with quotas\n")
+		sb.WriteString("# HELP nfs_quota_directories_total Total number of directories\n")
 		sb.WriteString("# TYPE nfs_quota_directories_total gauge\n")
 		fmt.Fprintf(&sb, "nfs_quota_directories_total %d\n\n", totalDirs)
 
