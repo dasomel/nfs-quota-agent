@@ -2314,11 +2314,22 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	// currentEnforced == 0 is the actual brownfield condition: no quota has
 	// ever been recorded for this claim at all, in this process or on disk.
 	isShrink := currentEnforced > 0 && uint64(enforcedBytes) < currentEnforced
-	// With noneInForce a known limit is not in force either, so the usage
-	// seen at start-up still has the data looked at: a repaired projects file
-	// leaves no takeover to do it. Stricter than with a readable policy,
-	// which takes a stale limit for one in force.
-	suspectBrownfield := (currentEnforced == 0 || noneInForce) && a.priorUsageFromDisk[localPath] > uint64(enforcedBytes)
+	// Under an unknown policy the live report was just read: unless its limit
+	// is applied again, none is in force, whatever is known from earlier. The
+	// usage seen at start-up still has the data looked at then. Stricter than
+	// with a readable policy, which takes a known limit for one in force.
+	nothingInForce := currentEnforced == 0 || unproven && !reassert
+	// A refusal has it looked at too: the data did not fit this directory when
+	// it was last measured, for whichever PV, and what start-up knew may be
+	// older than the data. Without it, repairing the mapping that led to the
+	// refusal would have the size applied unseen. A limit this PV's own entry
+	// holds is in force and stays as it is. An approving walk forgets the
+	// refusal. Cost: a directory no walk can finish stays refused. Escape
+	// hatch: restart the agent once the mapping is repaired.
+	last, refused := a.usageRefusals[localPath]
+	refused = refused && last.sameSubject(last.uid, localPath) &&
+		(nothingInForce || a.appliedQuotas[localPath].pvName != pv.Name)
+	suspectBrownfield := nothingInForce && a.priorUsageFromDisk[localPath] > uint64(enforcedBytes) || refused
 	// D4 (#318, #377): a limit this PV's entry does not hold (the start-up
 	// snapshot, or an entry naming a deleted or Released PV) may outlive its
 	// mapping, and a report without a row can then never confirm it: measure
@@ -2333,7 +2344,8 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	// size on one directory stay refused. Escape hatch: restart the agent, or
 	// delete or re-point one of the two PVs.
 	unownedShrink := isShrink && a.appliedQuotas[localPath].pvName != pv.Name && !others.hasOther(localPath, pv.Name)
-	measurable := suspectBrownfield || unownedShrink
+	// Suspicious usage or an old refusal does not lift that either.
+	measurable := unownedShrink || suspectBrownfield && (!isShrink || a.appliedQuotas[localPath].pvName == pv.Name)
 
 	// refuseShrink records a refusal of the shrink guard's kind (also D30 and
 	// D31). details are added to its warning.
@@ -2489,8 +2501,13 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 				priorSource = "measured at " + at.UTC().Format(time.RFC3339)
 			}
 			recorded := fmt.Sprintf("last recorded usage (%s) is %s", priorSource, util.FormatBytes(int64(priorUsage)))
-			if unownedShrink {
+			switch {
+			case unownedShrink:
 				recorded = "last known limit is " + util.FormatBytes(int64(currentEnforced))
+			case refused && last.err != nil:
+				recorded = "last measurement failed"
+			case refused:
+				recorded = "last measurement found " + util.FormatBytes(int64(last.used))
 			}
 			var shrinkErr error
 			switch {
@@ -2533,6 +2550,13 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 			default:
 				shrinkErr = fmt.Errorf("%w: new quota %s (enforced as %s) is below current usage %s for PV %s",
 					errUnsafeShrink, util.FormatBytes(sizeBytes), util.FormatBytes(enforcedBytes), util.FormatBytes(int64(used)), pv.Name)
+			}
+			// After a D30 refusal the next attempts end here: still name the
+			// other ID, which is what an operator has to look at.
+			if refused && a.fsType != quota.FSTypeBtrfs {
+				if tag, tagErr := quota.DirectoryProjectID(localPath); tagErr == nil && tag != 0 && !a.isProjectIDOf(pv, localPath, tag) {
+					shrinkErr = fmt.Errorf("%w; the directory carries project ID %d, not the %d of PV %s", shrinkErr, tag, projectID, pv.Name)
+				}
 			}
 			// Refused over the sharer alone, with data that fits.
 			if owner, ok := a.quotaOwners[pv.Name]; ok && owner.uid == pv.UID && sharer != "" && used <= uint64(enforcedBytes) {

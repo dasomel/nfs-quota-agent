@@ -239,7 +239,7 @@ func TestTakeover_NoUsageRow(t *testing.T) {
 		before := f.mappings(t)
 		f.addPV(t, "pvc-2222", "ns/data", 1)
 		f.sync(t)
-		f.statusOf(t, "pvc-2222", QuotaStatusFailed, v1alpha1.ReasonEnforcementFailed)
+		f.statusOf(t, "pvc-2222", QuotaStatusFailed, v1alpha1.ReasonUnsafeShrinkRejected)
 		if f.mappings(t) != before {
 			t.Errorf("mappings changed")
 		}

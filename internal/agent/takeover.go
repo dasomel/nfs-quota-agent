@@ -145,7 +145,7 @@ func (a *QuotaAgent) retireStaleMapping(ctx context.Context, pv *v1.PersistentVo
 				case errors.Is(m.err, errNotMeasuredYet):
 					return fmt.Errorf("%w: %s is %w", errUnsafeShrink, path, m.err)
 				case m.err != nil:
-					return fmt.Errorf("measure %s: %w", path, m.err)
+					return fmt.Errorf("%w: measure %s: %w", errUnsafeShrink, path, m.err)
 				}
 				used = m.used
 			default:

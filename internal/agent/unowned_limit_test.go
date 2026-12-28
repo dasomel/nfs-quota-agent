@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -375,6 +376,166 @@ func TestRepairBetweenPasses(t *testing.T) {
 	}
 }
 
+// The same without a limit or usage known from start-up: the data came, or the
+// stale line did, after the agent started. The refusal itself shows that the
+// data must be looked at.
+func TestRepairAfterARefusalWithNothingKnownFromStartup(t *testing.T) {
+	for name, c := range map[string]struct {
+		later, capacity uint64
+		want            string
+	}{
+		"data still too large":   {3_000_000, 2_000_000, ""},
+		"data removed":           {500_000, 2_000_000, "=1953"},
+		"grown, still too small": {5_000_000, 4_000_000, ""},
+		"grown enough":           {3_000_000, 4_000_000, "=3906"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			underBothPolicies(t, func(t *testing.T, f *ownerFixture, unknown bool) {
+				recreatedByPV(t, f, 2929, 0)
+				clear(f.a.priorEnforcedFromDisk)
+				data := uint64(3_000_000)
+				walks, clock := f.walking(&data)
+				if limits, err := f.try(t, "pv-0", unknown); !errors.Is(err, errUnsafeShrink) || limits != "" {
+					t.Fatalf("limits %q, err %v", limits, err)
+				}
+				f.write(t, f.a.projectsFile, f.projects)
+				f.write(t, f.a.projidFile, f.projid)
+				data = c.later
+				*clock = clock.Add(remeasureCeiling)
+				setCapacity(t, f.a, "pv-0", int64(c.capacity))
+				limits, err := f.try(t, "pv-0", unknown)
+				if *walks != 2 {
+					t.Errorf("walks = %d, want 2", *walks)
+				}
+				if c.want == "" {
+					if !errors.Is(err, errUnsafeShrink) || limits != "" {
+						t.Fatalf("limits %q, err %v", limits, err)
+					}
+				} else if err != nil || limits != f.own+c.want {
+					t.Fatalf("limits %q, err %v", limits, err)
+				}
+			})
+		})
+	}
+}
+
+// The same where start-up knew a limit below the capacity, which makes the
+// apply look like a grow, and for a PV created again under the name.
+func TestRepairAfterARefusalLooksLikeAGrow(t *testing.T) {
+	for name, newUID := range map[string]bool{"same PV": false, "PV created again": true} {
+		t.Run(name, func(t *testing.T) {
+			underBothPolicies(t, func(t *testing.T, f *ownerFixture, unknown bool) {
+				recreatedByPV(t, f, 976, 0)
+				data := uint64(3_000_000)
+				walks, clock := f.walking(&data)
+				if limits, err := f.try(t, "pv-0", unknown); !errors.Is(err, errUnsafeShrink) || limits != "" {
+					t.Fatalf("limits %q, err %v", limits, err)
+				}
+				f.write(t, f.a.projectsFile, f.projects)
+				f.write(t, f.a.projidFile, f.projid)
+				if newUID {
+					pv := f.pv(t, "pv-0")
+					pv.UID = "another"
+					if _, err := f.client.CoreV1().PersistentVolumes().Update(context.Background(), pv, metav1.UpdateOptions{}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				*clock = clock.Add(remeasureCeiling)
+				limits, err := f.try(t, "pv-0", unknown)
+				if !errors.Is(err, errUnsafeShrink) || limits != "" || *walks != 2 {
+					t.Fatalf("limits %q, walks %d, err %v", limits, *walks, err)
+				}
+				data = 500_000
+				*clock = clock.Add(remeasureCeiling)
+				if limits, err := f.try(t, "pv-0", unknown); err != nil || limits != f.own+"=1953" || *walks != 3 {
+					t.Fatalf("limits %q, walks %d, err %v", limits, *walks, err)
+				}
+			})
+		})
+	}
+}
+
+// Neither usage seen at start-up nor a refusal left from before makes the limit
+// of a living PV one to replace on the strength of a walk.
+func TestLimitOfALivingPVDespiteASuspicion(t *testing.T) {
+	for name, suspect := range map[string]func(t *testing.T, f *ownerFixture){
+		"usage at start-up": func(_ *testing.T, f *ownerFixture) { f.a.priorUsageFromDisk[f.paths[0]] = 1_900_000 },
+		"refused before": func(t *testing.T, f *ownerFixture) {
+			dir, err := os.Lstat(f.paths[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.a.usageRefusals[f.paths[0]] = usageMeasurement{path: f.paths[0], uid: f.pv(t, "pv-0").UID, dir: dir, used: 2900 << 10}
+		},
+	} {
+		for _, recreated := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, recreated=%v", name, recreated), func(t *testing.T) {
+				underBothPolicies(t, func(t *testing.T, f *ownerFixture, unknown bool) {
+					f.applied(t, 2_000_000)
+					f.secondPV(t, 1_000_000)
+					f.write(t, f.a.projectsFile, "9:/elsewhere\n")
+					f.write(t, f.a.projidFile, "x:9\n")
+					f.dropRow(f.own)
+					if recreated {
+						f.recreate(t)
+					}
+					suspect(t, f)
+					data := uint64(100_000)
+					walks, _ := f.walking(&data)
+					tag := f.tags[f.paths[0]]
+					limits, err := f.try(t, "pv-new", unknown)
+					if err == nil || limits != "" || *walks != 0 || f.tags[f.paths[0]] != tag {
+						t.Fatalf("limits %q, walks %d, ID %d (was %d), err %v", limits, *walks, f.tags[f.paths[0]], tag, err)
+					}
+				})
+			})
+		}
+	}
+}
+
+// Another directory at the path is not judged by the old one's refusal.
+func TestRefusalIsOfTheDirectory(t *testing.T) {
+	underBothPolicies(t, func(t *testing.T, f *ownerFixture, unknown bool) {
+		recreatedByPV(t, f, 2929, 0)
+		clear(f.a.priorEnforcedFromDisk)
+		data := uint64(3_000_000)
+		walks, _ := f.walking(&data)
+		if _, err := f.try(t, "pv-0", unknown); !errors.Is(err, errUnsafeShrink) {
+			t.Fatal(err)
+		}
+		f.write(t, f.a.projectsFile, f.projects)
+		f.write(t, f.a.projidFile, f.projid)
+		// Kept aside, so that its inode number is not used again.
+		if err := os.Rename(f.paths[0], f.paths[0]+".old"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(f.paths[0], 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if limits, err := f.try(t, "pv-0", unknown); err != nil || limits != f.own+"=1953" || *walks != 1 {
+			t.Fatalf("limits %q, walks %d, err %v", limits, *walks, err)
+		}
+	})
+}
+
+// A volume above its limit at start-up, whose limit is gone since: under an
+// unknown policy that limit is not in force, so a larger size is no grow.
+func TestUnknownPolicyLimitGoneFromAnOverfullVolume(t *testing.T) {
+	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+		f.used[f.own] = 2900 // the limit is 976
+		f.restart(t, 0)
+		data := uint64(2900 << 10)
+		walks, _ := f.walking(&data)
+		f.removeLimit(t, f.own)
+		f.dropRow(f.own)
+		setCapacity(t, f.a, "pv-0", 2_000_000)
+		limits, err := f.try(t, "pv-0", true)
+		if !errors.Is(err, errUnsafeShrink) || limits != "" || *walks != 1 {
+			t.Fatalf("limits %q, walks %d, err %v", limits, *walks, err)
+		}
+	})
+}
+
 // What the walk is not for: a remembered limit on a full volume, and a grow.
 func TestKnownLimitNeedsNoWalk(t *testing.T) {
 	t.Run("remembered, full", func(t *testing.T) {
@@ -428,4 +589,21 @@ func TestBtrfsLimitOfAnotherEntry(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An old refusal does not stop a grow of a limit this PV's entry holds, even of
+// a volume that stays above it.
+func TestRefusalDoesNotStopAGrowOfTheOwnLimit(t *testing.T) {
+	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+		f.used[f.own] = 2900 // the limit is 976
+		dir, err := os.Lstat(f.paths[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.a.usageRefusals[f.paths[0]] = usageMeasurement{path: f.paths[0], uid: f.pv(t, "pv-0").UID, dir: dir, used: 2900 << 10, at: time.Now()}
+		setCapacity(t, f.a, "pv-0", 2_000_000)
+		if limits, err := f.try(t, "pv-0", false); err != nil || limits != f.own+"=1953" {
+			t.Fatalf("limits %q, err %v", limits, err)
+		}
+	})
 }

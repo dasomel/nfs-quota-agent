@@ -624,11 +624,7 @@ func TestRefusedTakeoverWalksOncePerWindow(t *testing.T) {
 				if *walks != 1 || f.applies() != applies {
 					t.Fatalf("walks = %d, limits %q", *walks, f.limitArgs(applies))
 				}
-				reason := "UnsafeShrinkRejected"
-				if name == "failed" {
-					reason = "EnforcementFailed"
-				}
-				f.wantStatus(t, QuotaStatusFailed, reason)
+				f.wantStatus(t, QuotaStatusFailed, "UnsafeShrinkRejected")
 				now = now.Add(remeasureCeiling)
 				f.sync(t)
 				if *walks != 2 {
