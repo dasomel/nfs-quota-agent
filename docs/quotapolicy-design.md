@@ -791,7 +791,7 @@ limit whatever their names.
 
 A directory with another ID that cannot be walked within the time limit stays
 refused. Check with `du -s` that the data fits, then give the directory the ID
-the error names (`not the <ID> of PV <name>`): `chattr -R +P -p <ID> <dir>` on
+the error names (`not the <ID> of PV <name>`): `chattr +P -p <ID> <dir>` on
 ext4, `xfs_quota -x -c 'project -s -p <dir> <ID>' <mount>` on XFS. The next
 sync applies it.
 

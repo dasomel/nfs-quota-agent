@@ -233,7 +233,7 @@ sudo btrfs qgroup show -re "$MNT"               # btrfs
 
 ```bash
 # NFS 서버 노드에서
-sudo chattr -R +P -p $ID "$DIR"                          # ext4
+sudo chattr +P -p $ID "$DIR"                             # ext4; 하위 항목은 에이전트가 태그합니다
 sudo xfs_quota -x -c "project -s -p $DIR $ID" "$MNT"     # XFS
 ```
 
