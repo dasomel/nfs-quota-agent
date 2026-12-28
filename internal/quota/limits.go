@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -35,6 +36,9 @@ type LimitReport struct {
 	// from ByPath. With both mappings populated, unplaced limits are taken to
 	// be leftovers of deleted projects, which XFS keeps listing.
 	Hidden bool
+	// IDs are the project IDs the projects file gave each path, sorted, in the
+	// read that placed the rows: a later read may answer differently.
+	IDs map[string][]uint32
 }
 
 // GetXFSLimits is one XFS report read as a LimitReport. A mapping file that
@@ -137,5 +141,14 @@ func getLimits(basePath, projectsFile, projidFile, command string, args []string
 
 	unplaced := false
 	limits := parse(output, joinNameToPaths(projids, projectPaths), projectPaths, func() { unplaced = true })
-	return LimitReport{ByPath: limits, Hidden: unplaced && (len(projectPaths) == 0 || len(projids) == 0)}, nil
+	pathIDs := make(map[string][]uint32)
+	for id, path := range projectPaths {
+		if n, err := strconv.ParseUint(id, 10, 32); err == nil {
+			pathIDs[path] = append(pathIDs[path], uint32(n))
+		}
+	}
+	for _, list := range pathIDs {
+		slices.Sort(list)
+	}
+	return LimitReport{ByPath: limits, Hidden: unplaced && (len(projectPaths) == 0 || len(projids) == 0), IDs: pathIDs}, nil
 }

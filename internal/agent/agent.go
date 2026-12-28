@@ -306,7 +306,7 @@ type QuotaAgent struct {
 	policyListTried bool
 	// policyUnavailableWarned holds the PV names already warned that their
 	// policy is unknown. Guarded by mu.
-	policyUnavailableWarned map[string]struct{}
+	policyUnavailableWarned map[string]bool
 
 	// reconcileQueue is the live pvReconcileQueue watchPVsWithBackoff (in
 	// watch.go) creates for the lifetime of the watch loop -- nil before the
@@ -480,7 +480,7 @@ func NewQuotaAgent(client kubernetes.Interface, nfsBasePath, nfsServerPath, prov
 		notEnforcedWarned:               make(map[string]struct{}),
 		unsafePathWarned:                make(map[string]struct{}),
 		overlapWarned:                   make(map[string]struct{}),
-		policyUnavailableWarned:         make(map[string]struct{}),
+		policyUnavailableWarned:         make(map[string]bool),
 		storageClassBindingRejectWarned: make(map[string]struct{}),
 		storageClassBindingRejections:   make(map[string]int64),
 		knownProjectIDs:                 make(map[uint32]string),
@@ -1732,6 +1732,7 @@ type passUsageSnapshot struct {
 	limitsFetched bool
 	limits        map[string]uint64
 	limitsHidden  bool
+	limitIDs      map[string][]uint32 // what that report was placed with
 	limitsErr     error
 
 	// walked is the time this pass has spent walking directories; waiting is
@@ -1767,7 +1768,7 @@ func (a *QuotaAgent) liveLimit(localPath string, snap *passUsageSnapshot) (limit
 			// btrfs reports paths itself; no mapping files.
 			report.ByPath, snap.limitsErr = a.fetchQuotaReport()
 		}
-		snap.limits, snap.limitsHidden = report.ByPath, report.Hidden
+		snap.limits, snap.limitsHidden, snap.limitIDs = report.ByPath, report.Hidden, report.IDs
 	}
 	reported, found := snap.limits[localPath]
 	if snap.limitsErr != nil || (!found && snap.limitsHidden) || reported > math.MaxInt64 {
@@ -2038,14 +2039,24 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	unknown := pa != nil && pa.unknown
 	requested := enforcedBytes
 	var unproven, reassert bool
-	withhold := func() error {
-		if _, warned := a.policyUnavailableWarned[pv.Name]; !warned {
-			a.policyUnavailableWarned[pv.Name] = struct{}{}
-			slog.Warn("Keeping the quota limit: the governing policy is unknown and the limit differs from the PV capacity, or cannot be read",
-				"pv", pv.Name, "path", localPath, "requested", util.FormatBytes(requested), "correlation_id", correlationID)
+	// repair says what is wrong with the projects file, "" if only the policy
+	// stands in the way.
+	withhold := func(repair string) error {
+		cause := errPolicyUnavailable
+		if repair != "" {
+			cause = fmt.Errorf("%w; %s", errPolicyUnavailable, repair)
 		}
-		a.markFailed(ctx, pv, localPath, correlationID, errPolicyUnavailable)
-		return fmt.Errorf("PV %s: %w", pv.Name, errPolicyUnavailable)
+		if saidRepair, warned := a.policyUnavailableWarned[pv.Name]; !warned || (repair != "" && !saidRepair) {
+			a.policyUnavailableWarned[pv.Name] = repair != ""
+			message := "Keeping the quota limit: the governing policy is unknown and the limit differs from the PV capacity, or cannot be read"
+			if repair != "" {
+				message = "Keeping the quota limit: the governing policy is unknown and the projects file needs repair"
+			}
+			slog.Warn(message, "pv", pv.Name, "path", localPath, "requested", util.FormatBytes(requested),
+				"error", cause, "correlation_id", correlationID)
+		}
+		a.markFailed(ctx, pv, localPath, correlationID, cause)
+		return fmt.Errorf("PV %s: %w", pv.Name, cause)
 	}
 	if unknown {
 		entry, exists := a.appliedQuotas[localPath]
@@ -2056,25 +2067,30 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		own := entry.pvName == pv.Name
 		if own && !entry.reapply && entry.enforcedBytes > 0 {
 			if entry.enforcedBytes != enforcedBytes {
-				return false, withhold()
+				return false, withhold("")
 			}
 		} else {
-			limit, ok := a.liveLimit(localPath, snap)
-			if !ok {
-				return false, withhold()
+			report := snap
+			if report == nil {
+				report = &passUsageSnapshot{}
 			}
-			// D21 (#371): the report's limit, or that it has none, may be
-			// that of another project the projects file gives the path, and
-			// applying is checked by nothing. Only a limit this process
-			// remembers needs no report. A directory without a readable ID
-			// keeps working. Cost: one ioctl; such a volume stays failed and
-			// keeps its limit, as does a new one that inherited an ID from a
-			// tagged parent. Escape hatch: repair the projects file.
+			limit, ok := a.liveLimit(localPath, report)
+			if !ok {
+				return false, withhold("")
+			}
+			// D21 (#371, #373): the report's limit, or that it has none, may
+			// be that of another project the projects file gives the path,
+			// and applying is checked by nothing. Judged by the lines the
+			// report was placed with, not by the file as it is now. Only a
+			// limit this process remembers needs no report. Cost: one ioctl;
+			// such a volume stays failed, keeping the limit it has, if any:
+			// new files in a directory without a project ID are under none.
+			// So does a new one that inherited an ID from a tagged parent.
+			// Escape hatch: repair the projects file.
 			remembered := limit == 0 && own && entry.reapply
 			if !remembered && a.fsType != quota.FSTypeBtrfs {
-				ids, tag, fileErr, tagErr := a.rowOwner(localPath)
-				if fileErr != nil || (tagErr == nil && tag != 0 && !slices.Equal(ids, []uint32{tag})) {
-					return false, withhold()
+				if repair := a.foreignLines(pv, localPath, report.limitIDs[localPath]); repair != "" {
+					return false, withhold(repair)
 				}
 			}
 			// Gone from disk, but this process knows what it was.
@@ -2561,7 +2577,7 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		// The limit is in force again but is not what was asked for; the PV
 		// never says applied in between.
 		a.appliedQuotas[localPath] = newEntry
-		return true, withhold()
+		return true, withhold("")
 	}
 	newEntry.statusPending = a.updateQuotaStatus(ctx, pv, QuotaStatusApplied, enforcedBytes, correlationID, policyDecision, "") != nil
 	a.appliedQuotas[localPath] = newEntry
@@ -2680,12 +2696,50 @@ func (a *QuotaAgent) rowNotOfDirectory(localPath string) string {
 	if len(ids) > 1 {
 		advice = repair
 	}
+	return fmt.Sprintf("the quota report row of %s is for project ID %s and %s; %s",
+		localPath, joinProjectIDs(ids, " or "), carries, advice)
+}
+
+// foreignLines says why the lines that give localPath the project ids do not
+// show the report's row to be this volume's (D21), "" if they do. A directory
+// with a project ID wants that ID alone. One without, or whose ID cannot be
+// read, wants no ID but the one an apply for pv would use. Caller holds mu.
+func (a *QuotaAgent) foreignLines(pv *v1.PersistentVolume, localPath string, ids []uint32) string {
+	tag, tagErr := quota.DirectoryProjectID(localPath)
+	var carries string
+	switch {
+	case tagErr == nil && tag != 0:
+		if slices.Equal(ids, []uint32{tag}) {
+			return ""
+		}
+		carries = fmt.Sprintf("carries project ID %d", tag)
+	case len(ids) == 0:
+		return ""
+	default:
+		// 0 when no ID is left to allocate: no volume's line has that.
+		own, _ := a.generateProjectID(a.getProjectName(pv))
+		if slices.Equal(ids, []uint32{own}) {
+			return ""
+		}
+		carries = "carries no project ID"
+		if tagErr != nil {
+			carries = "has a project ID that cannot be read (" + tagErr.Error() + ")"
+		}
+	}
+	// No line at all is possible here only for a directory with an ID.
+	listed := "no project ID"
+	if len(ids) > 0 {
+		listed = "project ID " + joinProjectIDs(ids, " and ")
+	}
+	return fmt.Sprintf("the projects file gives %s %s and the directory %s; repair the projects file", localPath, listed, carries)
+}
+
+func joinProjectIDs(ids []uint32, separator string) string {
 	listed := make([]string, len(ids))
 	for i, id := range ids {
 		listed[i] = strconv.FormatUint(uint64(id), 10)
 	}
-	return fmt.Sprintf("the quota report row of %s is for project ID %s and %s; %s",
-		localPath, strings.Join(listed, " or "), carries, advice)
+	return strings.Join(listed, separator)
 }
 
 // rowOwner is the project IDs the projects file gives localPath, sorted, and
