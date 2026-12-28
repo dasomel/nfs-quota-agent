@@ -2,7 +2,7 @@
   "schemaVersion": "openforge-agent-trace/v1",
   "consistencyMode": "strict",
   "traceId": "nfs-quota-agent-cleanup-agent-settings",
-  "task": "Record the agent's effective settings in the state directory, have cleanup use and check them, and stop counting PVs that are not Bound as contradicting evidence once the record confirms the flags (issue #316 items 6 and 4).",
+  "task": "Record the agent's effective settings in the state directory, have cleanup use and check them, and make the refusal for an applied PV that is not Bound actionable (issue #316 items 6 and 4).",
   "changeContext": {
     "paths": [
       ".agents/evals/traces/2026-12-cleanup-agent-settings.json",
@@ -32,7 +32,7 @@
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "Settings file in internal/quota, written by internal/agent at start and read by internal/cleanup; cleanup guard D12 loosened for non-Bound PVs only with a confirming record; flag handling, help and docs. No argv, validateQuotaArg, ID hashing, unit conversion, read-back, chart privilege, RBAC, mount or managed-PV change. A second commit corrects two warnings in internal/quota (state directory that cannot be written or searched)."
+      "summary": "Settings file in internal/quota, written by internal/agent at start and read by internal/cleanup; cleanup guards D6 and D12 decide as before, D12's message names a way out for a PV that is not Bound; flag handling, help and docs. No argv, validateQuotaArg, ID hashing, unit conversion, read-back, chart privilege, RBAC, mount or managed-PV change. A second commit corrects two warnings in internal/quota (state directory that cannot be written or searched)."
     },
     {
       "id": "e2",
@@ -42,7 +42,7 @@
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "The agent writes agent-settings.json after recovery and before the first quota write; cleanup takes omitted flags from it, refuses differing flags, unreadable records and a live run with neither a record nor --path; D16 skips PVs that are not Bound when the record confirms the flags, and a PV so skipped is no proof of the cluster for D6 either (review of 641409e). Values that are not valid UTF-8 are not recorded, and a stale record that stays is reported as one cleanup may use. Only a backup made by the call is retired, and no unlocked write is announced for a state directory that cannot be searched."
+      "summary": "The agent writes agent-settings.json after recovery and before the first quota write; cleanup takes omitted flags from it, refuses differing flags, unreadable records and a live run with neither a record nor --path; the refusal for a PV that is not Bound says how to clear it by removing its quota-status annotation. A loosening of D12 for such PVs was tried and withdrawn after review, as it was weaker than before. Values that are not valid UTF-8 are not recorded, and a stale record that stays is reported as one cleanup may use. Only a backup made by the call is retired, and no unlocked write is announced for a state directory that cannot be searched."
     },
     {
       "id": "e4",
