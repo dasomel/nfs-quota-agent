@@ -31,6 +31,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -2263,6 +2264,24 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 			used, ok, reportErr = a.usageForGuard(localPath, snap)
 		}
 
+		// D20 (#371): a row is the usage of the project the projects file
+		// gives the path, not of the directory: an older file restored names a
+		// deleted PV's project, and a recreated directory carries none. So
+		// before a row approves, the kernel is asked, after the usage was
+		// read; a row of another project is no row. A swap after this check
+		// and before the apply is not seen. Cost: one ioctl per approval, and
+		// an own limit is refused until the conflict is resolved. Escape
+		// hatch: repair the projects file, or raise the capacity above the
+		// limit in force so that it is applied, and the directory tagged, again.
+		// Not asked by retireStaleMapping's own usage read: a request that is
+		// no shrink to the agent can still be approved there on a stale row.
+		var otherRow string
+		if ok && used <= uint64(enforcedBytes) && a.fsType != quota.FSTypeBtrfs {
+			if otherRow = a.rowNotOfDirectory(localPath); otherRow != "" {
+				used, ok = 0, false
+			}
+		}
+
 		// D1 (#306): the startup snapshot alone refuses a directory that may
 		// since have been removed and created again. When the report was read
 		// and has no row for this path (no project), measure the directory now
@@ -2367,6 +2386,9 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 				// ignorance.
 				shrinkErr = fmt.Errorf("%w: PV %s has no project quota associated with it yet, so its current usage can't be confirmed via a live read -- refusing because the %s at %s, which the requested %s (enforced as %s) would not cover",
 					errUnsafeShrink, pv.Name, recorded, localPath, util.FormatBytes(sizeBytes), util.FormatBytes(enforcedBytes))
+			case otherRow != "":
+				shrinkErr = fmt.Errorf("%w: current usage for PV %s could not be determined: %s; remove the projects file lines that are not this directory's, or raise the capacity above the limit in force so that it is applied and tagged again",
+					errUnsafeShrink, pv.Name, otherRow)
 			case !ok && reportErr == nil:
 				hint := ""
 				if a.appliedQuotas[localPath].pvName == pv.Name && a.fsType != quota.FSTypeBtrfs {
@@ -2413,7 +2435,7 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 					"currentEnforced", util.FormatBytes(int64(currentEnforced)), "requestedQuota", util.FormatBytes(sizeBytes),
 					"usageKnown", ok, "currentUsage", util.FormatBytes(int64(used)),
 					"suspectBrownfield", suspectBrownfield, "priorUsageFromDiskSnapshot", util.FormatBytes(int64(priorUsage)),
-					"usageSource", usageSource, "measureError", measureErr,
+					"usageSource", usageSource, "measureError", measureErr, "rowSetAside", otherRow,
 					"correlation_id", correlationID)
 				// Emitted here, not from recordEnforcement, because this
 				// outcome exists independently of any QuotaPolicy claim -- and
@@ -2638,6 +2660,38 @@ func (a *QuotaAgent) currentUsageBytes(localPath string) (used uint64, ok bool, 
 	}
 	used, ok = usageMap[localPath]
 	return used, ok, nil
+}
+
+// rowNotOfDirectory says why the quota report row of localPath does not count
+// what the directory holds (D20), "" if it does: the directory carries the only
+// project ID the projects file gives the path. With several the report's row
+// may be any of theirs.
+func (a *QuotaAgent) rowNotOfDirectory(localPath string) string {
+	projects, err := quota.ReadProjectsFile(a.projectsFile)
+	if err != nil {
+		return "the projects file cannot be read: " + err.Error()
+	}
+	var ids []string
+	for id, path := range projects {
+		if path == localPath {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	tag, err := quota.DirectoryProjectID(localPath)
+	var carries string
+	switch {
+	case err != nil:
+		carries = "the directory's project ID could not be read (" + err.Error() + ")"
+	case tag == 0:
+		carries = "the directory carries no project ID"
+	case len(ids) == 1 && ids[0] == strconv.FormatUint(uint64(tag), 10):
+		return ""
+	default:
+		carries = fmt.Sprintf("the directory carries project ID %d", tag)
+	}
+	return fmt.Sprintf("the quota report row of %s is for project ID %s and %s",
+		localPath, strings.Join(ids, " or "), carries)
 }
 
 // usageForGuard answers the shrink guard's "what is localPath's current

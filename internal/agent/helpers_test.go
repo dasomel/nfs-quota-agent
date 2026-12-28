@@ -310,7 +310,27 @@ func newTestAgentWithDirs(client *fake.Clientset, base, stateDir string) *QuotaA
 	// /var/lib/nfs-quota-agent; point it at a temp dir instead so tests
 	// never touch that path.
 	a.SetStateDir(stateDir)
+	tagAsMapped(a)
 	return a
+}
+
+// tagAsMapped stands in for the kernel: a directory carries the project ID a's
+// projects file gives it, 0 without a line. The reader stays installed until
+// the next agent or stub replaces it.
+func tagAsMapped(a *QuotaAgent) {
+	quota.SetProjectIDReaderForTesting(func(path string) (uint32, error) {
+		projects, err := quota.ReadProjectsFile(a.projectsFile)
+		if err != nil {
+			return 0, err
+		}
+		for id, mapped := range projects {
+			if mapped == path {
+				tag, err := strconv.ParseUint(id, 10, 32)
+				return uint32(tag), err
+			}
+		}
+		return 0, nil
+	})
 }
 
 // writeEmptyProjectMappings gives tests that deliberately prime an otherwise
