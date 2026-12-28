@@ -216,7 +216,7 @@ func TestForeignDirectoryTooLargeToWalkIsTaggedByHand(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
 				before(t, f)
-				f.tags[f.paths[0]] = foreignID
+				f.foreignTag(t)
 				f.a.usageWalk = func(context.Context, string) (uint64, error) { return 0, context.DeadlineExceeded }
 				setCapacity(t, f.a, "pv-0", 2_000_000)
 				applies := f.applies()
@@ -234,7 +234,8 @@ func TestForeignDirectoryTooLargeToWalkIsTaggedByHand(t *testing.T) {
 }
 
 // A walk that found too much is not overruled by the volume's ID on the
-// directory, nor a failed one by another ID or none.
+// directory, nor a failed one by another ID. A directory left without an ID is
+// under no limit, so it gets one (D52).
 func TestTaggingByHandOverrulesOnlyAFailedWalk(t *testing.T) {
 	for name, c := range map[string]struct {
 		used uint64
@@ -248,13 +249,20 @@ func TestTaggingByHandOverrulesOnlyAFailedWalk(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
 				f.forget(t)
-				f.tags[f.paths[0]] = foreignID
+				f.foreignTag(t)
 				f.a.usageWalk = func(context.Context, string) (uint64, error) { return c.used, c.err }
 				setCapacity(t, f.a, "pv-0", 2_000_000)
 				f.sync(t)
-				applies := f.applies()
 				f.tag(t, f.paths[0], c.tag(f))
+				if id := c.tag(f); id != "0" {
+					f.setLimit(t, id, 8000)
+				}
+				applies := f.applies()
 				f.syncs(t, 3)
+				if c.tag(f) == "0" {
+					f.statusOf(t, "pv-0", QuotaStatusApplied, "")
+					return
+				}
 				if f.applies() != applies {
 					t.Fatalf("limits %q", f.limitArgs(applies))
 				}

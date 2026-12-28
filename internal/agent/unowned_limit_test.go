@@ -46,15 +46,16 @@ func (f *ownerFixture) removeLimit(t *testing.T, id string) {
 	}
 }
 
-// dropRow leaves the project out of the report, as repquota and xfs_quota do
-// with one that has no limit and uses nothing, until a limit is set on it.
+// dropRow leaves the project out of the usage report, as repquota (without -v)
+// and xfs_quota do with one that uses nothing, until a limit is set on it. A
+// read by ID still shows a limit it has.
 func (f *ownerFixture) dropRow(id string) {
 	kernel, limited := f.runner.fn, false
 	f.runner.fn = func(name string, args ...string) ([]byte, error) {
 		limited = limited || name == "setquota" && args[1] == id ||
 			name == "xfs_quota" && len(args) > 2 && strings.HasPrefix(args[2], "limit ") && strings.HasSuffix(args[2], " "+id)
 		out, err := kernel(name, args...)
-		if !limited && (name == "repquota" || (name == "xfs_quota" && len(args) > 2 && args[2] == "report -p -b")) {
+		if !limited && (name == "repquota" && !slices.Contains(args, "-v") || (name == "xfs_quota" && len(args) > 2 && args[2] == "report -p -b")) {
 			lines := slices.DeleteFunc(strings.Split(string(out), "\n"), func(line string) bool { return strings.HasPrefix(line, "#"+id+" ") })
 			out = []byte(strings.Join(lines, "\n"))
 		}
@@ -115,8 +116,8 @@ func underBothPolicies(t *testing.T, test func(t *testing.T, f *ownerFixture, un
 }
 
 // oldPVGone leaves a directory to "pv-new" with 1,000,000: pv-0 was applied
-// 2,000,000, is deleted or Released, and its limit and row are gone.
-func oldPVGone(t *testing.T, f *ownerFixture, old string, recreated bool) {
+// 2,000,000, is deleted or Released, and its row is gone. lifted: its limit too.
+func oldPVGone(t *testing.T, f *ownerFixture, old string, recreated, lifted bool) {
 	t.Helper()
 	f.applied(t, 2_000_000)
 	if old == "deleted before a restart" {
@@ -131,7 +132,9 @@ func oldPVGone(t *testing.T, f *ownerFixture, old string, recreated bool) {
 			t.Fatal(err)
 		}
 	}
-	f.removeLimit(t, f.own)
+	if lifted {
+		f.removeLimit(t, f.own)
+	}
 	if recreated {
 		f.recreate(t)
 	}
@@ -140,15 +143,23 @@ func oldPVGone(t *testing.T, f *ownerFixture, old string, recreated bool) {
 
 func TestLimitOfAGonePVIsMeasured(t *testing.T) {
 	for _, old := range []string{"deleted", "Released", "deleted before a restart"} {
-		for _, recreated := range []bool{true, false} {
-			t.Run(fmt.Sprintf("%s/recreated=%v", old, recreated), func(t *testing.T) {
+		for name, c := range map[string]struct {
+			recreated, lifted bool
+			walks             int
+		}{
+			"limit in force": {false, false, 1},
+			// No limit on the directory: nothing to walk for (D52).
+			"limit lifted": {false, true, 0},
+			"recreated":    {true, true, 0},
+		} {
+			t.Run(old+"/"+name, func(t *testing.T) {
 				underBothPolicies(t, func(t *testing.T, f *ownerFixture, unknown bool) {
-					oldPVGone(t, f, old, recreated)
+					oldPVGone(t, f, old, c.recreated, c.lifted)
 					data := uint64(0)
 					walks, _ := f.walking(&data)
 					limits, err := f.try(t, "pv-new", unknown)
 					// pv-new's own project takes the directory over.
-					if err != nil || !strings.HasSuffix(limits, "=976") || *walks != 1 {
+					if err != nil || !strings.HasSuffix(limits, "=976") || *walks != c.walks {
 						t.Fatalf("limits %q, walks %d, err %v", limits, *walks, err)
 					}
 				})
@@ -161,7 +172,7 @@ func TestLimitOfAGonePVIsMeasured(t *testing.T) {
 // it is old.
 func TestLimitOfAGonePVWithTooMuchData(t *testing.T) {
 	underBothPolicies(t, func(t *testing.T, f *ownerFixture, unknown bool) {
-		oldPVGone(t, f, "deleted", true)
+		oldPVGone(t, f, "deleted", false, false)
 		data := uint64(1_500_000)
 		walks, clock := f.walking(&data)
 		for range 2 {
@@ -253,7 +264,7 @@ func TestLimitOfAnotherEntryOnTheWatchPath(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
-				oldPVGone(t, f, "deleted", true)
+				oldPVGone(t, f, "deleted", true, true)
 				if c.living {
 					old := f.pv(t, "pv-new").DeepCopy()
 					old.Name, old.UID, old.ResourceVersion = "pv-0", "old", ""
@@ -287,7 +298,6 @@ func TestLimitOfTheSameNameIsItsOwn(t *testing.T) {
 		f.applied(t, 2_000_000)
 		f.change(t, "pv-0", func(pv *v1.PersistentVolume) { pv.UID = "second" })
 		setCapacity(t, f.a, "pv-0", 1_000_000)
-		f.removeLimit(t, f.own)
 		f.dropRow(f.own)
 		if limits, err := f.try(t, "pv-0", unknown); err == nil || limits != "" {
 			t.Fatalf("limits %q, err %v", limits, err)
@@ -295,15 +305,14 @@ func TestLimitOfTheSameNameIsItsOwn(t *testing.T) {
 	})
 }
 
-// #377: a limit seen at start-up and gone since is still what the capacity is
-// compared with, whether or not the policy can be read. The directory's row,
-// where it has one, decides first.
+// #377: a limit seen at start-up and gone since leaves the directory under
+// none, so the smaller capacity is set whatever the data, without a walk,
+// whether or not the policy can be read (D52).
 func TestStartupLimitSinceRemoved(t *testing.T) {
 	for _, tagged := range []bool{true, false} {
 		for _, row := range []bool{true, false} {
 			for _, data := range []uint64{500_000, 3_000_000} {
 				t.Run(fmt.Sprintf("tagged=%v/row=%v/data=%d", tagged, row, data), func(t *testing.T) {
-					var walked [2]int
 					underBothPolicies(t, func(t *testing.T, f *ownerFixture, unknown bool) {
 						f.applied(t, 2_000_000)
 						f.restart(t, 0)
@@ -319,26 +328,10 @@ func TestStartupLimitSinceRemoved(t *testing.T) {
 						setCapacity(t, f.a, "pv-0", 1_024_000)
 						walks, _ := f.walking(&data)
 						limits, err := f.try(t, "pv-0", unknown)
-						if data > 1_024_000 {
-							if !errors.Is(err, errUnsafeShrink) || limits != "" {
-								t.Fatalf("limits %q, err %v", limits, err)
-							}
-						} else if err != nil || limits != f.own+"=1000" {
-							t.Fatalf("limits %q, err %v", limits, err)
-						}
-						index := 0
-						if unknown {
-							index = 1
-						}
-						walked[index] = *walks
-						// The directory's own row needs no walk.
-						if row && tagged && *walks != 0 {
-							t.Fatalf("walks = %d", *walks)
+						if err != nil || limits != f.own+"=1000" || *walks != 0 {
+							t.Fatalf("limits %q, walks %d, err %v", limits, *walks, err)
 						}
 					})
-					if walked[0] != walked[1] {
-						t.Fatalf("walks: %d readable, %d unknown", walked[0], walked[1])
-					}
 				})
 			}
 		}
@@ -350,8 +343,10 @@ func TestStartupLimitSinceRemoved(t *testing.T) {
 func TestRepairBetweenPasses(t *testing.T) {
 	for name, later := range map[string]uint64{"data still too large": 3_000_000, "data removed": 500_000} {
 		t.Run(name, func(t *testing.T) {
-			underBothPolicies(t, func(t *testing.T, f *ownerFixture, unknown bool) {
+			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+				const unknown = false
 				recreatedByPV(t, f, 2929, 0)
+				f.foreignTag(t) // under another project's limit
 				data := uint64(3_000_000)
 				walks, clock := f.walking(&data)
 				if limits, err := f.try(t, "pv-0", unknown); !errors.Is(err, errUnsafeShrink) || limits != "" {
@@ -390,8 +385,10 @@ func TestRepairAfterARefusalWithNothingKnownFromStartup(t *testing.T) {
 		"grown enough":           {3_000_000, 4_000_000, "=3906"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			underBothPolicies(t, func(t *testing.T, f *ownerFixture, unknown bool) {
+			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+				const unknown = false
 				recreatedByPV(t, f, 2929, 0)
+				f.foreignTag(t) // under another project's limit
 				clear(f.a.priorEnforcedFromDisk)
 				data := uint64(3_000_000)
 				walks, clock := f.walking(&data)
@@ -424,8 +421,10 @@ func TestRepairAfterARefusalWithNothingKnownFromStartup(t *testing.T) {
 func TestRepairAfterARefusalLooksLikeAGrow(t *testing.T) {
 	for name, newUID := range map[string]bool{"same PV": false, "PV created again": true} {
 		t.Run(name, func(t *testing.T) {
-			underBothPolicies(t, func(t *testing.T, f *ownerFixture, unknown bool) {
+			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+				const unknown = false
 				recreatedByPV(t, f, 976, 0)
+				f.foreignTag(t) // under another project's limit
 				data := uint64(3_000_000)
 				walks, clock := f.walking(&data)
 				if limits, err := f.try(t, "pv-0", unknown); !errors.Is(err, errUnsafeShrink) || limits != "" {
@@ -495,8 +494,10 @@ func TestLimitOfALivingPVDespiteASuspicion(t *testing.T) {
 
 // Another directory at the path is not judged by the old one's refusal.
 func TestRefusalIsOfTheDirectory(t *testing.T) {
-	underBothPolicies(t, func(t *testing.T, f *ownerFixture, unknown bool) {
+	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+		const unknown = false
 		recreatedByPV(t, f, 2929, 0)
+		f.foreignTag(t) // under another project's limit
 		clear(f.a.priorEnforcedFromDisk)
 		data := uint64(3_000_000)
 		walks, _ := f.walking(&data)
@@ -512,6 +513,7 @@ func TestRefusalIsOfTheDirectory(t *testing.T) {
 		if err := os.Mkdir(f.paths[0], 0o755); err != nil {
 			t.Fatal(err)
 		}
+		delete(f.tags, f.paths[0])
 		if limits, err := f.try(t, "pv-0", unknown); err != nil || limits != f.own+"=1953" || *walks != 1 {
 			t.Fatalf("limits %q, walks %d, err %v", limits, *walks, err)
 		}

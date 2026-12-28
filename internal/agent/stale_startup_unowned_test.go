@@ -57,6 +57,7 @@ func newLeftBehind(t *testing.T, fsType string) *leftBehind {
 	a.SetProcessAllNFS(true)
 	writeEmptyProjectMappings(t, a)
 
+	keptTags(t, a, runner)
 	f := &leftBehind{restarted: restarted{a: a, client: client, path: path}, runner: runner}
 	a.usageWalk = func(ctx context.Context, p string) (uint64, error) {
 		f.walks++

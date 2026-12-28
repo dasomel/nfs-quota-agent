@@ -66,6 +66,7 @@ func newRestarted(t *testing.T, data int) *restarted {
 	if _, ok := a.priorEnforcedFromDisk[path]; !ok {
 		t.Fatalf("start-up snapshot holds no limit for %s", path)
 	}
+	keptTags(t, a, runner)
 	f := &restarted{a: a, client: client, state: state, path: path}
 	f.pv = f.get(t, "pv-a")
 	f.sync(t)

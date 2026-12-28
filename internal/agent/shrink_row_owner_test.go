@@ -221,11 +221,12 @@ func TestShrinkOnTheRowOfAStaleMapping(t *testing.T) {
 	})
 }
 
-// The directory removed and created again: the row is not its usage.
+// The directory removed and created again: the row is not its usage, and the
+// new directory is under no limit, so it gets the smaller one (D52).
 func TestShrinkOnTheRowOfARecreatedDirectory(t *testing.T) {
 	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
 		f.recreate(t)
-		f.refused(t, 500_000, "project ID "+f.own+" and the directory carries no project ID")
+		f.applied(t, 500_000)
 	})
 }
 
@@ -234,7 +235,7 @@ func TestShrinkOnARowNotKnownToBeTheDirectorys(t *testing.T) {
 		change func(t *testing.T, f *ownerFixture)
 		want   string
 	}{
-		"another tag": {func(_ *testing.T, f *ownerFixture) { f.tags[f.paths[0]] = 4242 },
+		"another tag": {func(t *testing.T, f *ownerFixture) { f.foreignTag(t) },
 			"carries project ID 4242"},
 		"tag unreadable": {func(_ *testing.T, f *ownerFixture) { f.tagErr = errors.New("inappropriate ioctl") },
 			"could not be read (inappropriate ioctl)"},
@@ -275,8 +276,8 @@ func TestShrinkOfASymlinkedDirectory(t *testing.T) {
 	})
 }
 
-// The shrink guard asks the kernel only where a row would approve; an apply
-// asks once (D30).
+// The shrink guard asks the kernel for the directory's project where a row
+// would approve, and where it would refuse (D52); an apply asks once (D30).
 func TestRowOwnerIsAskedOnlyToApprove(t *testing.T) {
 	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
 		f.applied(t, 2_000_000) // grow
@@ -286,8 +287,8 @@ func TestRowOwnerIsAskedOnlyToApprove(t *testing.T) {
 		}
 		f.used[f.own] = 800
 		f.refused(t, 500_000, "below current usage 800.0 KiB")
-		if f.reads != 1 {
-			t.Fatalf("reads = %d for a row that already refuses", f.reads)
+		if f.reads != 4 {
+			t.Fatalf("reads = %d, want one more for each of three refusals", f.reads)
 		}
 	})
 }
@@ -296,7 +297,7 @@ func TestRowOwnerIsAskedOnlyToApprove(t *testing.T) {
 func TestShrinkToTheUsageChecksTheOwner(t *testing.T) {
 	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
 		f.used[f.own] = 488
-		f.tags[f.paths[0]] = 4242
+		f.foreignTag(t)
 		f.refused(t, 500_000, "carries project ID 4242")
 		f.tags[f.paths[0]] = 0
 		f.tag(t, f.paths[0], f.own)
@@ -309,7 +310,8 @@ func TestShrinkWithoutARowDoesNotAskTheOwner(t *testing.T) {
 		f.write(t, f.a.projectsFile, "")
 		setCapacity(t, f.a, "pv-0", 500_000)
 		err := f.a.ensureQuota(context.Background(), f.pv(t, "pv-0"), 0)
-		if !errors.Is(err, errUnsafeShrink) || !strings.Contains(err.Error(), "no row in the quota report") || f.reads != 0 {
+		// One read, to see that the limit refused over is in force (D52).
+		if !errors.Is(err, errUnsafeShrink) || !strings.Contains(err.Error(), "no row in the quota report") || f.reads != 1 {
 			t.Fatalf("err = %v, reads = %d", err, f.reads)
 		}
 	})
@@ -357,7 +359,6 @@ func TestStaleMappingTakenOverByAGrow(t *testing.T) {
 func TestRecreatedDirectoryGrowThenShrink(t *testing.T) {
 	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
 		f.recreate(t)
-		f.refused(t, 500_000, bothAbove)
 		f.applied(t, 2_000_000)
 		f.applied(t, 500_000)
 	})
@@ -387,6 +388,11 @@ func TestRestartMeasuresADirectoryWhoseRowIsSetAside(t *testing.T) {
 				change(t, f)
 				applies := f.applies()
 				f.restart(t, 800*1024)
+				// The recreated directory is under no limit (D52).
+				if f.tags[f.paths[0]] == 0 {
+					f.applied(t, 500_000)
+					return
+				}
 				setCapacity(t, f.a, "pv-0", 500_000)
 				f.sync(t)
 				if f.applies() != applies {
@@ -415,8 +421,10 @@ func TestTakeoverMeasuresADirectoryWhoseRowIsSetAside(t *testing.T) {
 		tagged  bool // false: recreated, it carries no project
 		fits    bool
 	}{
-		"too large":            {1500, true, false},
-		"too large, recreated": {1500, false, false},
+		"too large": {1500, true, false},
+		// No limit on the recreated directory to keep (D52).
+		// No limit on the recreated directory to keep (D52).
+		"too large, recreated": {1500, false, true},
 		"fits":                 {100, true, true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -424,7 +432,7 @@ func TestTakeoverMeasuresADirectoryWhoseRowIsSetAside(t *testing.T) {
 				f.applied(t, 2_000_000)
 				f.restoreOlder(t, int64(c.heldKiB))
 				if !c.tagged {
-					f.tags[f.paths[0]] = 0
+					f.tags[f.paths[0]], f.used[f.own] = 0, 0
 				}
 				if err := os.WriteFile(filepath.Join(f.paths[0], "data"), bytes.Repeat([]byte{1}, c.heldKiB<<10), 0o644); err != nil {
 					t.Fatal(err)
@@ -508,7 +516,8 @@ func TestShrinkByPolicyOnARecreatedDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.sync(t)
-	h.want(t, oneGi+oneGi/2, QuotaStatusFailed, "UnsafeShrinkRejected")
+	// The recreated directory is under no limit, so the policy's is set (D52).
+	h.want(t, oneGi, QuotaStatusApplied, "")
 }
 
 // btrfs rows are by path, and no directory has a project ID.
@@ -690,14 +699,18 @@ func TestTakeoverOnARowThatExactlyFits(t *testing.T) {
 func TestTakeoverWithASecondClaimPath(t *testing.T) {
 	cases := map[string]struct {
 		there       bool
+		limited     bool  // the claimed directory is under another project's limit
 		otherUsed   int64 // KiB in the row of the other path, -1 for no row
 		taken       bool
 		wantRefusal string
 	}{
-		"gone":           {false, -1, true, ""},
-		"there, no row":  {true, -1, false, "UnsafeShrinkRejected"},
-		"row too large":  {false, 1500, false, "UnsafeShrinkRejected"},
-		"row of its own": {true, 100, true, ""},
+		"gone":           {false, false, -1, true, ""},
+		"there, no row":  {true, true, -1, false, "UnsafeShrinkRejected"},
+		"row too large":  {false, false, 1500, false, "UnsafeShrinkRejected"},
+		"row of its own": {true, false, 100, true, ""},
+		// No limit on the claimed directory or on the project: the other
+		// path loses nothing (D52).
+		"there, no row, no limit": {true, false, -1, true, ""},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -712,6 +725,10 @@ func TestTakeoverWithASecondClaimPath(t *testing.T) {
 						t.Fatal(err)
 					}
 					f.tags[other] = f.tags[f.paths[0]]
+				}
+				if c.limited {
+					f.foreignTag(t)
+					applies = f.applies()
 				}
 				// The own ID's row is the other path's now.
 				if c.otherUsed >= 0 {
@@ -1144,8 +1161,8 @@ func (f *ownerFixture) outcomeWith(t *testing.T, unknown bool, snap *passUsageSn
 }
 
 // A directory without a project has no limit to keep: with the policy unknown
-// the capacity goes the way it does with a readable one, guards included, and
-// the stale row's limit is never set.
+// the capacity goes the way it does with a readable one, whatever the directory
+// holds (D52), and the stale row's limit is never set.
 func TestUnknownPolicyOnARecreatedDirectory(t *testing.T) {
 	for _, fsType := range []string{quota.FSTypeXFS, quota.FSTypeExt4} {
 		for _, staleKiB := range []int64{976, 0, 2929} {
@@ -1173,7 +1190,7 @@ func TestUnknownPolicyOnARecreatedDirectory(t *testing.T) {
 							t.Fatalf("readable policy: %+v\nunknown policy:  %+v", got[0], got[1])
 						}
 						want := ""
-						if !oldPV && data <= 2_000_000 {
+						if !oldPV {
 							want = own + "=1953"
 						}
 						if got[1].limits != want {
@@ -1232,9 +1249,8 @@ func rememberedOnARecreatedDirectory(t *testing.T, f *ownerFixture, staleKiB int
 	return walks
 }
 
-// A limit this process applied for the PV is restored, not the capacity, where
-// the data fits in it. The directory has none in force, so the data is looked
-// at.
+// A limit this process applied for the PV is restored, not the capacity. The
+// directory has none in force, so nothing is walked (D52).
 func TestUnknownPolicyPrefersARememberedLimitOverTheCapacity(t *testing.T) {
 	for _, staleKiB := range []int64{976, 0} {
 		t.Run(fmt.Sprint(staleKiB), func(t *testing.T) {
@@ -1249,7 +1265,7 @@ func TestUnknownPolicyPrefersARememberedLimitOverTheCapacity(t *testing.T) {
 					t.Fatalf("limits = %q, want %q", got, want)
 				}
 				f.wantStatus(t, QuotaStatusFailed, "PolicyUnavailable")
-				if projects := f.read(t, f.a.projectsFile); strings.Contains(projects, f.stale+":") || *walks != 1 {
+				if projects := f.read(t, f.a.projectsFile); strings.Contains(projects, f.stale+":") || *walks != 0 {
 					t.Fatalf("walks %d, projects %q", *walks, projects)
 				}
 			})
@@ -1257,9 +1273,10 @@ func TestUnknownPolicyPrefersARememberedLimitOverTheCapacity(t *testing.T) {
 	}
 }
 
-// More data than the remembered limit: refused as with a readable policy that
-// asks for that size, and walked once per reuse window.
-func TestUnknownPolicyRefusesARememberedLimitBelowTheData(t *testing.T) {
+// More data than the remembered limit, on a directory under no limit: it is
+// restored all the same, as a readable policy that asks for that size has it
+// set, and stays in force (D52).
+func TestUnknownPolicyRestoresARememberedLimitBelowTheData(t *testing.T) {
 	for _, fsType := range []string{quota.FSTypeXFS, quota.FSTypeExt4} {
 		for _, staleKiB := range []int64{976, 0} {
 			t.Run(fmt.Sprintf("%s/stale=%d", fsType, staleKiB), func(t *testing.T) {
@@ -1268,22 +1285,20 @@ func TestUnknownPolicyRefusesARememberedLimitBelowTheData(t *testing.T) {
 					t.Run(fmt.Sprintf("unknown=%v", unknown), func(t *testing.T) {
 						f := newOwnerFixture(t, fsType)
 						walks := rememberedOnARecreatedDirectory(t, f, staleKiB, 2_500_000)
-						mutations := f.mutations()
 						got[i] = f.outcomeOf(t, unknown)
+						mutations := f.mutations()
 						again := f.outcomeOf(t, unknown)
-						if f.mutations() != mutations || got[i].limits+again.limits != "" || *walks != 1 {
-							t.Fatalf("walks %d: %+v", *walks, got[i])
-						}
-						f.wantStatus(t, QuotaStatusFailed, "UnsafeShrinkRejected")
-						// The capacity does not decide what is restored.
-						setCapacity(t, f.a, "pv-0", 3_000_000)
+						want := f.own + "=1953"
 						if unknown {
-							if o := f.outcomeOf(t, true); o.limits != "" || o.reason != "UnsafeShrinkRejected" || *walks != 1 {
-								t.Fatalf("walks %d: %+v", *walks, o)
-							}
+							want = f.reasserted(f.own, 1953) // XFS holds whole blocks
 						}
+						if f.mutations() != mutations || got[i].limits != want || again.limits != "" || *walks != 0 {
+							t.Fatalf("walks %d: %+v then %+v", *walks, got[i], again)
+						}
+						f.wantStatus(t, QuotaStatusApplied, "")
 					})
 				}
+				got[0].limits, got[1].limits = "", ""
 				if got[0] != got[1] {
 					t.Fatalf("readable policy: %+v\nunknown policy:  %+v", got[0], got[1])
 				}
@@ -1328,8 +1343,8 @@ func TestUnknownPolicyWithTheOwnLineAndAnother(t *testing.T) {
 }
 
 // The file repaired after the report was read leaves no conflict, hence no
-// takeover check: the limit of the stale row, known since start-up, still has
-// the shrink guard look at the data.
+// takeover check: the limit of the stale row, known since start-up, has the
+// shrink guard ask, and the directory is under no limit (D52).
 func TestUnknownPolicyOnARecreatedDirectoryRepairedDuringThePass(t *testing.T) {
 	for _, fsType := range []string{quota.FSTypeXFS, quota.FSTypeExt4} {
 		t.Run(fsType, func(t *testing.T) {
@@ -1347,7 +1362,7 @@ func TestUnknownPolicyOnARecreatedDirectoryRepairedDuringThePass(t *testing.T) {
 					f.write(t, f.a.projectsFile, f.projects)
 					f.write(t, f.a.projidFile, f.projid)
 					got[i] = f.outcomeWith(t, unknown, snap)
-					if got[i].limits != "" || got[i].reason != "UnsafeShrinkRejected" || walks != 1 {
+					if got[i].limits != f.own+"=1953" || got[i].status != QuotaStatusApplied || walks != 0 {
 						t.Fatalf("walks %d: %+v", walks, got[i])
 					}
 				})
@@ -1378,6 +1393,7 @@ func TestUnknownPolicyWithADirectoryOfAnotherProject(t *testing.T) {
 				// Not this PV's entry: a limit it remembers would be restored.
 				f.a.appliedQuotas[f.paths[0]] = appliedQuota{enforcedBytes: 1 << 20, pvName: "predecessor", reapply: true}
 				f.tag(t, f.paths[0], f.stale)
+				f.setLimit(t, f.stale, 976) // another project's limit in force
 				if !ownLine {
 					// Another path's line: with both files empty the report
 					// could place nothing, which is refused earlier.
@@ -1566,7 +1582,14 @@ func TestUnknownPolicyKeepsARememberedLimitOffAnotherProjectsDirectory(t *testin
 				// more data than the remembered limit.
 				f.restoreOlder(t, 2900)
 				f.used[f.stale] = 2900
-				f.setLimit(t, f.stale, 0)
+				// And its limit in force. With only the directory's line the
+				// report would give that limit to the path, so there it has
+				// none, and the remembered one is restored (D52).
+				if name == "the directory's line" {
+					f.setLimit(t, f.stale, 0)
+				} else {
+					f.setLimit(t, f.stale, 976)
+				}
 				f.setLimit(t, f.own, 0)
 				f.a.requireReapply(f.paths[0])
 				f.tag(t, f.paths[0], f.stale)
@@ -1575,6 +1598,13 @@ func TestUnknownPolicyKeepsARememberedLimitOffAnotherProjectsDirectory(t *testin
 				applies, mutations := f.applies(), f.mutations()
 				projects, projid := f.read(t, f.a.projectsFile), f.read(t, f.a.projidFile)
 
+				if name == "the directory's line" {
+					err := f.unknownAttempt(t, &passUsageSnapshot{})
+					if got, want := f.limitArgs(applies), f.reasserted(f.own, 1953); got != want {
+						t.Fatalf("limits %q, want %q, err %v", got, want, err)
+					}
+					return
+				}
 				for range 2 {
 					if err := f.unknownAttempt(t, &passUsageSnapshot{}); !errors.Is(err, errPolicyUnavailable) || !strings.Contains(err.Error(), "carries project ID "+f.stale) {
 						t.Errorf("err = %v, want the policy unavailable and the directory's ID named; limits %q", err, f.limitArgs(applies))

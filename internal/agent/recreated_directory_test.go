@@ -596,8 +596,10 @@ func withCapacity(pv *v1.PersistentVolume, uid string, size int64) *v1.Persisten
 
 // What an approval measured stays as evidence against a later, smaller request.
 func TestMeasuredUsageStillGuardsAfterApply(t *testing.T) {
-	withFakeRunner(t, xfsHappyRunner())
+	runner := xfsHappyRunner()
+	withFakeRunner(t, runner)
 	a, pv, localPath := snapshotFixture(t, 2*mib)
+	keptTags(t, a, runner) // the first limit stays in force
 	recreate(t, localPath, 900<<10)
 	ctx := context.Background()
 	if err := a.ensureQuota(ctx, pv, 0); err != nil {
@@ -1149,6 +1151,7 @@ func TestRefusalNamesSourceOfLastRecordedUsage(t *testing.T) {
 	}
 	withFakeRunner(t, runner)
 	a, pv, localPath := snapshotFixture(t, 2*mib)
+	keptTags(t, a, runner) // the first limit stays in force
 	stoppedClock(a)
 	recreate(t, localPath, 900<<10)
 	ctx := context.Background()

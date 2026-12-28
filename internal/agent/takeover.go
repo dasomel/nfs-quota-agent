@@ -117,16 +117,25 @@ func (a *QuotaAgent) retireStaleMapping(ctx context.Context, pv *v1.PersistentVo
 
 	// The shrink guard, asked while the old mapping still says whose the data
 	// is. Re-applying a limit already in force cannot make anything worse.
-	if !reassert {
+	// D52: a claimed directory under no limit takes the new one whatever the old
+	// project holds (noLimitToKeep). The claim's lines go, but kernel limits and
+	// other paths' tags are never cleared, so their files keep their limit. A
+	// path inside the claimed directory is still looked at: the apply moves its
+	// files.
+	claimed := paths[0]
+	others := slices.DeleteFunc(slices.Clone(paths[1:]), func(p string) bool { return p == claimed })
+	// The claimed path last: its walk is only made once nothing else refuses,
+	// so a refusal elsewhere does not walk it every sync.
+	checked := append(others, claimed)
+	if !reassert && a.noLimitToKeep(claimed, projectID, uint64(max(enforcedBytes, 0))) {
+		checked = slices.DeleteFunc(others, func(p string) bool { return !pvpath.Contains(claimed, p) })
+	}
+	if !reassert && len(checked) > 0 {
 		usage, err := status.GetReportedUsage(a.nfsBasePath, a.fsType, a.projectsFile, a.projidFile)
 		if err != nil {
 			return fmt.Errorf("read usage: %w", err)
 		}
-		// The claimed path last: its walk is only made once nothing else
-		// refuses, so a refusal elsewhere does not walk it every sync.
-		claimed := paths[0]
-		others := slices.DeleteFunc(slices.Clone(paths[1:]), func(p string) bool { return p == claimed })
-		for _, path := range append(others, claimed) {
+		for _, path := range checked {
 			used, found := usage[path]
 			// A row that refuses is taken as it is; one that would approve
 			// counts only for the directory's own project (D20).
@@ -152,8 +161,9 @@ func (a *QuotaAgent) retireStaleMapping(ctx context.Context, pv *v1.PersistentVo
 				// D22 (#371): another path of the claim is usually gone, and
 				// then holds nothing. One that is there is not walked: that
 				// would be a second walk in one attempt, or one under mu.
-				// Cost: the takeover is refused. Escape hatch: remove that
-				// path's lines by hand.
+				// Cost: the takeover is refused, where the claimed directory
+				// is under a limit or the path is inside it (D52). Escape
+				// hatch: remove that path's lines by hand.
 				if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
 					return fmt.Errorf("%w: %s, which the old mapping also names, is there and its usage is unknown; remove its lines by hand",
 						errUnsafeShrink, path)
