@@ -6,6 +6,7 @@
   "changeContext": {
     "paths": [
       ".agents/evals/traces/2026-12-unknown-policy-owner.json",
+      "docs/integration-contract.md",
       "docs/quotapolicy-design.md",
       "docs/troubleshooting.md",
       "docs/troubleshooting_ko.md",
@@ -21,17 +22,17 @@
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "Tightens when the report's limit is applied again under an unknown policy, carries project IDs out of the limit report, removes a test-only function, plus docs. No argv, validateQuotaArg, new command, mapping file writes, project ID hashing, unit conversion, read-back, RBAC or chart change."
+      "summary": "Changes when the report's limit is applied again under an unknown policy and when a remembered or capacity apply is guarded, carries project IDs out of the limit report, removes a test-only function, plus docs. No argv, validateQuotaArg, new command, mapping file format, project ID hashing, unit conversion, read-back, RBAC or chart change."
     },
     {
       "id": "e2",
       "type": "reproduction",
-      "summary": "On cae0b6c the new tests applied another project's limit on XFS and ext4 stubs to an untagged directory, to one whose ID could not be read, and to one whose projects file was repaired after the report was read."
+      "summary": "On cae0b6c the new tests applied another project's limit on XFS and ext4 stubs to an untagged directory, to one whose ID could not be read, and to one whose projects file was repaired after the report was read. A remembered limit was set on a directory without a project holding more data than it, where the stale line had no limit."
     },
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "The limit report carries the project IDs each path had in the mapping read that placed its rows. Under an unknown policy a directory with a project ID wants that ID alone; one without, or unreadable, wants no ID but the one an apply would use. Otherwise nothing is applied and the warning and error name the IDs."
+      "summary": "The limit report carries the project IDs each path had in the mapping read that placed its rows. Under an unknown policy a directory with a project ID wants that ID alone, and one whose ID cannot be read wants no ID but the one an apply would use; otherwise nothing is applied and the warning and error name the IDs. A directory without a project whose path is listed under another ID has no limit in force: the found one is dropped and the capacity or remembered limit is applied with the shrink guard and takeover check on."
     },
     {
       "id": "e4",
@@ -50,7 +51,7 @@
     {
       "id": "e5",
       "type": "completion_claim",
-      "summary": "An unknown policy no longer re-applies the report's limit where the projects file gives the path a project that may not be the directory's. A new volume without such a line still gets its capacity."
+      "summary": "An unknown policy no longer applies another project's limit, and a directory recreated on a stale path gets the capacity or remembered limit, or the refusal a readable policy would give, instead of staying without a limit."
     },
     {
       "id": "e6",

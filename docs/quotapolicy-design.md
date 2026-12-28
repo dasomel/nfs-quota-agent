@@ -863,13 +863,25 @@ that same value again: the number does not move, but a directory that was
 deleted and recreated under the same path is bound to it. The startup snapshot
 is not used, because paths are removed and reused after it was taken.
 
-On XFS and ext4 the on-disk limit is found through `/etc/projects`, so it is
-applied again only if it can be the directory's. A directory with a project ID
-needs the file to give the path that ID alone. A directory without one, or
-whose ID cannot be read, needs no ID there but the one an apply for the PV
-would use; no line at all is fine, so a new volume gets its capacity. The IDs
-are those the report was placed with. Otherwise nothing is applied, and the
-warning and the error name the IDs and ask for the file to be repaired.
+On XFS and ext4 the on-disk limit is found through `/etc/projects`, so it may
+be another project's. The check uses the project IDs the report was placed
+with:
+
+| Directory | The file gives the path | Result |
+|---|---|---|
+| carries a project ID | that ID alone | the limit found is applied again |
+| carries a project ID | anything else | nothing is applied |
+| carries none | no ID, or only the one an apply would use | the limit found is applied again |
+| carries none | any other ID | it has no limit in force: the one found is ignored |
+| ID cannot be read | no ID, or only the one an apply would use | the limit found is applied again |
+| ID cannot be read | any other ID | nothing is applied |
+
+Where the one found is ignored, the PV capacity, or a limit this process
+applied for the PV, takes the normal path: the stale lines are taken over only
+if nothing uses them, and the shrink guard looks at the data. Where nothing is
+applied, the warning and the error name the IDs and ask for the file to be
+repaired. A limit this process remembers for the PV is restored in either of
+those cases.
 
 A PV whose requested size differs from the limit kept in force is `failed`
 with reason `PolicyUnavailable` until policies can be read again. The status of a
