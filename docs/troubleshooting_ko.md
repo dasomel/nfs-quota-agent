@@ -286,6 +286,8 @@ kubectl get pv -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.phas
 
 디렉토리에 요청값보다 많은 데이터가 있어 넘겨받기를 거부한 경우는 [`UnsafeShrinkRejected`](#unsafeshrinkrejected)로 표시됩니다.
 
+**사라진 매핑 줄은 다시 기록됩니다**(XFS와 ext4). 에이전트가 PV에 적용한 한도의 디렉토리 줄이 `/etc/projects`에 없거나 그 프로젝트 ID의 이름이 `/etc/projid`에 없으면(손으로 지웠거나 예전 사본을 복원한 경우), 주기적인 전체 동기화가 두 번 연속으로 이를 확인한 뒤 한도를 다시 적용합니다. 대략 `syncInterval`의 1~2배 뒤입니다. 로그에는 `Project mapping lost, applying the quota again`이 남습니다. 읽을 수 없는 파일은 횟수에 넣지 않고, 대기(standby) 인스턴스는 확인하지 않으며, 경로나 ID를 다른 것에 할당한 줄은 덮어쓰지 않고 위의 충돌로 보고합니다. 그때까지는 리포트, 메트릭, 대시보드에 한도 없는 볼륨으로 보일 수 있습니다. 그사이에 재시작한 에이전트는 `Bound` PV를 모두 다시 적용하지만, 사라진 `/etc/projid` 줄은 스스로 복구하지 못합니다(`has a path and no name`). 따라서 에이전트가 실행 중일 때는 `Bound` PV의 줄을 편집하지 마십시오.
+
 매핑 파일을 편집하기 전에: 에이전트가 파일을 쓸 때 잡는 잠금은 편집기를 막지 못하므로 볼륨 프로비저닝이 없을 때 작업하고, 파드에 단일 파일로 마운트되므로 제자리에서 편집합니다(`sed -i`나 `mv`가 아니라 `cp`로 덮어쓰기). 명령은 [퀵 스타트 테스트 볼륨의 리밋 제거](../README-ko.md#빠른-시작-테스트-볼륨의-리밋-제거)(퀵 스타트의 프로젝트와 `/srv/nfs/k8s`가 적혀 있으니 자신의 프로젝트와 export로 바꿔 쓰십시오), 주의 사항은 [에이전트의 리밋 제거](../README-ko.md#에이전트의-모든-리밋-제거-xfs와-ext4)를 참고하십시오. 삭제된 PV의 남은 매핑은 [`cleanup` 명령](../README-ko.md#cleanup-명령어)(기본이 dry run)으로 확인할 수 있습니다.
 
 #### 재시도와 해제
@@ -620,7 +622,7 @@ Warning: [`StorageClassBindingPathFallbackRejected`](#storageclassbindingpathfal
 
 ### QuotaDrifted
 
-Warning: `QuotaPolicy`가 관리하는 볼륨의 주기 확인에서 디스크의 한도가 에이전트가 적용한 값과 다르거나 행이 없습니다. 파일시스템의 리포트 명령으로 비교하고([`EnforcementFailed`](#enforcementfailed) 참고) 누가 바꿨는지 확인합니다. 그 밖에는 에이전트가 변하지 않은 한도를 다시 읽지 않으므로, 다시 적용하려면 재시작합니다.
+Warning: `QuotaPolicy`가 관리하는 볼륨의 주기 확인에서 디스크의 한도가 에이전트가 적용한 값과 다르거나 행이 없습니다. 파일시스템의 리포트 명령으로 비교하고([`EnforcementFailed`](#enforcementfailed) 참고) 누가 바꿨는지 확인합니다. 그 밖에는 에이전트가 변하지 않은 한도를 다시 읽지 않으므로, 다시 적용하려면 재시작합니다. XFS와 ext4에서 매핑 줄이 사라진 경우는 예외입니다. 전체 동기화가 [그 줄을 다시 기록하며](#enforcementfailed), 이 적용이 끝나면 condition도 해소됩니다.
 
 ### UsageAboveLimit
 

@@ -286,6 +286,8 @@ For a `project identity conflict`, act on the text after `(not taking over:`. **
 
 A takeover refused because the directory already holds more than requested shows as [`UnsafeShrinkRejected`](#unsafeshrinkrejected).
 
+**A lost mapping line is written back** (XFS and ext4). If a limit the agent applied for a PV has no line for its directory in `/etc/projects`, or its project ID has no name in `/etc/projid` (removed by hand, or an older copy of the file restored), the periodic full sync applies it again once it has seen that in two syncs in a row, so about one to two `syncInterval`s later. The log line is `Project mapping lost, applying the quota again`. A file that cannot be read is not counted, a standby does not check, and lines that give the path or the ID to something else are not overwritten: the conflict is reported as above. Until then reports, metrics and the dashboard can show the volume without a limit. An agent that was restarted meanwhile applies every bound PV again, but cannot restore a lost `/etc/projid` line by itself (`has a path and no name`). So do not edit the files of `Bound` PVs while the agent runs.
+
 Before you edit a mapping file: the lock the agent holds while writing them does not exclude an editor, so do it while no volumes are being provisioned, and they are mounted into the pod as single files, so edit them in place (`cp` over them, not `sed -i` or `mv`). See [remove the quick-start test volume's limit](../README.md#remove-the-quick-start-test-volumes-limit) for the commands (they name the quick-start project and `/srv/nfs/k8s`; substitute your own project and export) and [remove all the agent's limits](../README.md#remove-all-the-agents-limits-xfs-and-ext4) for the cautions. Unused mappings of deleted PVs can be listed with the [`cleanup` command](../README.md#cleanup-command), which is a dry run by default.
 
 #### Retry and clearing
@@ -620,7 +622,7 @@ Warning: see [`StorageClassBindingPathFallbackRejected`](#storageclassbindingpat
 
 ### QuotaDrifted
 
-Warning: a periodic check for a `QuotaPolicy`-governed volume found the on-disk limit differs from what the agent applied, or has no row. Compare with the report command of your filesystem (see [`EnforcementFailed`](#enforcementfailed)) and find who changed it. The agent does not re-read an unchanged limit otherwise; restart it to apply again.
+Warning: a periodic check for a `QuotaPolicy`-governed volume found the on-disk limit differs from what the agent applied, or has no row. Compare with the report command of your filesystem (see [`EnforcementFailed`](#enforcementfailed)) and find who changed it. The agent does not re-read an unchanged limit otherwise; restart it to apply again. A lost mapping line is the exception on XFS and ext4: the full sync [writes it back](#enforcementfailed), and the condition clears with that apply.
 
 ### UsageAboveLimit
 

@@ -1,0 +1,58 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-lost-mapping-row",
+  "task": "#320: a PV whose applied limit lost its mapping line is refused every smaller size as usage unknown, and with an unchanged size never gets the line back.",
+  "changeContext": {
+    "paths": [
+      "internal/agent/agent.go",
+      "internal/agent/lost_mapping.go",
+      "internal/agent/lost_mapping_test.go",
+      "internal/agent/lost_row_test.go",
+      "internal/agent/stale_startup_unowned_test.go",
+      "docs/integration-contract.md",
+      "docs/quotapolicy-design.md",
+      "docs/troubleshooting.md",
+      "docs/troubleshooting_ko.md",
+      ".agents/evals/traces/2026-12-lost-mapping-row.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "High-risk tier: changes what a quota apply is compared against (the shrink guard now measures the directory for an owned limit without a report row) and when an apply and its mapping-file writes happen (a full sync re-applies a lost mapping). Not touched: argv, validateQuotaArg, ID hashing, unit conversion, read-back, RBAC, chart. A review from a context that did not write this has not happened yet."
+    },
+    {
+      "id": "e1b",
+      "type": "reproduction",
+      "summary": "New tests with the production code of 018340b: an owned shrink without a row was refused with no walk; a lost projects line, projid line or both was never applied again at an unchanged size."
+    },
+    {
+      "id": "e2b",
+      "type": "bug_fix",
+      "summary": "D4 measures the directory on any shrink over a path with no row. The full sync applies again a limit whose mapping was missing in two syncs in a row, on XFS and ext4 when HA active. A lost projid line alone reuses the ID this process applied, because the nameless ID otherwise counts as orphaned and the apply conflicts with its own projects line."
+    },
+    {
+      "id": "e2",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "The new tests failed before the change and pass after it. Hand mutations of the new branches were each caught, two after strengthening their tests. One existing test that pinned the refusal of an owned shrink without a row was replaced.",
+      "scope": "Stubbed command runner and temporary mapping files on macOS. No real filesystem, kernel, cluster or HA pair.",
+      "evidence": [
+        "test:go-test-race-internal-cmd"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "completion_claim",
+      "summary": "Both items of #320 are addressed within the bounds in scope_check."
+    },
+    {
+      "id": "e4",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Not addressed: after an agent restart a lost projid line alone still ends in a project identity conflict, because the applied ID is no longer remembered."
+    }
+  ]
+}

@@ -154,7 +154,11 @@ type QuotaAgent struct {
 	// there is only one entry to write, delete, or reset per path.
 	appliedQuotas map[string]appliedQuota
 	// quotaOwners is keyed by PV name and guarded by mu; see quotaOwner.
-	quotaOwners     map[string]quotaOwner
+	quotaOwners map[string]quotaOwner
+	// mappingMissing is what the last full sync that read the mapping files
+	// found without a line, path -> PV name; guarded by mu, see
+	// beginMappingCheck.
+	mappingMissing  map[string]string
 	knownProjectIDs map[uint32]string // cache of projid file; refreshed once per sync cycle
 	auditLogger     *audit.Logger
 
@@ -1257,6 +1261,7 @@ func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 	// changes.
 	usageSnap := &passUsageSnapshot{volumes: a.volumeDirs(pvList.Items)}
 
+	mappings := a.beginMappingCheck()
 	syncedCount := 0
 	haSkippedCount := 0
 	unlabelled := make(map[string]bool) // see volumeLabels
@@ -1334,6 +1339,10 @@ func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 		pa := &policyAttempt{winner: winner, decision: boundDecision, unknown: unknown}
 		if unknown {
 			pa.winner = independent
+		}
+		// Not while the policy is unknown: nothing then may move a limit.
+		if hasLocalDir && !unknown {
+			a.checkMapping(mappings, &pv, localPath)
 		}
 		mutated, err := a.ensureQuotaMutatedWith(ctx, &pv, effectiveBytes, usageSnap, pa)
 		if errors.Is(err, errStorageClassBindingPathFallback) {
@@ -1442,6 +1451,7 @@ func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 			"count", haSkippedCount, "activeFile", a.haActiveFile)
 	}
 
+	a.finishMappingCheck(mappings)
 	a.pruneAppliedQuotas(live, liveNames)
 	a.pruneStartupLimits(named)
 	if rq := a.reconcileQueue.Load(); rq != nil {
@@ -2121,7 +2131,10 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	}
 
 	projectName := a.getProjectName(pv)
-	projectID, err := a.generateProjectID(projectName)
+	projectID, own := a.ownProjectIDLocked(pv, localPath, projectName)
+	if !own {
+		projectID, err = a.generateProjectID(projectName)
+	}
 	if err != nil {
 		if a.auditLogger != nil {
 			a.auditLogger.LogProjectIDAllocationFailure(pv.Name, namespace, pvcName, localPath, projectName, err,
