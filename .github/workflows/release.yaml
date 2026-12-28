@@ -484,7 +484,7 @@ jobs:
           name: changelog
 
       - name: Create Release
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           body_path: CHANGELOG.md
           files: |
@@ -607,7 +607,7 @@ jobs:
           path: .helm-releases/*.tgz
 
       - name: Publish Helm chart as release asset
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           files: |
             .helm-releases/${{ steps.package.outputs.chart_file }}
@@ -792,7 +792,7 @@ jobs:
         run: cosign sign-blob --yes --bundle release-manifest.json.bundle release-manifest.json
 
       - name: Publish release manifest
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           files: |
             release-manifest.json
@@ -943,7 +943,7 @@ jobs:
         run: cosign sign-blob --yes --bundle "${{ env.BUNDLE_FILE }}.bundle" "${{ env.BUNDLE_FILE }}"
 
       - name: Publish offline install bundle
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           files: |
             ${{ env.BUNDLE_FILE }}
