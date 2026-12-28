@@ -158,7 +158,7 @@ func TestTakeover_BasenameHolder(t *testing.T) {
 
 			f.a.mu.Lock()
 			defer f.a.mu.Unlock()
-			err := f.a.retireStaleMapping(context.Background(), claimant, path, project, f.a.hashProjectName(project), oneGi, false)
+			err := f.a.retireStaleMapping(context.Background(), claimant, path, project, f.a.hashProjectName(project), oneGi, false, nil)
 			if err == nil || !strings.Contains(err.Error(), "still uses the mapping") || f.mappings(t) != before {
 				t.Errorf("err = %v, mappings:\n%s", err, f.mappings(t))
 			}

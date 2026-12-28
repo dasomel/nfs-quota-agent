@@ -260,7 +260,10 @@ func TestTakeover_NoUsageRow(t *testing.T) {
 		}
 		f.addPV(t, "pvc-2222", "ns/data", 1, capacity(8<<10))
 		writeFile(t, filepath.Join(f.a.nfsBasePath, "ns/data", "data"), 64<<10)
-		err := f.a.retireStaleMapping(context.Background(), f.pv(t, "pvc-2222"), filepath.Join(f.a.nfsBasePath, "ns/data"), "pv_pvc_2222", id, 8<<10, false)
+		path := filepath.Join(f.a.nfsBasePath, "ns/data")
+		walked := f.a.measureUsage(context.Background(), path, time.Minute)
+		walked.uid = f.pv(t, "pvc-2222").UID
+		err := f.a.retireStaleMapping(context.Background(), f.pv(t, "pvc-2222"), path, "pv_pvc_2222", id, 8<<10, false, &walked)
 		if !errors.Is(err, errUnsafeShrink) {
 			t.Errorf("err = %v", err)
 		}

@@ -733,9 +733,13 @@ removed and created again). So where a row would approve, on XFS and ext4, the
 agent asks the kernel for the directory's project ID, after reading the usage,
 and requires it to be the only ID the file gives that path. Otherwise the row
 counts as absent: an own limit is refused, and an unowned limit or a brownfield
-claim is measured. A directory swapped after that check is not seen. A
+claim is measured. A directory swapped after that check is not seen, and the
+ID on the directory does not show that everything below it is tagged. A
 takeover of stale mappings asks the same before it trusts a row, and otherwise
-measures the directory.
+measures the claimed directory through the same walk, without `a.mu` and with
+the same budget and refusal cache; another path of the old mapping that still
+exists without a row of its own refuses the takeover.
+A grow or an unchanged size is applied without looking at the data.
 
 **A directory with no project is measured (#306).** The startup snapshot
 is never refreshed, so on its own it kept refusing a directory that had been

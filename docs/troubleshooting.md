@@ -227,11 +227,13 @@ If the log says `not measured yet`, wait. Otherwise free space in the volume, or
 
 For cause 7, where the request is refused, either:
 
-- **Repair the projects file**: remove the lines for the directory whose ID is not the one `lsattr` shows ([before you edit a mapping file](#enforcementfailed)). If the volume's own line is then missing, the full sync writes it back after two syncs and judges the request by the kernel's figure. A directory that carries no ID cannot be fixed this way.
-- **Raise the capacity above the limit in force**: the agent applies it, taking over the mapping of a deleted PV and tagging the directory again. A smaller size requested afterwards is judged by the directory's own row.
-- **Restart the agent**: it applies every `Bound` PV again, and a smaller size only if the directory, measured by walking it, fits. An unchanged size tags the directory again. A walk can count less than the kernel does (directory blocks, deleted files still open).
+- **Repair the projects file**: remove the lines for the directory whose ID is not the one `lsattr` shows ([before you edit a mapping file](#enforcementfailed)). If the volume's own line is then missing, the full sync writes it back after two syncs and judges the request by the kernel's figure. This is the only way out when the path has a second line the agent did not derive. A directory that carries no ID cannot be fixed this way.
+- **Raise the capacity above both the limit in force and what the directory holds** (`du -s`): the agent applies it, taking over the mapping of a deleted PV and tagging the directory again. A grow is not checked against the data, so a size below it is set all the same, and writes then fail. A smaller size requested afterwards is judged by the directory's own row.
+- **Restart the agent**, after checking with `du -s` that the directory holds less than the size to be applied: it applies every `Bound` PV again. A smaller size is applied only if the directory, measured by walking it, fits (a walk can count less than the kernel does: directory blocks, deleted files still open). An unchanged size is applied and tags the directory without looking at its data.
 
 Setting the previous size again applies nothing while the agent runs, so it tags nothing either.
+
+Known limit: the check reads the directory's own project ID only. It does not show that everything below is tagged; after an interrupted `chattr -R` or `project -s`, files can be left out of the row's usage.
 
 #### Retry and clearing
 
@@ -295,14 +297,14 @@ For a `project identity conflict`, act on the text after `(not taking over:`. **
 | `read usage:`, `measure <path>:` | The space in use could not be determined | Fix the report command or directory error named |
 | `remove project id`, `remove project name` | Writing a mapping file failed | Fix the error named |
 
-A takeover refused because the directory already holds more than requested shows as [`UnsafeShrinkRejected`](#unsafeshrinkrejected).
+A takeover refused because the directory already holds more than requested shows as [`UnsafeShrinkRejected`](#unsafeshrinkrejected). The directory is measured by walking it, within the same time limits and waits as other measurements, when the report has no row of its own project for it. A takeover is also refused, with `which the old mapping also names`, when another path listed for the old mapping still exists and has no row of its own: remove that path's lines by hand.
 
 **A lost mapping line is written back** (XFS and ext4). Removing a line from `/etc/projects` or `/etc/projid` (by hand, or by restoring an older copy) changes neither the kernel's limit nor the directory's project, but reports, metrics and the dashboard stop showing the volume, and a smaller size is refused. When the periodic full sync finds, twice in a row, that a volume the agent limited has lost its `ID:directory` line (also when the directory is listed only under another project ID) or that ID's name line, it writes the lines back, about one to two `syncInterval`s after the loss. It runs no quota command, so no limit changes, including one raised by hand on the node. The log line is `Project mapping lost, wrote its lines back`; there is no audit entry or Event. A size requested meanwhile is then handled as usual.
 
 Where it does not write:
 
 - Other lines give the path or the ID to something else (also a second line added by hand with the same ID). Nothing is overwritten and the PV stays as it is: the limit is still in the kernel. There is one `Project mapping lost, not writing it back over other lines` log line and one `QuotaDrifted` Warning Event, again only if it comes back after the lines were right. When a limit is next applied, stale mappings of deleted PVs are taken over as usual and other conflicts fail it. To fix it now, repair the file.
-- The directory does not carry the project ID (asked of the kernel): it was removed and created again, even on the same inode, or tagged with another project, or the ID cannot be read. The log says `the directory is not known to carry the project`, once. The status stays as it is although no limit may cover the directory; a smaller size is refused ([`UnsafeShrinkRejected`](#unsafeshrinkrejected), cause 7). Restart the agent, which applies the limit again, or delete and create the PV. If the files still hold lines that conflict, repair them first.
+- The directory does not carry the project ID (asked of the kernel): it was removed and created again, even on the same inode, or tagged with another project, or the ID cannot be read. The log says `the directory is not known to carry the project`, once. The status stays as it is although no limit may cover the directory; a smaller size is refused ([`UnsafeShrinkRejected`](#unsafeshrinkrejected), cause 7). Restart the agent, which applies the limit again, or delete and create the PV; neither looks at the data, so check first with `du -s` that it is below the PV's size. If the files still hold lines that conflict, repair them first.
 - The agent was restarted after the loss: it applies every bound PV again, which restores a lost `/etc/projects` line. If only the `/etc/projid` line is lost, it no longer knows the ID, and the PV fails with `project identity conflict` (`has a path and no name`) until the line is added by hand.
 - A standby does not check, a file that cannot be read is not counted, a volume whose `QuotaPolicy` cannot be read is left alone, and a lock held by another process is tried again at the next sync.
 

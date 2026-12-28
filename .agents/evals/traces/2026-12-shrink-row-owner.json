@@ -13,6 +13,11 @@
       "internal/agent/helpers_test.go",
       "internal/agent/lost_mapping.go",
       "internal/agent/lost_mapping_test.go",
+      "docs/integration-contract.md",
+      "internal/agent/mapping_lock_test.go",
+      "internal/agent/pathoverlap_review_test.go",
+      "internal/agent/reuse_review_test.go",
+      "internal/agent/takeover_test.go",
       "internal/agent/shrink_row_owner_test.go",
       "internal/agent/takeover.go"
     ]
@@ -31,7 +36,7 @@
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "Where a report row would approve a shrink or brownfield claim on XFS or ext4, the directory's project ID is read from the kernel and must be the only ID the projects file gives the path; otherwise the row counts as absent. Conflict warnings compare a kind, and an unknown policy keeps the lost-mapping episode."
+      "summary": "Where a report row would approve a shrink or brownfield claim on XFS or ext4, the directory's project ID is read from the kernel and must be the only ID the projects file gives the path; otherwise the row counts as absent. Conflict warnings compare a kind, and an unknown policy keeps the lost-mapping episode. After review: the takeover measures through the bounded walk outside the agent lock with the refusal cache, and the advice to raise or restart names the data size."
     },
     {
       "id": "e4",
@@ -50,7 +55,7 @@
     {
       "id": "e5",
       "type": "completion_claim",
-      "summary": "The shrink guard no longer approves on the row of a project the directory does not carry. A takeover of stale mappings asks the same before it trusts a row and otherwise measures the directory."
+      "summary": "The shrink guard no longer approves on the row of a project the directory does not carry. A takeover of stale mappings asks the same before it trusts a row and otherwise measures the directory. A grow or an unchanged size is still applied without looking at the data."
     },
     {
       "id": "e6",
