@@ -6,9 +6,14 @@
   "changeContext": {
     "paths": [
       "internal/agent/agent.go",
-      "internal/agent/audit_removal.go",
-      "internal/agent/lost_mapping.go",
+            "internal/agent/lost_mapping.go",
       "internal/agent/lost_mapping_test.go",
+      "internal/events/events.go",
+      "internal/quota/project_id.go",
+      "internal/quota/project_id_linux.go",
+      "internal/quota/project_id_other.go",
+      "internal/quota/project_id_test.go",
+      "internal/quota/testing.go",
       "docs/integration-contract.md",
       "docs/quotapolicy-design.md",
       "docs/troubleshooting.md",
@@ -20,7 +25,7 @@
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "High-risk tier: /etc/projects and /etc/projid are written outside an apply. Only quota.AddProject, with the path, project name and ID this process applied; no quota command, no limit change. Not touched: argv, validateQuotaArg, ID hashing, unit conversion, read-back, RBAC, chart."
+      "summary": "High-risk tier: /etc/projects and /etc/projid are written outside an apply. Only quota.AddProject, with the path, project name and ID this process applied; no quota command, no limit change. Added: a read-only FS_IOC_FSGETXATTR ioctl on the volume directory. Not touched: argv, validateQuotaArg, ID hashing, unit conversion, read-back, RBAC, chart."
     },
     {
       "id": "e1b",
@@ -30,14 +35,14 @@
     {
       "id": "e2b",
       "type": "bug_fix",
-      "summary": "When a line is missing in two full syncs in a row, the sync writes back only the lines, for the same directory the limit was applied to, then handles the request as before with a fresh usage read. A conflict with other lines is reported on the PV and nothing is applied in that pass."
+      "summary": "When a line is missing in two full syncs in a row, the sync writes back only the lines, only while the directory carries the project ID read from the kernel, then handles the request as before with a fresh usage read. A conflict with other lines is a log line and a Warning Event; the PV and the apply are as before. Review of the previous head found that an inode comparison accepts a recreated directory and that failing the PV on a conflict kept stale mappings from being taken over."
     },
     {
       "id": "e2",
       "type": "regression_verification",
       "status": "passed",
-      "summary": "The new behaviour tests fail against 018340b and against 2c8ec17 and pass now. Each condition of the new code was proven by hand mutation.",
-      "scope": "Stubbed command runner and temporary mapping files on macOS. No real filesystem, kernel, cluster or HA pair.",
+      "summary": "The write-back tests fail against 018340b and 2c8ec17 and pass now; the conflict-with-apply and enforcement-off tests pass on both 018340b and this change. Conditions of the new code were proven by hand mutation.",
+      "scope": "Stubbed command runner and temporary mapping files on macOS. The project ID read is stubbed: the real ioctl was compiled for linux amd64 and arm64 but not run. No real filesystem, kernel, cluster or HA pair.",
       "evidence": [
         "test:go-test-race-internal-cmd"
       ]
@@ -51,7 +56,7 @@
       "id": "e4",
       "type": "task_outcome",
       "state": "A",
-      "summary": "Not addressed: after an agent restart a lost projid line alone still ends in a project identity conflict; a replaced directory gets no line; a directory reusing the old inode number is not told apart."
+      "summary": "Not addressed: after an agent restart a lost projid line alone still ends in a project identity conflict; a recreated or re-tagged directory gets no line."
     }
   ]
 }

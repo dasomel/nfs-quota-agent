@@ -123,9 +123,6 @@ type appliedQuota struct {
 	// project is the project name the limit was applied under; a PV with
 	// another one is not served by this entry.
 	project string
-	// conflicted means a lost mapping could not be written back (D1,
-	// checkMapping): the cache must not report the PV applied.
-	conflicted bool
 }
 
 // QuotaAgent manages filesystem quotas for NFS PVs
@@ -159,9 +156,8 @@ type QuotaAgent struct {
 	// quotaOwners is keyed by PV name and guarded by mu; see quotaOwner.
 	quotaOwners map[string]quotaOwner
 	// mappingMissing is what the last full sync that read the mapping files
-	// found without a line, path -> PV name; guarded by mu, see
-	// beginMappingCheck.
-	mappingMissing  map[string]string
+	// found without a line, by path; guarded by mu, see beginMappingCheck.
+	mappingMissing  map[string]missingLine
 	knownProjectIDs map[uint32]string // cache of projid file; refreshed once per sync cycle
 	auditLogger     *audit.Logger
 
@@ -1343,15 +1339,11 @@ func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 		if unknown {
 			pa.winner = independent
 		}
-		var mutated bool
-		var err error
 		// Not while the policy is unknown: nothing then may move a limit.
 		if hasLocalDir && !unknown {
-			err = a.checkMapping(ctx, mappings, &pv, localPath, usageSnap)
+			a.checkMapping(mappings, &pv, localPath, usageSnap)
 		}
-		if err == nil {
-			mutated, err = a.ensureQuotaMutatedWith(ctx, &pv, effectiveBytes, usageSnap, pa)
-		}
+		mutated, err := a.ensureQuotaMutatedWith(ctx, &pv, effectiveBytes, usageSnap, pa)
 		if errors.Is(err, errStorageClassBindingPathFallback) {
 			unlabelled[pv.Name] = true
 		}
@@ -2098,7 +2090,7 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		(a.fsType == quota.FSTypeBtrfs || entry.project == a.getProjectName(pv)) {
 		decisionChanged := policyDecision != policyDecisionPreserve && policyDecision != entry.decision
 		resync := entry.resync && policyDecision != policyDecisionPreserve
-		if !entry.conflicted && (decisionChanged || entry.statusPending || resync) {
+		if decisionChanged || entry.statusPending || resync {
 			write := policyDecision
 			if write == policyDecisionPreserve && entry.statusPending && entry.decision != "" {
 				write = entry.decision

@@ -952,9 +952,12 @@ problem or an enforcement error.
 
 A lost mapping line (XFS and ext4) removes the claim's row from the report, so
 the claim reads `Drifted=True`. When the full sync writes the line back (two
-syncs in a row without it, no quota command, no limit change) it skips that
+syncs in a row without it, only for a directory that still carries the project
+ID, no quota command, no limit change) it skips that
 claim's drift check for that pass, whose report may be older than the line.
-See [troubleshooting](troubleshooting.md#enforcementfailed).
+Where it cannot write the line (conflicting lines: a `QuotaDrifted` Event, the
+claim otherwise unchanged; a recreated or re-tagged directory: no line) the
+condition stays. See [troubleshooting](troubleshooting.md#enforcementfailed).
 
 ### RBAC: two new grants beyond the CRD-only ClusterRole, both gated on `quotaPolicy.enabled`
 

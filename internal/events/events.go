@@ -99,7 +99,8 @@ const (
 	UsageAboveLimit Reason = "UsageAboveLimit"
 	// QuotaDrifted: the independent read-back drift check (#13's Drifted
 	// condition) found the on-disk enforced quota no longer matches what
-	// this agent believes it applied. Warning.
+	// this agent believes it applied; also a lost mapping line that cannot be
+	// written back over other lines (#320). Warning.
 	QuotaDrifted Reason = "QuotaDrifted"
 )
 

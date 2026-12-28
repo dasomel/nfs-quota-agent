@@ -290,8 +290,8 @@ A takeover refused because the directory already holds more than requested shows
 
 Where it does not write:
 
-- Other lines give the path or the ID to something else. Nothing is overwritten and no limit is applied in that sync; the PV turns `EnforcementFailed` with `cannot write back the lost project mapping` (`project identity conflict`) in the log. Repair the file: once it no longer conflicts, the next sync writes the lines and the PV says `applied` again.
-- The directory is not the one the limit was applied to (removed and created again), or cannot be read. An unchanged size keeps its status although no limit covers the directory, and a smaller one stays refused. Restore the lines by hand and restart the agent, which applies the limit to the directory again, or delete and create the PV.
+- Other lines give the path or the ID to something else (also a second line added by hand with the same ID). Nothing is overwritten and the PV stays as it is: the limit is still in the kernel. There is one `Project mapping lost, not writing it back over other lines` log line and one `QuotaDrifted` Warning Event, again only if the conflict changes or comes back. When a limit is next applied, stale mappings of deleted PVs are taken over as usual and other conflicts fail it. To fix it now, repair the file.
+- The directory does not carry the project ID (asked of the kernel): it was removed and created again, even on the same inode, or tagged with another project, or the ID cannot be read. The log says `the directory is not known to carry the project`, once. The status stays as it is although no limit may cover the directory; a smaller size is refused if the report has no row for it. Restart the agent, which applies the limit again, or delete and create the PV. If the files still hold lines that conflict, repair them first.
 - The agent was restarted after the loss: it applies every bound PV again, which restores a lost `/etc/projects` line. If only the `/etc/projid` line is lost, it no longer knows the ID, and the PV fails with `project identity conflict` (`has a path and no name`) until the line is added by hand.
 - A standby does not check, a file that cannot be read is not counted, a volume whose `QuotaPolicy` cannot be read is left alone, and a lock held by another process is tried again at the next sync.
 
@@ -631,7 +631,7 @@ Warning: see [`StorageClassBindingPathFallbackRejected`](#storageclassbindingpat
 
 ### QuotaDrifted
 
-Warning: a periodic check for a `QuotaPolicy`-governed volume found the on-disk limit differs from what the agent applied, or has no row. Compare with the report command of your filesystem (see [`EnforcementFailed`](#enforcementfailed)) and find who changed it. The agent does not re-read an unchanged limit otherwise; restart it to apply again. A lost mapping line is the exception on XFS and ext4: the full sync [writes it back](#enforcementfailed), and the condition clears.
+Warning: a periodic check for a `QuotaPolicy`-governed volume found the on-disk limit differs from what the agent applied, or has no row. Compare with the report command of your filesystem (see [`EnforcementFailed`](#enforcementfailed)) and find who changed it. The agent does not re-read an unchanged limit otherwise; restart it to apply again. A lost mapping line is the exception on XFS and ext4: the full sync [writes it back](#enforcementfailed), and the condition clears. The Event is also sent once, with `Quota mapping for PV ... is not restored`, when a lost line cannot be written back because other lines conflict, whether or not a policy governs the volume.
 
 ### UsageAboveLimit
 

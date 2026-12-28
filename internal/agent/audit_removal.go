@@ -46,13 +46,11 @@ type quotaOwner struct {
 	path, project string
 	projectID     uint32
 	enforcedBytes int64
-	dir           os.FileInfo // path at the apply, nil if it could not be read
 }
 
 // trackQuotaOwnerLocked notes an applied limit. Caller holds mu.
 func (a *QuotaAgent) trackQuotaOwnerLocked(pv *v1.PersistentVolume, owner quotaOwner) {
 	owner.uid = pv.UID
-	owner.dir, _ = os.Lstat(owner.path)
 	// A PV recreated under the same name ends its predecessor.
 	if previous, ok := a.quotaOwners[pv.Name]; ok && previous.uid != pv.UID {
 		// Written under mu, like the CREATE and UPDATE entries of this same

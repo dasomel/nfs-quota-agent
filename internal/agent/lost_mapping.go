@@ -16,11 +16,9 @@ limitations under the License.
 package agent
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"slices"
 	"strconv"
 
@@ -34,11 +32,17 @@ import (
 type mappingCheck struct {
 	ids   map[string][]string // path -> project IDs, from projects
 	names map[string]string   // project ID -> name, from projid
-	// missing is what this sync leaves without a line: path -> PV name.
-	missing map[string]string
+	// missing is what this sync leaves without a line, by path.
+	missing map[string]missingLine
 	// locked is set once another process held the lock past the wait: the other
 	// volumes are left for the next sync instead of each waiting as long.
 	locked bool
+}
+
+// missingLine is a line a full sync found missing and did not write.
+type missingLine struct {
+	pv       string
+	reported string // what has been warned about, "" for nothing
 }
 
 // beginMappingCheck reads the mapping files for one full sync, nil for no
@@ -77,7 +81,7 @@ func (a *QuotaAgent) beginMappingCheck() *mappingCheck {
 		slog.Warn("Failed to read projid file, not checking for lost project mappings", "error", err)
 		return nil
 	}
-	c := &mappingCheck{ids: make(map[string][]string, len(projects)), names: names, missing: make(map[string]string)}
+	c := &mappingCheck{ids: make(map[string][]string, len(projects)), names: names, missing: make(map[string]missingLine)}
 	for id, path := range projects {
 		c.ids[path] = append(c.ids[path], id)
 	}
@@ -97,19 +101,22 @@ func (c *mappingCheck) lost(localPath, id string) string {
 }
 
 // checkMapping writes pv's mapping lines back if they were already missing in
-// the previous full sync (D1). An error is a conflict with other lines: it has
-// been reported on the PV, and this pass must apply nothing to it.
+// the previous full sync (D1). It changes nothing else: what the PV says and
+// what this pass then applies to it are as without the check.
 //
-// D2 (#320): the lines are written only for the directory the limit was applied
-// to. Another one at the path does not carry the project, and the old project's
-// usage would approve limits for it. So nothing is written, also when the path
-// cannot be read: an unchanged size stays as reported, a smaller one stays
-// refused. Cost: a remount that renumbers the device stops the write-back, and
-// a new directory with the old inode number is not told apart. Escape hatch:
-// restore the lines by hand and restart the agent, or delete and create the PV.
-func (a *QuotaAgent) checkMapping(ctx context.Context, c *mappingCheck, pv *v1.PersistentVolume, localPath string, snap *passUsageSnapshot) error {
+// D2 (#320): the lines are written only for a directory that carries the
+// project, asked of the kernel. A recreated or re-tagged one does not, whatever
+// inode it got, and the old project's usage would approve limits for it. So
+// nothing is written, also when the ID cannot be read. Cost: an ioctl per lost
+// volume and sync. Escape hatch: apply the limit again (restart the agent).
+//
+// D4 (#320): lines that give the path or the ID to something else are not
+// overwritten. The limit is still in the kernel, so the PV stays as it is; an
+// apply, when one is due, resolves stale mappings as usual. Cost: until then
+// only the log and an Event tell. Escape hatch: repair the files.
+func (a *QuotaAgent) checkMapping(c *mappingCheck, pv *v1.PersistentVolume, localPath string, snap *passUsageSnapshot) {
 	if c == nil {
-		return nil
+		return
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -118,17 +125,40 @@ func (a *QuotaAgent) checkMapping(ctx context.Context, c *mappingCheck, pv *v1.P
 	entry, owner := a.appliedQuotas[localPath], a.quotaOwners[pv.Name]
 	if entry.pvName != pv.Name || owner.uid != pv.UID || owner.path != localPath ||
 		owner.project != a.getProjectName(pv) {
-		return nil
+		return
 	}
 	id := strconv.FormatUint(uint64(owner.projectID), 10)
 	reason := c.lost(localPath, id)
 	if reason == "" {
-		entry.conflicted = false
-		a.appliedQuotas[localPath] = entry
-		return nil
+		return
 	}
-	if info, err := os.Lstat(localPath); err != nil || owner.dir == nil || !os.SameFile(owner.dir, info) {
-		return nil
+	previous := a.mappingMissing[localPath]
+	second := previous.pv == pv.Name // the second sync in a row, or later
+	state := missingLine{pv: pv.Name}
+	if second {
+		state.reported = previous.reported
+	}
+	c.missing[localPath] = state
+	// report says whether text is news, so that one episode warns once.
+	report := func(text string) bool {
+		news := second && state.reported != text
+		if news {
+			state.reported = text
+			c.missing[localPath] = state
+		}
+		return news
+	}
+	tag, err := quota.DirectoryProjectID(localPath)
+	if err != nil || tag != owner.projectID {
+		found := fmt.Sprintf("the directory carries project ID %d", tag)
+		if err != nil {
+			found = err.Error()
+		}
+		if report(found) {
+			slog.Warn("Project mapping lost, not writing it back: the directory is not known to carry the project",
+				"pv", pv.Name, "path", localPath, "projectID", id, "reason", reason, "found", found)
+		}
+		return
 	}
 	// D3 (#320): with only the name line gone the ID counts as orphaned, and an
 	// apply before the line is back would pick another one, which the projects
@@ -138,43 +168,28 @@ func (a *QuotaAgent) checkMapping(ctx context.Context, c *mappingCheck, pv *v1.P
 		name == orphanedProjectIDSentinel && slices.Contains(c.ids[localPath], id) {
 		a.knownProjectIDs[owner.projectID] = owner.project
 	}
-	if a.mappingMissing[localPath] != pv.Name {
-		c.missing[localPath] = pv.Name
-		return nil
+	if !second || !a.HAActive() || c.locked {
+		return
 	}
-	if !a.HAActive() {
-		return nil
-	}
-	if c.locked {
-		c.missing[localPath] = pv.Name
-		return nil
-	}
-	err := quota.AddProject(localPath, owner.project, owner.projectID, a.projectsFile, a.projidFile, a.stateDir)
+	err = quota.AddProject(localPath, owner.project, owner.projectID, a.projectsFile, a.projidFile, a.stateDir)
 	switch {
 	case errors.Is(err, quota.ErrProjectConflict):
-		c.missing[localPath] = pv.Name // tried again by the next sync
-		err = fmt.Errorf("cannot write back the lost project mapping of PV %s (%s): %w", pv.Name, reason, err)
-		a.eventRecorder.Event(pv, events.TypeWarning, events.QuotaApplyFailed,
-			"Quota mapping for PV %s is not restored: %v", pv.Name, err)
-		a.markFailed(ctx, pv, localPath, newCorrelationID(), err)
-		// markFailed stored the entry with statusPending set.
-		entry = a.appliedQuotas[localPath]
-		entry.conflicted = true
-		a.appliedQuotas[localPath] = entry
-		return err
+		if report(err.Error()) {
+			slog.Warn("Project mapping lost, not writing it back over other lines",
+				"pv", pv.Name, "path", localPath, "projectID", id, "reason", reason, "error", err)
+			a.eventRecorder.Event(pv, events.TypeWarning, events.QuotaDrifted,
+				"Quota mapping for PV %s is not restored: %v", pv.Name, err)
+		}
 	case err != nil:
-		c.missing[localPath] = pv.Name
 		c.locked = errors.Is(err, quota.ErrMappingFilesLocked)
 		slog.Warn("Failed to write back a lost project mapping, trying again at the next sync",
 			"pv", pv.Name, "path", localPath, "projectID", id, "reason", reason, "error", err)
 	default:
-		entry.conflicted = false
-		a.appliedQuotas[localPath] = entry
+		delete(c.missing, localPath)
 		snap.restored = localPath
 		slog.Warn("Project mapping lost, wrote its lines back",
 			"pv", pv.Name, "path", localPath, "projectID", id, "reason", reason)
 	}
-	return nil
 }
 
 // finishMappingCheck keeps what this sync left missing for the next one.

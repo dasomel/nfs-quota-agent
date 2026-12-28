@@ -290,8 +290,8 @@ kubectl get pv -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.phas
 
 다음 경우에는 기록하지 않습니다.
 
-- 다른 줄이 경로나 ID를 다른 것에 할당하고 있는 경우. 아무것도 덮어쓰지 않고 그 동기화에서는 한도도 적용하지 않습니다. PV는 `EnforcementFailed`가 되고 로그에 `cannot write back the lost project mapping`(`project identity conflict`)이 남습니다. 파일을 고쳐 충돌이 없어지면 다음 동기화가 줄을 기록하고 PV는 다시 `applied`가 됩니다.
-- 디렉토리가 한도를 적용했던 것이 아니거나(지우고 다시 만든 경우) 읽을 수 없는 경우. 크기를 바꾸지 않으면 디렉토리에 한도가 없는데도 상태가 그대로이고, 더 작은 크기는 계속 거부됩니다. 줄을 손으로 되살린 뒤 에이전트를 재시작하면 디렉토리에 한도를 다시 적용합니다. PV를 지우고 다시 만들어도 됩니다.
+- 다른 줄이 경로나 ID를 다른 것에 할당하고 있는 경우(같은 ID로 손으로 추가한 두 번째 줄 포함). 아무것도 덮어쓰지 않고 PV 상태는 그대로입니다. 한도가 커널에 남아 있기 때문입니다. `Project mapping lost, not writing it back over other lines` 로그 한 줄과 `QuotaDrifted` Warning Event 하나가 남고, 충돌 내용이 바뀌거나 다시 생길 때만 또 남습니다. 다음에 한도를 적용할 때 삭제된 PV의 남은 매핑은 평소처럼 넘겨받고, 그 밖의 충돌은 적용을 실패시킵니다. 바로 고치려면 파일을 수정하십시오.
+- 디렉토리에 그 프로젝트 ID가 없는 경우(커널에 직접 확인). 지우고 다시 만들었거나(inode 번호가 같아도 해당), 다른 프로젝트로 태그했거나, ID를 읽을 수 없는 경우입니다. 로그에 `the directory is not known to carry the project`가 한 번 남습니다. 디렉토리에 한도가 없을 수 있는데도 상태는 그대로이며, 리포트에 해당 행이 없으면 더 작은 크기는 거부됩니다. 에이전트를 재시작하면 한도를 다시 적용합니다. PV를 지우고 다시 만들어도 됩니다. 파일에 충돌하는 줄이 남아 있으면 먼저 고치십시오.
 - 줄이 사라진 뒤 에이전트를 재시작한 경우. `Bound` PV를 모두 다시 적용하므로 사라진 `/etc/projects` 줄은 복구됩니다. `/etc/projid` 줄만 사라졌다면 ID를 더는 알 수 없어, 줄을 손으로 추가할 때까지 PV가 `project identity conflict`(`has a path and no name`)로 실패합니다.
 - 대기(standby) 인스턴스는 확인하지 않고, 읽을 수 없는 파일은 횟수에 넣지 않으며, `QuotaPolicy`를 읽을 수 없는 볼륨은 건드리지 않습니다. 다른 프로세스가 잠금을 잡고 있으면 다음 동기화에서 다시 시도합니다.
 
@@ -631,7 +631,7 @@ Warning: [`StorageClassBindingPathFallbackRejected`](#storageclassbindingpathfal
 
 ### QuotaDrifted
 
-Warning: `QuotaPolicy`가 관리하는 볼륨의 주기 확인에서 디스크의 한도가 에이전트가 적용한 값과 다르거나 행이 없습니다. 파일시스템의 리포트 명령으로 비교하고([`EnforcementFailed`](#enforcementfailed) 참고) 누가 바꿨는지 확인합니다. 그 밖에는 에이전트가 변하지 않은 한도를 다시 읽지 않으므로, 다시 적용하려면 재시작합니다. XFS와 ext4에서 매핑 줄이 사라진 경우는 예외입니다. 전체 동기화가 [그 줄을 다시 기록하면](#enforcementfailed) condition도 해소됩니다.
+Warning: `QuotaPolicy`가 관리하는 볼륨의 주기 확인에서 디스크의 한도가 에이전트가 적용한 값과 다르거나 행이 없습니다. 파일시스템의 리포트 명령으로 비교하고([`EnforcementFailed`](#enforcementfailed) 참고) 누가 바꿨는지 확인합니다. 그 밖에는 에이전트가 변하지 않은 한도를 다시 읽지 않으므로, 다시 적용하려면 재시작합니다. XFS와 ext4에서 매핑 줄이 사라진 경우는 예외입니다. 전체 동기화가 [그 줄을 다시 기록하면](#enforcementfailed) condition도 해소됩니다. 다른 줄과 충돌해 사라진 줄을 다시 기록하지 못할 때에도 `Quota mapping for PV ... is not restored`와 함께 이 Event를 한 번 보냅니다(정책이 관리하지 않는 볼륨 포함).
 
 ### UsageAboveLimit
 

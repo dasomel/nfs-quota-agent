@@ -43,6 +43,10 @@ type mappedFixture struct {
 	state            *xfsQuotaState // XFS only
 	logs             *bytes.Buffer
 	auditPath        string
+	// tags and tagErr stand in for the kernel: the project ID each directory
+	// carries.
+	tags   map[string]uint32
+	tagErr error
 }
 
 // newMappedFixture limits n volumes of an odd size, which XFS and ext4 floor.
@@ -84,7 +88,36 @@ func newMappedFixture(t *testing.T, fsType string, n int) *mappedFixture {
 	if strings.Count(f.projects, "\n") != n || strings.Count(f.projid, "\n") != n {
 		t.Fatalf("not applied: projects %q projid %q", f.projects, f.projid)
 	}
+	f.tags = tagsOf(t, f.a)
+	t.Cleanup(quota.SetProjectIDReaderForTesting(func(path string) (uint32, error) { return f.tags[path], f.tagErr }))
 	return f
+}
+
+// tagsOf is what each directory carries once the projects file's limits are
+// applied.
+func tagsOf(t *testing.T, a *QuotaAgent) map[string]uint32 {
+	t.Helper()
+	data, err := os.ReadFile(a.projectsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tags := map[string]uint32{}
+	quota.ForEachMappingLine(data, func(id, path string) bool {
+		tag, err := strconv.ParseUint(id, 10, 32)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tags[path] = uint32(tag)
+		return true
+	})
+	return tags
+}
+
+// taggedAsApplied stands in for the kernel after h's first sync.
+func taggedAsApplied(t *testing.T, a *QuotaAgent) {
+	t.Helper()
+	tags := tagsOf(t, a)
+	t.Cleanup(quota.SetProjectIDReaderForTesting(func(path string) (uint32, error) { return tags[path], nil }))
 }
 
 func (f *mappedFixture) sync(t *testing.T) {
@@ -411,6 +444,7 @@ func TestLostMappingWritesTheAppliedID(t *testing.T) {
 	f.projid = strings.Replace(f.projid, ":"+old, ":"+moved, 1)
 	f.write(t, f.a.projectsFile, f.projects)
 	f.write(t, f.a.projidFile, "")
+	f.tags[f.paths[0]] = owner.projectID
 	f.sync(t)
 	f.sync(t)
 	f.wantWrittenBack(t)
@@ -441,9 +475,7 @@ func TestLostMappingIDNotTakenBack(t *testing.T) {
 			c := f.a.beginMappingCheck()
 			f.a.knownProjectIDs = f.a.loadExistingProjectIDs()
 			f.a.markOrphanedProjectIDsAsTaken(f.a.knownProjectIDs)
-			if err := f.a.checkMapping(context.Background(), c, f.pv(t, "pv-0"), f.paths[0], &passUsageSnapshot{}); err != nil {
-				t.Fatal(err)
-			}
+			f.a.checkMapping(c, f.pv(t, "pv-0"), f.paths[0], &passUsageSnapshot{})
 			if got := f.a.knownProjectIDs[f.a.quotaOwners["pv-0"].projectID]; got != tc.want {
 				t.Fatalf("known = %q, want %q", got, tc.want)
 			}
@@ -451,17 +483,19 @@ func TestLostMappingIDNotTakenBack(t *testing.T) {
 	}
 }
 
-// Another directory at the path gets no line, whichever is lost, and no command
-// runs for it. Without the directory's identity nothing is written either.
-func TestLostMappingReplacedDirectory(t *testing.T) {
+// A directory that does not carry the project gets no line, whatever its inode:
+// recreated (also on the old inode number), tagged by hand, or not readable. No
+// command runs for it, the PV stays as main leaves it, and it is warned once.
+func TestLostMappingUntaggedDirectory(t *testing.T) {
 	for lose := range losses {
 		for name, replace := range map[string]func(t *testing.T, f *mappedFixture){
-			"recreated": func(t *testing.T, f *mappedFixture) { recreate(t, f.paths[0], 100) },
-			"identity unread": func(t *testing.T, f *mappedFixture) {
-				owner := f.a.quotaOwners["pv-0"]
-				owner.dir = nil
-				f.a.quotaOwners["pv-0"] = owner
+			"recreated": func(t *testing.T, f *mappedFixture) {
+				recreate(t, f.paths[0], 100)
+				f.tags[f.paths[0]] = 0
 			},
+			"same inode, no tag": func(_ *testing.T, f *mappedFixture) { f.tags[f.paths[0]] = 0 },
+			"another tag":        func(_ *testing.T, f *mappedFixture) { f.tags[f.paths[0]] = 4343 },
+			"tag unreadable":     func(_ *testing.T, f *mappedFixture) { f.tagErr = errors.New("inappropriate ioctl") },
 		} {
 			t.Run(lose+"/"+name, func(t *testing.T) {
 				f := newMappedFixture(t, quota.FSTypeXFS, 1)
@@ -469,10 +503,15 @@ func TestLostMappingReplacedDirectory(t *testing.T) {
 				losses[lose](t, f)
 				lost := [2]string{f.read(t, f.a.projectsFile), f.read(t, f.a.projidFile)}
 				mutations := f.mutations()
-				for range 4 {
+				f.sync(t)
+				if strings.Contains(f.logs.String(), writtenBackLog) {
+					t.Fatalf("warned in the first sync:\n%s", f.logs.String())
+				}
+				for range 3 {
 					f.sync(t)
 				}
 				f.wantFiles(t, lost[0], lost[1])
+				f.want(t, 1, 1)
 				if got := f.mutations(); got != mutations {
 					t.Fatalf("mutating commands = %d, want %d", got, mutations)
 				}
@@ -480,6 +519,30 @@ func TestLostMappingReplacedDirectory(t *testing.T) {
 			})
 		}
 	}
+}
+
+// The shrink of a directory that lost its tag stays refused: the old project's
+// row would approve any size.
+func TestLostMappingUntaggedDirectoryShrink(t *testing.T) {
+	f := shrinkLost(t, 0, "projects line")
+	f.tags[f.paths[0]] = 0
+	for range 3 {
+		f.sync(t)
+	}
+	f.wantFiles(t, "", f.projid)
+	f.wantStatus(t, QuotaStatusFailed, "UnsafeShrinkRejected")
+	if got := f.limitsKiB(1); got != "" {
+		t.Fatalf("limits = %q", got)
+	}
+}
+
+// The two syncs are two syncs of the same PV.
+func TestLostMappingTwoSyncsOfTheSamePV(t *testing.T) {
+	f := newMappedFixture(t, quota.FSTypeXFS, 1)
+	f.a.mappingMissing = map[string]missingLine{f.paths[0]: {pv: "pv-before"}}
+	f.write(t, f.a.projectsFile, "")
+	f.sync(t)
+	f.wantFiles(t, "", f.projid)
 }
 
 // Only the PV object that was limited, on its path and under its project name,
@@ -506,15 +569,13 @@ func TestLostMappingOwnerOnly(t *testing.T) {
 					f.a.appliedQuotas[f.paths[0]] = entry
 				}
 			}
-			f.write(t, f.a.projectsFile, "")
+			losses["both"](t, f)
 			for range 3 {
 				c := f.a.beginMappingCheck()
-				if err := f.a.checkMapping(context.Background(), c, pv, f.paths[0], &passUsageSnapshot{}); err != nil {
-					t.Fatal(err)
-				}
+				f.a.checkMapping(c, pv, f.paths[0], &passUsageSnapshot{})
 				f.a.finishMappingCheck(c)
 			}
-			f.wantFiles(t, "", f.projid)
+			f.wantFiles(t, "", "")
 		})
 	}
 }
@@ -637,9 +698,9 @@ func TestLostMappingWithPendingRewrite(t *testing.T) {
 	}
 }
 
-// Lines giving the path or the ID to something else are not overwritten: the PV
-// fails, no command runs, also for a changed size, and repairing the file is
-// enough.
+// Lines giving the path or the ID to something else are not overwritten. The
+// PV stays as it is, one warning and one Event tell, again only when the
+// conflict changed or came back, and repairing the file is enough.
 func TestLostMappingConflict(t *testing.T) {
 	cases := map[string]func(f *mappedFixture, id string) (projects, projid string){
 		"path under an unnamed ID": func(f *mappedFixture, _ string) (string, string) {
@@ -653,6 +714,9 @@ func TestLostMappingConflict(t *testing.T) {
 		},
 		"ID under another path": func(f *mappedFixture, id string) (string, string) {
 			return id + ":/srv/theirs\n", f.projid
+		},
+		"ID also under another path": func(f *mappedFixture, id string) (string, string) {
+			return f.projects + id + ":/srv/theirs\n", f.projid
 		},
 	}
 	for name, spoil := range cases {
@@ -673,40 +737,111 @@ func TestLostMappingConflict(t *testing.T) {
 				projects, projid := spoil(f, f.projectID(t))
 				f.write(t, f.a.projectsFile, projects)
 				f.write(t, f.a.projidFile, projid)
-				f.sync(t)
 				mutations := f.mutations()
-				f.sync(t)
-				f.wantStatus(t, QuotaStatusFailed, "EnforcementFailed")
-				if got := rec.Count("pv-0", events.QuotaApplyFailed); got != 1 {
-					t.Fatalf("QuotaApplyFailed events = %d", got)
+				for range 4 {
+					f.sync(t)
 				}
-				if !strings.Contains(f.logs.String(), "project identity conflict") {
-					t.Fatalf("log:\n%s", f.logs.String())
-				}
-				// The annotation write comes back through the watch.
-				if err := f.a.ensureQuota(context.Background(), f.pv(t, "pv-0"), 0); err != nil {
-					t.Fatalf("ensureQuota: %v", err)
-				}
-				f.wantStatus(t, QuotaStatusFailed, "EnforcementFailed")
-				setCapacity(t, f.a, "pv-0", 2_000_000)
-				f.sync(t)
-				f.sync(t)
 				f.wantFiles(t, projects, projid)
-				f.wantStatus(t, QuotaStatusFailed, "EnforcementFailed")
+				f.want(t, 1, 1)
+				f.wantStatus(t, QuotaStatusApplied, "")
 				if got := f.mutations(); got != mutations {
 					t.Fatalf("mutating commands = %d, want %d", got, mutations)
 				}
-				setCapacity(t, f.a, "pv-0", 1_000_000)
+				if got := rec.Count("pv-0", events.QuotaDrifted); got != 1 {
+					t.Fatalf("Events = %d, want 1", got)
+				}
 				fix(t, f)
+				f.sync(t)
 				f.sync(t)
 				f.wantWrittenBack(t)
 				f.wantStatus(t, QuotaStatusApplied, "")
-				if got := f.mutations(); got != mutations {
-					t.Fatalf("mutating commands after repair = %d, want %d", got, mutations)
-				}
 			})
 		}
 	}
+}
+
+func TestLostMappingConflictWarnedAgain(t *testing.T) {
+	f := newMappedFixture(t, quota.FSTypeXFS, 1)
+	conflict := func(lines string) {
+		f.write(t, f.a.projectsFile, lines)
+		for range 3 {
+			f.sync(t)
+		}
+	}
+	conflict("4343:" + f.paths[0] + "\n")
+	f.want(t, 1, 1)
+	conflict("4444:" + f.paths[0] + "\n") // another text
+	f.want(t, 1, 2)
+	conflict(f.projects) // gone
+	conflict("4444:" + f.paths[0] + "\n")
+	f.want(t, 1, 3)
+}
+
+// An older mapping file gives the path to a deleted PV. The check changes
+// nothing of what main does when an apply is due.
+func staleMapping(t *testing.T, a *QuotaAgent, path string) {
+	t.Helper()
+	id := strconv.FormatUint(uint64(a.hashProjectName("pv_old")), 10)
+	writeFiles(t, map[string]string{a.projectsFile: id + ":" + path + "\n", a.projidFile: "pv_old:" + id + "\n"})
+}
+
+func TestLostMappingStaleMappingAndPolicyRaise(t *testing.T) {
+	h := newPolicyHarness(t, maxPolicy(oneGi))
+	h.sync(t)
+	staleMapping(t, h.a, filepath.Join(h.a.nfsBasePath, "pv1"))
+	h.sync(t)
+	h.sync(t)
+	h.want(t, oneGi, QuotaStatusApplied, "")
+	policies := h.dyn.Resource(quotapolicy.GroupVersionResource).Namespace("default")
+	p, err := policies.Get(context.Background(), "cap", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Object["spec"].(map[string]any)["maxQuota"] = "1536Mi"
+	if _, err := policies.Update(context.Background(), p, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	h.sync(t)
+	h.want(t, oneGi+oneGi/2, QuotaStatusApplied, "")
+}
+
+func TestLostMappingStaleMappingAndPendingReapply(t *testing.T) {
+	f := newMappedFixture(t, quota.FSTypeXFS, 1)
+	staleMapping(t, f.a, f.paths[0])
+	f.sync(t)
+	f.a.requireReapply(f.paths[0])
+	f.sync(t)
+	f.wantStatus(t, QuotaStatusApplied, "")
+	if got := f.limitsKiB(1); got != "976k" {
+		t.Fatalf("limits = %q, want the reapply", got)
+	}
+	if got := f.read(t, f.a.projectsFile); got != f.projects {
+		t.Fatalf("projects = %q, want %q", got, f.projects)
+	}
+}
+
+func TestLostMappingConflictWithEnforcementOff(t *testing.T) {
+	f := newMappedFixture(t, quota.FSTypeXFS, 1)
+	staleMapping(t, f.a, f.paths[0])
+	f.sync(t)
+	inner, off := f.runner.fn, true
+	f.runner.fn = func(name string, args ...string) ([]byte, error) {
+		if off && name == "xfs_quota" && len(args) > 1 && args[1] == "-f" {
+			return []byte(xfsStateOutput("OFF")), nil
+		}
+		return inner(name, args...)
+	}
+	for range 3 {
+		f.sync(t)
+		f.wantStatus(t, QuotaStatusFailed, "LimitsNotEnforced")
+		if err := f.a.ensureQuota(context.Background(), f.pv(t, "pv-0"), 0); !errors.Is(err, quota.ErrNotEnforced) {
+			t.Fatalf("ensureQuota = %v", err)
+		}
+		f.wantStatus(t, QuotaStatusFailed, "LimitsNotEnforced")
+	}
+	off = false
+	f.sync(t)
+	f.wantStatus(t, QuotaStatusApplied, "")
 }
 
 // Another project's line beside the right ones takes nothing from the volume.
@@ -760,9 +895,7 @@ func TestLostMappingOnStandby(t *testing.T) {
 	// Taken over by another node in the middle of a pass.
 	c := f.a.beginMappingCheck()
 	standby()
-	if err := f.a.checkMapping(context.Background(), c, f.pv(t, "pv-0"), f.paths[0], &passUsageSnapshot{}); err != nil {
-		t.Fatal(err)
-	}
+	f.a.checkMapping(c, f.pv(t, "pv-0"), f.paths[0], &passUsageSnapshot{})
 	f.wantFiles(t, "", f.projid)
 }
 
@@ -803,6 +936,7 @@ func TestLostMappingCheckCost(t *testing.T) {
 func TestLostMappingUnknownPolicyWaits(t *testing.T) {
 	h := newPolicyHarness(t, selectorPolicy(oneGi))
 	h.sync(t)
+	taggedAsApplied(t, h.a)
 	writeEmptyProjectMappings(t, h.a)
 	// The claim is one whose labels were never read.
 	pv := h.pv(t, "pv1")
@@ -829,6 +963,7 @@ func TestLostMappingDriftReportReadBefore(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.sync(t)
+	taggedAsApplied(t, h.a)
 	data, err := os.ReadFile(h.a.projectsFile)
 	if err != nil {
 		t.Fatal(err)
@@ -851,6 +986,7 @@ func TestLostMappingDriftReportReadBefore(t *testing.T) {
 func TestLostMappingUnderQuotaPolicy(t *testing.T) {
 	h := newPolicyHarness(t, maxPolicy(oneGi))
 	h.sync(t)
+	taggedAsApplied(t, h.a)
 	before, err := os.ReadFile(h.a.projectsFile)
 	if err != nil {
 		t.Fatal(err)

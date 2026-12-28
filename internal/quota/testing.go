@@ -41,3 +41,13 @@ func SetMappingLockTimeoutForTesting(d time.Duration) (restore func()) {
 		mappingLockTimeout = prev
 	}
 }
+
+// SetProjectIDReaderForTesting stands in for the kernel read of a directory's
+// project ID. Same parallelism caveat as SetCommandRunnerForTesting.
+func SetProjectIDReaderForTesting(read func(path string) (uint32, error)) (restore func()) {
+	prev := projectIDReader
+	projectIDReader = read
+	return func() {
+		projectIDReader = prev
+	}
+}
