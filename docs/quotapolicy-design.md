@@ -733,8 +733,9 @@ removed and created again). So where a row would approve, on XFS and ext4, the
 agent asks the kernel for the directory's project ID, after reading the usage,
 and requires it to be the only ID the file gives that path. Otherwise the row
 counts as absent: an own limit is refused, and an unowned limit or a brownfield
-claim is measured. A directory swapped after that check is not seen. The usage
-read that precedes a takeover of stale mappings does not ask.
+claim is measured. A directory swapped after that check is not seen. A
+takeover of stale mappings asks the same before it trusts a row, and otherwise
+measures the directory.
 
 **A directory with no project is measured (#306).** The startup snapshot
 is never refreshed, so on its own it kept refusing a directory that had been

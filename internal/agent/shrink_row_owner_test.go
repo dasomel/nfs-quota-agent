@@ -17,6 +17,7 @@ limitations under the License.
 package agent
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -395,6 +396,66 @@ func TestRestartMeasuresADirectoryWhoseRowIsSetAside(t *testing.T) {
 			})
 		})
 	}
+}
+
+// After a restart with an older projects file the agent knows only the deleted
+// PV's limit, so a size above that is no shrink to it. The takeover that then
+// clears the path must not trust the deleted PV's row either.
+func TestTakeoverMeasuresADirectoryWhoseRowIsSetAside(t *testing.T) {
+	const asked = 1_200_000 // above the stale 976 KiB, below the 2 MB in force
+	for name, c := range map[string]struct {
+		heldKiB int
+		tagged  bool // false: recreated, it carries no project
+		fits    bool
+	}{
+		"too large":            {1500, true, false},
+		"too large, recreated": {1500, false, false},
+		"fits":                 {100, true, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+				f.applied(t, 2_000_000)
+				f.restoreOlder(t, int64(c.heldKiB))
+				if !c.tagged {
+					f.tags[f.paths[0]] = 0
+				}
+				if err := os.WriteFile(filepath.Join(f.paths[0], "data"), bytes.Repeat([]byte{1}, c.heldKiB<<10), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				applies, projects := f.applies(), f.read(t, f.a.projectsFile)
+				f.restart(t, uint64(c.heldKiB)<<10)
+				if c.fits {
+					f.applied(t, asked)
+					return
+				}
+				setCapacity(t, f.a, "pv-0", asked)
+				f.sync(t)
+				if f.applies() != applies {
+					t.Fatalf("limits set: %q", f.limitArgs(applies))
+				}
+				if got := f.read(t, f.a.projectsFile); got != projects {
+					t.Fatalf("projects = %q, want %q", got, projects)
+				}
+				f.wantStatus(t, QuotaStatusFailed, "UnsafeShrinkRejected")
+			})
+		})
+	}
+}
+
+// A row that shows too much refuses, whosever it is.
+func TestTakeoverRefusedByAnyRow(t *testing.T) {
+	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+		f.applied(t, 2_000_000)
+		f.restoreOlder(t, 1500)
+		f.used[f.stale] = 1500
+		applies := f.applies()
+		f.restart(t, 0)
+		setCapacity(t, f.a, "pv-0", 1_200_000)
+		f.sync(t)
+		if f.applies() != applies {
+			t.Fatalf("limits set: %q", f.limitArgs(applies))
+		}
+	})
 }
 
 // A brownfield claim is not approved by another project's row either: it is

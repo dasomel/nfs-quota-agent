@@ -13,7 +13,8 @@
       "internal/agent/helpers_test.go",
       "internal/agent/lost_mapping.go",
       "internal/agent/lost_mapping_test.go",
-      "internal/agent/shrink_row_owner_test.go"
+      "internal/agent/shrink_row_owner_test.go",
+      "internal/agent/takeover.go"
     ]
   },
   "events": [
@@ -49,7 +50,7 @@
     {
       "id": "e5",
       "type": "completion_claim",
-      "summary": "The shrink guard no longer approves on the row of a project the directory does not carry. The usage read before a takeover of stale mappings is unchanged and can still approve on a stale row when the request is no shrink to the agent."
+      "summary": "The shrink guard no longer approves on the row of a project the directory does not carry. A takeover of stale mappings asks the same before it trusts a row and otherwise measures the directory."
     },
     {
       "id": "e6",

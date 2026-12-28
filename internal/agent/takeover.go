@@ -123,6 +123,11 @@ func (a *QuotaAgent) retireStaleMapping(ctx context.Context, pv *v1.PersistentVo
 		}
 		for _, path := range paths {
 			used, found := usage[path]
+			// A row that refuses is taken as it is; one that would approve
+			// counts only for the directory's own project (D20).
+			if found && used <= math.MaxInt64 && int64(used) <= enforcedBytes && a.fsType != quota.FSTypeBtrfs {
+				found = a.rowNotOfDirectory(path) == ""
+			}
 			if !found {
 				// No row is not "empty": ask the directory.
 				if used, err = usedOnDisk(path); err != nil {

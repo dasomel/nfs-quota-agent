@@ -2272,8 +2272,7 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		// an own limit is refused until the conflict is resolved. Escape
 		// hatch: repair the projects file, or raise the capacity above the
 		// limit in force so that it is applied, and the directory tagged, again.
-		// Not asked by retireStaleMapping's own usage read: a request that is
-		// no shrink to the agent can still be approved there on a stale row.
+		// retireStaleMapping asks the same before it trusts a row.
 		var otherRow string
 		if ok && used <= uint64(enforcedBytes) && a.fsType != quota.FSTypeBtrfs {
 			if otherRow = a.rowNotOfDirectory(localPath); otherRow != "" {
