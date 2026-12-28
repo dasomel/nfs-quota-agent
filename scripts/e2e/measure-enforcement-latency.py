@@ -90,6 +90,7 @@ def measure(fs, export, gateway, manifests, summary):
   label = f"latency-{uuid.uuid4().hex[:12]}"
   selector = f"e2e.nfs.io/latency-run={label}"
   names = [f"{label}-{i + 1:04d}" for i in range(count)]
+  # XFS rounds up to blocks too; 100000000 // 1024 KiB is a whole number of them.
   expected = 100000000 if fs == "btrfs" else (100000000 // 1024) * 1024
   template = Path(manifests, "pvc-e2e.yaml").read_text().replace("__GATEWAY_IP__", gateway)
   templates = parse_objects(run(["kubectl", "create", "--dry-run=client", "-f", "-", "-o", "json"],

@@ -1254,7 +1254,8 @@ itself reached in its last completed full sync, so a change seen by the watch
 shows at the next sync. `applied`: the limit is in force. `failed`: the attempt
 ended in an error, with the reason of `nfs.io/quota-status-reason`, or a volume
 this agent had limited lost its directory. `pending`: no verdict in that pass
-(overlapping paths could not be checked, or a directory is not measured yet).
+(overlapping paths could not be checked, the XFS block size could not be read, or
+a directory is not measured yet).
 PVs that are not managed, have no directory on this node, or are seen by an HA
 standby are not counted. A PV without an NFS path (a CSI PV with no share) is
 the exception: every node counts it as `failed` (`EnforcementFailed`), so it is

@@ -202,7 +202,7 @@ From the agent's shrink guard:
 6. Nothing was found to be too large: the directory is **not measured yet**. A PV that said `applied` turns `UnsafeShrinkRejected` when its directory must be measured before the limit is applied and this full sync's time for measuring is spent. The log line is `Failed to ensure quota for PV`, its error containing `not measured yet: this sync pass's walk time is spent, a later pass measures it`; the `current usage is unsafe or unknown` line does not appear for it. It resolves by itself once the directory is measured and fits the limit. The measurements of one full sync share one time budget (at most one minute, shorter with a short `syncInterval`) and waiting directories are served in the order they arrived, so with many of them it takes several syncs.
 7. The report row for the path is not known to be the directory's (XFS / ext4), for a smaller size. Before a row approves it, the agent asks the kernel which project the directory carries; it must be the only ID the projects file gives that path. It is not after an older projects file was restored (the path is listed under a deleted PV's ID), when the directory was removed and created again (it carries none), with a second line for the path, or when the ID cannot be read. The error says `the quota report row of <directory> is for project ID ... and the directory carries ...`. The row is then treated as absent: a limit the agent applied for this PV is refused; otherwise the directory is measured, as in 2.
 
-XFS and ext4 enforce whole KiB: a request is rounded down before it is compared.
+XFS and ext4 are given whole KiB: a request is rounded down before it is compared, and on XFS then up to whole filesystem blocks.
 
 #### Confirm
 
@@ -256,7 +256,7 @@ The log line of the PV names which one:
 3. `failed to set quota limit` / `failed to initialize project` (XFS), `failed to set quota limit` (ext4), `failed to set btrfs quota limit`: the quota command failed.
 4. btrfs: `is not a btrfs subvolume`. The volume directory must be a subvolume and quotas must be enabled.
 5. `invalid path` / `invalid projectName`: the path or name has whitespace, a single or double quote, or a control character. On XFS and ext4 a project name (`nfs.io/project-name`) is also refused if it contains `:`, is exactly `Project`, or starts with `#` or `-` ([`validate.go`](../internal/quota/validate.go)).
-6. `read-back verification failed`: the command succeeded but the report could not be read, has no row, or shows another value. XFS and ext4 round the request down to whole KiB; that alone is not a mismatch.
+6. `read-back verification failed`: the command succeeded but the report could not be read, has no row, or shows another value. XFS and ext4 round the request down to whole KiB, and XFS then up to whole filesystem blocks; that alone is not a mismatch.
 7. `check path`: the directory could not be inspected (for example an I/O or permission error).
 
 A PV with no NFS path or no storage capacity is only logged and counted in the metric; it gets no annotation.

@@ -40,15 +40,17 @@ if [[ "$FS" != "xfs" && "$FS" != "ext4" && "$FS" != "btrfs" ]]; then
   echo "FAIL: unsupported filesystem '$FS'; expected xfs, ext4, or btrfs" >&2
   exit 1
 fi
-# 100M (decimal) on purpose: 100,000,000 is NOT a 1024-byte multiple, so the
-# XFS/ext4 KB-flooring branch below asserts a value that differs from the
-# requested bytes (99,999,744 vs 100,000,000). A Gi/Mi capacity would make the
-# flooring a no-op and hide exactly the PR #68 class of bug.
+# 100M (decimal) on purpose: 100,000,000 is NOT a 1024-byte multiple, so XFS
+# and ext4 are sent less than requested (99,999,744 vs 100,000,000). A Gi/Mi
+# capacity would make that rounding a no-op and hide exactly the PR #68 class of
+# bug. XFS also rounds what it is sent up to filesystem blocks, which changes
+# nothing here on blocks up to 8 KiB; assert_decimal_capacity_limit checks a
+# size where it does.
 PV_STORAGE_BYTES=100000000
 if [ "$FS" = "btrfs" ]; then
   EXPECTED_ENFORCED_BYTES=$PV_STORAGE_BYTES
 else
-  # XFS and ext4 floor requested size to whole KB (quota.ExpectedEnforcedBytes semantics)
+  # The whole KiB that are sent (quota.ExpectedEnforcedBytes, see above for XFS)
   EXPECTED_ENFORCED_BYTES=$(( (PV_STORAGE_BYTES / 1024) * 1024 ))
 fi
 EXPECTED_ENFORCED_KB=$(( EXPECTED_ENFORCED_BYTES / 1024 ))
@@ -319,6 +321,44 @@ assert_quota_hard_limit() {
       assert_btrfs_qgroup_limit "$report" "$phase"
       ;;
   esac
+}
+
+# wait_pv_limit <bytes>: until pv-e2e says applied at exactly that limit.
+wait_pv_limit() {
+  local want="$1" got="" start
+  start=$(date +%s)
+  while [ $(( $(date +%s) - start )) -lt 120 ]; do
+    got=$(kubectl get pv pv-e2e -o jsonpath='{.metadata.annotations.nfs\.io/quota-status} {.metadata.annotations.nfs\.io/enforced-limit-bytes}')
+    if [ "$got" = "applied $want" ]; then
+      return 0
+    fi
+    sleep 2
+  done
+  echo "FAIL: pv-e2e is '$got', expected 'applied $want'" >&2
+  kubectl logs -n nfs-quota-agent daemonset/nfs-quota-agent --tail=100 >&2 || true
+  exit 1
+}
+
+# A capacity that is not a whole number of filesystem blocks (#374): XFS holds
+# the KiB sent rounded up to blocks, ext4 the KiB sent. PV_STORAGE_BYTES is a
+# whole number of 4 KiB blocks, so it cannot show this. Restores the capacity.
+assert_decimal_capacity_limit() {
+  local decimal_bytes=100001000 block_size
+  local original_bytes="$EXPECTED_ENFORCED_BYTES"
+  local EXPECTED_ENFORCED_BYTES=$(( decimal_bytes / 1024 * 1024 ))
+  if [ "$FS" = "xfs" ]; then
+    block_size=$(stat -f -c %s "$EXPORT_DIR")
+    EXPECTED_ENFORCED_BYTES=$(( (EXPECTED_ENFORCED_BYTES + block_size - 1) / block_size * block_size ))
+  fi
+  local EXPECTED_ENFORCED_KB=$(( EXPECTED_ENFORCED_BYTES / 1024 ))
+
+  kubectl patch pv pv-e2e --type merge -p "{\"spec\":{\"capacity\":{\"storage\":\"$decimal_bytes\"}}}"
+  wait_pv_limit "$EXPECTED_ENFORCED_BYTES"
+  assert_quota_hard_limit "$(get_native_quota_report)" "decimal capacity"
+  echo "OK: capacity $decimal_bytes is applied and held as $EXPECTED_ENFORCED_BYTES bytes on $FS"
+
+  kubectl patch pv pv-e2e --type merge -p "{\"spec\":{\"capacity\":{\"storage\":\"$PV_STORAGE_BYTES\"}}}"
+  wait_pv_limit "$original_bytes"
 }
 
 check_post_write_usage() {
@@ -1088,6 +1128,11 @@ echo "Cleaning up test-writer-root pod and test files..."
 kubectl exec test-writer-root -- rm -f /mnt/nfs/test-120m-root.bin || true
 $SUDO rm -f "$EXPORT_DIR/pvc-e2e/test-120m-root.bin" || true
 kubectl delete pod test-writer-root --wait=true
+
+if [ "$FS" != "btrfs" ]; then
+  assert_decimal_capacity_limit
+  assert_quota_hard_limit "$(get_native_quota_report)" "restored capacity"
+fi
 
 assert_no_registry_pull_events "Stage D"
 

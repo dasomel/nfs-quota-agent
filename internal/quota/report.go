@@ -19,32 +19,38 @@ package quota
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
 	"github.com/dasomel/nfs-quota-agent/internal/util"
 )
 
-// ExpectedEnforcedBytes returns the on-disk hard limit ApplyXFSQuota/
-// ApplyExt4Quota/ApplyBtrfsQuota actually asks the kernel to enforce for
-// sizeBytes, given fsType -- not necessarily sizeBytes itself. XFS and
-// ext4 quota tooling both operate in whole KB (`bhard=%dk` / setquota's KB
-// hard limit column), flooring sizeBytes to the nearest KB below it and
-// enforcing a 1KB floor for any nonzero request smaller than that; btrfs
-// qgroup limits are set in raw bytes with no such rounding. A caller
-// verifying on-disk state after an apply (agent.go's verifyQuotaOnDisk,
-// #10) must compare against this, not the raw requested sizeBytes -- doing
-// otherwise makes every PV whose capacity isn't already a 1024-byte
-// multiple (e.g. any decimal-SI `storage: 1G` = 1000000000 bytes) look
-// like a permanent verification failure despite being applied correctly.
-func ExpectedEnforcedBytes(fsType string, sizeBytes int64) int64 {
+// ExpectedEnforcedBytes returns the on-disk hard limit the kernel holds after
+// ApplyXFSQuota/ApplyExt4Quota/ApplyBtrfsQuota ask for sizeBytes, given fsType
+// -- not necessarily sizeBytes itself. XFS and ext4 are both given whole KiB
+// (`bhard=%dk` / setquota's KB hard limit column): sizeBytes rounded down, 1
+// KiB at least. XFS stores the limit in filesystem blocks and rounds that up
+// (xfs_qm_scall_setqlim, XFS_B_TO_FSB), so it needs blockSize, from BlockSize;
+// the others ignore it. For XFS blockSize must be positive, as BlockSize's is.
+// A result past MaxInt64 is MaxInt64, which no report matches.
+// btrfs qgroup limits are raw bytes. A caller verifying
+// on-disk state must compare against this, not the requested sizeBytes (#10,
+// #374).
+func ExpectedEnforcedBytes(fsType string, sizeBytes, blockSize int64) int64 {
 	switch fsType {
 	case FSTypeXFS, FSTypeExt4:
 		sizeKB := sizeBytes / 1024
 		if sizeKB == 0 {
 			sizeKB = 1
 		}
-		return sizeKB * 1024
+		enforced := sizeKB * 1024
+		if fsType == FSTypeXFS {
+			if rest := enforced % blockSize; rest != 0 {
+				enforced += min(blockSize-rest, math.MaxInt64-enforced)
+			}
+		}
+		return enforced
 	default:
 		return sizeBytes
 	}

@@ -48,6 +48,7 @@ class Stage:
       KUBECTL + ["create", "--dry-run=client", "-f", "-", "-o", "json"], input=template))
 
   def enforced(self, size):
+    # Right on XFS only for a size whose KiB are whole blocks, as SIZE is.
     return size if self.fs == "btrfs" else size // 1024 * 1024
 
   def path(self, relative):

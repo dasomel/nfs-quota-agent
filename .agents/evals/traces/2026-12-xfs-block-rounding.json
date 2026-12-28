@@ -1,0 +1,75 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-xfs-block-rounding",
+  "task": "Compare an XFS limit with the KiB sent rounded up to the filesystem block size, so a PV with a capacity such as 1G or 10G is not left failed (issue #374).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-xfs-block-rounding.json",
+      "AGENTS.md",
+      "README-ko.md",
+      "README.md",
+      "docs/cncf-readiness-draft.md",
+      "docs/integration-contract.md",
+      "docs/quotapolicy-design.md",
+      "docs/troubleshooting.md",
+      "docs/troubleshooting_ko.md",
+      "internal/agent/agent.go",
+      "internal/agent/agent_test.go",
+      "internal/agent/audit_correlation_test.go",
+      "internal/agent/helpers_test.go",
+      "internal/agent/sync_status.go",
+      "internal/agent/xfs_block_test.go",
+      "internal/audit/entry.go",
+      "internal/quota/blocksize.go",
+      "internal/quota/report.go",
+      "internal/quota/report_test.go",
+      "internal/quota/testing.go",
+      "scripts/e2e/measure-enforcement-latency.py",
+      "scripts/e2e/measure-path-reuse.py",
+      "scripts/e2e/run-airgap-e2e.sh"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "High-risk tier: changes what an XFS apply is compared against. Adds a statfs of the quota path. No argv, validateQuotaArg, mapping file, project ID, RBAC or chart change."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Measured on a real XFS node with 4 KiB blocks (issue #374): 2000000 is sent as 1953k and reported as 2002944, 1200000 as 1171k and reported as 1200128, and the read-back fails. Linux v6.8 xfs_qm_scall_setqlim stores XFS_B_TO_FSB of the limit, which rounds up, and xfs_fs_statfs sets f_bsize to sb_blocksize."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "quota.ExpectedEnforcedBytes takes the block size and rounds the XFS value up to it; the agent reads it with statfs on each use. Where an apply would need it and it cannot be read, nothing is applied, no PV status is written and the sync counts the PV as pending. After review: it is read only after the verdicts that need no size (no directory, unsafe path, not enforced, binding rejected), and rounding stops at MaxInt64."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "Go tests with race, fmt-check, vet, Linux vet and lint, helm lint, CI self-tests and the citation check passed. Hand-made mutants of the new conditions were run against the quota and agent tests.",
+      "scope": "macOS arm64 with stubbed quota commands and a stubbed block size; no cluster or quota filesystem. The new E2E step was not run.",
+      "evidence": [
+        "test:go-test-race-internal-cmd-ok",
+        "test:make-fmt-check-vet-ok",
+        "test:golangci-lint-linux-0-issues",
+        "test:make-helm-lint-ok",
+        "test:make-ci-selftest-ok"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "A PV whose capacity is not a whole number of XFS blocks is compared with the limit the kernel holds. The commands sent are unchanged and a limit one block off still fails."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Implementation, tests and documentation in place; not verified on a real quota filesystem."
+    }
+  ]
+}
