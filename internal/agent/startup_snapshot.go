@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 
 	v1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/dasomel/nfs-quota-agent/internal/quota"
 )
@@ -37,7 +38,8 @@ import (
 // only makes the guard read or measure what is there now, so data a deleted
 // PV left behind is still guarded. Cost: data written after the start into a
 // directory whose limit was dropped is not refused, only reported
-// (UsageAboveLimit); a directory recreated behind the agent with the old inode
+// (UsageAboveLimit), except for a PV that appeared after the start (D51,
+// new_pv.go); a directory recreated behind the agent with the old inode
 // number, its PV still there, keeps the old limit. Escape hatch: restart the
 // agent.
 type startupLimit struct {
@@ -73,17 +75,23 @@ func (a *QuotaAgent) pruneStartupLimits(named map[string]struct{}) {
 }
 
 // noteBoundPaths records which path each Bound PV in a full list is on,
-// whether or not this agent manages it.
+// whether or not this agent manages it, and from the first list which PVs
+// were there at start (D51).
 func (a *QuotaAgent) noteBoundPaths(pvs []v1.PersistentVolume) {
 	paths := make(map[string]string, len(pvs))
+	uids := make(map[types.UID]struct{}, len(pvs))
 	for i := range pvs {
 		if pvs[i].Status.Phase == v1.VolumeBound {
 			paths[pvs[i].Name] = a.mapPV(&pvs[i]).Path
+			uids[pvs[i].UID] = struct{}{}
 		}
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.boundPaths = paths
+	if a.boundAtStart == nil {
+		a.boundAtStart = uids
+	}
 }
 
 // sharedPathLocked reports whether a PV other than name is known to be on

@@ -241,6 +241,11 @@ type QuotaAgent struct {
 	// right away (see usageMeasurement.reusable). Never used to approve.
 	// Guarded by mu; pruned with appliedQuotas.
 	usageRefusals map[string]usageMeasurement
+	// usageLooks holds, per localPath, what a new PV's look found too large or
+	// could not measure (D51), and boundAtStart the UIDs that were Bound in the
+	// first full list, nil before it. Guarded by mu.
+	usageLooks   map[string]usageMeasurement
+	boundAtStart map[types.UID]struct{}
 	// usageDeferred queues the paths the current sync pass did not walk, each
 	// with the usagePass in which it joined (D8, measureForPass).
 	// priorUsageMeasuredAt says when a priorUsageFromDisk entry was measured;
@@ -477,6 +482,7 @@ func NewQuotaAgent(client kubernetes.Interface, nfsBasePath, nfsServerPath, prov
 		priorEnforcedFromDisk:           make(map[string]startupLimit),
 		priorUsageFromDisk:              make(map[string]uint64),
 		usageRefusals:                   make(map[string]usageMeasurement),
+		usageLooks:                      make(map[string]usageMeasurement),
 		usageDeferred:                   make(map[string]uint64),
 		priorUsageMeasuredAt:            make(map[string]time.Time),
 		shrinkGuardRejectWarned:         make(map[rejection]struct{}),
@@ -1532,6 +1538,11 @@ func (a *QuotaAgent) pruneAppliedQuotas(live map[string]struct{}, liveNames map[
 			delete(a.shrinkGuardRejectWarned, key)
 		}
 	}
+	for path := range a.usageLooks {
+		if _, ok := live[path]; !ok {
+			delete(a.usageLooks, path)
+		}
+	}
 	for path := range a.usageRefusals {
 		if _, ok := live[path]; !ok {
 			delete(a.usageRefusals, path)
@@ -2403,6 +2414,17 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		return shrinkErr
 	}
 
+	// D51 (#385): what none of the above has a reason to look at.
+	if !reassert && !isShrink && !suspectBrownfield && nothingInForce && a.newPVLocked(pv) {
+		refusal, err := a.checkNewPV(pv, localPath, sizeBytes, enforcedBytes, fresh)
+		if err != nil {
+			return false, err
+		}
+		if refusal != nil {
+			return false, refuseShrink(refusal)
+		}
+	}
+
 	// Re-applying the limit already in force cannot make anything worse.
 	if !reassert && (isShrink || suspectBrownfield) {
 		// #90(b): a report failure (or, for suspectBrownfield, a path the
@@ -2442,6 +2464,14 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		if ok && used <= uint64(enforcedBytes) && a.fsType != quota.FSTypeBtrfs {
 			if otherRow = a.rowNotOfDirectory(localPath); otherRow != "" {
 				used, ok = 0, false
+			}
+		}
+
+		// D51 (#385): for a new PV a row with nothing used and no limit does
+		// not approve either.
+		if ok && used == 0 && nothingInForce && a.newPVLocked(pv) {
+			if limit, known := a.liveLimit(localPath, nil); !known || limit == 0 {
+				ok = false
 			}
 		}
 
@@ -2778,6 +2808,7 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	// genuinely new state transition) logs again instead of staying
 	// silent forever.
 	delete(a.shrinkGuardRejectWarned, rejection{pv.Name, localPath})
+	delete(a.usageLooks, localPath)
 	delete(a.storageClassBindingRejectWarned, storageClassBindingRejectionKey(pv.Name, localPath))
 
 	a.eventRecorder.Event(pv, events.TypeNormal, events.QuotaApplied,
@@ -3066,6 +3097,10 @@ type usageMeasurement struct {
 
 	uid types.UID   // the PV object it was measured for
 	dir os.FileInfo // path as it was before the walk
+
+	// accepted says a new PV's limit was let through although the walk
+	// failed (D51).
+	accepted bool
 
 	// tag is the project ID the directory carried when a refusal was kept, 0
 	// for none or unknown.

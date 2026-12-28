@@ -1,0 +1,61 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-new-pv-unknown-data",
+  "task": "Do not set a limit below the data of a directory that a PV appearing after the agent started is put on, when nothing is known about it (issue #385).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-new-pv-unknown-data.json",
+      "docs/integration-contract.md",
+      "docs/quotapolicy-design.md",
+      "docs/troubleshooting.md",
+      "docs/troubleshooting_ko.md",
+      "internal/agent/agent.go",
+      "internal/agent/new_pv.go",
+      "internal/agent/new_pv_test.go",
+      "internal/agent/startup_snapshot.go"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Changes what is applied in normal operation, only for a PV that was not Bound in the first full list and has no limit known in force: a non-empty directory is judged by its own report row or measured before the first apply. No argv, validateQuotaArg, new command, mapping file format or writes, project ID hashing, unit conversion, read-back, RBAC or chart change."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "On c79b0f6 an XFS and ext4 stub applied a new PV's limit below the data on a directory whose row showed nothing used and no limit, without a walk. A first prototype that treated every non-empty directory as suspicious refused existing volumes whose walk could not finish, so the rule was narrowed to PVs that appear later and to refusal on evidence."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "D51: one bounded directory read; an empty directory applies as before. Otherwise the own row decides if it shows usage or a limit, else the existing measurement runs, outside the lock and within the pass budget. Only more bytes than the limit refuse, a cut-short sum included; a failed walk with a sum that fits applies with one warning and is not repeated. Older suspicions keep their strict rule, under which a row with nothing used no longer approves for a new PV."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "Go tests with race, fmt-check, vet, Linux vet and lint, helm lint, CI self-tests and the citation check passed. Hand-made mutants of the new conditions were run against the agent tests. A random multi-sync comparison with c79b0f6 and the event storm benchmark were run.",
+      "scope": "macOS arm64 with stubbed quota commands and a stubbed kernel project ID; no cluster or quota filesystem.",
+      "evidence": [
+        "test:go-test-race-internal-cmd-ok",
+        "test:make-fmt-check-vet-ok",
+        "test:golangci-lint-linux-0-issues",
+        "test:make-helm-lint-ok",
+        "test:make-ci-selftest-ok"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "A PV that appears after the agent started is no longer given a limit below data that the report or a walk can show."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Implementation, tests and documentation in place; not verified on a real quota filesystem."
+    }
+  ]
+}

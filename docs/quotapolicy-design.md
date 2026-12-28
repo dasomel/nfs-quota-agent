@@ -802,6 +802,38 @@ refusal would have the size applied without a look at the data. The refusal is
 kept in memory: a restart or a fail-over forgets it. A directory that no walk
 can finish in time stays refused until then.
 
+**A new PV's directory is looked at (D51, #385).** A PV that appears after the
+agent started can be put on data nobody has looked at: the old PV is deleted,
+its lines and limit are gone, and the data came after the start. Before the
+first apply of a PV that was not `Bound` in the agent's first full list, with no
+limit known to be in force, the agent reads at most one entry of the directory.
+Empty: applied as before. Not empty, or not readable:
+
+- the directory's own report row shows usage: applied if it fits, else refused;
+- the row shows a limit: applied as before;
+- no such row (a row with nothing used and no limit says nothing about data
+  written before the directory got its project ID): the directory is walked, as
+  below, within the same time limits and queue.
+
+Only evidence refuses such a PV: more bytes than the limit, the sum of a walk
+cut short included. A walk that fails with a sum that fits applies the limit,
+logs one `WARN`, is not made again and is not remembered as a refusal. Data the
+walk did not reach is then only reported (`UsageAboveLimit`). A refused PV is
+walked again after the interval below, or at once for a larger limit.
+
+This lenient rule covers only that look. Where the directory is suspicious for
+another reason (usage seen at start-up, another project's ID, a remembered
+refusal, a limit that is not this PV's own), a failed walk still refuses. There
+too a row with nothing used and no limit does not approve for a new PV.
+
+The cost for an empty directory is that one read. A new PV with data costs one
+report command, two if its row shows nothing used, and one walk.
+
+Not looked at: PVs of the first list, restarts and grows. A PV created while the
+agent was down is in that list and is left to the start-up snapshot; with data
+that arrived after the start it gets its limit, and a restart makes every PV one
+of the first list.
+
 **A directory with no project is measured (#306).** The startup snapshot
 is never refreshed, so on its own it kept refusing a directory that had been
 removed and created again. When the claim is suspected brownfield and the
