@@ -37,6 +37,11 @@
       "summary": "Reporting only: events, logs, metric HELP, CLI summary text, the dashboard CSV and docs. Not touched: quota application and verification, argv, mapping files, chart templates, RBAC, alert expressions and thresholds, comparisons, metric names, JSON/YAML keys. The other items of #340 stay open."
     },
     {
+      "id": "e1b",
+      "type": "reproduction",
+      "summary": "With the new tests and the production code unchanged from 4e0a592: one sample without a limit re-announced QuotaExceeded; every panic logged a stack trace; the history skip logged on each call; the limits cause kept ESC, CR and NUL; the CSV said 'No quota' for a failed volume the table shows as Failed; the warning_count and directories_total HELP and the CLI and report summaries carried the old texts."
+    },
+    {
       "id": "e2b",
       "type": "bug_fix",
       "summary": "A volume's announced state is dropped only after two read reports without a limit; a repeating panic is logged hourly; the history skip is logged once per change; the limits cause loses its control characters; the CSV status is the table's badge."
