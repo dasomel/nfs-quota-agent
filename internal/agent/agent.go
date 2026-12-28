@@ -2004,26 +2004,6 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		return false, fmt.Errorf("PV %s: %w", pv.Name, cause)
 	}
 
-	// enforcedBytes is what the backend will actually be asked to enforce
-	// for sizeBytes -- computed once, so every comparison against
-	// appliedQuotas below (the cache short-circuit, isUpdate, the shrink
-	// guard) and every write to appliedQuotas/the enforced-limit annotation
-	// stays in the same unit, the one the report shows. Comparing/storing raw
-	// sizeBytes anywhere in this mix was #90(c): XFS/ext4 are given whole KB,
-	// so a sub-KB *expansion* request could floor to a value below the last
-	// stored (also-floored) enforced value and get misclassified as a shrink.
-	//
-	// D1 (#374): without the XFS block size there is no value to compare
-	// against, so nothing is applied and no status is written: the limit in
-	// force stays and the attempt is retried. Read only here, after the
-	// verdicts that need no size (no directory, unsafe path, not enforced,
-	// binding rejected), which an unreadable filesystem must not hide.
-	// Cost: a new PV shows no status meanwhile. Escape hatch: the logged error.
-	enforcedBytes, err := a.enforcedBytes(sizeBytes)
-	if err != nil {
-		return false, fmt.Errorf("PV %s: %w", pv.Name, err)
-	}
-
 	// Before the cache lookup, so a full sync judges an applied PV again. The
 	// watch path has no list until it is about to apply (D15).
 	//
@@ -2043,6 +2023,27 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 			return false, a.refusePath(ctx, pv, nfsPath, localPath, correlationID, err)
 		}
 		delete(a.overlapWarned, pv.Name)
+	}
+
+	// enforcedBytes is what the backend will actually be asked to enforce
+	// for sizeBytes -- computed once, so every comparison against
+	// appliedQuotas below (the cache short-circuit, isUpdate, the shrink
+	// guard) and every write to appliedQuotas/the enforced-limit annotation
+	// stays in the same unit, the one the report shows. Comparing/storing raw
+	// sizeBytes anywhere in this mix was #90(c): XFS/ext4 are given whole KB,
+	// so a sub-KB *expansion* request could floor to a value below the last
+	// stored (also-floored) enforced value and get misclassified as a shrink.
+	//
+	// D1 (#374): without the XFS block size there is no value to compare
+	// against, so nothing is applied and no status is written: the limit in
+	// force stays and the attempt is retried. Read only here, after the
+	// verdicts that need no size (no directory, unsafe path, not enforced,
+	// binding rejected, overlapping path), which an unreadable filesystem must
+	// not hide.
+	// Cost: a new PV shows no status meanwhile. Escape hatch: the logged error.
+	enforcedBytes, err := a.enforcedBytes(sizeBytes)
+	if err != nil {
+		return false, fmt.Errorf("PV %s: %w", pv.Name, err)
 	}
 
 	// Without the policy, the only proof of this volume's limit is what this

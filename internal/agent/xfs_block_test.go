@@ -397,6 +397,16 @@ func TestXFSBlockSizeUnreadableKeepsOtherVerdicts(t *testing.T) {
 		f.wantCounts(t, 0, 0, map[string]int{v1alpha1.ReasonUnsafePath: 1})
 	})
 
+	t.Run("overlapping path", func(t *testing.T) {
+		f := newEnforceFixture(t, quota.FSTypeXFS)
+		f.addPV(t, "outer", "outer", 1)
+		f.addPV(t, "inner", "outer/inner", 1)
+		failingBlockSize(t, 0)
+		f.sync(t)
+		f.statusOf(t, "outer", QuotaStatusFailed, v1alpha1.ReasonPathOverlap)
+		f.statusOf(t, "inner", "", "")
+	})
+
 	t.Run("StorageClass binding by basename", func(t *testing.T) {
 		f := newEnforceFixture(t, quota.FSTypeXFS)
 		f.addPV(t, "bound", "bound", 1, func(pv *v1.PersistentVolume) { pv.Spec.NFS.Path = "/elsewhere/bound" })

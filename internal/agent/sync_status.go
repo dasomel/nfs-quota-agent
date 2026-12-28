@@ -34,9 +34,10 @@ import (
 // D1 (#302): the counts are what this agent reached itself, not a tally of PV
 // annotations, which another node's agent may have written. pending is a pass
 // without a verdict: overlapping paths could not be checked (D16), the XFS
-// block size could not be read (D1, #374), or a directory not measured yet on a PV that says neither applied nor failed
-// (D13). Cost: counts lag a watch-path change until the next full sync. Escape
-// hatch: the PV annotations and Events are immediate.
+// block size could not be read (D1, #374), or a directory not measured yet on a
+// PV that says neither applied nor failed (D13). Cost: counts lag a watch-path
+// change until the next full sync. Escape hatch: the PV annotations and Events
+// are immediate.
 func addSyncOutcome(c *status.PVStatusCounts, err error, missing bool, annotated string) {
 	switch {
 	case errors.Is(err, ErrHAStandby):
