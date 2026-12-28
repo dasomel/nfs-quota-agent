@@ -752,10 +752,12 @@ of different size on one directory stay refused, with or without a readable
 policy, also when they share a `nfs.io/project-name`. A PV recreated under the
 same name is served by that name's entry as its own.
 
-A directory whose measurement was refused for this PV is measured again until
-it fits, also where start-up knew neither a limit nor usage. Otherwise
-repairing the projects file after the refusal would have the size applied
-without a look at the data.
+A directory whose measurement was refused is measured again until it fits,
+whatever start-up knew and whichever PV asks, unless a limit this PV's own
+entry holds is in force. Otherwise repairing the projects file after the
+refusal would have the size applied without a look at the data. The refusal is
+kept in memory: a restart or a fail-over forgets it. A directory that no walk
+can finish in time stays refused until then.
 
 **A directory with no project is measured (#306).** The startup snapshot
 is never refreshed, so on its own it kept refusing a directory that had been
