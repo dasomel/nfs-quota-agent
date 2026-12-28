@@ -847,6 +847,15 @@ func (f *ownerFixture) setLimit(t *testing.T, id string, kib int64) {
 	}
 }
 
+// reasserted is the limit command that sets again what the filesystem holds of
+// kib KiB: XFS holds whole 4 KiB blocks, rounded up.
+func (f *ownerFixture) reasserted(id string, kib int64) string {
+	if f.a.fsType == quota.FSTypeXFS {
+		kib = (kib + 3) / 4 * 4
+	}
+	return fmt.Sprintf("%s=%d", id, kib)
+}
+
 // Ways for a directory to give no project ID to go by.
 var noTag = map[string]func(f *ownerFixture){
 	"untagged":       func(f *ownerFixture) { delete(f.tags, f.paths[0]) },
@@ -867,7 +876,7 @@ func TestUnknownPolicyWithoutATagAndNoOtherProject(t *testing.T) {
 				if err := f.unknownAttempt(t, &passUsageSnapshot{}); !errors.Is(err, errPolicyUnavailable) {
 					t.Fatal(err)
 				}
-				if got, want := f.limitArgs(applies), f.own+"=1953"; got != want {
+				if got, want := f.limitArgs(applies), f.reasserted(f.own, 1953); got != want {
 					t.Fatalf("limits = %q, want %q", got, want)
 				}
 			})
@@ -922,7 +931,7 @@ func TestUnknownPolicyWithACollidingProjectID(t *testing.T) {
 					if !errors.Is(err, errPolicyUnavailable) {
 						t.Fatalf("err = %v", err)
 					}
-					if got, want := f.limitArgs(applies), next+"=1953"; got != want {
+					if got, want := f.limitArgs(applies), f.reasserted(next, 1953); got != want {
 						t.Fatalf("limits = %q, want %q", got, want)
 					}
 					return
@@ -960,7 +969,7 @@ func TestUnknownPolicyWithAFileRepairedDuringThePass(t *testing.T) {
 				if err := f.unknownAttempt(t, &passUsageSnapshot{}); err != nil {
 					t.Fatal(err)
 				}
-				if got, want := f.limitArgs(applies), f.own+"=1953"; got != want {
+				if got, want := f.limitArgs(applies), f.reasserted(f.own, 1953); got != want {
 					t.Fatalf("limits = %q, want %q", got, want)
 				}
 				f.wantStatus(t, QuotaStatusApplied, "")
@@ -1080,7 +1089,7 @@ func TestUnknownPolicyRestoresARememberedLimitDespiteStaleLines(t *testing.T) {
 		if err := f.unknownAttempt(t, &passUsageSnapshot{}); err != nil {
 			t.Fatal(err)
 		}
-		if got, want := f.limitArgs(applies), f.own+"=1953"; got != want {
+		if got, want := f.limitArgs(applies), f.reasserted(f.own, 1953); got != want {
 			t.Fatalf("limits = %q, want %q", got, want)
 		}
 	})
@@ -1231,7 +1240,7 @@ func TestUnknownPolicyPrefersARememberedLimitOverTheCapacity(t *testing.T) {
 				if err := f.unknownAttempt(t, &passUsageSnapshot{}); !errors.Is(err, errPolicyUnavailable) {
 					t.Fatal(err)
 				}
-				if got, want := f.limitArgs(applies), f.own+"=1953"; got != want {
+				if got, want := f.limitArgs(applies), f.reasserted(f.own, 1953); got != want {
 					t.Fatalf("limits = %q, want %q", got, want)
 				}
 				f.wantStatus(t, QuotaStatusFailed, "PolicyUnavailable")
