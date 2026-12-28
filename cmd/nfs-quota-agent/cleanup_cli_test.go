@@ -63,3 +63,52 @@ func TestCleanupCorrectInvocationRuns(t *testing.T) {
 		t.Errorf("calls = %q", calls)
 	}
 }
+
+// A flag counts as given only when it is on the command line: the others take
+// what the agent recorded, although each has a default.
+func TestCleanupTellsGivenFlagsFromDefaults(t *testing.T) {
+	var calls []string
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"kind":"PersistentVolumeList","apiVersion":"v1","items":[]}`))
+	}))
+	t.Cleanup(api.Close)
+	t.Cleanup(quota.SetCommandRunnerForTesting(recordingRunner{&calls}))
+
+	dir := t.TempDir()
+	for name, content := range map[string]string{
+		"projects": "", "projid": "",
+		"agent-settings.json": `{"version":1,"nfsBasePath":"` + dir + `","nfsServerPath":"/srv","provisionerName":"example.com/p"}`,
+		"kubeconfig": "apiVersion: v1\nkind: Config\ncurrent-context: c\n" +
+			"clusters: [{name: c, cluster: {server: " + api.URL + "}}]\n" +
+			"contexts: [{name: c, context: {cluster: c, user: u}}]\nusers: [{name: u, user: {}}]\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	common := []string{
+		"--kubeconfig", filepath.Join(dir, "kubeconfig"), "--state-dir", dir,
+		"--projects-file", filepath.Join(dir, "projects"), "--projid-file", filepath.Join(dir, "projid"),
+	}
+	out := capture(t, &os.Stdout, func() { dispatch("cleanup", common) })
+	for _, want := range []string{
+		"Path: " + dir + " (from the agent's settings)",
+		"NFS server path: /srv (from the agent's settings)",
+		"Provisioner name: example.com/p (from the agent's settings)",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in %q", want, out)
+		}
+	}
+	// The defaults' own values, typed: given, so they differ from the record.
+	out = capture(t, &os.Stdout, func() {
+		dispatch("cleanup", append(slices.Clone(common), "--path=/data", "--nfs-server-path=/data",
+			"--provisioner-name=cluster.local/nfs-subdir-external-provisioner"))
+	})
+	for _, want := range []string{"REFUSED", `--path is "/data"`, `--nfs-server-path is "/data"`, `--provisioner-name is "cluster.local`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in %q", want, out)
+		}
+	}
+}

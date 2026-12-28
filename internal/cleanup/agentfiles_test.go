@@ -99,7 +99,7 @@ func newHostLayout(t *testing.T, pvs ...v1.PersistentVolume) hostLayout {
 	t.Cleanup(srv.Close)
 	base, etc := t.TempDir(), t.TempDir()
 	return hostLayout{base: base, opts: Options{
-		BasePath: base, NfsServerPath: "/exports", Kubeconfig: writeKubeconfig(t, srv.URL),
+		BasePath: base, PathGiven: true, NfsServerPath: "/exports", Kubeconfig: writeKubeconfig(t, srv.URL),
 		ProjectsFile: filepath.Join(etc, "projects"), ProjidFile: filepath.Join(etc, "projid"),
 		DryRun: true, Force: true,
 	}}

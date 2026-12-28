@@ -80,7 +80,7 @@ func captureStdout(t *testing.T, fn func()) string {
 // testOptions points the mapping files at base/projects and base/projid.
 func testOptions(base, kubeconfig string, dryRun, force bool) Options {
 	return Options{
-		BasePath: base, NfsServerPath: "/exports", Kubeconfig: kubeconfig,
+		BasePath: base, PathGiven: true, NfsServerPath: "/exports", Kubeconfig: kubeconfig,
 		ProjectsFile: filepath.Join(base, "projects"), ProjidFile: filepath.Join(base, "projid"),
 		DryRun: dryRun, Force: force,
 	}

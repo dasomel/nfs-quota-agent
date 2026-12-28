@@ -97,7 +97,8 @@ cleanup:
 # renamed to <name>.prev when the rewrite is done; a removal is refused if there
 # is no space for it; internal/quota/project.go RecoverProjectFile). Always mounted, independent of history.enabled,
 # because the sidecar mechanism needs it regardless of whether history
-# collection is on. hostPath and path previously lived under `history:` as
+# collection is on. The agent also records the settings the cleanup command
+# reads here (agent-settings.json, internal/quota/settings.go). hostPath and path previously lived under `history:` as
 # `history.hostPath`/part of `history.path`; they moved here because a
 # volume gated on history.enabled would leave the sidecar with nowhere
 # durable to land the rest of the time. Do not add a second volume mounting

@@ -376,6 +376,7 @@ kubectl -n nfs-quota-agent rollout status daemonset/nfs-quota-agent
 - After v0.7.1, a state directory the agent cannot search (for example one with mode 0700 on NFS with `root_squash`) stops it from starting, because it may hold an [unfinished rewrite](#undoing-a-mapping-file-rewrite).
 - After v0.7.1, a removal of mapping lines is refused when the state directory has no space for the backup.
 - After v0.7.1, roll back only when no `.pending` file is left in the state directory: earlier releases ignore it ([details](#undoing-a-mapping-file-rewrite)).
+- After v0.7.1, the agent records its `--nfs-base-path`, `--nfs-server-path` and `--provisioner-name` in the state directory, and [`cleanup`](#cleanup-command) uses them. A live `cleanup` without `--path` is refused when the agent has not recorded its settings (an older agent, an empty or different `--state-dir`, Btrfs aside), and a flag that differs from the record is refused too. Scripts that pass the agent's own values need no change. After a rollback, delete `agent-settings.json` from the state directory: an older agent does not update it.
 - Upgrading from a release older than v0.4.0 (which ran a `Deployment`): Helm deletes the `Deployment` and creates a `DaemonSet`, one pod per node matching `nodeSelector`. It is not a rolling update.
 
 ### Uninstall
@@ -637,7 +638,7 @@ already-packaged chart — `IMAGE_REF=... CHART_TGZ=...`).
 | `--ui-addr` | `:8080` | Web UI listen address |
 | `--enable-audit` | `false` | Enable audit logging |
 | `--audit-log-path` | `/var/log/nfs-quota-agent/audit.log` | Audit log file path |
-| `--state-dir` | `/var/lib/nfs-quota-agent` | Host-backed directory for the lock and crash-recovery backups of `/etc/projects` and `/etc/projid`, including the [copy from before the last rewrite](#undoing-a-mapping-file-rewrite) (empty disables both) |
+| `--state-dir` | `/var/lib/nfs-quota-agent` | Host-backed directory for the lock and crash-recovery backups of `/etc/projects` and `/etc/projid`, including the [copy from before the last rewrite](#undoing-a-mapping-file-rewrite), and for the settings [`cleanup`](#cleanup-command) reads (empty disables all of them) |
 | `--enable-auto-cleanup` | `false` | Enable automatic orphan directory cleanup |
 | `--cleanup-interval` | `1h` | Interval between cleanup runs |
 | `--orphan-grace-period` | `24h` | Grace period before deleting orphans |
@@ -1009,23 +1010,35 @@ Shell completion (`nfs-quota-agent completion bash|zsh|fish`) is generated from 
 
 It is a dry run unless you pass `--dry-run=false`, and then asks before removing (`--force` skips the question). The dry run lists ID, name, current limit and path of what would be removed, and every other unused mapping with the reason it is skipped.
 
-On a chart install, run it inside the agent pod of the NFS server node (recommended). The files record paths as the agent sees them (`/export/...`), so `--path` must be exactly the agent's `--nfs-base-path`: with a parent of it, the PV paths no longer protect their directories; only the project name and the path-ending check below do. `--nfs-server-path` must match the agent's, and `--provisioner-name` must equal the agent's value (the chart's default is `nfs.csi.k8s.io`; the binary's default is the legacy `cluster.local/nfs-subdir-external-provisioner`).
+On a chart install, run it inside the agent pod of the NFS server node (recommended). There the agent's settings are at hand: at every start it records its `--nfs-base-path`, `--nfs-server-path` and `--provisioner-name` in `agent-settings.json` in the state directory, and `cleanup` takes each of `--path`, `--nfs-server-path` and `--provisioner-name` that you leave out from there, saying so in its header.
 
 ```bash
 # dry run
-kubectl exec -n nfs-quota-agent ds/nfs-quota-agent -- /nfs-quota-agent cleanup \
-  --path=/export --nfs-server-path=/data --provisioner-name=nfs.csi.k8s.io
+kubectl exec -n nfs-quota-agent ds/nfs-quota-agent -- /nfs-quota-agent cleanup
 
 # remove, after a confirmation prompt
-kubectl exec -it -n nfs-quota-agent ds/nfs-quota-agent -- /nfs-quota-agent cleanup \
-  --path=/export --nfs-server-path=/data --provisioner-name=nfs.csi.k8s.io --dry-run=false
+kubectl exec -it -n nfs-quota-agent ds/nfs-quota-agent -- /nfs-quota-agent cleanup --dry-run=false
 ```
+
+A flag that you give with another value than the recorded one refuses the run (a dry run lists and says it would be refused), and `--allow-empty-pv-list` does not override it. The message names the flag, both values and the file. If the file is stale, for example after a rollback to an older agent, delete it. A record that cannot be read, is malformed or has an unknown format version refuses a live run as well.
+
+Without a record (an older agent, an empty `--state-dir` or one that is not the agent's) a live run needs `--path`; a dry run goes on with the default `/data` and says so. The files record paths as the agent sees them (`/export/...`), so `--path` must be exactly the agent's `--nfs-base-path`: with a parent of it, the PV paths no longer protect their directories; only the project name and the path-ending check below do. `--nfs-server-path` must match the agent's, and `--provisioner-name` must equal the agent's value (the chart's default is `nfs.csi.k8s.io`; the binary's default is the legacy `cluster.local/nfs-subdir-external-provisioner`):
+
+```bash
+kubectl exec -n nfs-quota-agent ds/nfs-quota-agent -- /nfs-quota-agent cleanup \
+  --path=/export --nfs-server-path=/data --provisioner-name=nfs.csi.k8s.io
+```
+
+The record is only as right as the agent's own flags.
 
 | Flag | Default | |
 |---|---|---|
+| `--path` | the recorded value, else `/data` | The agent's `--nfs-base-path`. A live run needs it, typed or recorded |
+| `--nfs-server-path` | the recorded value, else `/data` | The agent's `--nfs-server-path` |
+| `--provisioner-name` | the recorded value, else `cluster.local/nfs-subdir-external-provisioner` | The agent's `--provisioner-name` |
 | `--projects-file`, `--projid-file` | `/etc/projects`, `/etc/projid` | The files the agent writes. `<path>/projects` and `<path>/projid`, read by earlier releases, are no longer read; a warning names them if they exist and differ. Both files must exist, or the command stops with an error (dry run too) |
 | `--audit-log` | empty (not recorded) | Each removal, or failure, as a `DELETE` entry with reason `cleanup_command`, or `cleanup_leftover` for a leftover name line (no limit was lifted). With `audit.enabled`, use `/var/log/nfs-quota-agent/audit.log` |
-| `--state-dir` | `/var/lib/nfs-quota-agent` | Lock and pre-rewrite [backup](#undoing-a-mapping-file-rewrite) of the mapping files; must be the agent's (on the host: the chart's `state.hostPath`); empty disables both |
+| `--state-dir` | `/var/lib/nfs-quota-agent` | Lock and pre-rewrite [backup](#undoing-a-mapping-file-rewrite) of the mapping files, and the agent's recorded settings; must be the agent's (on the host: the chart's `state.hostPath`); empty disables all of them |
 | `--allow-empty-pv-list` | off | The cluster really has no PVs on this export: remove although the PV list is empty or shows none of this export (see below) |
 
 A project is removed only if all of this holds, otherwise it is skipped:
@@ -1042,7 +1055,7 @@ A line counts only as the agent writes it: no leading blank, and an ID in plain 
 
 The whole run is refused, with a non-zero exit code, when the PV list does not look like this export's cluster: it is empty, or no listed PV has a project name found in `/etc/projid`, or a path under `--nfs-server-path` that maps below `--path` to an existing directory or a `/etc/projects` line. A dry run still lists what it would remove and says it would be refused. Pass `--allow-empty-pv-list` only after checking `--kubeconfig`, `--path` and `--nfs-server-path`, for example when the last PV of this export has been deleted. A foreign cluster that happens to share a directory or volume name passes this check.
 
-The run is also refused when a PV annotated `nfs.io/quota-status: applied` has its project recorded in `/etc/projects` at a different path from the one `--path` and `--nfs-server-path` give it: one of the flags is wrong. The message names both paths. `--allow-empty-pv-list` does not override this. A volume restored with that annotation at a new path triggers it until the agent applies it; with no applied, mapped volume, wrong flags are not detected this way.
+The run is also refused when a PV annotated `nfs.io/quota-status: applied` has its project recorded in `/etc/projects` at a different path from the one `--path` and `--nfs-server-path` give it: one of the flags is wrong. The message names both paths. `--allow-empty-pv-list` does not override this. With no applied, mapped volume, wrong flags are not detected this way. The record does not change this check. The agent applies only `Bound` PVs, so a volume restored with that annotation at a new path and left `Released` or `Available` keeps refusing the command. If you know that such a PV is a restored or stale copy, first make sure `--kubeconfig` is this export's cluster, then remove its annotation: `kubectl annotate pv <name> nfs.io/quota-status-`.
 
 The limit is lifted first and then read back. If lifting fails, or the read-back fails (also when `repquota` or `xfs_quota` exits 0 but states an error in its output) or still shows a limit (on XFS also when the project quota state is not enforced), the lines stay, the failure is reported and the exit code is non-zero. A directory that is kept is unlimited afterwards.
 
@@ -1054,8 +1067,9 @@ Example dry run:
 NFS Quota Cleanup
 =================
 
-Path: /export
-NFS server path: /data
+Path: /export (from the agent's settings)
+NFS server path: /data (from the agent's settings)
+Provisioner name: nfs.csi.k8s.io (from the agent's settings)
 Mode: DRY-RUN (no changes)
 
 Mapping files: /etc/projects, /etc/projid

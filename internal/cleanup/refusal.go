@@ -85,8 +85,10 @@ func refusal(sets *activeSets, basePath string, projects, projids map[string]str
 // until the agent applies it. Reason: the agent computes the same path from the
 // same flags. Cost: with no applied, mapped volume nothing is detected; a PV
 // restored with its annotations at a new path refuses the run until the agent
-// applies it. Escape hatch: let the agent sync, or the manual procedure in the
-// README; --allow-empty-pv-list does not override it.
+// applies it, and the agent applies only Bound PVs. Escape hatch: let the agent
+// sync; for a PV that is not Bound and is known to be a restored or stale copy,
+// remove its nfs.io/quota-status annotation; or the manual procedure in the
+// README. --allow-empty-pv-list does not override it.
 func contradiction(sets *activeSets, basePath string, projects, projids map[string]string, opts Options) error {
 	mapped := map[string][]string{} // project name to its projects-file paths
 	for id, name := range projids {
@@ -115,7 +117,11 @@ func contradiction(sets *activeSets, basePath string, projects, projids map[stri
 			continue
 		}
 		slices.Sort(mapped[name])
-		return fmt.Errorf("PV %s: the projects file has project %s at %s, but --path and --nfs-server-path put the volume at %s; check both flags", pv.Name, name, strings.Join(mapped[name], ", "), path)
+		hint := ""
+		if pv.Status.Phase != v1.VolumeBound {
+			hint = fmt.Sprintf(". The agent does not apply a PV that is not Bound: if this one is known to be a restored or stale copy on this export's cluster (check --kubeconfig first), removing its annotation clears the refusal: kubectl annotate pv %s %s-", pv.Name, quotaStatusAnnotation)
+		}
+		return fmt.Errorf("PV %s: the projects file has project %s at %s, but --path and --nfs-server-path put the volume at %s; check both flags%s", pv.Name, name, strings.Join(mapped[name], ", "), path, hint)
 	}
 	return nil
 }

@@ -89,12 +89,12 @@ _nfs_quota_agent() {
                         '--dry-run[Dry-run mode (no changes)]' \
                         '--force[Remove without asking for confirmation (needs --dry-run=false)]' \
                         '--kubeconfig=[Path to kubeconfig file (uses in-cluster config if not set)]:kubeconfig:_files' \
-                        '--nfs-server-path=[NFS server'\''s export path (for path mapping)]:nfs-server-path:_directories' \
-                        '--path=[Export directory, spelled as in the projects file (the agent'\''s --nfs-base-path)]:path:_directories' \
+                        '--nfs-server-path=[NFS server'\''s export path (for path mapping); when not given, the agent'\''s recorded value]:nfs-server-path:_directories' \
+                        '--path=[Export directory, spelled as in the projects file (the agent'\''s --nfs-base-path); when not given, the agent'\''s recorded value, and a live run without either is refused]:path:_directories' \
                         '--projects-file=[Projects file the agent writes]:projects-file:_files' \
                         '--projid-file=[Projid file the agent writes]:projid-file:_files' \
-                        '--provisioner-name=[Must equal the agent'\''s --provisioner-name; the chart'\''s default is nfs.csi.k8s.io, this default is the legacy name]:provisioner-name:(nfs.csi.k8s.io cluster.local/nfs-subdir-external-provisioner)' \
-                        '--state-dir=[Directory for the lock and crash-recovery backups of the projects/projid files; must be the agent'\''s --state-dir, as seen from where this runs (empty disables both)]:state-dir:_directories' \
+                        '--provisioner-name=[Must equal the agent'\''s --provisioner-name; when not given, the agent'\''s recorded value (without one this default, the legacy name; the chart'\''s is nfs.csi.k8s.io)]:provisioner-name:(nfs.csi.k8s.io cluster.local/nfs-subdir-external-provisioner)' \
+                        '--state-dir=[Directory for the lock and crash-recovery backups of the projects/projid files and the agent'\''s recorded settings; must be the agent'\''s --state-dir, as seen from where this runs (empty disables all)]:state-dir:_directories' \
                         '--help[Show help]'
                     ;;
                 ui)

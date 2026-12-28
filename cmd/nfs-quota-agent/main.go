@@ -107,11 +107,12 @@ Examples:
   # Generate JSON report
   nfs-quota-agent report --path=/data --format=json
 
-  # List quotas of the agent that no PV uses (dry-run, the default)
-  nfs-quota-agent cleanup --path=/export --nfs-server-path=/data
+  # List quotas of the agent that no PV uses (dry-run, the default), with the
+  # settings the agent recorded
+  nfs-quota-agent cleanup
 
   # Remove them without asking
-  nfs-quota-agent cleanup --path=/export --nfs-server-path=/data --dry-run=false --force
+  nfs-quota-agent cleanup --dry-run=false --force
 
   # Start web UI
   nfs-quota-agent ui --path=/data --addr=:8080
@@ -521,14 +522,14 @@ func runCleanup(parse parseFunc) {
 
 	var opts cleanup.Options
 
-	fs.StringVar(&opts.BasePath, "path", "/data", "Export directory, spelled as in the projects file (the agent's --nfs-base-path)")
-	fs.StringVar(&opts.NfsServerPath, "nfs-server-path", "/data", "NFS server's export path (for path mapping)")
-	fs.StringVar(&opts.ProvisionerName, "provisioner-name", cleanup.DefaultProvisionerName, "Must equal the agent's --provisioner-name; the chart's default is nfs.csi.k8s.io, this default is the legacy name")
+	fs.StringVar(&opts.BasePath, "path", "/data", "Export directory, spelled as in the projects file (the agent's --nfs-base-path); when not given, the agent's recorded value, and a live run without either is refused")
+	fs.StringVar(&opts.NfsServerPath, "nfs-server-path", "/data", "NFS server's export path (for path mapping); when not given, the agent's recorded value")
+	fs.StringVar(&opts.ProvisionerName, "provisioner-name", cleanup.DefaultProvisionerName, "Must equal the agent's --provisioner-name; when not given, the agent's recorded value (without one this default, the legacy name; the chart's is nfs.csi.k8s.io)")
 	fs.StringVar(&opts.Kubeconfig, "kubeconfig", "", "Path to kubeconfig file (uses in-cluster config if not set)")
 	fs.StringVar(&opts.ProjectsFile, "projects-file", cleanup.DefaultProjectsFile, "Projects file the agent writes")
 	fs.StringVar(&opts.ProjidFile, "projid-file", cleanup.DefaultProjidFile, "Projid file the agent writes")
 	fs.StringVar(&opts.AuditLogPath, "audit-log", "", "Audit log file to record removals in (empty records nothing)")
-	fs.StringVar(&opts.StateDir, "state-dir", "/var/lib/nfs-quota-agent", "Directory for the lock and crash-recovery backups of the projects/projid files; must be the agent's --state-dir, as seen from where this runs (empty disables both)")
+	fs.StringVar(&opts.StateDir, "state-dir", "/var/lib/nfs-quota-agent", "Directory for the lock and crash-recovery backups of the projects/projid files and the agent's recorded settings; must be the agent's --state-dir, as seen from where this runs (empty disables all)")
 	fs.BoolVar(&opts.DryRun, "dry-run", true, "Dry-run mode (no changes)")
 	fs.BoolVar(&opts.Force, "force", false, "Remove without asking for confirmation (needs --dry-run=false)")
 	fs.BoolVar(&opts.AllowEmptyPVList, "allow-empty-pv-list", false, "The cluster really has no PVs on this export: remove although the PV list is empty or matches nothing under --path")
@@ -541,30 +542,49 @@ func runCleanup(parse parseFunc) {
 		fmt.Println("Writes to the two files are locked against a running agent, the decision that a")
 		fmt.Println("project is unused is not: run it when no PV is being created, resized or")
 		fmt.Println("deleted, and not on an HA standby.")
-		fmt.Println("--path must be exactly the agent's --nfs-base-path (not a parent of it); running")
-		fmt.Println("inside the agent pod is recommended. Removal is refused when the PV list is empty")
-		fmt.Println("or shows no volume of this export (--allow-empty-pv-list overrides), or when an")
-		fmt.Println("applied PV's recorded path contradicts --path/--nfs-server-path. Both mapping")
-		fmt.Println("files must exist. A leftover name line goes only if no limit is read back for it.")
-		fmt.Println("A project whose path ends like a PV's path below the export is skipped: check --path.")
+		fmt.Println("The agent records its --nfs-base-path, --nfs-server-path and --provisioner-name in")
+		fmt.Println("--state-dir. A flag left out takes the recorded value; one that differs refuses the")
+		fmt.Println("removal. Delete agent-settings.json there if it is stale. Without a record (older")
+		fmt.Println("agent) --path must be given, exactly the agent's --nfs-base-path (not a parent of")
+		fmt.Println("it), and so must the other two where they differ from the defaults below. Running")
+		fmt.Println("inside the agent pod is recommended. Removal is also refused when the PV list is")
+		fmt.Println("empty or shows no volume of this export (--allow-empty-pv-list overrides), or when")
+		fmt.Println("an applied PV's recorded path contradicts --path/--nfs-server-path. If that PV is not")
+		fmt.Println("Bound and is known to be a restored or stale copy, first check that --kubeconfig is")
+		fmt.Println("this export's cluster, then remove its annotation:")
+		fmt.Println("  kubectl annotate pv <name> nfs.io/quota-status-")
+		fmt.Println("Both mapping files must exist. A leftover name line goes only if no limit is read")
+		fmt.Println("back for it. A project whose path ends like a PV's path below the export is")
+		fmt.Println("skipped: check --path.")
 		fmt.Println("\nFlags:")
 		fs.PrintDefaults()
 		fmt.Println("\nExamples (inside the agent pod of a chart install):")
 		fmt.Println("  # Dry-run (default, shows what would be removed)")
-		fmt.Println("  nfs-quota-agent cleanup --path=/export --nfs-server-path=/data --provisioner-name=nfs.csi.k8s.io")
+		fmt.Println("  nfs-quota-agent cleanup")
 		fmt.Println("")
 		fmt.Println("  # Remove, after a confirmation prompt, and record it")
-		fmt.Println("  nfs-quota-agent cleanup --path=/export --nfs-server-path=/data --provisioner-name=nfs.csi.k8s.io \\")
-		fmt.Println("    --dry-run=false --audit-log=/var/log/nfs-quota-agent/audit.log")
+		fmt.Println("  nfs-quota-agent cleanup --dry-run=false --audit-log=/var/log/nfs-quota-agent/audit.log")
 		fmt.Println("")
 		fmt.Println("  # Remove without confirmation")
-		fmt.Println("  nfs-quota-agent cleanup --path=/export --nfs-server-path=/data --provisioner-name=nfs.csi.k8s.io \\")
-		fmt.Println("    --dry-run=false --force")
+		fmt.Println("  nfs-quota-agent cleanup --dry-run=false --force")
+		fmt.Println("")
+		fmt.Println("  # Next to an agent that records no settings")
+		fmt.Println("  nfs-quota-agent cleanup --path=/export --nfs-server-path=/data --provisioner-name=nfs.csi.k8s.io")
 	}
 
 	if !parse(fs) {
 		return
 	}
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "path":
+			opts.PathGiven = true
+		case "nfs-server-path":
+			opts.NfsServerPathGiven = true
+		case "provisioner-name":
+			opts.ProvisionerNameGiven = true
+		}
+	})
 
 	if _, err := cleanup.RunCleanup(opts); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
