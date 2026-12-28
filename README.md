@@ -1304,8 +1304,8 @@ sampler, and so these Events, needs the metrics endpoint (on unless
 A volume gets one Event when it enters a level and none while it stays there. It
 is re-armed only after usage falls below 85%, so one hovering at a threshold does
 not repeat. Removing its limit also re-arms it, once two samples in a row whose
-report was read show no limit: a limit removed and set again between them is not
-announced again. A volume that returns from near
+report was read show no limit: a limit removed and set again before the second one
+is not announced again. A volume that returns from near
 the limit to 100% gets `QuotaExceeded` unless one was sent for it in the last
 24h. While it is still over a threshold, the Event for where it is then is
 repeated once per 24h. The state is in memory: after a restart or an HA failover,
