@@ -427,6 +427,8 @@ The agent could not read the `QuotaPolicy` objects or PVC labels that decide thi
    - The directory carries another project's ID and the projects file gives the path only this volume's line, or none. Do not edit the file; adding a line for the directory's ID does harm. Once the policy can be read the size is handled as usual, and can be refused as `UnsafeShrinkRejected`.
    - Otherwise the projects file needs repair: the directory carries a project ID and the file does not give the path that ID alone, or the directory's ID cannot be read and the file gives the path an ID other than the volume's own (lines left by a deleted PV, an older file restored). The path's only line must be this volume's. A directory whose ID cannot be read may be without any limit until then, or until the policy can be read.
 
+   On a directory that carries another project's ID, a limit this agent applied for the PV before is not restored either.
+
    A directory that carries no project ID is not held back: the PV capacity, or the limit this agent applied before, is applied as usual and can be refused as [`UnsafeShrinkRejected`](#unsafeshrinkrejected).
 
 A missing CRD does not cause this reason: the agent logs `QuotaPolicy CRD not installed` once and behaves as if no policy exists, so the PV capacity is applied. An object it cannot decode is skipped (`Failed to convert QuotaPolicy`). The agent never sets this reason with `quotaPolicy.enabled=false`.

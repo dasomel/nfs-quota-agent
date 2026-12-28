@@ -2107,17 +2107,19 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 			// the row may be another's, nothing is applied. A limit this
 			// process remembers is restored only where the report shows none
 			// for the path, or the directory has none in force: then whatever
-			// the file says. Cost: one ioctl, and a walk where the
+			// the file says, but not on a directory that carries another ID.
+			// It was set on this volume's project, and setting it again would
+			// move that project's files here with no look at the data.
+			// Cost: one ioctl, and a walk where the
 			// takeover needs one. A refused volume stays failed, keeping the
 			// limit it has, if any, as does a new one that inherited an ID
 			// from a tagged parent; a directory whose ID cannot be read may
 			// have none. Escape hatch: repair the projects file.
-			exempt := limit == 0 && own && entry.reapply
 			if a.fsType != quota.FSTypeBtrfs {
-				level, why, none := a.foreignLines(pv, localPath, report.limitIDs[localPath])
+				level, why, none := a.foreignLines(pv, localPath, report.limitIDs[localPath], limit == 0 && own && entry.reapply)
 				if none {
 					limit, noneInForce = 0, true
-				} else if why != "" && !exempt {
+				} else if why != "" {
 					return false, withhold(level, why)
 				}
 			}
@@ -2749,16 +2751,20 @@ const (
 // of the two is at fault. noneInForce means the row is another's and the
 // directory has no project, so no limit: the report's is not this volume's. A
 // directory with a project ID wants that ID alone. One without, or whose ID
-// cannot be read, is judged by the ID an apply for pv would use. Caller holds
-// mu.
-func (a *QuotaAgent) foreignLines(pv *v1.PersistentVolume, localPath string, ids []uint32) (level int, why string, noneInForce bool) {
+// cannot be read, is judged by the ID an apply for pv would use. remembered
+// means the limit to apply is not the row's but one this process set for pv:
+// the lines do not matter then, only that the directory is not known to carry
+// another ID. Caller holds mu.
+func (a *QuotaAgent) foreignLines(pv *v1.PersistentVolume, localPath string, ids []uint32, remembered bool) (level int, why string, noneInForce bool) {
 	tag, tagErr := quota.DirectoryProjectID(localPath)
 	tagged := tagErr == nil && tag != 0
-	if tagged && slices.Equal(ids, []uint32{tag}) || !tagged && len(ids) == 0 {
-		return blockedByPolicy, "", false
-	}
 	// 0 when no ID is left to allocate: no volume's line has that.
 	own, _ := a.lookupProjectID(a.getProjectName(pv), nil)
+	anothers := tagged && tag != own
+	itsLineOnly := tagged && slices.Equal(ids, []uint32{tag})
+	if itsLineOnly && !(remembered && anothers) || !tagged && len(ids) == 0 {
+		return blockedByPolicy, "", false
+	}
 	ownLineOnly := slices.Equal(ids, []uint32{own})
 	listed := "no project ID"
 	if len(ids) > 0 {
@@ -2766,15 +2772,19 @@ func (a *QuotaAgent) foreignLines(pv *v1.PersistentVolume, localPath string, ids
 	}
 	var carries string
 	switch {
-	case tagged && tag != own && (len(ids) == 0 || ownLineOnly):
+	case anothers && (len(ids) == 0 || ownLineOnly || itsLineOnly):
 		return blockedByDirectoryID, fmt.Sprintf("the directory %s carries project ID %d, not this volume's %d, and the projects file gives it %s; the file needs no change: once the policy can be read the size is handled as usual, and can be refused as UnsafeShrinkRejected",
 			localPath, tag, own, listed), false
+	case tagged && remembered && !anothers:
+		return blockedByPolicy, "", false
 	case tagged:
 		carries = fmt.Sprintf("carries project ID %d", tag)
 	case ownLineOnly:
 		return blockedByPolicy, "", false
 	case tagErr == nil:
 		return blockedByPolicy, "", true
+	case remembered:
+		return blockedByPolicy, "", false
 	default:
 		carries = "has a project ID that cannot be read (" + tagErr.Error() + ")"
 	}

@@ -1076,15 +1076,25 @@ func TestUnknownPolicyNamesTheProjectsFile(t *testing.T) {
 }
 
 // A limit this process applied, gone from disk, comes back even where the
-// directory's ID cannot be read: it is not judged by the report.
+// directory's ID cannot be read, or is the volume's own: it is not judged by the
+// report.
 func TestUnknownPolicyRestoresARememberedLimitDespiteStaleLines(t *testing.T) {
+	t.Run("own tag", func(t *testing.T) {
+		restoresDespiteStaleLines(t, func(*ownerFixture) {})
+	})
+	t.Run("tag unreadable", func(t *testing.T) {
+		restoresDespiteStaleLines(t, noTag["tag unreadable"])
+	})
+}
+
+func restoresDespiteStaleLines(t *testing.T, tag func(*ownerFixture)) {
 	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
 		f.applied(t, 2_000_000)
 		f.restoreOlder(t, 1500)
 		f.setLimit(t, f.stale, 0)
 		f.setLimit(t, f.own, 0)
 		f.a.requireReapply(f.paths[0])
-		noTag["tag unreadable"](f)
+		tag(f)
 		applies := f.applies()
 		if err := f.unknownAttempt(t, &passUsageSnapshot{}); err != nil {
 			t.Fatal(err)
@@ -1534,6 +1544,56 @@ func TestUnknownPolicyOnARecreatedDirectoryWithStaleUsageAboveTheCapacity(t *tes
 				}
 				if got.limits != want || got.reason != reason || walks != 1 {
 					t.Fatalf("walks %d: %+v", walks, got)
+				}
+			})
+		})
+	}
+}
+
+// A limit this process remembers was set on this volume's project. A directory
+// the kernel says carries another one is not under it, whatever the file says:
+// setting it again would move that project's files to this volume's, without a
+// look at the data.
+func TestUnknownPolicyKeepsARememberedLimitOffAnotherProjectsDirectory(t *testing.T) {
+	for name, lines := range map[string]func(f *ownerFixture) string{
+		"no line":              func(*ownerFixture) string { return "8:/elsewhere\n" },
+		"own line":             func(f *ownerFixture) string { return f.own + ":" + f.paths[0] + "\n" },
+		"the directory's line": func(f *ownerFixture) string { return f.stale + ":" + f.paths[0] + "\n" },
+		"both lines": func(f *ownerFixture) string {
+			return f.own + ":" + f.paths[0] + "\n" + f.stale + ":" + f.paths[0] + "\n"
+		},
+		"a third line": func(f *ownerFixture) string { return "7:" + f.paths[0] + "\n" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+				f.applied(t, 2_000_000)
+				// A deleted PV's project, which a takeover would retire, and
+				// more data than the remembered limit.
+				f.restoreOlder(t, 2900)
+				f.used[f.stale] = 2900
+				f.setLimit(t, f.stale, 0)
+				f.setLimit(t, f.own, 0)
+				f.a.requireReapply(f.paths[0])
+				f.tag(t, f.paths[0], f.stale)
+				f.write(t, f.a.projectsFile, lines(f))
+				entry := f.a.appliedQuotas[f.paths[0]]
+				applies, mutations := f.applies(), f.mutations()
+				projects, projid := f.read(t, f.a.projectsFile), f.read(t, f.a.projidFile)
+
+				for range 2 {
+					if err := f.unknownAttempt(t, &passUsageSnapshot{}); !errors.Is(err, errPolicyUnavailable) || !strings.Contains(err.Error(), "carries project ID "+f.stale) {
+						t.Errorf("err = %v, want the policy unavailable and the directory's ID named; limits %q", err, f.limitArgs(applies))
+					} else if got, want := strings.Contains(err.Error(), "repair the projects file"), name == "both lines" || name == "a third line"; got != want {
+						t.Errorf("err = %v, repair advised = %v, want %v", err, got, want)
+					}
+				}
+				if f.applies() != applies || f.mutations() != mutations || strconv.FormatUint(uint64(f.tags[f.paths[0]]), 10) != f.stale {
+					t.Fatalf("limits %q, mutations %d, directory's ID %d", f.limitArgs(applies), f.mutations()-mutations, f.tags[f.paths[0]])
+				}
+				f.wantFiles(t, projects, projid)
+				f.wantStatus(t, QuotaStatusFailed, "PolicyUnavailable")
+				if got := f.a.appliedQuotas[f.paths[0]]; got.enforcedBytes != entry.enforcedBytes || got.pvName != entry.pvName || !got.reapply {
+					t.Errorf("entry = %+v, was %+v", got, entry)
 				}
 			})
 		})

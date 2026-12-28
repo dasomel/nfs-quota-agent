@@ -897,7 +897,9 @@ file to be repaired, unless the file gives the path only the volume's own ID,
 or no ID, and the directory carries another: once the policy can be read the
 size is handled as usual, and can be refused as `UnsafeShrinkRejected`. A limit this process applied for the PV is restored where the report
 shows no limit for the path, whatever the file says, or where the directory has
-none in force.
+none in force. It is not restored on a directory that carries another project's
+ID, whatever the file says: that would move that project's files to this volume
+without a look at the data.
 
 A PV whose requested size differs from the limit kept in force is `failed`
 with reason `PolicyUnavailable` until policies can be read again. The status of a

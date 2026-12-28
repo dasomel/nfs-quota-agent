@@ -427,6 +427,8 @@ kubectl get pv -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.phas
    - 디렉토리에 다른 프로젝트의 ID가 있고 projects 파일은 경로에 이 볼륨의 줄만 부여하거나 아무 줄도 부여하지 않는 경우입니다. 파일을 고치지 마십시오. 디렉토리의 ID로 줄을 추가하면 해가 됩니다. 정책을 다시 읽으면 크기를 평소대로 처리하며, `UnsafeShrinkRejected`로 거부될 수 있습니다.
    - 그 밖에는 projects 파일을 수정해야 합니다. 디렉토리에 프로젝트 ID가 있는데 파일이 경로에 그 ID만 부여하지 않거나, 디렉토리의 ID를 읽을 수 없는데 파일이 경로에 볼륨 자신의 것이 아닌 ID를 부여하는 경우입니다(삭제한 PV가 남긴 줄, 예전 파일 복원). 그 경로의 줄은 이 볼륨의 것 하나만 있어야 합니다. ID를 읽을 수 없는 디렉토리에는 그때까지, 또는 정책을 다시 읽을 때까지 한도가 전혀 없을 수 있습니다.
 
+   디렉토리에 다른 프로젝트의 ID가 있으면, 이 에이전트가 전에 그 PV에 적용한 한도도 복원하지 않습니다.
+
    프로젝트 ID가 없는 디렉토리는 보류하지 않습니다. PV 용량이나 이 에이전트가 전에 적용한 한도를 평소대로 적용하며, [`UnsafeShrinkRejected`](#unsafeshrinkrejected)로 거부될 수 있습니다.
 
 CRD가 없는 것은 이 원인이 되지 않습니다. 에이전트는 `QuotaPolicy CRD not installed`를 한 번 기록하고 정책이 없는 것처럼 동작하므로 PV 용량이 적용됩니다. 해석할 수 없는 객체는 건너뜁니다(`Failed to convert QuotaPolicy`). `quotaPolicy.enabled=false`이면 에이전트는 이 원인을 설정하지 않습니다.
