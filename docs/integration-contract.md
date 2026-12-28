@@ -66,19 +66,19 @@ Rules for a consumer:
 
 A directory can hold data before its first limit. What happens depends on whether the agent saw that data when it started:
 
-- **Present when the agent started, more than the limit, and no limit yet:** refused, `failed` with `UnsafeShrinkRejected`. The start-up snapshot covers directories one or two levels below the export and counts a directory that has subdirectories only through them, so such a volume's total is not guarded. If the start-up snapshot could not be read at all, such data is not refused either: the limit is applied and the volume reported.
+- **Present when the agent started, more than the limit, and no limit yet:** refused, `failed` with `UnsafeShrinkRejected`. This holds for the directory that was there then, also for a later PV on it, until a limit is set on it; a directory that already had a limit at the start, and one made at the path later, are judged by [a directory under no limit](#a-directory-under-no-limit). The start-up snapshot covers directories one or two levels below the export and counts a directory that has subdirectories only through them, so such a volume's total is not guarded, unless the directory carries another project's ID: it is then measured before the limit is set. If the start-up snapshot could not be read at all, such data is not refused either: the limit is applied and the volume reported.
 - **Arrived later, including a directory created or filled after the start:** the limit is applied. The PV is `applied` and the volume is reported as over its limit. It is not refused, because a refused volume has no limit at all and can keep growing.
 
 #### A directory under no limit
 
-A size is refused over the data in the directory, over a walk that failed, or because the walk is still to be made, only while the kernel holds a hard limit for the project ID the directory carries (on btrfs, for its subvolume): the refusal then leaves that limit in force. Where the directory carries no project ID, or the report shows no limit for the one it carries, the requested limit is set instead, without a walk. That covers, for instance, a directory removed and made again, a new directory on a path whose old data was archived, and one whose old limit was lifted. If the limit is below the data, writes fail and the volume is reported as `UsageAboveLimit`.
+A size is refused over the data in the directory, over a walk that failed, or because the walk is still to be made, only while the kernel holds a hard limit for the project ID the directory carries (on btrfs, for its subvolume): the refusal then leaves that limit in force. Where the directory carries no project ID, or the report shows no limit for the one it carries, the requested limit is set instead, without a walk. If the limit is below the data, writes fail and the volume is reported as `UsageAboveLimit`.
 
 The refusal stays where:
 
-- the ID or the report cannot be read; a project missing from the XFS or ext4 report counts as having no limit only while the project quota state reads as enforced;
-- the data was there when the agent started, as above;
+- the ID, or the limit or usage in the report, cannot be read; a project missing from the XFS or ext4 report counts as having no limit only while the project quota state reads as enforced;
+- the directory was there when the agent started and has had no limit since, as above;
 - another bound PV is on the directory;
-- the project ID the PV would get is limited above the new size and already holds more than it. The ID follows the PV name, so this is data elsewhere, for instance the old directory of a static PV now pointed at a new one, whose limit would be lowered below it.
+- the project ID the PV would get is limited above the new size and already holds more than it. The ID follows the PV name, so this is data in another directory, whose limit would be lowered below it.
 
 The last three can leave the volume without a limit until the data is removed, the capacity is raised, or the other PV is deleted or re-pointed.
 

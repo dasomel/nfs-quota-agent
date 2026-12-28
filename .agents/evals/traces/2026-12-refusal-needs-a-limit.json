@@ -18,14 +18,21 @@
       "internal/agent/lost_mapping_test.go",
       "internal/agent/no_limit.go",
       "internal/agent/no_limit_test.go",
+      "internal/agent/orphan.go",
+      "internal/agent/pathoverlap_watch_test.go",
       "internal/agent/recreated_directory_test.go",
       "internal/agent/reuse_review_test.go",
       "internal/agent/shrink_row_owner_test.go",
       "internal/agent/stale_startup_limit_test.go",
       "internal/agent/stale_startup_unowned_test.go",
+      "internal/agent/startup_snapshot.go",
       "internal/agent/takeover.go",
       "internal/agent/unowned_limit_test.go",
+      "internal/agent/usage_above_limit_test.go",
+      "internal/quota/btrfs.go",
+      "internal/quota/btrfs_test.go",
       "internal/quota/limits.go",
+      "internal/quota/limits_test.go",
       "internal/quota/report.go"
     ]
   },
@@ -33,7 +40,7 @@
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "Changes what is applied in normal operation: the shrink guard, the foreign-directory check, the takeover of stale mappings and the unreadable-policy path first ask whether the directory and the ID to be applied are under a limit. Adds read-only helpers that return the usage of one project from the existing ext4 and XFS reads. No argv, validateQuotaArg, new command line, mapping file format or writes, project ID hashing, unit conversion, read-back, RBAC or chart change."
+      "summary": "Changes what is applied in normal operation: the shrink guard, the foreign-directory check, the takeover of stale mappings and the unreadable-policy path first ask whether the directory and the ID to be applied are under a limit. Adds read-only helpers that return the usage of one project from the existing ext4 and XFS reads, and the limit of one btrfs subvolume from the existing report. Notes at start-up which directories have no limit. No argv, validateQuotaArg, new command line, mapping file format or writes, project ID hashing, unit conversion, read-back, RBAC or chart change."
     },
     {
       "id": "e2",
@@ -43,7 +50,7 @@
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "Such a directory now gets the requested limit without a walk. The refusal stays where the limit cannot be determined, for data seen at start-up, beside another Bound PV, and where the ID to be applied holds more elsewhere under a larger limit. Existing tests that expected a refusal of a directory under no limit were changed; tests about a limit in force got one in the stubbed kernel."
+      "summary": "Such a directory now gets the requested limit without a walk. The refusal stays where the ID, limit or usage cannot be read, for a directory that was there without a limit when the agent started and has had none since (D53), beside another Bound PV, and where the ID to be applied holds more elsewhere under a larger limit. Existing tests that expected a refusal of a directory under no limit were changed; tests about a limit in force got one in the stubbed kernel."
     },
     {
       "id": "e4",
@@ -62,7 +69,7 @@
     {
       "id": "e5",
       "type": "completion_claim",
-      "summary": "A refusal over data or a walk now rests on a limit that is in force, apart from the listed exceptions."
+      "summary": "A refusal over data or a walk rests on a limit in force, or on one of these: the ID, limit or usage cannot be read; the directory was there without a limit at start-up and has had none since; another Bound PV is on it; the ID to be applied holds more elsewhere under a larger limit; the takeover finds another path of the old mapping inside the directory. In these cases the volume can still be without a limit."
     },
     {
       "id": "e6",
