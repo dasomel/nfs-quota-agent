@@ -40,7 +40,7 @@
     {
       "id": "e5",
       "type": "completion_claim",
-      "summary": "No step uploads coverage, and no workflow or document refers to Codecov."
+      "summary": "No step uploads coverage, and no workflow, script or guide refers to Codecov; past CHANGELOG entries do."
     },
     {
       "id": "e6",
