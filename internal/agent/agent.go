@@ -1937,24 +1937,6 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		return false, err
 	}
 
-	// enforcedBytes is what the backend will actually be asked to enforce
-	// for sizeBytes -- computed up front, once, so every comparison against
-	// appliedQuotas below (the cache short-circuit, isUpdate, the shrink
-	// guard) and every write to appliedQuotas/the enforced-limit annotation
-	// stays in the same unit, the one the report shows. Comparing/storing raw
-	// sizeBytes anywhere in this mix was #90(c): XFS/ext4 are given whole KB,
-	// so a sub-KB *expansion* request could floor to a value below the last
-	// stored (also-floored) enforced value and get misclassified as a shrink.
-	//
-	// D1 (#374): without the XFS block size there is no value to compare
-	// against, so nothing is applied and no status is written: the limit in
-	// force stays and the attempt is retried. Cost: a new PV shows no status
-	// meanwhile. Escape hatch: the logged error.
-	enforcedBytes, err := a.enforcedBytes(sizeBytes)
-	if err != nil {
-		return false, fmt.Errorf("PV %s: %w", pv.Name, err)
-	}
-
 	nfsPath := a.getNFSPath(pv)
 	if nfsPath == "" {
 		return false, fmt.Errorf("PV %s has no NFS path", pv.Name)
@@ -2020,6 +2002,26 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		}
 		a.markFailed(ctx, pv, localPath, correlationID, cause)
 		return false, fmt.Errorf("PV %s: %w", pv.Name, cause)
+	}
+
+	// enforcedBytes is what the backend will actually be asked to enforce
+	// for sizeBytes -- computed once, so every comparison against
+	// appliedQuotas below (the cache short-circuit, isUpdate, the shrink
+	// guard) and every write to appliedQuotas/the enforced-limit annotation
+	// stays in the same unit, the one the report shows. Comparing/storing raw
+	// sizeBytes anywhere in this mix was #90(c): XFS/ext4 are given whole KB,
+	// so a sub-KB *expansion* request could floor to a value below the last
+	// stored (also-floored) enforced value and get misclassified as a shrink.
+	//
+	// D1 (#374): without the XFS block size there is no value to compare
+	// against, so nothing is applied and no status is written: the limit in
+	// force stays and the attempt is retried. Read only here, after the
+	// verdicts that need no size (no directory, unsafe path, not enforced,
+	// binding rejected), which an unreadable filesystem must not hide.
+	// Cost: a new PV shows no status meanwhile. Escape hatch: the logged error.
+	enforcedBytes, err := a.enforcedBytes(sizeBytes)
+	if err != nil {
+		return false, fmt.Errorf("PV %s: %w", pv.Name, err)
 	}
 
 	// Before the cache lookup, so a full sync judges an applied PV again. The

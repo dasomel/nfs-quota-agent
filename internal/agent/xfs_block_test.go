@@ -19,7 +19,9 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,6 +33,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 
+	"github.com/dasomel/nfs-quota-agent/internal/apis/quota/v1alpha1"
 	"github.com/dasomel/nfs-quota-agent/internal/events"
 	"github.com/dasomel/nfs-quota-agent/internal/quota"
 	"github.com/dasomel/nfs-quota-agent/internal/quotapolicy"
@@ -333,4 +336,193 @@ func TestXFSDecimalSizeDriftCheck(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The block size decides what is compared, not whether a volume is judged: the
+// verdicts that need no size stand also when statfs fails.
+func TestXFSBlockSizeUnreadableKeepsOtherVerdicts(t *testing.T) {
+	// statfsOfExport fails as statfs does once the export is gone.
+	statfsOfExport := func(path string) (int64, error) {
+		if _, err := os.Stat(path); err != nil {
+			return 0, err
+		}
+		return testBlockSize, nil
+	}
+
+	t.Run("export gone", func(t *testing.T) {
+		f := newEnforceFixture(t, quota.FSTypeXFS, "data")
+		t.Cleanup(quota.SetBlockSizeReaderForTesting(statfsOfExport))
+		f.sync(t)
+		f.statusOf(t, "data", QuotaStatusApplied, "")
+		if err := os.RemoveAll(f.a.nfsBasePath); err != nil {
+			t.Fatal(err)
+		}
+		f.sync(t)
+		f.statusOf(t, "data", QuotaStatusFailed, v1alpha1.ReasonFilesystemUnavailable)
+		f.wantCounts(t, 0, 0, map[string]int{v1alpha1.ReasonFilesystemUnavailable: 1})
+	})
+
+	t.Run("limits not enforced", func(t *testing.T) {
+		f := newEnforceFixture(t, quota.FSTypeXFS, "data")
+		f.sync(t)
+		f.statusOf(t, "data", QuotaStatusApplied, "")
+		failingBlockSize(t, 0)
+		f.set(enforceOff)
+		f.sync(t)
+		f.statusOf(t, "data", QuotaStatusFailed, v1alpha1.ReasonLimitsNotEnforced)
+		f.wantCounts(t, 0, 0, map[string]int{v1alpha1.ReasonLimitsNotEnforced: 1})
+	})
+
+	t.Run("directory on another node", func(t *testing.T) {
+		f := newEnforceFixture(t, quota.FSTypeXFS)
+		f.addPV(t, "other", "other", 1)
+		if err := os.Remove(filepath.Join(f.a.nfsBasePath, "other")); err != nil {
+			t.Fatal(err)
+		}
+		failingBlockSize(t, 0)
+		if err := f.a.ensureQuota(context.Background(), f.pv(t, "other"), 0); err != nil {
+			t.Errorf("ensureQuota = %v, want the PV skipped", err)
+		}
+		f.sync(t)
+		f.statusOf(t, "other", "", "")
+		f.wantCounts(t, 0, 0, nil)
+	})
+
+	t.Run("unsafe path", func(t *testing.T) {
+		f := newEnforceFixture(t, quota.FSTypeXFS)
+		f.addPV(t, "root", ".", 1)
+		failingBlockSize(t, 0)
+		f.sync(t)
+		f.statusOf(t, "root", QuotaStatusFailed, v1alpha1.ReasonUnsafePath)
+		f.wantCounts(t, 0, 0, map[string]int{v1alpha1.ReasonUnsafePath: 1})
+	})
+
+	t.Run("StorageClass binding by basename", func(t *testing.T) {
+		f := newEnforceFixture(t, quota.FSTypeXFS)
+		f.addPV(t, "bound", "bound", 1, func(pv *v1.PersistentVolume) { pv.Spec.NFS.Path = "/elsewhere/bound" })
+		failingBlockSize(t, 0)
+		winner := &v1alpha1.QuotaPolicy{Spec: v1alpha1.QuotaPolicySpec{
+			Selector: v1alpha1.QuotaPolicySelector{StorageClassNames: []string{"fast"}},
+		}}
+		err := f.a.ensureQuotaWith(context.Background(), f.pv(t, "bound"), 0, &policyAttempt{winner: winner})
+		if !errors.Is(err, errStorageClassBindingPathFallback) {
+			t.Fatalf("err = %v, want the binding rejected", err)
+		}
+		f.statusOf(t, "bound", QuotaStatusFailed, v1alpha1.ReasonStorageClassBindingPathFallbackRejected)
+	})
+
+	// The watch path: a refusal for enforcement leaves the queue, the periodic
+	// sync rechecks it.
+	t.Run("watch drops a volume that is not enforced", func(t *testing.T) {
+		f := newEnforceFixture(t, quota.FSTypeXFS)
+		f.addPV(t, "data", "data", 1)
+		failingBlockSize(t, 0)
+		f.set(enforceOff)
+		f.a.refreshEnforcement()
+		rq := newPVReconcileQueue(f.a, 1)
+		defer rq.queue.ShutDown()
+		rq.enqueue(f.pv(t, "data"), 0)
+		key, _ := rq.queue.Get()
+		rq.process(context.Background(), key)
+		if n := rq.queue.NumRequeues(key); n != 0 {
+			t.Errorf("requeues = %d, want the item dropped", n)
+		}
+		f.statusOf(t, "data", QuotaStatusFailed, v1alpha1.ReasonLimitsNotEnforced)
+	})
+}
+
+// The block size is that of the quota path's filesystem, whatever it is.
+func TestXFSBlockSizeOfQuotaPath(t *testing.T) {
+	for block, held := range map[int64]string{1024: "1999872", 65536: "2031616"} {
+		t.Run(held, func(t *testing.T) {
+			runner, state := xfsHappyRunnerWithState()
+			state.blockSize = block
+			withFakeRunner(t, runner)
+			a, _, _ := sizedVolume(t, decimalSize)
+			quotaPath := t.TempDir()
+			a.SetQuotaPath(quotaPath)
+			t.Cleanup(quota.SetBlockSizeReaderForTesting(func(path string) (int64, error) {
+				if path != quotaPath {
+					t.Errorf("block size asked of %q, want the quota path %q", path, quotaPath)
+				}
+				return block, nil
+			}))
+
+			pv := syncVolume(t, a)
+			if got := pv.Annotations[AnnotationQuotaStatus]; got != QuotaStatusApplied {
+				t.Fatalf("status = %q, want applied", got)
+			}
+			if got := pv.Annotations[AnnotationEnforcedLimitBytes]; got != held {
+				t.Errorf("enforced-limit-bytes = %q, want %s", got, held)
+			}
+		})
+	}
+}
+
+// Usage between the size asked for and the limit held is within the limit:
+// neither guard may read the request as smaller than that usage.
+const usageBetween = 2_002_000
+
+// A restart finds the limit it is about to ask for, so it is no shrink, also
+// where the report's row cannot be taken for the directory's. A shrink would
+// measure the directory, which here holds more than the limit.
+func TestXFSDecimalSizeRestartIsNoShrink(t *testing.T) {
+	runner, state := xfsHappyRunnerWithState()
+	withFakeRunner(t, runner)
+	a, _, _ := sizedVolume(t, decimalSize)
+	syncVolume(t, a)
+	state.setUsedBytes(usageBetween)
+	data := filepath.Join(a.nfsPathToLocal(decimalNFSPath), "data")
+	if err := os.WriteFile(data, make([]byte, 2*decimalSize), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	next := restartedXFS(a)
+	t.Cleanup(quota.SetProjectIDReaderForTesting(func(string) (uint32, error) { return 0, nil }))
+	pv := syncVolume(t, next)
+	if got := pv.Annotations[AnnotationQuotaStatus]; got != QuotaStatusApplied {
+		t.Errorf("status = %q (%s), want applied", got, pv.Annotations[AnnotationQuotaStatusReason])
+	}
+}
+
+// A directory with no limit yet holding less than the limit it will get is no
+// brownfield suspect, so what it holds later does not stop the first apply.
+func TestXFSDecimalSizeIsNoBrownfieldSuspect(t *testing.T) {
+	runner, state := xfsHappyRunnerWithState()
+	withFakeRunner(t, runner)
+	a, pv, _ := sizedVolume(t, decimalSize)
+	path := a.nfsPathToLocal(decimalNFSPath)
+	id := a.hashProjectName(a.getProjectName(pv))
+	write := func(file, line string) {
+		if err := os.WriteFile(file, []byte(line+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(a.projectsFile, fmt.Sprintf("%d:%s", id, path))
+	write(a.projidFile, fmt.Sprintf("%s:%d", a.getProjectName(pv), id))
+	state.applied = map[string]int64{fmt.Sprint(id): 0} // usage, no limit
+	state.setUsedBytes(usageBetween)
+	a.primeAppliedQuotasFromDiskOnce()
+	state.setUsedBytes(3 * decimalSize)
+
+	got := syncVolume(t, a)
+	if status := got.Annotations[AnnotationQuotaStatus]; status != QuotaStatusApplied {
+		t.Errorf("status = %q (%s), want applied", status, got.Annotations[AnnotationQuotaStatusReason])
+	}
+}
+
+// A takeover compares the retained data with the limit that will be held.
+func TestXFSDecimalSizeTakeover(t *testing.T) {
+	f := newEnforceFixture(t, quota.FSTypeXFS)
+	decimal := func(pv *v1.PersistentVolume) {
+		pv.Spec.Capacity[v1.ResourceStorage] = *resource.NewQuantity(decimalSize, resource.DecimalSI)
+	}
+	f.addPV(t, "pvc-1111", "ns/data", 1, decimal)
+	f.sync(t)
+	f.deletePV(t, "pvc-1111")
+	f.state.setUsedBytes(usageBetween)
+	f.addPV(t, "pvc-2222", "ns/data", 1, decimal)
+	f.sync(t)
+	f.statusOf(t, "pvc-2222", QuotaStatusApplied, "")
+	f.wantMappings(t, "pvc-2222@ns/data")
 }

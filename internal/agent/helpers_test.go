@@ -17,6 +17,7 @@ limitations under the License.
 package agent
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -97,6 +98,8 @@ type xfsQuotaState struct {
 	// production. All PVs/projects in one test share a single override
 	// since no test here tracks more than one at a time.
 	usedBytes int64
+	// blockSize is the block size limits are held in, 0 for testBlockSize.
+	blockSize int64
 }
 
 // testBlockSize is the XFS block size every agent test runs on (TestMain).
@@ -130,7 +133,8 @@ func (s *xfsQuotaState) handle(cmd string) (out []byte, ok bool) {
 			if strings.HasPrefix(f, "bhard=") {
 				if kb, err := strconv.ParseInt(strings.TrimSuffix(strings.TrimPrefix(f, "bhard="), "k"), 10, 64); err == nil {
 					// The kernel holds whole blocks (XFS_B_TO_FSB).
-					bhardBytes = (kb*1024 + testBlockSize - 1) / testBlockSize * testBlockSize
+					block := cmp.Or(s.blockSize, testBlockSize)
+					bhardBytes = (kb*1024 + block - 1) / block * block
 				}
 			} else {
 				projectID = f
