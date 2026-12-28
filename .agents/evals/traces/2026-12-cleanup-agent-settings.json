@@ -22,24 +22,27 @@
       "internal/cleanup/record_test.go",
       "internal/cleanup/refusal.go",
       "internal/cleanup/settings.go",
-      "internal/quota/settings.go"
+      "internal/quota/lock.go",
+      "internal/quota/project.go",
+      "internal/quota/settings.go",
+      "internal/quota/statedir_log_test.go"
     ]
   },
   "events": [
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "Settings file in internal/quota, written by internal/agent at start and read by internal/cleanup; cleanup guard D12 loosened for non-Bound PVs only with a confirming record; flag handling, help and docs. No argv, validateQuotaArg, ID hashing, unit conversion, read-back, chart privilege, RBAC, mount or managed-PV change."
+      "summary": "Settings file in internal/quota, written by internal/agent at start and read by internal/cleanup; cleanup guard D12 loosened for non-Bound PVs only with a confirming record; flag handling, help and docs. No argv, validateQuotaArg, ID hashing, unit conversion, read-back, chart privilege, RBAC, mount or managed-PV change. A second commit corrects two warnings in internal/quota (state directory that cannot be written or searched)."
     },
     {
       "id": "e2",
       "type": "reproduction",
-      "summary": "On 383a467 new tests showed no settings file being written, cleanup ignoring a record, and a Released PV restored at a new path refusing the run."
+      "summary": "On 383a467 new tests showed no settings file being written, cleanup ignoring a record, and a Released PV restored at a new path refusing the run. Tests also showed the two warnings; the retire warning needed an injected fault on macOS."
     },
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "The agent writes agent-settings.json after recovery and before the first quota write; cleanup takes omitted flags from it, refuses differing flags, unreadable records and a live run with neither a record nor --path; D16 skips PVs that are not Bound when the record confirms the flags."
+      "summary": "The agent writes agent-settings.json after recovery and before the first quota write; cleanup takes omitted flags from it, refuses differing flags, unreadable records and a live run with neither a record nor --path; D16 skips PVs that are not Bound when the record confirms the flags. Only a backup made by the call is retired, and no unlocked write is announced for a state directory that cannot be searched."
     },
     {
       "id": "e4",

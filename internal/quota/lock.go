@@ -85,7 +85,11 @@ func lockMappings(stateDir string) (unlock func(), err error) {
 		return nil, fmt.Errorf("open mapping lock: %w", err)
 	}
 	if err != nil {
-		warnUnlocked(stateDir, err)
+		// Where it cannot be searched the writers refuse (D4): nothing is
+		// written unlocked, so nothing says so.
+		if !unsearchable(stateDir) {
+			warnUnlocked(stateDir, err)
+		}
 		return func() {}, nil
 	}
 	// Closing the only descriptor releases the lock.
@@ -109,6 +113,16 @@ func lockMappings(stateDir string) (unlock func(), err error) {
 			return nil, fmt.Errorf("%w: %s still locked after %s", ErrMappingFilesLocked, f.Name(), mappingLockTimeout)
 		}
 	}
+}
+
+// unsearchable reports that the files in stateDir cannot even be looked up.
+func unsearchable(stateDir string) bool {
+	if stateDir == "" {
+		return false
+	}
+	// #nosec G703 -- a fixed name in the operator-configured state directory
+	_, err := os.Lstat(filepath.Join(stateDir, mappingLockName))
+	return err != nil && !absent(err)
 }
 
 // openLockFile opens the lock file of stateDir, creating both as needed, and

@@ -89,7 +89,8 @@ func writeAgentSettings(path string, s AgentSettings) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
-	return saveBackup(path, append(data, '\n'))
+	_, err = saveBackup(path, append(data, '\n'))
+	return err
 }
 
 // ReadAgentSettings returns the settings recorded under stateDir. found is

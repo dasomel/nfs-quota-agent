@@ -407,16 +407,17 @@ func removeLineFromFile(filename, prefix, stateDir string) error {
 		return err
 	}
 
+	made := false // only a backup made here is retired
 	if backupPath := sidecarPath(filename, stateDir); backupPath != "" {
 		bErr := os.MkdirAll(stateDir, 0755)
 		if bErr == nil {
-			bErr = saveBackup(backupPath, data)
+			made, bErr = saveBackup(backupPath, data)
 			if noSpace(bErr) {
 				previous := previousPath(filename, stateDir)
 				slog.Warn("No space for the recovery backup; removing the previous copy and retrying",
 					"previousCopy", previous, "error", bErr)
 				_ = os.Remove(previous)
-				bErr = saveBackup(backupPath, data)
+				made, bErr = saveBackup(backupPath, data)
 			}
 		}
 		switch {
@@ -441,7 +442,7 @@ func removeLineFromFile(filename, prefix, stateDir string) error {
 	if err := writeFileSynced(filename, []byte(strings.Join(newLines, "\n")), 0644); err != nil {
 		return err
 	}
-	if pending := sidecarPath(filename, stateDir); pending != "" {
+	if pending := sidecarPath(filename, stateDir); made {
 		if err := retireBackup(pending, previousPath(filename, stateDir)); err != nil {
 			slog.Warn("Removed, but the backup cannot be retired: the next write or start restores it, and writes are refused until the state directory works",
 				"file", filename, "backup", pending, "error", err)
@@ -477,10 +478,11 @@ func absent(err error) bool {
 }
 
 // saveBackup writes data to backupPath by way of a temporary file that recovery
-// never reads, so a failed or interrupted write leaves no partial backup.
-func saveBackup(backupPath string, data []byte) error {
+// never reads, so a failed or interrupted write leaves no partial backup. made
+// reports that backupPath is in place, which it can be despite an error.
+func saveBackup(backupPath string, data []byte) (made bool, err error) {
 	tmp := backupPath + ".tmp"
-	err := backupWriteFaultForTest(tmp)
+	err = backupWriteFaultForTest(tmp)
 	if err == nil {
 		err = writeContentSynced(tmp, data, 0644) // syncRenamed below covers the directory
 	}
@@ -489,9 +491,9 @@ func saveBackup(backupPath string, data []byte) error {
 	}
 	if err != nil {
 		_ = os.Remove(tmp)
-		return err
+		return false, err
 	}
-	return syncRenamed(filepath.Dir(backupPath))
+	return true, syncRenamed(filepath.Dir(backupPath))
 }
 
 // syncRenamed makes a rename or removal of a sidecar in dir durable.
