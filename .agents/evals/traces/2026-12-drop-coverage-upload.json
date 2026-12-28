@@ -1,0 +1,52 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-drop-coverage-upload",
+  "task": "Remove the coverage upload that never succeeds from the Test job, with the egress endpoints only it used (issue #367).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-drop-coverage-upload.json",
+      ".github/workflows/ci.yaml"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "One step and four allowed endpoints of the Test job, two comments. No permission, secret, trigger or other job changes; no product code."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "The Test job log of main run 52198775003 shows the upload failing with 'Token required - not valid tokenless upload' while the job passes; the repository has no Codecov token secret."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "The upload step and its four endpoints are removed; the total coverage goes to the job summary with go tool cover."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "actionlint, the CI self-tests and make vet passed; the coverage command was run locally on two packages.",
+      "scope": "Local only: whether the Test job needs any of the removed endpoints is shown by the pull request's CI under the block egress policy.",
+      "evidence": [
+        "test:actionlint-ci-yaml-ok",
+        "test:make-ci-selftest-ok",
+        "test:make-fmt-check-vet-ok"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "No step uploads coverage, and no workflow, script or guide refers to Codecov; past CHANGELOG entries do."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Workflow changed; its run on the pull request is still to be seen."
+    }
+  ]
+}
