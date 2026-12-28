@@ -2308,8 +2308,8 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	unownedShrink := isShrink && a.appliedQuotas[localPath].pvName != pv.Name && !others.hasOther(localPath, pv.Name)
 	measurable := suspectBrownfield || unownedShrink
 
-	// refuseShrink records a refusal of the shrink guard's kind (also D30).
-	// details are added to its warning.
+	// refuseShrink records a refusal of the shrink guard's kind (also D30 and
+	// D31). details are added to its warning.
 	refuseShrink := func(shrinkErr error, details ...any) error {
 		if a.auditLogger != nil {
 			a.auditLogger.LogQuotaUpdate(pv.Name, localPath, projectName, projectID, oldQuota, sizeBytes, a.fsType, shrinkErr,
@@ -2432,7 +2432,23 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 			}
 		}
 
-		if !ok || used > uint64(enforcedBytes) {
+		// D31 (#381): PVs that share a directory and a project name set one
+		// limit, so the smaller of two would undo the larger one in every
+		// sync. While another Bound PV of the name is on the directory, a
+		// size below the limit in force is refused: the larger one stays.
+		// Without a row D4 refuses already. Cost: lowering any of them is
+		// refused, the larger one too; and every Bound PV of the name counts,
+		// whether or not this agent manages it, one of another NFS server with
+		// the same local path included. Escape hatch: delete or re-point all
+		// but one, or give them different names.
+		var sharer string
+		if ok && isShrink && !noneInForce && a.fsType != quota.FSTypeBtrfs {
+			sharer = others.otherWhere(localPath, pv.Name, func(other *v1.PersistentVolume) bool {
+				return a.getProjectName(other) == projectName
+			})
+		}
+
+		if !ok || used > uint64(enforcedBytes) || sharer != "" {
 			priorUsage := a.priorUsageFromDisk[localPath]
 			priorSource := "start-up snapshot"
 			if at, measuredBefore := a.priorUsageMeasuredAt[localPath]; measuredBefore {
@@ -2444,6 +2460,9 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 			}
 			var shrinkErr error
 			switch {
+			case sharer != "":
+				shrinkErr = fmt.Errorf("%w: PV %s on the same directory has the same project name %q, so PV %s cannot lower the limit of %s to %s; delete or re-point one of the two PVs, or give them different names",
+					errUnsafeShrink, sharer, projectName, pv.Name, util.FormatBytes(int64(currentEnforced)), util.FormatBytes(sizeBytes))
 			case errors.Is(measureErr, errNotMeasuredYet):
 				shrinkErr = fmt.Errorf("%w: PV %s has no project quota associated with it yet, and %s is %w -- not applied until then because the %s there, which the requested %s (enforced as %s) may not cover",
 					errUnsafeShrink, pv.Name, localPath, measureErr, recorded, util.FormatBytes(sizeBytes), util.FormatBytes(enforcedBytes))

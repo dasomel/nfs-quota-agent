@@ -763,10 +763,20 @@ the apply does conflict, the takeover of stale mappings judges it as above.
 smaller size than one seen at start-up, or held by the entry of a deleted or
 `Released` PV, is measured where the report has no row to decide it. Not where
 another `Bound` PV (one being deleted included) is on the directory, by the
-same path mapping as the overlap check: the limit is that volume's. So two PVs
-of different size on one directory stay refused, with or without a readable
-policy, also when they share a `nfs.io/project-name`. A PV
+same path mapping as the overlap check: the limit is that volume's. A PV
 recreated under the same name is served by that name's entry as its own.
+
+**Two PVs with one project name on one directory (#381)** set the same limit,
+so the smaller one would undo the larger in every sync. With a report row, a
+size below the limit in force is therefore refused while another `Bound` PV of
+the same `nfs.io/project-name` is on the directory, and the error names it
+(XFS and ext4). The larger limit stays. Lowering is refused for any of them,
+also when all are lowered together: delete or re-point all but one, or give
+them different names, after which one has the directory and the others fail on
+the mapping conflict. Under different names the first PV applied can still be
+lowered and the others fail as before. A PV this agent does not manage counts
+too. On btrfs two PVs on one subvolume still set the same limit whatever their
+names.
 
 A directory with another ID that cannot be walked within the time limit stays
 refused. Check with `du -s` that the data fits, then give the directory the ID

@@ -201,8 +201,9 @@ modinfo quota_tree && modinfo quota_v2      # ext4 전용: 둘 다 있어야 함
 5. 같은 경로에 남은 데이터보다 작은 크기로 PVC를 다시 만들었습니다(XFS / ext4). 에이전트가 이전 매핑을 넘겨받으려던 경우에는 로그에 `already holds ... more than the ... requested`가 남습니다.
 6. 큰 데이터가 발견된 것이 아니라 디렉토리를 **아직 측정하지 않은** 경우입니다. 한도를 적용하기 전에 디렉토리를 측정해야 하는데 이번 전체 동기화의 측정 시간이 소진되면, `applied`였던 PV가 `UnsafeShrinkRejected`가 됩니다. 로그 줄은 `Failed to ensure quota for PV`이며 오류에 `not measured yet: this sync pass's walk time is spent, a later pass measures it`가 들어 있습니다. 이 경우에는 `current usage is unsafe or unknown` 줄이 남지 않습니다. 디렉토리를 측정해 한도에 맞으면 저절로 해소됩니다. 전체 동기화 한 번의 측정은 하나의 시간 예산(최대 1분, `syncInterval`이 짧으면 더 짧음)을 나눠 쓰고 대기 중인 디렉토리는 도착한 순서로 처리하므로, 대기가 많으면 여러 번의 동기화가 걸립니다.
 7. 더 작은 크기를 요청했는데, 리포트의 행이 그 디렉토리의 것인지 확인되지 않는 경우입니다(XFS / ext4). 에이전트는 행을 근거로 승인하기 전에 디렉토리의 프로젝트를 커널에 확인하며, 그 값은 projects 파일이 이 경로에 부여한 단 하나의 ID여야 합니다. 예전 projects 파일을 복원했거나(경로가 삭제된 PV의 ID로 적혀 있음), 디렉토리를 지우고 다시 만들었거나(ID 없음), 같은 경로의 줄이 둘 이상이거나, ID를 읽을 수 없으면 그렇지 않습니다. 오류에는 `the quota report row of <디렉토리> is for project ID ... and the directory carries ...`가 들어 있습니다. 이때는 행이 없는 것으로 봅니다. 에이전트가 이 PV에 적용한 한도라면 거부하고, 그 밖에는 2번처럼 디렉토리를 측정합니다.
-8. 이 PV의 것이 아닌 한도(에이전트 시작 시 확인했거나, 삭제 또는 `Released`된 PV가 남긴 값)보다 작은 크기를 요청했고 리포트에 그 경로의 행이 없는 경우입니다. 2번처럼 디렉토리를 측정합니다. 다른 `Bound` PV가 그 디렉토리를 쓰면 그 한도는 그 볼륨의 것이므로 측정하지 않으며, 두 PV 중 하나를 삭제하거나 다시 지정할 때까지 거부합니다(에이전트 재시작은 파일시스템에 한도가 남아 있지 않을 때만 한도를 잊습니다). `nfs.io/project-name`을 공유하는 크기가 다른 두 PV도 여기에 해당합니다.
+8. 이 PV의 것이 아닌 한도(에이전트 시작 시 확인했거나, 삭제 또는 `Released`된 PV가 남긴 값)보다 작은 크기를 요청했고 리포트에 그 경로의 행이 없는 경우입니다. 2번처럼 디렉토리를 측정합니다. 다른 `Bound` PV가 그 디렉토리를 쓰면 그 한도는 그 볼륨의 것이므로 측정하지 않으며, 두 PV 중 하나를 삭제하거나 다시 지정할 때까지 거부합니다(에이전트 재시작은 파일시스템에 한도가 남아 있지 않을 때만 한도를 잊습니다). project name이 서로 다른 두 PV는 해당하지 않습니다. 둘째 PV가 매핑에서 실패합니다.
 9. 디렉토리에 다른 프로젝트의 ID가 있습니다(XFS / ext4). 크기와 관계없이 적용할 때마다 커널에 확인합니다. 적용하면 트리 전체가 이 볼륨으로 옮겨지므로 먼저 디렉토리를 측정합니다. 오류에는 `the directory ... carries project ID ...`와 함께 요청값보다 많은 데이터가 있다는 것, 측정에 실패했다는 것, 또는 그 디렉토리의 `Bound` PV가 그 프로젝트로 적용되어 있다는 것 중 하나가 적힙니다. 이런 ID는 삭제된 PV가 남겼거나, XFS에서는 태그된 상위 디렉토리에서 상속받은 것입니다.
+10. 한 디렉토리의 `Bound` PV 두 개가 같은 `nfs.io/project-name`을 쓰고, 현재 적용된 한도보다 작은 크기를 요청했습니다(XFS / ext4). 두 PV는 한도 하나를 설정하므로 어느 쪽에 대해서도 낮추지 않으며, 둘이 같은 크기를 요청하거나 큰 쪽만 낮춰도 마찬가지입니다. 오류에는 `PV ... on the same directory has the same project name`이 들어 있습니다.
 
 XFS와 ext4에는 KiB 단위로 전달하므로 요청값을 내림하고, XFS는 다시 파일시스템 블록 단위로 올림한 뒤 비교합니다.
 
@@ -234,6 +235,8 @@ sudo btrfs qgroup show -re "$MNT"               # btrfs
 sudo chattr -R +P -p $ID "$DIR"                          # ext4
 sudo xfs_quota -x -c "project -s -p $DIR $ID" "$MNT"     # XFS
 ```
+
+10번 원인은 두 PV 중 하나를 삭제하거나 다시 지정하면 남은 PV가 요청한 크기를 받습니다. 또는 한쪽에 다른 `nfs.io/project-name`을 주십시오. 다른 쪽은 요청한 크기를 받고, 이름을 바꾼 PV는 매핑 때문에 `failed`(`EnforcementFailed`)로 남습니다.
 
 7번 원인으로 거부된 경우에는 다음 중 하나를 선택합니다.
 

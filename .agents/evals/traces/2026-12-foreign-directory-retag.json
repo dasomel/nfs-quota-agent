@@ -1,0 +1,64 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-foreign-directory-retag",
+  "task": "Do not move a directory that carries another project's ID to a volume without a look at its data (issue #380), and do not let two PVs with one project name on one directory overwrite each other's limit on every sync (issue #381).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-foreign-directory-retag.json",
+      "docs/integration-contract.md",
+      "docs/quotapolicy-design.md",
+      "docs/troubleshooting.md",
+      "docs/troubleshooting_ko.md",
+      "internal/agent/agent.go",
+      "internal/agent/claim_test.go",
+      "internal/agent/foreign_directory_test.go",
+      "internal/agent/pathoverlap.go",
+      "internal/agent/shared_project_test.go",
+      "internal/agent/shrink_row_owner_test.go",
+      "internal/quota/project.go"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Changes what is applied in normal operation: an apply onto a directory with another project's ID is measured first, a lower size for PVs sharing a project name is refused, and the remembered limit is restored on the volume's recorded ID. Exports the existing read-only mapping conflict check. No argv, validateQuotaArg, new command, mapping file format or writes, project ID hashing, unit conversion, read-back, RBAC or chart change."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "On e2d20c2 the new tests re-tagged a directory carrying another ID on XFS and ext4 stubs without a walk, and two PVs of different size with one project name alternated between both limits on every sync."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Where an apply would not stop at a mapping conflict, a directory with an ID that is not the volume's own is walked through the existing measurement and refused if the data does not fit, or if another Bound PV is applied with that ID. A failed PV has no such claim, so two PVs cannot keep each other from the directory. With a report row, a smaller size is refused while another Bound PV with the same project name is on the directory, which also refuses lowering either of them."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "Go tests with race, fmt-check, vet, Linux vet and lint, helm lint, CI self-tests and the citation check passed. Hand-made mutants of the new conditions were run against the agent tests. A random multi-sync comparison with e2d20c2 was run on two seed ranges.",
+      "scope": "macOS arm64 with stubbed quota commands and a stubbed kernel project ID; no cluster or quota filesystem.",
+      "evidence": [
+        "test:go-test-race-internal-cmd-ok",
+        "test:make-fmt-check-vet-ok",
+        "test:golangci-lint-linux-0-issues",
+        "test:make-helm-lint-ok",
+        "test:make-ci-selftest-ok"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "A directory carrying another project's ID is no longer re-tagged without a look at its data, and PVs sharing a project name keep one stable limit."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Implementation, tests and documentation in place; not verified on a real quota filesystem."
+    }
+  ]
+}
