@@ -455,6 +455,44 @@ func TestRepairAfterARefusalLooksLikeAGrow(t *testing.T) {
 	}
 }
 
+// Neither usage seen at start-up nor a refusal left from before makes the limit
+// of a living PV one to replace on the strength of a walk.
+func TestLimitOfALivingPVDespiteASuspicion(t *testing.T) {
+	for name, suspect := range map[string]func(t *testing.T, f *ownerFixture){
+		"usage at start-up": func(_ *testing.T, f *ownerFixture) { f.a.priorUsageFromDisk[f.paths[0]] = 1_900_000 },
+		"refused before": func(t *testing.T, f *ownerFixture) {
+			dir, err := os.Lstat(f.paths[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.a.usageRefusals[f.paths[0]] = usageMeasurement{path: f.paths[0], uid: f.pv(t, "pv-0").UID, dir: dir, used: 2900 << 10}
+		},
+	} {
+		for _, recreated := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, recreated=%v", name, recreated), func(t *testing.T) {
+				underBothPolicies(t, func(t *testing.T, f *ownerFixture, unknown bool) {
+					f.applied(t, 2_000_000)
+					f.secondPV(t, 1_000_000)
+					f.write(t, f.a.projectsFile, "9:/elsewhere\n")
+					f.write(t, f.a.projidFile, "x:9\n")
+					f.dropRow(f.own)
+					if recreated {
+						f.recreate(t)
+					}
+					suspect(t, f)
+					data := uint64(100_000)
+					walks, _ := f.walking(&data)
+					tag := f.tags[f.paths[0]]
+					limits, err := f.try(t, "pv-new", unknown)
+					if err == nil || limits != "" || *walks != 0 || f.tags[f.paths[0]] != tag {
+						t.Fatalf("limits %q, walks %d, ID %d (was %d), err %v", limits, *walks, f.tags[f.paths[0]], tag, err)
+					}
+				})
+			})
+		}
+	}
+}
+
 // Another directory at the path is not judged by the old one's refusal.
 func TestRefusalIsOfTheDirectory(t *testing.T) {
 	underBothPolicies(t, func(t *testing.T, f *ownerFixture, unknown bool) {

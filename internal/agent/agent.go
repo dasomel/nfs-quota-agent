@@ -2317,7 +2317,8 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	// size on one directory stay refused. Escape hatch: restart the agent, or
 	// delete or re-point one of the two PVs.
 	unownedShrink := isShrink && a.appliedQuotas[localPath].pvName != pv.Name && !others.hasOther(localPath, pv.Name)
-	measurable := suspectBrownfield || unownedShrink
+	// Suspicious usage or an old refusal does not lift that either.
+	measurable := unownedShrink || suspectBrownfield && (!isShrink || a.appliedQuotas[localPath].pvName == pv.Name)
 
 	// Re-applying the limit already in force cannot make anything worse.
 	if !reassert && (isShrink || suspectBrownfield) {
