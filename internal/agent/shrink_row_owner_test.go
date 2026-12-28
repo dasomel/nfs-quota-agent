@@ -275,19 +275,18 @@ func TestShrinkOfASymlinkedDirectory(t *testing.T) {
 	})
 }
 
-// The kernel is asked only where a row would approve.
+// The shrink guard asks the kernel only where a row would approve; an apply
+// asks once (D30).
 func TestRowOwnerIsAskedOnlyToApprove(t *testing.T) {
 	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
-		f.tags[f.paths[0]] = 4242
 		f.applied(t, 2_000_000) // grow
-		f.tags[f.paths[0]] = 4242
-		f.sync(t) // unchanged
-		if f.reads != 0 {
+		f.sync(t)               // unchanged
+		if f.reads != 1 {
 			t.Fatalf("reads = %d on a grow and an unchanged size", f.reads)
 		}
 		f.used[f.own] = 800
 		f.refused(t, 500_000, "below current usage 800.0 KiB")
-		if f.reads != 0 {
+		if f.reads != 1 {
 			t.Fatalf("reads = %d for a row that already refuses", f.reads)
 		}
 	})

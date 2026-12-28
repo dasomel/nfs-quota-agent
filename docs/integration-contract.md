@@ -51,7 +51,7 @@ Rules for a consumer:
 | Reason | Cause | Is a limit in force? | Who can fix it |
 |---|---|---|---|
 | `LimitsNotEnforced` | The filesystem has no quota or accepts limits without enforcing them | No | Node administrator: see the [README](../README.md#enabling-project-quota) |
-| `UnsafeShrinkRejected` | The new limit is below current usage, or usage could not be read; see [data already in the directory](#data-already-in-the-directory). A directory with no project is measured only when the start-up snapshot saw more in it than the new limit, or the new limit is below one that is not this PV's own and no other bound PV is on the directory. While refused it is measured again before the interval only for a new PV object, another directory at the path or a larger limit that covers the last figure; changes inside it, including removing files, are seen after 30 seconds to 5 minutes. It can also be left for a later sync pass, behind directories already waiting; then no status, Event or warning is written until it is measured, except that a PV saying applied is set to this reason | The previous one, if there was one | Tenant: free space or request more. Administrator: if usage cannot be read |
+| `UnsafeShrinkRejected` | The new limit is below current usage, or usage could not be read; the directory carries another project's ID and its data does not fit or cannot be measured, or another bound PV is applied with that ID. See [data already in the directory](#data-already-in-the-directory). A directory with no project is measured only when the start-up snapshot saw more in it than the new limit, or the new limit is below one that is not this PV's own and no other bound PV is on the directory. While refused it is measured again before the interval only for a new PV object, another directory at the path or a larger limit that covers the last figure; changes inside it, including removing files, are seen after 30 seconds to 5 minutes. It can also be left for a later sync pass, behind directories already waiting; then no status, Event or warning is written until it is measured, except that a PV saying applied is set to this reason | The previous one, if there was one | Tenant: free space or request more. Administrator: if usage cannot be read |
 | `EnforcementFailed` | Setting the limit or reading it back failed | Unknown | Administrator: agent log |
 | `FilesystemUnavailable` | The volume's directory is gone | No | Administrator |
 | `UnsafePath` | The PV's path has a `..`, is the export itself or outside it, goes through a symbolic link, or is not a directory | This refusal sets none; one set earlier stays | Administrator: point the PV at a real directory inside the export |
@@ -118,11 +118,14 @@ rules:
 
 With a stable path such as `<namespace>/<pvc>`, recreating a PVC under the same name gives a new PV on the old path. On XFS and ext4 the agent then moves the path, with any files still in it, to the new PV's project and applies the new limit. A released PV that `Retain` left behind does not stand in the way.
 
+A directory that carries another project's ID is measured before it is moved, also when `/etc/projects` has no line left for it, and a new directory that inherited the ID of a tagged parent is measured once.
+
 It refuses, and the new PV is `failed`, when:
 
 - another bound PV uses the path or its project, whether or not the agent manages it (`EnforcementFailed`);
 - the old project's reported usage is larger than the new limit; or the report has no row of the directory's own project (none at all, or the directory carries another project ID or none, as after it was recreated) and the directory, walked within the usual time limits, measures larger or cannot be measured (`UnsafeShrinkRejected`, or `EnforcementFailed` for a failed walk); the old limit stays in force;
 - another path listed for the old project still exists and has no row of its own (`UnsafeShrinkRejected`): remove its lines by hand;
+- `/etc/projects` has no other line for the path, but the directory carries another project's ID and holds more than the new limit, cannot be measured, or another bound PV on it is applied with that ID (`UnsafeShrinkRejected`);
 - the project in `/etc/projects` does not look like one the agent made: it covers several paths or one outside the export, has no name or several, its name does not start with `pv_`, or its ID is not one the agent derives from the name. That includes volumes whose old PV set `nfs.io/project-name`. An administrator then has to remove the old lines from `/etc/projects` and `/etc/projid`, or set the same `nfs.io/project-name` on the new PV (`EnforcementFailed`);
 - the PVs cannot be listed, or the space in use cannot be determined, at that moment.
 

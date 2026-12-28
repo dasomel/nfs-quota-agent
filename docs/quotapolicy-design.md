@@ -741,7 +741,23 @@ the same budget and refusal cache; another path of the old mapping that still
 exists without a row of its own refuses the takeover. Under an unknown policy
 the report's limit is applied again, or the capacity where it shows none, only
 if the directory carries no other ID.
-A grow or an unchanged size is applied without looking at the data.
+A grow or an unchanged size is applied without looking at the data of a
+directory that carries the volume's own project ID, or none.
+
+**A directory with another project's ID is measured first (#380).** An apply
+moves the whole tree to the volume's project. So before any apply on XFS or
+ext4 that would not stop at a mapping conflict (the projects file gives the
+path only the volume's own line, or none), the agent reads the directory's ID.
+The volume's own is the one this process applied for the PV there, the one the
+projid file gives its name, or the one an apply would pick now. Any other ID
+has the directory measured, as below, and the apply is refused as
+`UnsafeShrinkRejected` if the data does not fit or cannot be measured, or if
+another `Bound` PV on the directory is applied with that ID: the one this
+process recorded for it, or after a restart its `applied` annotation with the
+ID of its project name. A `failed` PV has no such claim, so two PVs cannot keep
+each other from the directory. A new directory under a
+tagged one inherits that ID on XFS and gets its limit after one walk. Where
+the apply does conflict, the takeover of stale mappings judges it as above.
 
 **A limit that is not the PV's own does not refuse for ever (#318, #377).** A
 smaller size than one seen at start-up, or held by the entry of a deleted or
@@ -749,8 +765,14 @@ smaller size than one seen at start-up, or held by the entry of a deleted or
 another `Bound` PV (one being deleted included) is on the directory, by the
 same path mapping as the overlap check: the limit is that volume's. So two PVs
 of different size on one directory stay refused, with or without a readable
-policy, also when they share a `nfs.io/project-name`. A PV recreated under the
-same name is served by that name's entry as its own.
+policy, also when they share a `nfs.io/project-name`. A PV
+recreated under the same name is served by that name's entry as its own.
+
+A directory with another ID that cannot be walked within the time limit stays
+refused. Check with `du -s` that the data fits, then give the directory the ID
+the error names (`not the <ID> of PV <name>`): `chattr -R +P -p <ID> <dir>` on
+ext4, `xfs_quota -x -c 'project -s -p <dir> <ID>' <mount>` on XFS. The next
+sync applies it.
 
 **A directory with no project is measured (#306).** The startup snapshot
 is never refreshed, so on its own it kept refusing a directory that had been

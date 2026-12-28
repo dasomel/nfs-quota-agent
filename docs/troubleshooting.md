@@ -202,6 +202,7 @@ From the agent's shrink guard:
 6. Nothing was found to be too large: the directory is **not measured yet**. A PV that said `applied` turns `UnsafeShrinkRejected` when its directory must be measured before the limit is applied and this full sync's time for measuring is spent. The log line is `Failed to ensure quota for PV`, its error containing `not measured yet: this sync pass's walk time is spent, a later pass measures it`; the `current usage is unsafe or unknown` line does not appear for it. It resolves by itself once the directory is measured and fits the limit. The measurements of one full sync share one time budget (at most one minute, shorter with a short `syncInterval`) and waiting directories are served in the order they arrived, so with many of them it takes several syncs.
 7. The report row for the path is not known to be the directory's (XFS / ext4), for a smaller size. Before a row approves it, the agent asks the kernel which project the directory carries; it must be the only ID the projects file gives that path. It is not after an older projects file was restored (the path is listed under a deleted PV's ID), when the directory was removed and created again (it carries none), with a second line for the path, or when the ID cannot be read. The error says `the quota report row of <directory> is for project ID ... and the directory carries ...`. The row is then treated as absent: a limit the agent applied for this PV is refused; otherwise the directory is measured, as in 2.
 8. A smaller size than a limit that is not this PV's own (seen at start-up, or left by a deleted or `Released` PV), and the report has no row for the path. The directory is measured, as in 2. It is not where another `Bound` PV uses the directory, since the limit is then that volume's: the request is refused until one of the two PVs is deleted or re-pointed (an agent restart forgets a limit only if the filesystem no longer holds it). This includes two PVs of different size that share a `nfs.io/project-name`.
+9. The directory carries another project's ID (XFS / ext4), asked of the kernel before every apply whatever the size. Applying would move the whole tree to this volume, so the directory is measured first. The error says `the directory ... carries project ID ...` and either that it holds more than requested, that measuring failed, or that a `Bound` PV on the directory is applied with that project. Such an ID is left by a deleted PV, or inherited from a tagged parent directory on XFS.
 
 XFS and ext4 are given whole KiB: a request is rounded down before it is compared, and on XFS then up to whole filesystem blocks.
 
@@ -226,11 +227,19 @@ sudo btrfs qgroup show -re "$MNT"               # btrfs
 
 If the log says `not measured yet`, wait. Otherwise free space in the volume, or ask for more: raise the PV capacity (expand the PVC where the StorageClass allows it, otherwise an administrator changes the PV) or the `QuotaPolicy` bound. If usage cannot be read, fix the report command first (the log names the error). See [data already in the directory](integration-contract.md#data-already-in-the-directory).
 
+For cause 9, free space or raise the capacity above what the directory holds. Where another `Bound` PV is applied with the ID, delete or re-point one of the two PVs. Where measuring fails because the tree cannot be walked in time, check with `du -s` that the data fits and give the directory the ID the error names (`not the <ID> of PV <name>`); the next sync applies it:
+
+```bash
+# on the NFS server node
+sudo chattr -R +P -p $ID "$DIR"                          # ext4
+sudo xfs_quota -x -c "project -s -p $DIR $ID" "$MNT"     # XFS
+```
+
 For cause 7, where the request is refused, either:
 
 - **Repair the projects file**: remove the lines for the directory whose ID is not the one `lsattr` shows ([before you edit a mapping file](#enforcementfailed)). If the volume's own line is then missing, the full sync writes it back after two syncs and judges the request by the kernel's figure. This is the only way out when the path has a second line the agent did not derive. A directory that carries no ID cannot be fixed this way.
-- **Raise the capacity above both the limit in force and what the directory holds** (`du -s`): the agent applies it, taking over the mapping of a deleted PV and tagging the directory again. A grow is not checked against the data, so a size below it is set all the same, and writes then fail. A smaller size requested afterwards is judged by the directory's own row.
-- **Restart the agent**, after checking with `du -s` that the directory holds less than the size to be applied: it applies every `Bound` PV again. A smaller size is applied only if the directory, measured by walking it, fits (a walk can count less than the kernel does: directory blocks, deleted files still open). An unchanged size is applied and tags the directory without looking at its data.
+- **Raise the capacity above both the limit in force and what the directory holds** (`du -s`): the agent applies it, taking over the mapping of a deleted PV and tagging the directory again. A grow is not checked against the data of a directory that carries this volume's ID or none, so a size below it is set all the same, and writes then fail. A smaller size requested afterwards is judged by the directory's own row.
+- **Restart the agent**, after checking with `du -s` that the directory holds less than the size to be applied: it applies every `Bound` PV again. A smaller size is applied only if the directory, measured by walking it, fits (a walk can count less than the kernel does: directory blocks, deleted files still open). An unchanged size is applied without looking at the data of a directory that carries this volume's ID or none, and tags it.
 
 Setting the previous size again applies nothing while the agent runs, so it tags nothing either.
 

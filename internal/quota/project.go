@@ -130,6 +130,12 @@ func syncBeforeAppend(stateDir string) {
 	}
 }
 
+// CheckProjectConflict is nil if AddProject would not refuse the triple as the
+// files are now, and writes nothing.
+func CheckProjectConflict(path, projectName string, projectID uint32, projectsFile, projidFile string) error {
+	return checkProjectIdentityConflict(path, projectName, projectID, projectsFile, projidFile)
+}
+
 // checkProjectIdentityConflict verifies that (path, projectName, projectID)
 // agrees with whatever projectsFile and projidFile currently record, without
 // writing anything. projidFile and projectsFile are both keyed by project

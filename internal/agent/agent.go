@@ -2308,6 +2308,53 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	unownedShrink := isShrink && a.appliedQuotas[localPath].pvName != pv.Name && !others.hasOther(localPath, pv.Name)
 	measurable := suspectBrownfield || unownedShrink
 
+	// refuseShrink records a refusal of the shrink guard's kind (also D30).
+	// details are added to its warning.
+	refuseShrink := func(shrinkErr error, details ...any) error {
+		if a.auditLogger != nil {
+			a.auditLogger.LogQuotaUpdate(pv.Name, localPath, projectName, projectID, oldQuota, sizeBytes, a.fsType, shrinkErr,
+				audit.AttemptContext{CorrelationID: correlationID, Policy: policyProv})
+		}
+		// D13 (#306): a directory not walked yet is not a refusal, so it
+		// writes no status, Event or warning, and leaves the one-time
+		// warning for the measured one. A PV that says applied is still
+		// corrected, since no limit is in force. Cost: a new PV shows no
+		// status until its turn. Escape hatch: the sync pass logs the
+		// returned error.
+		if errors.Is(shrinkErr, errNotMeasuredYet) {
+			if pv.Annotations[AnnotationQuotaStatus] == QuotaStatusApplied {
+				a.markFailed(ctx, pv, localPath, correlationID, shrinkErr)
+			}
+			return shrinkErr
+		}
+		a.markFailed(ctx, pv, localPath, correlationID, shrinkErr)
+		// Rate-limited to once per path per state transition (#92): a
+		// brownfield claim that stays rejected repeats this exact
+		// outcome every syncInterval forever until an operator
+		// intervenes, which used to mean one identical warning per PV
+		// every cycle for as long as it remains unresolved. Only the
+		// transition INTO rejection logs; a successful apply below
+		// clears the path's entry so a later rejection (a fresh state
+		// transition) logs again.
+		if _, alreadyWarned := a.shrinkGuardRejectWarned[localPath]; !alreadyWarned {
+			a.shrinkGuardRejectWarned[localPath] = struct{}{}
+			slog.Warn("Refusing quota apply: current usage is unsafe or unknown", append([]any{
+				"pv", pv.Name, "path", localPath,
+				"currentEnforced", util.FormatBytes(int64(currentEnforced)), "requestedQuota", util.FormatBytes(sizeBytes),
+				"error", shrinkErr, "correlation_id", correlationID}, details...)...)
+			// Emitted here, not from recordEnforcement, because this
+			// outcome exists independently of any QuotaPolicy claim -- and
+			// inside the same transition gate as the log line, not just
+			// behind the recorder's dedup window: shrinkErr carries the
+			// live usage figure, so while a workload keeps writing the
+			// message changes and the message-compared window would let
+			// a fresh Event through on every sync tick and retry.
+			a.eventRecorder.Event(pv, events.TypeWarning, events.QuotaShrinkRejected,
+				"Refusing to apply %s quota for PV %s: %v", util.FormatBytes(sizeBytes), pv.Name, shrinkErr)
+		}
+		return shrinkErr
+	}
+
 	// Re-applying the limit already in force cannot make anything worse.
 	if !reassert && (isShrink || suspectBrownfield) {
 		// #90(b): a report failure (or, for suspectBrownfield, a path the
@@ -2340,9 +2387,9 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		// an own limit is refused until the conflict is resolved. Escape
 		// hatch: repair the projects file, or raise the capacity above both
 		// the limit in force and what the directory holds (du -s): an apply
-		// that grows or keeps a size tags the directory without looking at its
-		// data, also after a restart. retireStaleMapping asks the same before
-		// it trusts a row.
+		// that grows or keeps a size tags a directory without a project
+		// without looking at its data, also after a restart (one with another
+		// ID: D30). retireStaleMapping asks the same before it trusts a row.
 		var otherRow string
 		if ok && used <= uint64(enforcedBytes) && a.fsType != quota.FSTypeBtrfs {
 			if otherRow = a.rowNotOfDirectory(localPath); otherRow != "" {
@@ -2434,51 +2481,56 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 				shrinkErr = fmt.Errorf("%w: new quota %s (enforced as %s) is below current usage %s for PV %s",
 					errUnsafeShrink, util.FormatBytes(sizeBytes), util.FormatBytes(enforcedBytes), util.FormatBytes(int64(used)), pv.Name)
 			}
-			if a.auditLogger != nil {
-				a.auditLogger.LogQuotaUpdate(pv.Name, localPath, projectName, projectID, oldQuota, sizeBytes, a.fsType, shrinkErr,
-					audit.AttemptContext{CorrelationID: correlationID, Policy: policyProv})
-			}
-			// D13 (#306): a directory not walked yet is not a refusal, so it
-			// writes no status, Event or warning, and leaves the one-time
-			// warning for the measured one. A PV that says applied is still
-			// corrected, since no limit is in force. Cost: a new PV shows no
-			// status until its turn. Escape hatch: the sync pass logs the
-			// returned error.
-			if errors.Is(measureErr, errNotMeasuredYet) {
-				if pv.Annotations[AnnotationQuotaStatus] == QuotaStatusApplied {
-					a.markFailed(ctx, pv, localPath, correlationID, shrinkErr)
+			return false, refuseShrink(shrinkErr,
+				"usageKnown", ok, "currentUsage", util.FormatBytes(int64(used)),
+				"suspectBrownfield", suspectBrownfield, "priorUsageFromDiskSnapshot", util.FormatBytes(int64(priorUsage)),
+				"usageSource", usageSource, "measureError", measureErr, "rowSetAside", otherRow)
+		}
+	}
+
+	// D30 (#380): applying moves the whole tree to the volume's project, and a
+	// grow or an unchanged size would do it without a look at the data. So a
+	// directory the kernel says carries another ID is measured first, and
+	// refused if it does not fit, or if another Bound PV on it is applied with
+	// that ID (holdsProjectID; a failed one is not, so two PVs cannot keep each
+	// other from the directory). Asked only where the apply would not stop at a mapping conflict:
+	// there retireStaleMapping judges it. A limit already in force is applied
+	// as before (D21). btrfs has no project IDs.
+	// Cost: one ioctl per apply, and one walk for a foreign directory; one
+	// that cannot be walked in time stays refused. Escape hatch: delete or
+	// re-point the other PV; for data that does not fit, raise the capacity;
+	// where no walk finishes, check the data with du -s and give the directory
+	// the ID the error names by hand.
+	if !reassert && a.fsType != quota.FSTypeBtrfs {
+		tag, tagErr := quota.DirectoryProjectID(localPath)
+		if tagErr == nil && tag != 0 && !a.isProjectIDOf(pv, localPath, tag) {
+			conflict := quota.CheckProjectConflict(localPath, projectName, projectID, a.projectsFile, a.projidFile)
+			switch {
+			case errors.Is(conflict, quota.ErrProjectConflict):
+			case conflict != nil:
+				a.markFailed(ctx, pv, localPath, correlationID, conflict)
+				return false, fmt.Errorf("PV %s: %w", pv.Name, conflict)
+			default:
+				moving := fmt.Sprintf("the directory %s carries project ID %d, not the %d of PV %s", localPath, tag, projectID, pv.Name)
+				if owner := others.otherWhere(localPath, pv.Name, func(other *v1.PersistentVolume) bool {
+					return a.holdsProjectID(other, localPath, tag)
+				}); owner != "" {
+					return false, refuseShrink(fmt.Errorf("%w: %s: Bound PV %s on that directory is applied with that project; delete or re-point one of the two PVs",
+						errUnsafeShrink, moving, owner))
 				}
-				return false, shrinkErr
+				m, needed := a.measurementOf(pv.UID, localPath, enforcedBytes, fresh)
+				switch {
+				case needed != nil:
+					return false, needed
+				case errors.Is(m.err, errNotMeasuredYet):
+					return false, refuseShrink(fmt.Errorf("%w: %s, and it is %w", errUnsafeShrink, moving, m.err))
+				case m.err != nil:
+					return false, refuseShrink(fmt.Errorf("%w: %s, and measuring it failed: %w", errUnsafeShrink, moving, m.err))
+				case m.used > uint64(enforcedBytes):
+					return false, refuseShrink(fmt.Errorf("%w: %s, and holds %s, more than the requested %s (enforced as %s)",
+						errUnsafeShrink, moving, util.FormatBytes(int64(m.used)), util.FormatBytes(sizeBytes), util.FormatBytes(enforcedBytes)))
+				}
 			}
-			a.markFailed(ctx, pv, localPath, correlationID, shrinkErr)
-			// Rate-limited to once per path per state transition (#92): a
-			// brownfield claim that stays rejected repeats this exact
-			// outcome every syncInterval forever until an operator
-			// intervenes, which used to mean one identical warning per PV
-			// every cycle for as long as it remains unresolved. Only the
-			// transition INTO rejection logs; a successful apply below
-			// clears the path's entry so a later rejection (a fresh state
-			// transition) logs again.
-			if _, alreadyWarned := a.shrinkGuardRejectWarned[localPath]; !alreadyWarned {
-				a.shrinkGuardRejectWarned[localPath] = struct{}{}
-				slog.Warn("Refusing quota apply: current usage is unsafe or unknown",
-					"pv", pv.Name, "path", localPath,
-					"currentEnforced", util.FormatBytes(int64(currentEnforced)), "requestedQuota", util.FormatBytes(sizeBytes),
-					"usageKnown", ok, "currentUsage", util.FormatBytes(int64(used)),
-					"suspectBrownfield", suspectBrownfield, "priorUsageFromDiskSnapshot", util.FormatBytes(int64(priorUsage)),
-					"usageSource", usageSource, "measureError", measureErr, "rowSetAside", otherRow,
-					"correlation_id", correlationID)
-				// Emitted here, not from recordEnforcement, because this
-				// outcome exists independently of any QuotaPolicy claim -- and
-				// inside the same transition gate as the log line, not just
-				// behind the recorder's dedup window: shrinkErr carries the
-				// live usage figure, so while a workload keeps writing the
-				// message changes and the message-compared window would let
-				// a fresh Event through on every sync tick and retry.
-				a.eventRecorder.Event(pv, events.TypeWarning, events.QuotaShrinkRejected,
-					"Refusing to apply %s quota for PV %s: %v", util.FormatBytes(sizeBytes), pv.Name, shrinkErr)
-			}
-			return false, shrinkErr
 		}
 	}
 
@@ -2709,7 +2761,7 @@ func (a *QuotaAgent) currentUsageBytes(localPath string) (used uint64, ok bool, 
 // carries the only project ID the projects file gives the path. With several
 // the report's row may be any of theirs.
 func (a *QuotaAgent) rowNotOfDirectory(localPath string) string {
-	// What applies a size does not look at the data.
+	// What applies a size does not look at the data of an untagged directory.
 	const apply = "raise the capacity, or restart the agent, only with a size above both the limit in force and what the directory holds (du -s)"
 	const repair = "remove the projects file lines that are not this directory's"
 	ids, tag, fileErr, tagErr := a.rowOwner(localPath)
@@ -2751,7 +2803,8 @@ const (
 // of the two is at fault. noneInForce means the row is another's and the
 // directory has no project, so no limit: the report's is not this volume's. A
 // directory with a project ID wants that ID alone. One without, or whose ID
-// cannot be read, is judged by the ID an apply for pv would use. remembered
+// cannot be read, is judged by the ID an apply for pv would use; a tag is pv's
+// own also if isProjectIDOf says so. remembered
 // means the limit to apply is not the row's but one this process set for pv:
 // the lines do not matter then, only that the directory is not known to carry
 // another ID. Caller holds mu.
@@ -2760,7 +2813,7 @@ func (a *QuotaAgent) foreignLines(pv *v1.PersistentVolume, localPath string, ids
 	tagged := tagErr == nil && tag != 0
 	// 0 when no ID is left to allocate: no volume's line has that.
 	own, _ := a.lookupProjectID(a.getProjectName(pv), nil)
-	anothers := tagged && tag != own
+	anothers := tagged && !a.isProjectIDOf(pv, localPath, tag)
 	itsLineOnly := tagged && slices.Equal(ids, []uint32{tag})
 	if itsLineOnly && (!remembered || !anothers) || !tagged && len(ids) == 0 {
 		return blockedByPolicy, "", false
@@ -3409,6 +3462,35 @@ func (a *QuotaAgent) lookupProjectID(projectName string, collided func(id uint32
 	}
 
 	return 0, fmt.Errorf("%w for project %q", errProjectIDExhausted, projectName)
+}
+
+// isProjectIDOf says whether id is pv's on localPath: the one this process
+// applied for it there, the one the projid file gives its name, or the one an
+// apply would pick now. Caller holds mu.
+func (a *QuotaAgent) isProjectIDOf(pv *v1.PersistentVolume, localPath string, id uint32) bool {
+	if owner, ok := a.quotaOwners[pv.Name]; ok && owner.uid == pv.UID && owner.path == localPath && owner.projectID == id {
+		return true
+	}
+	name := a.getProjectName(pv)
+	if a.knownProjectIDs[id] == name {
+		return true
+	}
+	next, err := a.lookupProjectID(name, nil)
+	return err == nil && next == id
+}
+
+// holdsProjectID says whether pv is applied with id on localPath: what this
+// process recorded for it, or, without a record (a restart), its applied
+// annotation with an ID of its name. Never once it is failed. Caller holds mu.
+func (a *QuotaAgent) holdsProjectID(pv *v1.PersistentVolume, localPath string, id uint32) bool {
+	status := pv.Annotations[AnnotationQuotaStatus]
+	if status == QuotaStatusFailed {
+		return false
+	}
+	if owner, ok := a.quotaOwners[pv.Name]; ok && owner.uid == pv.UID {
+		return owner.path == localPath && owner.projectID == id
+	}
+	return status == QuotaStatusApplied && a.isProjectIDOf(pv, localPath, id)
 }
 
 // hashProjectName computes the initial FNV-1 hash for a project name
