@@ -878,10 +878,14 @@ with:
 
 Where the one found is ignored, the PV capacity, or a limit this process
 applied for the PV, takes the normal path: the stale lines are taken over only
-if nothing uses them, and the shrink guard looks at the data. Where nothing is
-applied, the warning and the error name the IDs and ask for the file to be
-repaired. A limit this process remembers for the PV is restored in either of
-those cases.
+if nothing uses them, and the shrink guard looks at the data, against the limit
+known from start-up or an earlier apply as with a readable policy. Where
+nothing is applied, the warning and the error name the IDs. They ask for the
+file to be repaired, unless the file gives the path only the volume's own ID,
+or no ID, and the directory carries another: that clears once the policy can be
+read. A limit this process applied for the PV is restored where the report
+shows no limit for the path, whatever the file says, or where the directory has
+none in force.
 
 A PV whose requested size differs from the limit kept in force is `failed`
 with reason `PolicyUnavailable` until policies can be read again. The status of a

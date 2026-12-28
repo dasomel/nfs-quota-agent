@@ -32,7 +32,7 @@
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "The limit report carries the project IDs each path had in the mapping read that placed its rows. Under an unknown policy a directory with a project ID wants that ID alone, and one whose ID cannot be read wants no ID but the one an apply would use; otherwise nothing is applied and the warning and error name the IDs. A directory without a project whose path is listed under another ID has no limit in force: the found one is dropped and the capacity or remembered limit is applied with the shrink guard and takeover check on."
+      "summary": "The limit report carries the project IDs each path had in the mapping read that placed its rows. Under an unknown policy a directory with a project ID wants that ID alone, and one whose ID cannot be read wants no ID but the one an apply would use; otherwise nothing is applied and the warning and error name the IDs. A directory without a project whose path is listed under another ID has no limit in force: the found one is dropped and the capacity or remembered limit is applied with the shrink guard and takeover check on. The limit known before is kept for the shrink guard where the found one is dropped. A directory carrying another ID than the volume's, with only the volume's line or none, is reported as clearing with the policy, not as a file to repair. The own ID is looked up without logging or reserving it."
     },
     {
       "id": "e4",
