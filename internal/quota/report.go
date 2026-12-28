@@ -19,6 +19,7 @@ package quota
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -31,7 +32,9 @@ import (
 // (`bhard=%dk` / setquota's KB hard limit column): sizeBytes rounded down, 1
 // KiB at least. XFS stores the limit in filesystem blocks and rounds that up
 // (xfs_qm_scall_setqlim, XFS_B_TO_FSB), so it needs blockSize, from BlockSize;
-// the others ignore it. btrfs qgroup limits are raw bytes. A caller verifying
+// the others ignore it. For XFS blockSize must be positive, as BlockSize's is.
+// A result past MaxInt64 is MaxInt64, which no report matches.
+// btrfs qgroup limits are raw bytes. A caller verifying
 // on-disk state must compare against this, not the requested sizeBytes (#10,
 // #374).
 func ExpectedEnforcedBytes(fsType string, sizeBytes, blockSize int64) int64 {
@@ -44,7 +47,7 @@ func ExpectedEnforcedBytes(fsType string, sizeBytes, blockSize int64) int64 {
 		enforced := sizeKB * 1024
 		if fsType == FSTypeXFS {
 			if rest := enforced % blockSize; rest != 0 {
-				enforced += blockSize - rest
+				enforced += min(blockSize-rest, math.MaxInt64-enforced)
 			}
 		}
 		return enforced

@@ -18,6 +18,7 @@ package quota
 
 import (
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -394,6 +395,22 @@ func TestExpectedEnforcedBytes(t *testing.T) {
 			check(FSTypeBtrfs, 65536, tc.sizeBytes)
 			check("zfs", 0, tc.sizeBytes)
 		})
+	}
+}
+
+// Rounding up must not wrap: a size whose limit does not fit an int64 expects
+// the largest one, which no report of it matches.
+func TestExpectedEnforcedBytesNearMaxInt64(t *testing.T) {
+	const lastBlock = math.MaxInt64 - 65535 // the largest 64 KiB multiple
+	for _, tc := range []struct{ size, blockSize, want int64 }{
+		{math.MaxInt64, 4096, math.MaxInt64},
+		{lastBlock + 1024, 65536, math.MaxInt64},
+		{lastBlock, 65536, lastBlock},
+		{math.MaxInt64, 1024, math.MaxInt64 - 1023},
+	} {
+		if got := ExpectedEnforcedBytes(FSTypeXFS, tc.size, tc.blockSize); got != tc.want {
+			t.Errorf("ExpectedEnforcedBytes(XFS, %d, %d) = %d, want %d", tc.size, tc.blockSize, got, tc.want)
+		}
 	}
 }
 
