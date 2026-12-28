@@ -9,13 +9,8 @@
       "internal/agent/audit_removal.go",
       "internal/agent/lost_mapping.go",
       "internal/agent/lost_mapping_test.go",
-      "internal/agent/lost_restore_test.go",
-      "internal/agent/lost_gate_test.go",
-      "internal/audit/entry.go",
-      "internal/audit/logger.go",
       "docs/integration-contract.md",
-      "docs/feature-guide.md",
-      "docs/feature-guide_ko.md",
+      "docs/quotapolicy-design.md",
       "docs/troubleshooting.md",
       "docs/troubleshooting_ko.md",
       ".agents/evals/traces/2026-12-lost-mapping-row.json"
@@ -25,23 +20,23 @@
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "High-risk tier: changes when an apply and its mapping-file writes happen, and which size is applied then. The shrink guard behaves as before for every input except a directory found replaced at a restore; only a refusal message changed otherwise. Not touched: argv, validateQuotaArg, ID hashing, unit conversion, read-back, RBAC, chart."
+      "summary": "High-risk tier: /etc/projects and /etc/projid are written outside an apply. Only quota.AddProject, with the path, project name and ID this process applied; no quota command, no limit change. Not touched: argv, validateQuotaArg, ID hashing, unit conversion, read-back, RBAC, chart."
     },
     {
       "id": "e1b",
       "type": "reproduction",
-      "summary": "With the new tests and the production code of 018340b, a lost line was never written back and a shrink over it stayed refused. A first version (commits 883f56c, 15d6f03) judged an owned shrink by a directory walk; review noted that a walk can read below what the kernel charges, so that part was withdrawn."
+      "summary": "With the new behaviour tests and the production code of 018340b, a lost line was never written back and a shrink over it stayed refused. Two earlier designs were withdrawn: judging an owned shrink by a directory walk set limits below kernel usage (15d6f03, real node), and applying the remembered limit again could lower one raised in the kernel (2c8ec17, review)."
     },
     {
       "id": "e2b",
       "type": "bug_fix",
-      "summary": "The full sync applies again, with the limit in force, a limit whose mapping was missing in two syncs in a row, then judges the requested size with a fresh usage read. A directory other than the one applied to gets the guard instead. The check asks for the project ID this process applied, so a path left only to another ID reaches the ordinary conflict handling (found on a real node against 15d6f03). A lost projid line alone reuses the applied ID."
+      "summary": "When a line is missing in two full syncs in a row, the sync writes back only the lines, for the same directory the limit was applied to, then handles the request as before with a fresh usage read. A conflict with other lines is reported on the PV and nothing is applied in that pass."
     },
     {
       "id": "e2",
       "type": "regression_verification",
       "status": "passed",
-      "summary": "The new behaviour tests failed against 15d6f03 and pass now. Coverage tests for existing gates were proven by hand mutations, as were the new branches; three survivors got assertions.",
+      "summary": "The new behaviour tests fail against 018340b and against 2c8ec17 and pass now. Each condition of the new code was proven by hand mutation.",
       "scope": "Stubbed command runner and temporary mapping files on macOS. No real filesystem, kernel, cluster or HA pair.",
       "evidence": [
         "test:go-test-race-internal-cmd"
@@ -50,13 +45,13 @@
     {
       "id": "e3",
       "type": "completion_claim",
-      "summary": "#320's two symptoms are addressed: the line is written back, after which a covered shrink applies and an uncovered one is refused naming the kernel's figure."
+      "summary": "#320's two symptoms are addressed: the lines are written back, after which a covered shrink applies and an uncovered one is refused naming the kernel's figure."
     },
     {
       "id": "e4",
       "type": "task_outcome",
       "state": "A",
-      "summary": "Not addressed: after an agent restart a lost projid line alone still ends in a project identity conflict, and a replaced directory is not told apart; a directory reusing the old inode number is not detected."
+      "summary": "Not addressed: after an agent restart a lost projid line alone still ends in a project identity conflict; a replaced directory gets no line; a directory reusing the old inode number is not told apart."
     }
   ]
 }

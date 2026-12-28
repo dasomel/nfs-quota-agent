@@ -269,7 +269,6 @@ The **Audit Logs** tab shows the audit log of quota operations (`--enable-audit`
 | Action | When | Notes |
 |--------|------|-------|
 | CREATE / UPDATE | The agent applies a limit, successfully or not | |
-| UPDATE `mapping_restored` | The limit in force is applied again to write back a lost mapping line (XFS / ext4) | Old and new quota are the same |
 | DELETE `pv_deleted` | A PV the agent had applied a limit for is deleted | PV name, path, project. It records that the PV went away, not that a limit was removed: the limit and project mapping stay on the host |
 | DELETE `path_taken_over` | A deleted volume's mapping is removed because another PV uses its path or project | `replaced_by_pv` names that PV; the old PV's name is not known here |
 | DELETE `orphan_removed` | The project mapping of an orphan directory is removed | No PV name |

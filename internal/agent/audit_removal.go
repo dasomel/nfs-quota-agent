@@ -52,6 +52,7 @@ type quotaOwner struct {
 // trackQuotaOwnerLocked notes an applied limit. Caller holds mu.
 func (a *QuotaAgent) trackQuotaOwnerLocked(pv *v1.PersistentVolume, owner quotaOwner) {
 	owner.uid = pv.UID
+	owner.dir, _ = os.Lstat(owner.path)
 	// A PV recreated under the same name ends its predecessor.
 	if previous, ok := a.quotaOwners[pv.Name]; ok && previous.uid != pv.UID {
 		// Written under mu, like the CREATE and UPDATE entries of this same

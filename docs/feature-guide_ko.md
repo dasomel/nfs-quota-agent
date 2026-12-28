@@ -270,7 +270,6 @@ spec:
 | Action | 시점 | 비고 |
 |--------|------|------|
 | CREATE / UPDATE | 에이전트가 한도를 적용할 때 (성공/실패 모두) | |
-| UPDATE `mapping_restored` | 사라진 매핑 줄을 다시 기록하려고 지금 적용 중인 한도를 다시 적용할 때 (XFS / ext4) | 이전 한도와 새 한도가 같습니다 |
 | DELETE `pv_deleted` | 에이전트가 한도를 적용했던 PV가 삭제될 때 | PV 이름, 경로, 프로젝트. PV가 없어졌다는 기록이지 한도를 제거했다는 뜻이 아닙니다. 한도와 프로젝트 매핑은 호스트에 남습니다 |
 | DELETE `path_taken_over` | 다른 PV가 경로나 프로젝트를 사용해 삭제된 볼륨의 매핑을 제거할 때 | `replaced_by_pv`가 새 PV. 이전 PV 이름은 이 시점에 알 수 없습니다 |
 | DELETE `orphan_removed` | 고아 디렉토리의 프로젝트 매핑을 제거할 때 | PV 이름 없음 |

@@ -41,7 +41,7 @@ Rules for a consumer:
 - While the status is `failed`, `nfs.io/enforced-limit-bytes` is the last value that was enforced. Whether it still is depends on the reason below.
 - The status says whether a limit is in force. It does not say how full the volume is.
 - The annotations stay when the agent is uninstalled or its node is down. If that matters, also check that the agent pod on the server node is Ready.
-- The agent does not read an unchanged limit again on each sync. A limit removed by hand on the node stays `applied` until the agent applies it again. A mapping line removed from `/etc/projects` or `/etc/projid` (XFS and ext4) is noticed: the full sync applies that limit again after two syncs in a row without the line.
+- The agent does not read an unchanged limit again on each sync. A limit removed by hand on the node stays `applied` until the agent applies it again. A mapping line removed from `/etc/projects` or `/etc/projid` (XFS and ext4) is written back by the full sync after two syncs in a row without it; no limit is set for that. If other lines now give the path or the project ID to something else, the PV turns `failed` with reason `EnforcementFailed` instead.
 - After enforcement is switched off on the node, `applied` can remain until the next sync (`config.syncInterval`, 30 s by default).
 
 ### Reasons for `failed`

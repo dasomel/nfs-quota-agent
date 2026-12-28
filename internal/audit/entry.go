@@ -46,7 +46,7 @@ var Actions = []Action{
 	ActionVerifyFailed, ActionBindingRejected, ActionDecisionUpdated,
 }
 
-// Reasons of a DELETE entry, and ReasonMappingRestored of an UPDATE one.
+// Reasons of a DELETE entry.
 const (
 	// ReasonPVDeleted means the PV is gone. Its limit and mapping stay on disk
 	// until one of the two below.
@@ -62,9 +62,6 @@ const (
 	// ReasonCleanupLeftover means the cleanup command removed a leftover name
 	// line after reading back no limit for its ID. It set no limit.
 	ReasonCleanupLeftover = "cleanup_leftover"
-	// ReasonMappingRestored means the limit in force was applied again to write
-	// back a lost mapping line.
-	ReasonMappingRestored = "mapping_restored"
 )
 
 // Entry represents a single audit log entry

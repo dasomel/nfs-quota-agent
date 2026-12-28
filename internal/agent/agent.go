@@ -123,10 +123,9 @@ type appliedQuota struct {
 	// project is the project name the limit was applied under; a PV with
 	// another one is not served by this entry.
 	project string
-	// restore means the mapping line was lost (D1, beginMappingCheck), and
-	// replaced that the directory is then not the one the limit was applied to
-	// (D3); both until an apply succeeds.
-	restore, replaced bool
+	// conflicted means a lost mapping could not be written back (D1,
+	// checkMapping): the cache must not report the PV applied.
+	conflicted bool
 }
 
 // QuotaAgent manages filesystem quotas for NFS PVs
@@ -1344,11 +1343,15 @@ func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 		if unknown {
 			pa.winner = independent
 		}
+		var mutated bool
+		var err error
 		// Not while the policy is unknown: nothing then may move a limit.
 		if hasLocalDir && !unknown {
-			a.checkMapping(mappings, &pv, localPath)
+			err = a.checkMapping(ctx, mappings, &pv, localPath, usageSnap)
 		}
-		mutated, err := a.ensureQuotaMutatedWith(ctx, &pv, effectiveBytes, usageSnap, pa)
+		if err == nil {
+			mutated, err = a.ensureQuotaMutatedWith(ctx, &pv, effectiveBytes, usageSnap, pa)
+		}
 		if errors.Is(err, errStorageClassBindingPathFallback) {
 			unlabelled[pv.Name] = true
 		}
@@ -1390,7 +1393,8 @@ func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 			// leave the net cache value looking unchanged even though a
 			// mutation genuinely happened during this window.
 			var drift driftCheck
-			if err == nil && winner != nil && !mutated {
+			// Nor with a report read before the line came back.
+			if err == nil && winner != nil && !mutated && usageSnap.restored != localPath {
 				if !driftReportFetched {
 					driftReportFetched = true
 					driftReport, driftReportErr = a.fetchQuotaReport()
@@ -1743,8 +1747,8 @@ type passUsageSnapshot struct {
 	// oldest is the earliest join in it and turn this pass's own number (see
 	// measureForPass).
 	walked time.Duration
-	// restored is a path whose mapping line this pass wrote back after the
-	// report may have been read: its usage is read again.
+	// restored is a path whose mapping lines this pass wrote back, maybe after
+	// the report was read: its usage is read again.
 	restored     string
 	waiting      map[string]uint64
 	oldest, turn uint64
@@ -1810,13 +1814,10 @@ func (a *QuotaAgent) ensureQuotaMutatedWith(ctx context.Context, pv *v1.Persiste
 	}
 	volumes := passVolumes
 	var fresh *usageMeasurement
-	restored := false // a mutation of this call, whatever follows
 	for {
 		mutated, err = a.ensureQuotaAttempt(ctx, pv, effectiveBytes, snap, pa, volumes, fresh)
 		var needed *measurementNeededError
 		switch {
-		case errors.Is(err, errMappingRestored):
-			restored = true // and the request itself is next
 		case errors.Is(err, errVolumesNotListed):
 			volumes = a.listVolumeDirs(ctx)
 		case fresh == nil && errors.As(err, &needed):
@@ -1826,7 +1827,7 @@ func (a *QuotaAgent) ensureQuotaMutatedWith(ctx context.Context, pv *v1.Persiste
 			}
 			fresh, volumes = &measurement, passVolumes
 		default:
-			return mutated || restored, err
+			return mutated, err
 		}
 	}
 }
@@ -2081,25 +2082,6 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 			}
 		}
 	}
-	// D4 (#320): a lost line is written back with the limit in force, which
-	// changes no limit, and the request is judged afterwards against a report
-	// that shows the volume again. A grow or the same size needs one apply.
-	// Cost: two applies for a shrink. Escape hatch: none needed.
-	var restoring, replaced bool
-	if entry := a.appliedQuotas[localPath]; entry.pvName == pv.Name {
-		if entry.restore && !unknown {
-			if !entry.replaced && a.replacedSinceApplyLocked(pv.Name, localPath) {
-				entry.replaced = true
-				a.appliedQuotas[localPath] = entry
-			}
-			restoring = !entry.replaced && enforcedBytes <= entry.enforcedBytes
-			if restoring && enforcedBytes < entry.enforcedBytes {
-				reassert = true
-				sizeBytes, enforcedBytes = entry.enforcedBytes, entry.enforcedBytes
-			}
-		}
-		replaced = entry.replaced
-	}
 	withheld := enforcedBytes != requested
 	if !withheld {
 		delete(a.policyUnavailableWarned, pv.Name)
@@ -2116,7 +2098,7 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		(a.fsType == quota.FSTypeBtrfs || entry.project == a.getProjectName(pv)) {
 		decisionChanged := policyDecision != policyDecisionPreserve && policyDecision != entry.decision
 		resync := entry.resync && policyDecision != policyDecisionPreserve
-		if decisionChanged || entry.statusPending || resync {
+		if !entry.conflicted && (decisionChanged || entry.statusPending || resync) {
 			write := policyDecision
 			if write == policyDecisionPreserve && entry.statusPending && entry.decision != "" {
 				write = entry.decision
@@ -2160,10 +2142,7 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	}
 
 	projectName := a.getProjectName(pv)
-	projectID, own := a.ownProjectIDLocked(pv, localPath, projectName)
-	if !own {
-		projectID, err = a.generateProjectID(projectName)
-	}
+	projectID, err := a.generateProjectID(projectName)
 	if err != nil {
 		if a.auditLogger != nil {
 			a.auditLogger.LogProjectIDAllocationFailure(pv.Name, namespace, pvcName, localPath, projectName, err,
@@ -2226,9 +2205,6 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	if currentEnforced == 0 {
 		currentEnforced = a.startupLimitLocked(localPath)
 	}
-	if replaced {
-		currentEnforced = 0 // D3: nothing is known about this directory
-	}
 	if unproven {
 		// The live report was just read; it outranks cache and snapshot.
 		currentEnforced = 0
@@ -2263,7 +2239,7 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	// currentEnforced == 0 is the actual brownfield condition: no quota has
 	// ever been recorded for this claim at all, in this process or on disk.
 	isShrink := currentEnforced > 0 && uint64(enforcedBytes) < currentEnforced
-	suspectBrownfield := currentEnforced == 0 && (replaced || a.priorUsageFromDisk[localPath] > uint64(enforcedBytes))
+	suspectBrownfield := currentEnforced == 0 && a.priorUsageFromDisk[localPath] > uint64(enforcedBytes)
 	// D4 (#318): a limit no PV's entry owns (the start-up snapshot, or a
 	// deleted PV's) may outlive its mapping, and a report without a row can
 	// then never confirm it: measure the directory, like a brownfield claim.
@@ -2377,9 +2353,6 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 			if unownedShrink {
 				recorded = "last known limit is " + util.FormatBytes(int64(currentEnforced))
 			}
-			if replaced {
-				recorded = "last known limit is " + util.FormatBytes(int64(oldQuota))
-			}
 			var shrinkErr error
 			switch {
 			case errors.Is(measureErr, errNotMeasuredYet):
@@ -2405,7 +2378,7 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 			case !ok && reportErr == nil:
 				hint := ""
 				if a.appliedQuotas[localPath].pvName == pv.Name && a.fsType != quota.FSTypeBtrfs {
-					hint = "; if its mapping line is lost, the full sync restores it"
+					hint = "; if its mapping line is lost, the full sync writes it back"
 				}
 				shrinkErr = fmt.Errorf("%w: current usage for PV %s could not be determined: the volume has no row in the quota report%s",
 					errUnsafeShrink, pv.Name, hint)
@@ -2542,9 +2515,7 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		attempt.EnforcedQuota = enforcedBytes
 	}
 	if a.auditLogger != nil {
-		if restoring {
-			a.auditLogger.LogQuotaRestore(pv.Name, localPath, projectName, projectID, sizeBytes, a.fsType, err, attempt)
-		} else if isUpdate {
+		if isUpdate {
 			a.auditLogger.LogQuotaUpdate(pv.Name, localPath, projectName, projectID, oldQuota, sizeBytes, a.fsType, err, attempt)
 		} else {
 			a.auditLogger.LogQuotaCreate(pv.Name, namespace, pvcName, localPath, projectName, projectID, sizeBytes, a.fsType, err, attempt)
@@ -2575,18 +2546,6 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	// opinion and the existing decision (if any) must survive this apply
 	// unchanged.
 	previous := a.appliedQuotas[localPath]
-	if restoring && withheld {
-		// Nothing about the PV changes: no status, no success Event.
-		previous.reapply, previous.restore = false, false
-		a.trackQuotaOwnerLocked(pv, a.ownerOf(localPath, projectName, projectID, enforcedBytes))
-		a.appliedQuotas[localPath] = previous
-		// What is refused from here on has the kernel's figure to report.
-		delete(a.shrinkGuardRejectWarned, localPath)
-		if snap != nil {
-			snap.restored = localPath
-		}
-		return true, errMappingRestored
-	}
 	newEntry := appliedQuota{enforcedBytes: enforcedBytes, pvName: pv.Name, project: projectName,
 		resync: unknown || (previous.resync && policyDecision == policyDecisionPreserve)}
 	if policyDecision != policyDecisionPreserve {
@@ -2594,7 +2553,7 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	} else {
 		newEntry.decision = previous.decision
 	}
-	a.trackQuotaOwnerLocked(pv, a.ownerOf(localPath, projectName, projectID, enforcedBytes))
+	a.trackQuotaOwnerLocked(pv, quotaOwner{path: localPath, project: projectName, projectID: projectID, enforcedBytes: enforcedBytes})
 	if withheld {
 		// The limit is in force again but is not what was asked for; the PV
 		// never says applied in between.

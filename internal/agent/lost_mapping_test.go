@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -10,16 +11,27 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/dasomel/nfs-quota-agent/internal/audit"
+	"github.com/dasomel/nfs-quota-agent/internal/events"
 	"github.com/dasomel/nfs-quota-agent/internal/quota"
+	"github.com/dasomel/nfs-quota-agent/internal/quotapolicy"
 )
 
-const restoreLog = "Project mapping lost"
+const writtenBackLog = "Project mapping lost"
+
+// The limits of the fixture's 1 MB volumes and of a 500 kB request, in KiB
+// steps as XFS holds them.
+const (
+	inForce = int64(976 * 1024)
+	smaller = int64(488 * 1024)
+)
 
 // mappedFixture is an agent that has applied a limit to each of its volumes.
 type mappedFixture struct {
@@ -114,12 +126,12 @@ func (f *mappedFixture) want(t *testing.T, applies, logged int) {
 	if got := f.applies(); got != applies {
 		t.Fatalf("limit commands = %d, want %d", got, applies)
 	}
-	if got := strings.Count(f.logs.String(), restoreLog); got != logged {
+	if got := strings.Count(f.logs.String(), writtenBackLog); got != logged {
 		t.Fatalf("logged %d times, want %d:\n%s", got, logged, f.logs.String())
 	}
 }
 
-func (f *mappedFixture) wantRestored(t *testing.T) {
+func (f *mappedFixture) wantWrittenBack(t *testing.T) {
 	t.Helper()
 	if got := f.read(t, f.a.projectsFile); got != f.projects {
 		t.Fatalf("projects = %q, want %q", got, f.projects)
@@ -127,59 +139,401 @@ func (f *mappedFixture) wantRestored(t *testing.T) {
 	if got := f.read(t, f.a.projidFile); got != f.projid {
 		t.Fatalf("projid = %q, want %q", got, f.projid)
 	}
-	pv, err := f.client.CoreV1().PersistentVolumes().List(context.Background(), metav1.ListOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, p := range pv.Items {
-		if got := p.Annotations[AnnotationQuotaStatus]; got != QuotaStatusApplied {
-			t.Fatalf("%s status = %q, want applied", p.Name, got)
-		}
+}
+
+func (f *mappedFixture) wantFiles(t *testing.T, projects, projid string) {
+	t.Helper()
+	if gotProjects, gotProjid := f.read(t, f.a.projectsFile), f.read(t, f.a.projidFile); gotProjects != projects || gotProjid != projid {
+		t.Fatalf("projects = %q, projid = %q; want %q, %q", gotProjects, gotProjid, projects, projid)
 	}
 }
 
-func TestLostMappingIsAppliedAgain(t *testing.T) {
+func (f *mappedFixture) pv(t *testing.T, name string) *v1.PersistentVolume {
+	t.Helper()
+	pv, err := f.client.CoreV1().PersistentVolumes().Get(context.Background(), name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get %s: %v", name, err)
+	}
+	return pv
+}
+
+func (f *mappedFixture) wantStatus(t *testing.T, status, reason string) {
+	t.Helper()
+	got := f.pv(t, "pv-0").Annotations
+	if got[AnnotationQuotaStatus] != status || got[AnnotationQuotaStatusReason] != reason {
+		t.Fatalf("status = %v, want %s %s", got, status, reason)
+	}
+}
+
+// limitsKiB is the hard limits set since the fixture's first skip applies.
+func (f *mappedFixture) limitsKiB(skip int) string {
+	var limits []string
+	for _, c := range f.runner.callsSnapshot() {
+		if c.name == "xfs_quota" && len(c.args) > 2 && strings.HasPrefix(c.args[2], "limit ") {
+			for _, field := range strings.Fields(c.args[2]) {
+				if kb, ok := strings.CutPrefix(field, "bhard="); ok {
+					limits = append(limits, kb)
+				}
+			}
+		}
+	}
+	return strings.Join(limits[skip:], " ")
+}
+
+// mutations counts the commands that change the filesystem or its quota.
+func (f *mappedFixture) mutations() int {
+	n := 0
+	for _, c := range f.runner.callsSnapshot() {
+		switch {
+		case c.name == "setquota", c.name == "chattr":
+			n++
+		case c.name == "xfs_quota" && len(c.args) > 2 &&
+			(strings.HasPrefix(c.args[2], "limit ") || strings.HasPrefix(c.args[2], "project ")):
+			n++
+		}
+	}
+	return n
+}
+
+func (f *mappedFixture) projectID(t *testing.T) string {
+	t.Helper()
+	id, _, ok := strings.Cut(f.projects, ":")
+	if !ok {
+		t.Fatalf("projects = %q", f.projects)
+	}
+	return id
+}
+
+var losses = map[string]func(t *testing.T, f *mappedFixture){
+	"projects line": func(t *testing.T, f *mappedFixture) { f.write(t, f.a.projectsFile, "") },
+	"projid line":   func(t *testing.T, f *mappedFixture) { f.write(t, f.a.projidFile, "") },
+	"both": func(t *testing.T, f *mappedFixture) {
+		f.write(t, f.a.projectsFile, "")
+		f.write(t, f.a.projidFile, "")
+	},
+}
+
+// With an unchanged size the lines come back in the second sync, and nothing
+// else happens: no command, audit entry, PV write or Event.
+func TestLostMappingLinesAreWrittenBack(t *testing.T) {
 	for _, fsType := range []string{quota.FSTypeXFS, quota.FSTypeExt4} {
-		for name, lose := range map[string]func(t *testing.T, f *mappedFixture){
-			"projects line": func(t *testing.T, f *mappedFixture) { f.write(t, f.a.projectsFile, "") },
-			"projid line":   func(t *testing.T, f *mappedFixture) { f.write(t, f.a.projidFile, "") },
-			"both": func(t *testing.T, f *mappedFixture) {
-				f.write(t, f.a.projectsFile, "")
-				f.write(t, f.a.projidFile, "")
-			},
-		} {
+		for name, lose := range losses {
 			t.Run(fsType+"/"+name, func(t *testing.T) {
 				f := newMappedFixture(t, fsType, 1)
+				rec := events.NewFake(30 * time.Second)
+				f.a.SetEventRecorder(rec)
+				mutations, actions, entry := f.mutations(), len(f.client.Actions()), f.a.appliedQuotas[f.paths[0]]
 				lose(t, f)
+				lost := [2]string{f.read(t, f.a.projectsFile), f.read(t, f.a.projidFile)}
 				f.sync(t)
-				f.want(t, 1, 0)
+				f.wantFiles(t, lost[0], lost[1])
 				f.sync(t)
-				f.want(t, 2, 1)
-				f.wantRestored(t)
+				f.wantWrittenBack(t)
 				for range 2 {
 					f.sync(t)
 				}
-				f.want(t, 2, 1)
-				entries := readAuditEntries(t, f.auditPath)
-				if last := entries[len(entries)-1]; len(entries) != 2 || !last.Success ||
-					last.EnforcedQuota != quota.ExpectedEnforcedBytes(fsType, 1_000_000) {
-					t.Fatalf("audit = %+v, want one entry for each of the two applies", entries)
+				f.want(t, 1, 1)
+				if got := f.mutations(); got != mutations {
+					t.Fatalf("mutating commands = %d, want %d", got, mutations)
+				}
+				for _, action := range f.client.Actions()[actions:] {
+					if verb := action.GetVerb(); verb != "list" && verb != "get" && verb != "watch" {
+						t.Fatalf("wrote to the API: %v", action)
+					}
+				}
+				if got := f.a.appliedQuotas[f.paths[0]]; got != entry {
+					t.Fatalf("entry = %+v, want %+v", got, entry)
+				}
+				if got := len(readAuditEntries(t, f.auditPath)); got != 1 {
+					t.Fatalf("audit entries = %d, want the first apply's only", got)
+				}
+				if got := rec.Count("pv-0", events.QuotaApplied); got != 0 {
+					t.Fatalf("QuotaApplied events = %d", got)
 				}
 			})
 		}
 	}
 }
 
-// The re-apply is a mutation and is not refused over what the volume holds.
-func TestLostMappingKeptLimitIsNotAShrink(t *testing.T) {
+// shrinkLost asks for 500 kB of a 1 MB volume holding used bytes, whose lines
+// are then lost.
+func shrinkLost(t *testing.T, used int64, lose string) *mappedFixture {
+	t.Helper()
 	f := newMappedFixture(t, quota.FSTypeXFS, 1)
-	f.a.priorUsageFromDisk[f.paths[0]] = 2 * mib
 	f.a.usageWalk = func(context.Context, string) (uint64, error) { t.Fatal("walked"); return 0, nil }
-	f.write(t, f.a.projectsFile, "")
+	f.state.setUsedBytes(used)
+	setCapacity(t, f.a, "pv-0", 500_000)
+	losses[lose](t, f)
+	return f
+}
+
+// The first sync refuses as for any path without a row. The second writes the
+// lines back and judges the request, in the same pass, by what the kernel
+// counts.
+func TestLostMappingShrink(t *testing.T) {
+	for _, lose := range []string{"projects line", "both"} {
+		t.Run(lose+"/covered", func(t *testing.T) {
+			f := shrinkLost(t, 100*1024, lose)
+			f.sync(t)
+			err := f.a.ensureQuota(context.Background(), f.pv(t, "pv-0"), 0)
+			if !errors.Is(err, errUnsafeShrink) || !strings.Contains(err.Error(), "no row in the quota report") ||
+				!strings.Contains(err.Error(), "full sync writes it back") {
+				t.Fatalf("err = %v, want refused over the missing row", err)
+			}
+			if got := f.limitsKiB(1); got != "" {
+				t.Fatalf("limits set in the first sync: %q", got)
+			}
+			f.sync(t)
+			if got := f.limitsKiB(1); got != "488k" {
+				t.Fatalf("limits = %q, want only the requested one", got)
+			}
+			f.wantWrittenBack(t)
+			f.wantStatus(t, QuotaStatusApplied, "")
+		})
+		t.Run(lose+"/not covered", func(t *testing.T) {
+			f := shrinkLost(t, 800*1024, lose)
+			f.sync(t)
+			f.sync(t)
+			f.wantWrittenBack(t)
+			err := f.a.ensureQuota(context.Background(), f.pv(t, "pv-0"), 0)
+			if !errors.Is(err, errUnsafeShrink) || !strings.Contains(err.Error(), "below current usage 800.0 KiB") {
+				t.Fatalf("err = %v, want refused over the kernel's figure", err)
+			}
+			if got := f.limitsKiB(1); got != "" {
+				t.Fatalf("limits = %q", got)
+			}
+			f.wantStatus(t, QuotaStatusFailed, "UnsafeShrinkRejected")
+		})
+	}
+}
+
+// XFS still reports the row when only the name line is gone, so the first sync
+// applies a covered shrink, on the same ID.
+func TestLostMappingShrinkWithoutNameLine(t *testing.T) {
+	f := shrinkLost(t, 100*1024, "projid line")
+	f.sync(t)
+	if got := f.limitsKiB(1); got != "488k" {
+		t.Fatalf("limits = %q", got)
+	}
+	f.wantWrittenBack(t)
+}
+
+// A limit raised by hand in the kernel is not lowered to the one this process
+// remembers, whether the request is unchanged or below what the volume holds.
+func TestLostMappingKeepsARaisedKernelLimit(t *testing.T) {
+	const raised = int64(2 * mib)
+	for _, size := range []int64{1_000_000, 500_000} {
+		for lose := range losses {
+			t.Run(fmt.Sprintf("%s/%d", lose, size), func(t *testing.T) {
+				f := newMappedFixture(t, quota.FSTypeXFS, 1)
+				id := f.projectID(t)
+				f.state.applied[id] = raised
+				f.state.setUsedBytes(3 * mib / 2)
+				setCapacity(t, f.a, "pv-0", size)
+				mutations := f.mutations()
+				losses[lose](t, f)
+				for range 4 {
+					f.sync(t)
+				}
+				f.wantWrittenBack(t)
+				if got := f.mutations(); got != mutations {
+					t.Fatalf("mutating commands = %d, want %d: %q", got, mutations, f.limitsKiB(1))
+				}
+				if got := f.state.applied[id]; got != raised {
+					t.Fatalf("kernel limit = %d, want %d", got, raised)
+				}
+			})
+		}
+	}
+}
+
+// The pass's report was read before the lines came back, for another volume.
+func TestLostMappingShrinkReadsUsageAgain(t *testing.T) {
+	f := newMappedFixture(t, quota.FSTypeXFS, 2)
+	f.state.setUsedBytes(200 * 1024)
+	setCapacity(t, f.a, "pv-0", 100_000) // reads the report first, and is refused
+	setCapacity(t, f.a, "pv-1", 500_000)
+	first, _, _ := strings.Cut(f.projects, "\n") // pv-0's: applied first
+	if !strings.HasSuffix(first, f.paths[0]) {
+		t.Fatalf("projects = %q", f.projects)
+	}
+	f.write(t, f.a.projectsFile, first+"\n")
 	f.sync(t)
 	f.sync(t)
-	f.want(t, 2, 1)
-	f.wantRestored(t)
+	if got := f.a.appliedQuotas[f.paths[1]].enforcedBytes; got != smaller {
+		t.Fatalf("enforced = %d, want %d", got, smaller)
+	}
+}
+
+// A grow is an ordinary apply, also before the second sync, when only the name
+// line is gone and the ID would count as orphaned.
+func TestLostMappingGrow(t *testing.T) {
+	for lose := range losses {
+		for _, after := range []int{1, 2} {
+			t.Run(fmt.Sprintf("%s/in sync %d", lose, after), func(t *testing.T) {
+				f := newMappedFixture(t, quota.FSTypeXFS, 1)
+				losses[lose](t, f)
+				if after == 2 {
+					f.sync(t)
+				}
+				setCapacity(t, f.a, "pv-0", 2_000_000)
+				f.sync(t)
+				f.wantWrittenBack(t)
+				f.wantStatus(t, QuotaStatusApplied, "")
+				if got := f.limitsKiB(1); got != "1953k" {
+					t.Fatalf("limits = %q, want one of 1953k", got)
+				}
+			})
+		}
+	}
+	t.Run("watch path", func(t *testing.T) {
+		f := newMappedFixture(t, quota.FSTypeXFS, 1)
+		f.write(t, f.a.projidFile, "")
+		f.sync(t)
+		setCapacity(t, f.a, "pv-0", 2_000_000)
+		if err := f.a.ensureQuota(context.Background(), f.pv(t, "pv-0"), 0); err != nil {
+			t.Fatalf("ensureQuota: %v", err)
+		}
+		f.wantWrittenBack(t)
+	})
+}
+
+// A collision moved the volume off its hash: the lost name is written back on
+// the ID its directory has, and a later apply keeps it.
+func TestLostMappingWritesTheAppliedID(t *testing.T) {
+	f := newMappedFixture(t, quota.FSTypeXFS, 1)
+	owner := f.a.quotaOwners["pv-0"]
+	old := f.projectID(t)
+	owner.projectID += 3
+	f.a.quotaOwners["pv-0"] = owner
+	moved := strconv.FormatUint(uint64(owner.projectID), 10)
+	f.projects = strings.Replace(f.projects, old+":", moved+":", 1)
+	f.projid = strings.Replace(f.projid, ":"+old, ":"+moved, 1)
+	f.write(t, f.a.projectsFile, f.projects)
+	f.write(t, f.a.projidFile, "")
+	f.sync(t)
+	f.sync(t)
+	f.wantWrittenBack(t)
+	if got := f.a.knownProjectIDs[owner.projectID]; got != owner.project {
+		t.Fatalf("knownProjectIDs[%d] = %q, want %q", owner.projectID, got, owner.project)
+	}
+}
+
+// The ID is not noted as this project's over another name, or when the projects
+// file gives it to another path only.
+func TestLostMappingIDNotTakenBack(t *testing.T) {
+	for name, tc := range map[string]struct{ projects, projid, want string }{
+		"another name":        {projid: "theirs:%s\n", want: "theirs"},
+		"nameless other path": {projects: "%s:/srv/theirs\n", want: orphanedProjectIDSentinel},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newMappedFixture(t, quota.FSTypeXFS, 1)
+			id := f.projectID(t)
+			projects, projid := f.projects, ""
+			if tc.projects != "" {
+				projects = fmt.Sprintf(tc.projects, id)
+			}
+			if tc.projid != "" {
+				projid = fmt.Sprintf(tc.projid, id)
+			}
+			f.write(t, f.a.projectsFile, projects)
+			f.write(t, f.a.projidFile, projid)
+			c := f.a.beginMappingCheck()
+			f.a.knownProjectIDs = f.a.loadExistingProjectIDs()
+			f.a.markOrphanedProjectIDsAsTaken(f.a.knownProjectIDs)
+			if err := f.a.checkMapping(context.Background(), c, f.pv(t, "pv-0"), f.paths[0], &passUsageSnapshot{}); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.a.knownProjectIDs[f.a.quotaOwners["pv-0"].projectID]; got != tc.want {
+				t.Fatalf("known = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// Another directory at the path gets no line, whichever is lost, and no command
+// runs for it. Without the directory's identity nothing is written either.
+func TestLostMappingReplacedDirectory(t *testing.T) {
+	for lose := range losses {
+		for name, replace := range map[string]func(t *testing.T, f *mappedFixture){
+			"recreated": func(t *testing.T, f *mappedFixture) { recreate(t, f.paths[0], 100) },
+			"identity unread": func(t *testing.T, f *mappedFixture) {
+				owner := f.a.quotaOwners["pv-0"]
+				owner.dir = nil
+				f.a.quotaOwners["pv-0"] = owner
+			},
+		} {
+			t.Run(lose+"/"+name, func(t *testing.T) {
+				f := newMappedFixture(t, quota.FSTypeXFS, 1)
+				replace(t, f)
+				losses[lose](t, f)
+				lost := [2]string{f.read(t, f.a.projectsFile), f.read(t, f.a.projidFile)}
+				mutations := f.mutations()
+				for range 4 {
+					f.sync(t)
+				}
+				f.wantFiles(t, lost[0], lost[1])
+				if got := f.mutations(); got != mutations {
+					t.Fatalf("mutating commands = %d, want %d", got, mutations)
+				}
+				f.wantStatus(t, QuotaStatusApplied, "")
+			})
+		}
+	}
+}
+
+// Only the PV object that was limited, on its path and under its project name,
+// has lines written, and only while the entry is still its own.
+func TestLostMappingOwnerOnly(t *testing.T) {
+	for name, change := range map[string]func(f *mappedFixture, owner *quotaOwner, entry *appliedQuota){
+		"no owner":           nil,
+		"another PV object":  func(_ *mappedFixture, o *quotaOwner, _ *appliedQuota) { o.uid = "uid-old" },
+		"another path":       func(_ *mappedFixture, o *quotaOwner, _ *appliedQuota) { o.path += "-old" },
+		"another name":       func(_ *mappedFixture, o *quotaOwner, _ *appliedQuota) { o.project = "renamed" },
+		"another PV's entry": func(_ *mappedFixture, _ *quotaOwner, e *appliedQuota) { e.pvName = "" },
+		"no entry":           func(f *mappedFixture, _ *quotaOwner, _ *appliedQuota) { delete(f.a.appliedQuotas, f.paths[0]) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newMappedFixture(t, quota.FSTypeXFS, 1)
+			pv := f.pv(t, "pv-0")
+			owner, entry := f.a.quotaOwners["pv-0"], f.a.appliedQuotas[f.paths[0]]
+			if change == nil {
+				delete(f.a.quotaOwners, "pv-0")
+			} else {
+				change(f, &owner, &entry)
+				f.a.quotaOwners["pv-0"] = owner
+				if _, ok := f.a.appliedQuotas[f.paths[0]]; ok {
+					f.a.appliedQuotas[f.paths[0]] = entry
+				}
+			}
+			f.write(t, f.a.projectsFile, "")
+			for range 3 {
+				c := f.a.beginMappingCheck()
+				if err := f.a.checkMapping(context.Background(), c, pv, f.paths[0], &passUsageSnapshot{}); err != nil {
+					t.Fatal(err)
+				}
+				f.a.finishMappingCheck(c)
+			}
+			f.wantFiles(t, "", f.projid)
+		})
+	}
+}
+
+// A PV asking for another project name is applied under it, as without a loss.
+func TestLostMappingRenamedProject(t *testing.T) {
+	f := newMappedFixture(t, quota.FSTypeXFS, 1)
+	losses["both"](t, f)
+	pv := f.pv(t, "pv-0")
+	pv.Annotations[AnnotationProjectName] = "renamed"
+	if _, err := f.client.CoreV1().PersistentVolumes().Update(context.Background(), pv, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		f.sync(t)
+	}
+	if got := f.read(t, f.a.projidFile); !strings.HasPrefix(got, "renamed:") || strings.Count(got, "\n") != 1 {
+		t.Fatalf("projid = %q", got)
+	}
 }
 
 func TestLostMappingSeenOnceIsLeft(t *testing.T) {
@@ -187,26 +541,31 @@ func TestLostMappingSeenOnceIsLeft(t *testing.T) {
 	for range 2 {
 		f.write(t, f.a.projectsFile, "")
 		f.sync(t)
+		f.wantFiles(t, "", f.projid)
 		f.write(t, f.a.projectsFile, f.projects)
 		f.sync(t)
 	}
 	f.want(t, 1, 0)
 }
 
-// The watch path takes an unchanged size from the cache.
 func TestLostMappingIsNotCheckedByTheWatchPath(t *testing.T) {
 	f := newMappedFixture(t, quota.FSTypeXFS, 1)
-	pvs, err := f.client.CoreV1().PersistentVolumes().List(context.Background(), metav1.ListOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
 	f.write(t, f.a.projectsFile, "")
 	for range 3 {
-		if err := f.a.ensureQuota(context.Background(), &pvs.Items[0], 0); err != nil {
+		if err := f.a.ensureQuota(context.Background(), f.pv(t, "pv-0"), 0); err != nil {
 			t.Fatalf("ensureQuota: %v", err)
 		}
 	}
-	f.want(t, 1, 0)
+	f.wantFiles(t, "", f.projid)
+}
+
+// btrfs has no mapping files.
+func TestLostMappingNotOnBtrfs(t *testing.T) {
+	f := newMappedFixture(t, quota.FSTypeXFS, 1)
+	f.a.fsType = quota.FSTypeBtrfs
+	if f.a.beginMappingCheck() != nil {
+		t.Fatal("checked")
+	}
 }
 
 // An unreadable file neither counts nor resets.
@@ -232,19 +591,38 @@ func TestLostMappingUnreadableFile(t *testing.T) {
 			f.sync(t)
 			chmod(0o644)
 			f.sync(t)
-			f.want(t, 1, 0) // the unreadable syncs did not count
+			f.wantFiles(t, "", f.projid) // the unreadable syncs did not count
 			chmod(0)
 			f.sync(t)
 			chmod(0o644)
 			f.sync(t)
-			f.want(t, 2, 1) // nor reset the one before them
-			f.wantRestored(t)
+			f.wantWrittenBack(t) // nor reset the one before them
 		})
 	}
 }
 
-// A rewrite cut short is restored by the apply's own write, without a second
-// line.
+// A held lock is warned about and tried again by the very next sync; nothing is
+// applied and the PV keeps its status.
+func TestLostMappingLockHeld(t *testing.T) {
+	f := newMappedFixture(t, quota.FSTypeXFS, 1)
+	shortLockTimeout(t)
+	f.write(t, f.a.projectsFile, "")
+	f.sync(t)
+	release := holdMappingLock(t, f.a)
+	f.sync(t)
+	f.sync(t)
+	f.wantFiles(t, "", f.projid)
+	f.want(t, 1, 0)
+	f.wantStatus(t, QuotaStatusApplied, "")
+	if got := strings.Count(f.logs.String(), "Failed to write back a lost project mapping"); got != 2 {
+		t.Fatalf("warned %d times, want 2", got)
+	}
+	release()
+	f.sync(t)
+	f.wantWrittenBack(t)
+}
+
+// A rewrite cut short is restored by the write itself, without a second line.
 func TestLostMappingWithPendingRewrite(t *testing.T) {
 	f := newMappedFixture(t, quota.FSTypeXFS, 1)
 	pending := filepath.Join(f.a.stateDir, "projects.pending")
@@ -252,182 +630,92 @@ func TestLostMappingWithPendingRewrite(t *testing.T) {
 	f.write(t, f.a.projectsFile, "")
 	f.sync(t)
 	f.sync(t)
-	f.wantRestored(t)
+	f.wantWrittenBack(t)
 	if _, err := os.Stat(pending); !os.IsNotExist(err) {
 		t.Fatalf("pending still there: %v", err)
 	}
 }
 
-// Lines that give the path or the ID to something else are left to the
-// conflict handling.
+// Lines giving the path or the ID to something else are not overwritten: the PV
+// fails, no command runs, also for a changed size, and repairing the file is
+// enough.
 func TestLostMappingConflict(t *testing.T) {
-	// The path's only line is another project's, named or not: the volume is
-	// not limited under its own ID any more.
-	t.Run("path under another ID", func(t *testing.T) {
-		f := newMappedFixture(t, quota.FSTypeXFS, 1)
-		projects, projid := "4343:"+f.paths[0]+"\n", "other_4343:4343\n"
-		f.write(t, f.a.projectsFile, projects)
-		f.write(t, f.a.projidFile, projid)
-		f.sync(t)
-		f.want(t, 1, 0)
-		for range 5 {
-			f.sync(t)
-		}
-		f.want(t, 1, 1)
-		if f.read(t, f.a.projectsFile) != projects || f.read(t, f.a.projidFile) != projid {
-			t.Fatal("overwritten")
-		}
-		f.wantConflict(t)
-	})
-	t.Run("path under another ID, own name line kept", func(t *testing.T) {
-		f := newMappedFixture(t, quota.FSTypeXFS, 1)
-		projects, projid := "4343:"+f.paths[0]+"\n", f.projid+"other_4343:4343\n"
-		f.write(t, f.a.projectsFile, projects)
-		f.write(t, f.a.projidFile, projid)
-		for range 4 {
-			f.sync(t)
-		}
-		f.want(t, 1, 1)
-		if f.read(t, f.a.projectsFile) != projects || f.read(t, f.a.projidFile) != projid {
-			t.Fatal("overwritten")
-		}
-		f.wantConflict(t)
-	})
-	t.Run("own name line lost beside another ID", func(t *testing.T) {
-		f := newMappedFixture(t, quota.FSTypeXFS, 1)
-		projects, projid := f.projects+"4343:"+f.paths[0]+"\n", "other_4343:4343\n"
-		f.write(t, f.a.projectsFile, projects)
-		f.write(t, f.a.projidFile, projid)
-		for range 4 {
-			f.sync(t)
-		}
-		f.want(t, 1, 1)
-		if f.read(t, f.a.projectsFile) != projects || f.read(t, f.a.projidFile) != projid {
-			t.Fatal("overwritten")
-		}
-		f.wantConflict(t)
-	})
-	t.Run("ID under another path", func(t *testing.T) {
-		f := newMappedFixture(t, quota.FSTypeXFS, 1)
-		id, _, _ := strings.Cut(f.projects, ":")
-		projects := id + ":/srv/theirs\n"
-		f.write(t, f.a.projectsFile, projects)
-		// Refused and retried, but reported as lost only once.
-		for range 6 {
-			f.sync(t)
-		}
-		f.want(t, 1, 1)
-		if f.read(t, f.a.projectsFile) != projects || f.read(t, f.a.projidFile) != f.projid {
-			t.Fatal("overwritten")
-		}
-		f.wantConflict(t)
-	})
-}
-
-// A collision moved the volume off its hash: the lost name is restored on the
-// ID its directory has.
-func TestLostMappingRestoresTheAppliedID(t *testing.T) {
-	f := newMappedFixture(t, quota.FSTypeXFS, 1)
-	owner := f.a.quotaOwners["pv-0"]
-	old := strconv.FormatUint(uint64(owner.projectID), 10)
-	owner.projectID += 3
-	f.a.quotaOwners["pv-0"] = owner
-	moved := strconv.FormatUint(uint64(owner.projectID), 10)
-	f.projects = strings.Replace(f.projects, old+":", moved+":", 1)
-	f.projid = strings.Replace(f.projid, ":"+old, ":"+moved, 1)
-	f.write(t, f.a.projectsFile, f.projects)
-	f.write(t, f.a.projidFile, "")
-	f.sync(t)
-	f.sync(t)
-	f.wantRestored(t)
-}
-
-func TestLostMappingOnStandby(t *testing.T) {
-	f := newMappedFixture(t, quota.FSTypeXFS, 1)
-	marker := filepath.Join(t.TempDir(), "active")
-	f.a.SetHAActiveFile(marker)
-	f.write(t, f.a.projectsFile, "")
-	f.sync(t) // strike while standby does not count
-	f.sync(t)
-	f.want(t, 1, 0)
-	f.write(t, marker, "")
-	f.sync(t)
-	f.want(t, 1, 0)
-	f.sync(t)
-	f.want(t, 2, 1)
-
-	// Becoming standby forgets the sync before.
-	f.write(t, f.a.projectsFile, "")
-	f.sync(t)
-	if err := os.Remove(marker); err != nil {
-		t.Fatal(err)
+	cases := map[string]func(f *mappedFixture, id string) (projects, projid string){
+		"path under an unnamed ID": func(f *mappedFixture, _ string) (string, string) {
+			return "4343:" + f.paths[0] + "\n", f.projid
+		},
+		"path under a named ID": func(f *mappedFixture, _ string) (string, string) {
+			return "4343:" + f.paths[0] + "\n", f.projid + "other_4343:4343\n"
+		},
+		"own name line lost beside another ID": func(f *mappedFixture, _ string) (string, string) {
+			return f.projects + "4343:" + f.paths[0] + "\n", "other_4343:4343\n"
+		},
+		"ID under another path": func(f *mappedFixture, id string) (string, string) {
+			return id + ":/srv/theirs\n", f.projid
+		},
 	}
-	f.sync(t)
-	f.write(t, marker, "")
-	f.sync(t)
-	f.want(t, 2, 1)
-}
-
-// With nothing lost a sync reads the two files the same number of times however
-// many volumes there are, and runs no command per volume.
-func TestLostMappingCheckCost(t *testing.T) {
-	cost := func(n int) (reads uint64, commands int) {
-		f := newMappedFixture(t, quota.FSTypeXFS, n)
-		f.sync(t)
-		hits, misses, _ := quota.GetMappingCacheStatsForTesting()
-		calls := len(f.runner.callsSnapshot())
-		f.sync(t)
-		hits2, misses2, _ := quota.GetMappingCacheStatsForTesting()
-		f.want(t, n, 0)
-		return hits2 + misses2 - hits - misses, len(f.runner.callsSnapshot()) - calls
-	}
-	reads1, commands1 := cost(1)
-	reads20, commands20 := cost(20)
-	if reads1 != reads20 || commands1 != commands20 {
-		t.Fatalf("1 volume: %d reads, %d commands; 20 volumes: %d reads, %d commands",
-			reads1, commands1, reads20, commands20)
+	for name, spoil := range cases {
+		for repair, fix := range map[string]func(t *testing.T, f *mappedFixture){
+			"lines restored by hand": func(t *testing.T, f *mappedFixture) {
+				f.write(t, f.a.projectsFile, f.projects)
+				f.write(t, f.a.projidFile, f.projid)
+			},
+			"foreign lines removed": func(t *testing.T, f *mappedFixture) {
+				f.write(t, f.a.projectsFile, "")
+				f.write(t, f.a.projidFile, "")
+			},
+		} {
+			t.Run(name+"/"+repair, func(t *testing.T) {
+				f := newMappedFixture(t, quota.FSTypeXFS, 1)
+				rec := events.NewFake(30 * time.Second)
+				f.a.SetEventRecorder(rec)
+				projects, projid := spoil(f, f.projectID(t))
+				f.write(t, f.a.projectsFile, projects)
+				f.write(t, f.a.projidFile, projid)
+				f.sync(t)
+				mutations := f.mutations()
+				f.sync(t)
+				f.wantStatus(t, QuotaStatusFailed, "EnforcementFailed")
+				if got := rec.Count("pv-0", events.QuotaApplyFailed); got != 1 {
+					t.Fatalf("QuotaApplyFailed events = %d", got)
+				}
+				if !strings.Contains(f.logs.String(), "project identity conflict") {
+					t.Fatalf("log:\n%s", f.logs.String())
+				}
+				// The annotation write comes back through the watch.
+				if err := f.a.ensureQuota(context.Background(), f.pv(t, "pv-0"), 0); err != nil {
+					t.Fatalf("ensureQuota: %v", err)
+				}
+				f.wantStatus(t, QuotaStatusFailed, "EnforcementFailed")
+				setCapacity(t, f.a, "pv-0", 2_000_000)
+				f.sync(t)
+				f.sync(t)
+				f.wantFiles(t, projects, projid)
+				f.wantStatus(t, QuotaStatusFailed, "EnforcementFailed")
+				if got := f.mutations(); got != mutations {
+					t.Fatalf("mutating commands = %d, want %d", got, mutations)
+				}
+				setCapacity(t, f.a, "pv-0", 1_000_000)
+				fix(t, f)
+				f.sync(t)
+				f.wantWrittenBack(t)
+				f.wantStatus(t, QuotaStatusApplied, "")
+				if got := f.mutations(); got != mutations {
+					t.Fatalf("mutating commands after repair = %d, want %d", got, mutations)
+				}
+			})
+		}
 	}
 }
 
-// A nameless line that gives the applied ID to another path is not reused: the
-// volume gets a free ID and the line stays.
-func TestLostMappingOrphanedIDOfAnotherPath(t *testing.T) {
-	f := newMappedFixture(t, quota.FSTypeXFS, 1)
-	id, _, _ := strings.Cut(f.projects, ":")
-	theirs := id + ":/srv/theirs\n"
-	f.write(t, f.a.projectsFile, theirs)
-	f.write(t, f.a.projidFile, "")
-	f.sync(t)
-	f.sync(t)
-	f.want(t, 2, 1)
-	got := f.read(t, f.a.projectsFile)
-	if !strings.HasPrefix(got, theirs) || !strings.HasSuffix(got, ":"+f.paths[0]+"\n") || strings.Count(got, "\n") != 2 {
-		t.Fatalf("projects = %q", got)
-	}
-}
-
-// wantConflict is the ordinary conflict outcome, on the first volume.
-func (f *mappedFixture) wantConflict(t *testing.T) {
-	t.Helper()
-	status := f.pv(t, "pv-0").Annotations
-	if status[AnnotationQuotaStatus] != QuotaStatusFailed || status[AnnotationQuotaStatusReason] != "EnforcementFailed" {
-		t.Fatalf("status = %v, want failed with EnforcementFailed", status)
-	}
-	entries := readAuditEntries(t, f.auditPath)
-	if last := entries[len(entries)-1]; last.Success || !strings.Contains(last.Error, "project identity conflict") {
-		t.Fatalf("last audit entry = %+v, want the conflict", last)
-	}
-}
-
-// Another project's line beside the right one takes nothing from the volume,
-// whichever comes first.
+// Another project's line beside the right ones takes nothing from the volume.
 func TestLostMappingSecondLineBesideTheRightOne(t *testing.T) {
-	for name, order := range map[string]bool{"before": true, "after": false} {
+	for name, before := range map[string]bool{"before": true, "after": false} {
 		t.Run(name, func(t *testing.T) {
 			f := newMappedFixture(t, quota.FSTypeXFS, 1)
 			theirs := "4343:" + f.paths[0] + "\n"
 			projects := f.projects + theirs
-			if order {
+			if before {
 				projects = theirs + f.projects
 			}
 			f.write(t, f.a.projectsFile, projects)
@@ -436,18 +724,152 @@ func TestLostMappingSecondLineBesideTheRightOne(t *testing.T) {
 				f.sync(t)
 			}
 			f.want(t, 1, 0)
+			f.wantStatus(t, QuotaStatusApplied, "")
 		})
 	}
 }
 
-// Without the ID it applied, any named line for the path counts.
-func TestLostMappingWithoutKnownID(t *testing.T) {
+func TestLostMappingOnStandby(t *testing.T) {
 	f := newMappedFixture(t, quota.FSTypeXFS, 1)
-	delete(f.a.quotaOwners, "pv-0")
-	f.write(t, f.a.projectsFile, "4343:"+f.paths[0]+"\n")
-	f.write(t, f.a.projidFile, "other_4343:4343\n")
-	for range 4 {
-		f.sync(t)
+	marker := filepath.Join(t.TempDir(), "active")
+	f.a.SetHAActiveFile(marker)
+	activate := func() { f.write(t, marker, "") }
+	standby := func() {
+		if err := os.Remove(marker); err != nil {
+			t.Fatal(err)
+		}
 	}
-	f.want(t, 1, 0)
+	f.write(t, f.a.projectsFile, "")
+	f.sync(t) // a standby sync does not count
+	activate()
+	f.sync(t)
+	f.wantFiles(t, "", f.projid)
+	f.sync(t)
+	f.wantWrittenBack(t)
+
+	// Becoming standby forgets the sync before.
+	f.write(t, f.a.projectsFile, "")
+	f.sync(t)
+	standby()
+	f.sync(t)
+	activate()
+	f.sync(t)
+	f.wantFiles(t, "", f.projid)
+
+	// Taken over by another node in the middle of a pass.
+	c := f.a.beginMappingCheck()
+	standby()
+	if err := f.a.checkMapping(context.Background(), c, f.pv(t, "pv-0"), f.paths[0], &passUsageSnapshot{}); err != nil {
+		t.Fatal(err)
+	}
+	f.wantFiles(t, "", f.projid)
+}
+
+// With nothing lost a sync reads the two files the same number of times however
+// many volumes there are; with everything lost each volume gets its two lines.
+func TestLostMappingCheckCost(t *testing.T) {
+	cost := func(n int) (f *mappedFixture, reads uint64, commands int) {
+		f = newMappedFixture(t, quota.FSTypeXFS, n)
+		f.sync(t)
+		hits, misses, _ := quota.GetMappingCacheStatsForTesting()
+		calls := len(f.runner.callsSnapshot())
+		f.sync(t)
+		hits2, misses2, _ := quota.GetMappingCacheStatsForTesting()
+		f.want(t, n, 0)
+		return f, hits2 + misses2 - hits - misses, len(f.runner.callsSnapshot()) - calls
+	}
+	_, reads1, commands1 := cost(1)
+	f, reads200, commands200 := cost(200)
+	if reads1 != reads200 || commands1 != commands200 {
+		t.Fatalf("1 volume: %d reads, %d commands; 200 volumes: %d reads, %d commands",
+			reads1, commands1, reads200, commands200)
+	}
+	mutations := f.mutations()
+	losses["both"](t, f)
+	f.sync(t)
+	f.sync(t)
+	f.sync(t)
+	f.wantWrittenBack(t)
+	if got := f.mutations(); got != mutations {
+		t.Fatalf("mutating commands = %d, want %d", got, mutations)
+	}
+	if got := strings.Count(f.logs.String(), writtenBackLog); got != 200 {
+		t.Fatalf("written back %d times, want 200", got)
+	}
+}
+
+// Under an unknown policy nothing is touched.
+func TestLostMappingUnknownPolicyWaits(t *testing.T) {
+	h := newPolicyHarness(t, selectorPolicy(oneGi))
+	h.sync(t)
+	writeEmptyProjectMappings(t, h.a)
+	// The claim is one whose labels were never read.
+	pv := h.pv(t, "pv1")
+	pv.Spec.ClaimRef.Name = "unread"
+	if _, err := h.client.CoreV1().PersistentVolumes().Update(context.Background(), pv, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	h.failPVCs = true
+	for range 3 {
+		h.sync(t)
+	}
+	if data, err := os.ReadFile(h.a.projectsFile); err != nil || len(data) != 0 {
+		t.Fatalf("projects = %q, %v", data, err)
+	}
+}
+
+// The drift report was read for another volume before the lines came back.
+func TestLostMappingDriftReportReadBefore(t *testing.T) {
+	h := newPolicyHarness(t, maxPolicy(oneGi))
+	if err := os.MkdirAll(filepath.Join(h.a.nfsBasePath, "pv2"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.client.CoreV1().PersistentVolumes().Create(context.Background(), newBoundPV("pv2", "/exports/pv2", 2), metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	h.sync(t)
+	data, err := os.ReadFile(h.a.projectsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, _, _ := strings.Cut(string(data), "\n") // pv1's: applied first
+	if err := os.WriteFile(h.a.projectsFile, []byte(first+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h.sync(t)
+	h.sync(t)
+	p, err := h.dyn.Resource(quotapolicy.GroupVersionResource).Namespace("default").Get(context.Background(), "cap", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertConditionStatus(t, p, "Drifted", "False")
+}
+
+// Under a policy the lines of the clamped limit come back without an apply, and
+// the claim drifts only until then.
+func TestLostMappingUnderQuotaPolicy(t *testing.T) {
+	h := newPolicyHarness(t, maxPolicy(oneGi))
+	h.sync(t)
+	before, err := os.ReadFile(h.a.projectsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := len(h.runner.callsSnapshot())
+	writeEmptyProjectMappings(t, h.a)
+	for _, want := range []string{"True", "False", "False"} {
+		h.sync(t)
+		p, err := h.dyn.Resource(quotapolicy.GroupVersionResource).Namespace("default").Get(context.Background(), "cap", metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertConditionStatus(t, p, "Drifted", want)
+	}
+	if data, err := os.ReadFile(h.a.projectsFile); err != nil || string(data) != string(before) {
+		t.Fatalf("projects = %q, %v; want %q", data, err, before)
+	}
+	for _, c := range h.runner.callsSnapshot()[calls:] {
+		if len(c.args) > 2 && strings.HasPrefix(c.args[2], "limit ") {
+			t.Fatalf("applied: %v", c.args)
+		}
+	}
 }
