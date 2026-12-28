@@ -36,6 +36,9 @@ type mappingCheck struct {
 	names map[string]string   // project ID -> name, from projid
 	// missing is what this sync leaves without a line: path -> PV name.
 	missing map[string]string
+	// locked is set once another process held the lock past the wait: the other
+	// volumes are left for the next sync instead of each waiting as long.
+	locked bool
 }
 
 // beginMappingCheck reads the mapping files for one full sync, nil for no
@@ -142,6 +145,10 @@ func (a *QuotaAgent) checkMapping(ctx context.Context, c *mappingCheck, pv *v1.P
 	if !a.HAActive() {
 		return nil
 	}
+	if c.locked {
+		c.missing[localPath] = pv.Name
+		return nil
+	}
 	err := quota.AddProject(localPath, owner.project, owner.projectID, a.projectsFile, a.projidFile, a.stateDir)
 	switch {
 	case errors.Is(err, quota.ErrProjectConflict):
@@ -157,6 +164,7 @@ func (a *QuotaAgent) checkMapping(ctx context.Context, c *mappingCheck, pv *v1.P
 		return err
 	case err != nil:
 		c.missing[localPath] = pv.Name
+		c.locked = errors.Is(err, quota.ErrMappingFilesLocked)
 		slog.Warn("Failed to write back a lost project mapping, trying again at the next sync",
 			"pv", pv.Name, "path", localPath, "projectID", id, "reason", reason, "error", err)
 	default:

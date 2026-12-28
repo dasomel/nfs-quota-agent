@@ -601,10 +601,11 @@ func TestLostMappingUnreadableFile(t *testing.T) {
 	}
 }
 
-// A held lock is warned about and tried again by the very next sync; nothing is
-// applied and the PV keeps its status.
+// A held lock is waited for and warned about once per sync, however many
+// volumes lost their lines, and all are tried again by the very next one;
+// nothing is applied and the PVs keep their status.
 func TestLostMappingLockHeld(t *testing.T) {
-	f := newMappedFixture(t, quota.FSTypeXFS, 1)
+	f := newMappedFixture(t, quota.FSTypeXFS, 3)
 	shortLockTimeout(t)
 	f.write(t, f.a.projectsFile, "")
 	f.sync(t)
@@ -612,7 +613,7 @@ func TestLostMappingLockHeld(t *testing.T) {
 	f.sync(t)
 	f.sync(t)
 	f.wantFiles(t, "", f.projid)
-	f.want(t, 1, 0)
+	f.want(t, 3, 0)
 	f.wantStatus(t, QuotaStatusApplied, "")
 	if got := strings.Count(f.logs.String(), "Failed to write back a lost project mapping"); got != 2 {
 		t.Fatalf("warned %d times, want 2", got)
