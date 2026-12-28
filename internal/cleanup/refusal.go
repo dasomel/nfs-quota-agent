@@ -38,7 +38,11 @@ import (
 // Reason: an empty list, or another or rebuilt cluster's, makes every project
 // look unused. Cost: after the last NFS PV of this export is deleted the run is
 // refused until the operator confirms; a foreign PV that happens to share a
-// directory or volume name passes. Escape hatch: --allow-empty-pv-list.
+// directory or volume name passes. A PV that D16 discounts counts for neither,
+// by name or path. Reason: the record confirms the flags, not --kubeconfig, and
+// a restore or staging cluster with a restored copy of one volume would pass.
+// Cost: an export whose only such PVs are these needs the override. Escape
+// hatch: --allow-empty-pv-list.
 func refusal(sets *activeSets, basePath string, projects, projids map[string]string, opts Options) error {
 	if err := contradiction(sets, basePath, projects, projids, opts); err != nil {
 		return err
@@ -58,8 +62,13 @@ func refusal(sets *activeSets, basePath string, projects, projids map[string]str
 		names[name] = true
 	}
 	base := filepath.Clean(basePath)
+	against := misplaced(sets, basePath, projects, projids, opts)
 	for i := range sets.pvs {
 		pv := &sets.pvs[i]
+		// contradiction let it pass, so D16 discounted it.
+		if against(pv) != nil {
+			continue
+		}
 		if names[projectName(pv)] {
 			return nil
 		}
@@ -92,9 +101,27 @@ func refusal(sets *activeSets, basePath string, projects, projids map[string]str
 // Bound is no evidence against them. Reason: the agent never applies it, so one
 // restored with its annotations at a new path would refuse the command for
 // good. Cost: with a stale record that matches the flags, only Bound PVs can
-// show that they are wrong. Without a record D12 counts every PV. Escape hatch:
-// delete a stale record.
+// show that they are wrong; and a foreign cluster with a restored copy passes if
+// some other PV of it satisfies D6. The discounted PV itself does not (see
+// refusal). Without a record D12 counts every PV. Escape hatch: delete a stale
+// record.
 func contradiction(sets *activeSets, basePath string, projects, projids map[string]string, opts Options) error {
+	against := misplaced(sets, basePath, projects, projids, opts)
+	for i := range sets.pvs {
+		pv := &sets.pvs[i]
+		if opts.confirmed && pv.Status.Phase != v1.VolumeBound {
+			continue
+		}
+		if err := against(pv); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// misplaced returns D12's test of one PV: what it says against the flags, nil
+// if nothing.
+func misplaced(sets *activeSets, basePath string, projects, projids map[string]string, opts Options) func(*v1.PersistentVolume) error {
 	mapped := map[string][]string{} // project name to its projects-file paths
 	for id, name := range projids {
 		if path, ok := projects[id]; ok {
@@ -115,17 +142,12 @@ func contradiction(sets *activeSets, basePath string, projects, projids map[stri
 			agrees[name] = true
 		}
 	}
-	for i := range sets.pvs {
-		pv := &sets.pvs[i]
+	return func(pv *v1.PersistentVolume) error {
 		name, path := projectName(pv), computed(pv)
-		if opts.confirmed && pv.Status.Phase != v1.VolumeBound {
-			continue
-		}
 		if pv.Annotations[quotaStatusAnnotation] != quotaStatusApplied || path == "" || len(mapped[name]) == 0 || agrees[name] {
-			continue
+			return nil
 		}
 		slices.Sort(mapped[name])
 		return fmt.Errorf("PV %s: the projects file has project %s at %s, but --path and --nfs-server-path put the volume at %s; check both flags", pv.Name, name, strings.Join(mapped[name], ", "), path)
 	}
-	return nil
 }
