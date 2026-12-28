@@ -145,7 +145,7 @@ func (a *QuotaAgent) retireStaleMapping(ctx context.Context, pv *v1.PersistentVo
 				case errors.Is(m.err, errNotMeasuredYet):
 					return fmt.Errorf("%w: %s is %w", errUnsafeShrink, path, m.err)
 				case m.err != nil:
-					return fmt.Errorf("measure %s: %w", path, m.err)
+					return fmt.Errorf("%w: measure %s: %w", errUnsafeShrink, path, m.err)
 				}
 				used = m.used
 			default:
@@ -205,28 +205,4 @@ func (a *QuotaAgent) retireStaleMapping(ctx context.Context, pv *v1.PersistentVo
 func (a *QuotaAgent) derivedProjectID(name, id string) bool {
 	n, err := strconv.ParseUint(id, 10, 32)
 	return err == nil && uint32(n)-a.hashProjectName(name) < maxProjectIDProbe
-}
-
-// usedOnDisk is the space path's files occupy, 0 if there is no directory. Any
-// part that cannot be read is an error.
-func usedOnDisk(path string) (uint64, error) {
-	var used uint64
-	err := filepath.WalkDir(path, func(_ string, entry fs.DirEntry, err error) error {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		if err != nil || entry.IsDir() {
-			return err
-		}
-		info, err := entry.Info()
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		used += status.AllocatedBytes(info)
-		return nil
-	})
-	return used, err
 }

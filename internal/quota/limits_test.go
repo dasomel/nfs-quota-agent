@@ -20,6 +20,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -75,11 +76,16 @@ func TestGetLimits(t *testing.T) {
 			if got := get(); got.Hidden || got.ByPath["/data/vol"] != 1<<30 {
 				t.Errorf("mapped, with a leftover: %+v", got)
 			}
+			write(projects, "12:/data/vol\n5:/data/vol\nbad:/data/vol\n7:/data/other\n")
+			if got := get().IDs; !slices.Equal(got["/data/vol"], []uint32{5, 12}) || !slices.Equal(got["/data/other"], []uint32{7}) {
+				t.Errorf("IDs = %v", got)
+			}
+			write(projects, "5:/data/vol\n")
 			write(projid, "")
 			if got := get(); !got.Hidden {
 				t.Errorf("projid empty, a name it cannot place: %+v", got)
 			}
-			if len(r.calls) != 5 {
+			if len(r.calls) != 6 {
 				t.Errorf("commands = %d, want one per call", len(r.calls))
 			}
 

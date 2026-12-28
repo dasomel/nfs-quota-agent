@@ -215,11 +215,6 @@ func TestTakeover_NoUsageRow(t *testing.T) {
 		f.sync(t)
 		f.statusOf(t, "pvc-2222", QuotaStatusApplied, "")
 	})
-	t.Run("absent nested directory counts as nothing", func(t *testing.T) {
-		if size, err := usedOnDisk(filepath.Join(t.TempDir(), "absent")); size != 0 || err != nil {
-			t.Errorf("size = %d, %v", size, err)
-		}
-	})
 	t.Run("data that does not fit is refused", func(t *testing.T) {
 		f, dir := recreated(t, quota.FSTypeExt4)
 		writeFile(t, filepath.Join(dir, "data"), 64<<10)
@@ -244,7 +239,7 @@ func TestTakeover_NoUsageRow(t *testing.T) {
 		before := f.mappings(t)
 		f.addPV(t, "pvc-2222", "ns/data", 1)
 		f.sync(t)
-		f.statusOf(t, "pvc-2222", QuotaStatusFailed, v1alpha1.ReasonEnforcementFailed)
+		f.statusOf(t, "pvc-2222", QuotaStatusFailed, v1alpha1.ReasonUnsafeShrinkRejected)
 		if f.mappings(t) != before {
 			t.Errorf("mappings changed")
 		}

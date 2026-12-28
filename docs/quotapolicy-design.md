@@ -732,8 +732,8 @@ be the one the directory carries (an older file restored, or a directory
 removed and created again). So where a row would approve, on XFS and ext4, the
 agent asks the kernel for the directory's project ID, after reading the usage,
 and requires it to be the only ID the file gives that path. Otherwise the row
-counts as absent: an own limit is refused, and an unowned limit or a brownfield
-claim is measured. A directory swapped after that check is not seen, and the
+counts as absent: an own limit is refused, and a limit that is not this PV's own
+or a brownfield claim is measured. A directory swapped after that check is not seen, and the
 ID on the directory does not show that everything below it is tagged. A
 takeover of stale mappings asks the same before it trusts a row, and otherwise
 measures the claimed directory through the same walk, without `a.mu` and with
@@ -742,6 +742,22 @@ exists without a row of its own refuses the takeover. Under an unknown policy
 the report's limit is applied again, or the capacity where it shows none, only
 if the directory carries no other ID.
 A grow or an unchanged size is applied without looking at the data.
+
+**A limit that is not the PV's own does not refuse for ever (#318, #377).** A
+smaller size than one seen at start-up, or held by the entry of a deleted or
+`Released` PV, is measured where the report has no row to decide it. Not where
+another `Bound` PV (one being deleted included) is on the directory, by the
+same path mapping as the overlap check: the limit is that volume's. So two PVs
+of different size on one directory stay refused, with or without a readable
+policy, also when they share a `nfs.io/project-name`. A PV recreated under the
+same name is served by that name's entry as its own.
+
+A directory whose measurement was refused is measured again until it fits,
+whatever start-up knew and whichever PV asks, unless a limit this PV's own
+entry holds is in force. Otherwise repairing the projects file after the
+refusal would have the size applied without a look at the data. The refusal is
+kept in memory: a restart or a fail-over forgets it. A directory that no walk
+can finish in time stays refused until then.
 
 **A directory with no project is measured (#306).** The startup snapshot
 is never refreshed, so on its own it kept refusing a directory that had been
@@ -862,6 +878,35 @@ counts as proof. Otherwise the agent reads the live on-disk limit and applies
 that same value again: the number does not move, but a directory that was
 deleted and recreated under the same path is bound to it. The startup snapshot
 is not used, because paths are removed and reused after it was taken.
+
+On XFS and ext4 the on-disk limit is found through `/etc/projects`, so it may
+be another project's. The check uses the project IDs the report was placed
+with:
+
+| Directory | The file gives the path | Result |
+|---|---|---|
+| carries a project ID | that ID alone | the limit found is applied again |
+| carries a project ID | anything else | nothing is applied |
+| carries none | no ID, or only the one an apply would use | the limit found is applied again |
+| carries none | any other ID | it has no limit in force: the one found is ignored |
+| ID cannot be read | no ID, or only the one an apply would use | the limit found is applied again |
+| ID cannot be read | any other ID | nothing is applied |
+
+Where the one found is ignored, the PV capacity, or a limit this process
+applied for the PV, takes the normal path: the stale lines are taken over only
+if nothing uses them, and the shrink guard looks at the data, also against the
+usage seen at start-up. Only a limit that is applied again goes past the guard;
+everywhere else the limit known from start-up or an earlier apply counts, as
+with a readable policy (#377). That includes its gap: a stale limit below the
+capacity makes the apply a grow, which is not checked against the data. Where
+nothing is applied, the warning and the error name the IDs. They ask for the
+file to be repaired, unless the file gives the path only the volume's own ID,
+or no ID, and the directory carries another: once the policy can be read the
+size is handled as usual, and can be refused as `UnsafeShrinkRejected`. A limit this process applied for the PV is restored where the report
+shows no limit for the path, whatever the file says, or where the directory has
+none in force. It is not restored on a directory that carries another project's
+ID, whatever the file says: that would move that project's files to this volume
+without a look at the data.
 
 A PV whose requested size differs from the limit kept in force is `failed`
 with reason `PolicyUnavailable` until policies can be read again. The status of a

@@ -306,7 +306,7 @@ type QuotaAgent struct {
 	policyListTried bool
 	// policyUnavailableWarned holds the PV names already warned that their
 	// policy is unknown. Guarded by mu.
-	policyUnavailableWarned map[string]struct{}
+	policyUnavailableWarned map[string]int
 
 	// reconcileQueue is the live pvReconcileQueue watchPVsWithBackoff (in
 	// watch.go) creates for the lifetime of the watch loop -- nil before the
@@ -480,7 +480,7 @@ func NewQuotaAgent(client kubernetes.Interface, nfsBasePath, nfsServerPath, prov
 		notEnforcedWarned:               make(map[string]struct{}),
 		unsafePathWarned:                make(map[string]struct{}),
 		overlapWarned:                   make(map[string]struct{}),
-		policyUnavailableWarned:         make(map[string]struct{}),
+		policyUnavailableWarned:         make(map[string]int),
 		storageClassBindingRejectWarned: make(map[string]struct{}),
 		storageClassBindingRejections:   make(map[string]int64),
 		knownProjectIDs:                 make(map[uint32]string),
@@ -1736,6 +1736,7 @@ type passUsageSnapshot struct {
 	limitsFetched bool
 	limits        map[string]uint64
 	limitsHidden  bool
+	limitIDs      map[string][]uint32 // what that report was placed with
 	limitsErr     error
 
 	// walked is the time this pass has spent walking directories; waiting is
@@ -1771,7 +1772,7 @@ func (a *QuotaAgent) liveLimit(localPath string, snap *passUsageSnapshot) (limit
 			// btrfs reports paths itself; no mapping files.
 			report.ByPath, snap.limitsErr = a.fetchQuotaReport()
 		}
-		snap.limits, snap.limitsHidden = report.ByPath, report.Hidden
+		snap.limits, snap.limitsHidden, snap.limitIDs = report.ByPath, report.Hidden, report.IDs
 	}
 	reported, found := snap.limits[localPath]
 	if snap.limitsErr != nil || (!found && snap.limitsHidden) || reported > math.MaxInt64 {
@@ -2052,15 +2053,28 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	// again (which also binds a recreated directory) rather than move it.
 	unknown := pa != nil && pa.unknown
 	requested := enforcedBytes
-	var unproven, reassert bool
-	withhold := func() error {
-		if _, warned := a.policyUnavailableWarned[pv.Name]; !warned {
-			a.policyUnavailableWarned[pv.Name] = struct{}{}
-			slog.Warn("Keeping the quota limit: the governing policy is unknown and the limit differs from the PV capacity, or cannot be read",
-				"pv", pv.Name, "path", localPath, "requested", util.FormatBytes(requested), "correlation_id", correlationID)
+	var unproven, reassert, noneInForce bool
+	// why says what else stands in the way, "" for nothing, and level what an
+	// operator can do about it: a higher one is warned about again.
+	withhold := func(level int, why string) error {
+		cause := errPolicyUnavailable
+		if why != "" {
+			cause = fmt.Errorf("%w; %s", errPolicyUnavailable, why)
 		}
-		a.markFailed(ctx, pv, localPath, correlationID, errPolicyUnavailable)
-		return fmt.Errorf("PV %s: %w", pv.Name, errPolicyUnavailable)
+		if said, warned := a.policyUnavailableWarned[pv.Name]; !warned || level > said {
+			a.policyUnavailableWarned[pv.Name] = level
+			message := "Keeping the quota limit: the governing policy is unknown and the limit differs from the PV capacity, or cannot be read"
+			switch level {
+			case blockedByDirectoryID:
+				message = "Keeping the quota limit: the governing policy is unknown and the directory carries another project's ID"
+			case blockedByProjectsFile:
+				message = "Keeping the quota limit: the governing policy is unknown and the projects file needs repair"
+			}
+			slog.Warn(message, "pv", pv.Name, "path", localPath, "requested", util.FormatBytes(requested),
+				"error", cause, "correlation_id", correlationID)
+		}
+		a.markFailed(ctx, pv, localPath, correlationID, cause)
+		return fmt.Errorf("PV %s: %w", pv.Name, cause)
 	}
 	if unknown {
 		entry, exists := a.appliedQuotas[localPath]
@@ -2071,34 +2085,52 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		own := entry.pvName == pv.Name
 		if own && !entry.reapply && entry.enforcedBytes > 0 {
 			if entry.enforcedBytes != enforcedBytes {
-				return false, withhold()
+				return false, withhold(blockedByPolicy, "")
 			}
 		} else {
-			limit, ok := a.liveLimit(localPath, snap)
-			if !ok {
-				return false, withhold()
+			report := snap
+			if report == nil {
+				report = &passUsageSnapshot{}
 			}
-			// D21 (#371): the report's limit, or that it has none, may be
-			// that of another project the projects file gives the path, and
-			// applying is checked by nothing. Only a limit this process
-			// remembers needs no report. A directory without a readable ID
-			// keeps working. Cost: one ioctl; such a volume stays failed and
-			// keeps its limit, as does a new one that inherited an ID from a
-			// tagged parent. Escape hatch: repair the projects file.
-			remembered := limit == 0 && own && entry.reapply
-			if !remembered && a.fsType != quota.FSTypeBtrfs {
-				ids, tag, fileErr, tagErr := a.rowOwner(localPath)
-				if fileErr != nil || (tagErr == nil && tag != 0 && !slices.Equal(ids, []uint32{tag})) {
-					return false, withhold()
+			limit, ok := a.liveLimit(localPath, report)
+			if !ok {
+				return false, withhold(blockedByPolicy, "")
+			}
+			// D21 (#371, #373): the report's limit, or that it has none, may
+			// be that of another project the projects file gives the path,
+			// and applying it again is checked by nothing. Judged by the
+			// lines the report was placed with, not by the file as it is now.
+			// A directory the kernel says has no project has no limit in
+			// force: the report's is dropped, and what is applied instead,
+			// the capacity or a remembered limit, is no reassert, so the
+			// shrink guard and the takeover look at the data. Otherwise, if
+			// the row may be another's, nothing is applied. A limit this
+			// process remembers is restored only where the report shows none
+			// for the path, or the directory has none in force: then whatever
+			// the file says, but not on a directory that carries another ID.
+			// It was set on this volume's project, and setting it again would
+			// move that project's files here with no look at the data.
+			// Cost: one ioctl, and a walk where the
+			// takeover needs one. A refused volume stays failed, keeping the
+			// limit it has, if any, as does a new one that inherited an ID
+			// from a tagged parent; a directory whose ID cannot be read may
+			// have none. Escape hatch: repair the projects file.
+			if a.fsType != quota.FSTypeBtrfs {
+				level, why, none := a.foreignLines(pv, localPath, report.limitIDs[localPath], limit == 0 && own && entry.reapply)
+				if none {
+					limit, noneInForce = 0, true
+				} else if why != "" {
+					return false, withhold(level, why)
 				}
 			}
+			remembered := limit == 0 && own && entry.reapply
 			// Gone from disk, but this process knows what it was.
 			if remembered {
 				limit = entry.enforcedBytes
 			}
 			unproven = true
 			if limit > 0 {
-				reassert = true
+				reassert = !noneInForce
 				sizeBytes, enforcedBytes = limit, limit
 			}
 		}
@@ -2226,11 +2258,6 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	if currentEnforced == 0 {
 		currentEnforced = a.startupLimitLocked(localPath)
 	}
-	if unproven {
-		// The live report was just read; it outranks cache and snapshot.
-		currentEnforced = 0
-	}
-
 	// isShrink is the original, unambiguous case: a real enforced quota
 	// already exists for this claim and the new request is lower than it.
 	//
@@ -2260,15 +2287,38 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	// currentEnforced == 0 is the actual brownfield condition: no quota has
 	// ever been recorded for this claim at all, in this process or on disk.
 	isShrink := currentEnforced > 0 && uint64(enforcedBytes) < currentEnforced
-	suspectBrownfield := currentEnforced == 0 && a.priorUsageFromDisk[localPath] > uint64(enforcedBytes)
-	// D4 (#318): a limit no PV's entry owns (the start-up snapshot, or a
-	// deleted PV's) may outlive its mapping, and a report without a row can
-	// then never confirm it: measure the directory, like a brownfield claim.
-	// Until measured, nothing is applied (the report shows no row either), and
-	// per D13 a PV saying applied turns failed, any other keeps its status.
-	// Cost: a directory walk. Escape hatch: restart the agent.
-	unownedShrink := isShrink && a.appliedQuotas[localPath].pvName == ""
-	measurable := suspectBrownfield || unownedShrink
+	// Under an unknown policy the live report was just read: unless its limit
+	// is applied again, none is in force, whatever is known from earlier. The
+	// usage seen at start-up still has the data looked at then. Stricter than
+	// with a readable policy, which takes a known limit for one in force.
+	nothingInForce := currentEnforced == 0 || unproven && !reassert
+	// A refusal has it looked at too: the data did not fit this directory when
+	// it was last measured, for whichever PV, and what start-up knew may be
+	// older than the data. Without it, repairing the mapping that led to the
+	// refusal would have the size applied unseen. A limit this PV's own entry
+	// holds is in force and stays as it is. An approving walk forgets the
+	// refusal. Cost: a directory no walk can finish stays refused. Escape
+	// hatch: restart the agent once the mapping is repaired.
+	last, refused := a.usageRefusals[localPath]
+	refused = refused && last.sameSubject(last.uid, localPath) &&
+		(nothingInForce || a.appliedQuotas[localPath].pvName != pv.Name)
+	suspectBrownfield := nothingInForce && a.priorUsageFromDisk[localPath] > uint64(enforcedBytes) || refused
+	// D4 (#318, #377): a limit this PV's entry does not hold (the start-up
+	// snapshot, or an entry naming a deleted or Released PV) may outlive its
+	// mapping, and a report without a row can then never confirm it: measure
+	// the directory, like a brownfield claim. It is no proof about this PV,
+	// so it must not refuse for ever. Not where another Bound PV is on the
+	// directory: the limit is that volume's, and a walk that fits would put a
+	// smaller one on data it still grows. The list is the pass's or the
+	// attempt's own (D15), never absent here. Until measured, nothing is
+	// applied (the report shows no row either), and per D13 a PV saying
+	// applied turns failed, any other keeps its status.
+	// Cost: a directory walk where there was a refusal; two PVs of different
+	// size on one directory stay refused. Escape hatch: restart the agent, or
+	// delete or re-point one of the two PVs.
+	unownedShrink := isShrink && a.appliedQuotas[localPath].pvName != pv.Name && !others.hasOther(localPath, pv.Name)
+	// Suspicious usage or an old refusal does not lift that either.
+	measurable := unownedShrink || suspectBrownfield && (!isShrink || a.appliedQuotas[localPath].pvName == pv.Name)
 
 	// Re-applying the limit already in force cannot make anything worse.
 	if !reassert && (isShrink || suspectBrownfield) {
@@ -2317,7 +2367,7 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		// and has no row for this path (no project), measure the directory now
 		// and decide on that. Only then: a failed report still refuses (#90(b)),
 		// a path with a row keeps using it, and a shrink of a limit this
-		// process applied for a PV is unchanged (D4, #318).
+		// process applied for this PV is unchanged (D4, #318).
 		// Cost: a directory walk. Escape hatch: a failed or partial walk
 		// refuses, as before.
 		usageSource := "quota report"
@@ -2354,8 +2404,13 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 				priorSource = "measured at " + at.UTC().Format(time.RFC3339)
 			}
 			recorded := fmt.Sprintf("last recorded usage (%s) is %s", priorSource, util.FormatBytes(int64(priorUsage)))
-			if unownedShrink {
+			switch {
+			case unownedShrink:
 				recorded = "last known limit is " + util.FormatBytes(int64(currentEnforced))
+			case refused && last.err != nil:
+				recorded = "last measurement failed"
+			case refused:
+				recorded = "last measurement found " + util.FormatBytes(int64(last.used))
 			}
 			var shrinkErr error
 			switch {
@@ -2576,7 +2631,7 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		// The limit is in force again but is not what was asked for; the PV
 		// never says applied in between.
 		a.appliedQuotas[localPath] = newEntry
-		return true, withhold()
+		return true, withhold(blockedByPolicy, "")
 	}
 	newEntry.statusPending = a.updateQuotaStatus(ctx, pv, QuotaStatusApplied, enforcedBytes, correlationID, policyDecision, "") != nil
 	a.appliedQuotas[localPath] = newEntry
@@ -2695,12 +2750,70 @@ func (a *QuotaAgent) rowNotOfDirectory(localPath string) string {
 	if len(ids) > 1 {
 		advice = repair
 	}
+	return fmt.Sprintf("the quota report row of %s is for project ID %s and %s; %s",
+		localPath, joinProjectIDs(ids, " or "), carries, advice)
+}
+
+// What keeps the limit found from being applied while the policy is unknown,
+// in the order of what an operator can do about it.
+const (
+	blockedByPolicy = iota
+	blockedByDirectoryID
+	blockedByProjectsFile
+)
+
+// foreignLines compares the project ids the projects file gives localPath with
+// the directory's own (D21). why says why the report's row may be another
+// project's and what to do, "" if nothing stands in the way, and level which
+// of the two is at fault. noneInForce means the row is another's and the
+// directory has no project, so no limit: the report's is not this volume's. A
+// directory with a project ID wants that ID alone. One without, or whose ID
+// cannot be read, is judged by the ID an apply for pv would use. remembered
+// means the limit to apply is not the row's but one this process set for pv:
+// the lines do not matter then, only that the directory is not known to carry
+// another ID. Caller holds mu.
+func (a *QuotaAgent) foreignLines(pv *v1.PersistentVolume, localPath string, ids []uint32, remembered bool) (level int, why string, noneInForce bool) {
+	tag, tagErr := quota.DirectoryProjectID(localPath)
+	tagged := tagErr == nil && tag != 0
+	// 0 when no ID is left to allocate: no volume's line has that.
+	own, _ := a.lookupProjectID(a.getProjectName(pv), nil)
+	anothers := tagged && tag != own
+	itsLineOnly := tagged && slices.Equal(ids, []uint32{tag})
+	if itsLineOnly && (!remembered || !anothers) || !tagged && len(ids) == 0 {
+		return blockedByPolicy, "", false
+	}
+	ownLineOnly := slices.Equal(ids, []uint32{own})
+	listed := "no project ID"
+	if len(ids) > 0 {
+		listed = "project ID " + joinProjectIDs(ids, " and ")
+	}
+	var carries string
+	switch {
+	case anothers && (len(ids) == 0 || ownLineOnly || itsLineOnly):
+		return blockedByDirectoryID, fmt.Sprintf("the directory %s carries project ID %d, not this volume's %d, and the projects file gives it %s; the file needs no change: once the policy can be read the size is handled as usual, and can be refused as UnsafeShrinkRejected",
+			localPath, tag, own, listed), false
+	case tagged && remembered && !anothers:
+		return blockedByPolicy, "", false
+	case tagged:
+		carries = fmt.Sprintf("carries project ID %d", tag)
+	case ownLineOnly:
+		return blockedByPolicy, "", false
+	case tagErr == nil:
+		return blockedByPolicy, "", true
+	case remembered:
+		return blockedByPolicy, "", false
+	default:
+		carries = "has a project ID that cannot be read (" + tagErr.Error() + ")"
+	}
+	return blockedByProjectsFile, fmt.Sprintf("the projects file gives %s %s and the directory %s; repair the projects file", localPath, listed, carries), false
+}
+
+func joinProjectIDs(ids []uint32, separator string) string {
 	listed := make([]string, len(ids))
 	for i, id := range ids {
 		listed[i] = strconv.FormatUint(uint64(id), 10)
 	}
-	return fmt.Sprintf("the quota report row of %s is for project ID %s and %s; %s",
-		localPath, strings.Join(listed, " or "), carries, advice)
+	return strings.Join(listed, separator)
 }
 
 // rowOwner is the project IDs the projects file gives localPath, sorted, and
@@ -3010,10 +3123,11 @@ func sameDirectory(dir os.FileInfo, path string) error {
 	return nil
 }
 
-// walkUsage is usedOnDisk that stops when ctx is done, returning its error: a
-// partial sum is never a measurement. It also counts a hard-linked file once,
-// as the snapshot it is compared with does (status.GetDirAllocatedSize), and
-// fails if path itself is not a directory instead of reporting it empty.
+// walkUsage is the space the files under path occupy. It stops when ctx is
+// done, returning its error: a partial sum is never a measurement. A
+// hard-linked file counts once, as in the snapshot it is compared with
+// (status.GetDirAllocatedSize), and a path that is not a directory is an error
+// instead of reading as empty.
 //
 // D5 (#306): the check runs between entries, on the calling goroutine, so
 // nothing is left running. It cannot interrupt a system call that hangs, or
@@ -3277,19 +3391,34 @@ func storageClassBindingRejectionKey(pvName, localPath string) string {
 // Uses the in-memory knownProjectIDs cache (refreshed once per sync cycle).
 // Must be called with a.mu held.
 func (a *QuotaAgent) generateProjectID(projectName string) (uint32, error) {
+	id, err := a.lookupProjectID(projectName, func(id uint32, conflictingName string) {
+		slog.Warn("Project ID collision detected, trying next ID",
+			"projectName", projectName,
+			"conflictingName", conflictingName,
+			"id", id,
+		)
+	})
+	if err == nil {
+		a.knownProjectIDs[id] = projectName // update cache for subsequent calls this cycle
+	}
+	return id, err
+}
+
+// lookupProjectID is the ID generateProjectID would give projectName, without
+// reserving it. collided, if not nil, hears of each ID another project has.
+// Must be called with a.mu held.
+func (a *QuotaAgent) lookupProjectID(projectName string, collided func(id uint32, conflictingName string)) (uint32, error) {
 	id := a.hashProjectName(projectName)
 
 	for attempt := 0; attempt < maxProjectIDProbe; attempt++ {
-		if existingName, taken := a.knownProjectIDs[id]; !taken || existingName == projectName {
-			a.knownProjectIDs[id] = projectName // update cache for subsequent calls this cycle
+		existingName, taken := a.knownProjectIDs[id]
+		if !taken || existingName == projectName {
 			return id, nil
 		}
 		// Collision: different project already owns this ID, try next
-		slog.Warn("Project ID collision detected, trying next ID",
-			"projectName", projectName,
-			"conflictingName", a.knownProjectIDs[id],
-			"id", id,
-		)
+		if collided != nil {
+			collided(id, existingName)
+		}
 		id++
 		if id == 0 {
 			id = 1 // avoid ID 0

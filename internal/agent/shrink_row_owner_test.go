@@ -21,8 +21,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -622,11 +625,7 @@ func TestRefusedTakeoverWalksOncePerWindow(t *testing.T) {
 				if *walks != 1 || f.applies() != applies {
 					t.Fatalf("walks = %d, limits %q", *walks, f.limitArgs(applies))
 				}
-				reason := "UnsafeShrinkRejected"
-				if name == "failed" {
-					reason = "EnforcementFailed"
-				}
-				f.wantStatus(t, QuotaStatusFailed, reason)
+				f.wantStatus(t, QuotaStatusFailed, "UnsafeShrinkRejected")
 				now = now.Add(remeasureCeiling)
 				f.sync(t)
 				if *walks != 2 {
@@ -757,8 +756,11 @@ func TestUnknownPolicyWithAnotherProjectsLimit(t *testing.T) {
 	}{
 		"own tag, stale row": {func(*ownerFixture) {}, true},
 		"untagged":           {func(f *ownerFixture) { delete(f.tags, f.paths[0]) }, false},
-		"tag unreadable":     {func(f *ownerFixture) { f.tagErr = errors.New("inappropriate ioctl") }, false},
+		"tag unreadable":     {func(f *ownerFixture) { f.tagErr = errors.New("inappropriate ioctl") }, true},
 		"tag of the row":     {func(f *ownerFixture) { f.tag(t, f.paths[0], f.stale) }, false},
+		"own tag, own line too": {func(f *ownerFixture) {
+			f.write(t, f.a.projectsFile, f.read(t, f.a.projectsFile)+f.own+":"+f.paths[0]+"\n")
+		}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
@@ -814,6 +816,780 @@ func TestUnknownPolicyWithAnotherProjectWithoutLimit(t *testing.T) {
 				}
 				if c.withheld && f.applies() != applies {
 					t.Fatalf("limits set: %q", f.limitArgs(applies))
+				}
+			})
+		})
+	}
+}
+
+// unknownAttempt is one attempt for pv-0 while its policy cannot be read.
+func (f *ownerFixture) unknownAttempt(t *testing.T, snap *passUsageSnapshot) error {
+	t.Helper()
+	_, err := f.a.ensureQuotaMutatedWith(context.Background(), f.pv(t, "pv-0"), 0, snap, &policyAttempt{unknown: true})
+	return err
+}
+
+// setLimit sets a project's limit in the stubbed kernel, 0 for none.
+func (f *ownerFixture) setLimit(t *testing.T, id string, kib int64) {
+	t.Helper()
+	var err error
+	if f.a.fsType == quota.FSTypeXFS {
+		_, err = f.runner.Run("xfs_quota", "-x", "-c", fmt.Sprintf("limit -p bhard=%dk %s", kib, id), "/")
+	} else {
+		_, err = f.runner.Run("setquota", "-P", id, "0", strconv.FormatInt(kib, 10), "0", "0", "/")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// reasserted is the limit command that sets again what the filesystem holds of
+// kib KiB: XFS holds whole 4 KiB blocks, rounded up.
+func (f *ownerFixture) reasserted(id string, kib int64) string {
+	if f.a.fsType == quota.FSTypeXFS {
+		kib = (kib + 3) / 4 * 4
+	}
+	return fmt.Sprintf("%s=%d", id, kib)
+}
+
+// Ways for a directory to give no project ID to go by.
+var noTag = map[string]func(f *ownerFixture){
+	"untagged":       func(f *ownerFixture) { delete(f.tags, f.paths[0]) },
+	"tag unreadable": func(f *ownerFixture) { f.tagErr = errors.New("inappropriate ioctl") },
+}
+
+// Without an ID on the directory the volume's own line, or none, is enough: a
+// new volume still gets its capacity.
+func TestUnknownPolicyWithoutATagAndNoOtherProject(t *testing.T) {
+	for tagName, untag := range noTag {
+		t.Run(tagName+"/own line", func(t *testing.T) {
+			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+				f.applied(t, 2_000_000)
+				f.restart(t, 0)
+				untag(f)
+				setCapacity(t, f.a, "pv-0", 3_000_000)
+				applies := f.applies()
+				if err := f.unknownAttempt(t, &passUsageSnapshot{}); !errors.Is(err, errPolicyUnavailable) {
+					t.Fatal(err)
+				}
+				if got, want := f.limitArgs(applies), f.reasserted(f.own, 1953); got != want {
+					t.Fatalf("limits = %q, want %q", got, want)
+				}
+			})
+		})
+		t.Run(tagName+"/no line", func(t *testing.T) {
+			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+				f.setLimit(t, f.own, 0)
+				f.write(t, f.a.projectsFile, "")
+				f.write(t, f.a.projidFile, "")
+				f.restart(t, 0)
+				untag(f)
+				setCapacity(t, f.a, "pv-0", 2_048_000)
+				applies := f.applies()
+				if err := f.unknownAttempt(t, &passUsageSnapshot{}); err != nil {
+					t.Fatal(err)
+				}
+				if got, want := f.limitArgs(applies), f.own+"=2000"; got != want {
+					t.Fatalf("limits = %q, want %q", got, want)
+				}
+			})
+		})
+	}
+}
+
+// The volume's own ID is the one an apply would use, past a collision: its
+// line is re-applied, and the hashed ID's limit is another project's.
+func TestUnknownPolicyWithACollidingProjectID(t *testing.T) {
+	for name, ownLine := range map[string]bool{"line of the next ID": true, "line of the hashed ID": false} {
+		t.Run(name, func(t *testing.T) {
+			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+				hashed, err := strconv.ParseUint(f.own, 10, 32)
+				if err != nil {
+					t.Fatal(err)
+				}
+				next := strconv.FormatUint(hashed+1, 10)
+				project := f.a.getProjectName(f.pv(t, "pv-0"))
+				f.restart(t, 0)
+				delete(f.tags, f.paths[0])
+				listed, projid := f.own, "other:"+f.own+"\n"
+				f.setLimit(t, f.own, 976)
+				if ownLine {
+					listed, projid = next, projid+project+":"+next+"\n"
+					f.setLimit(t, next, 1953)
+				}
+				f.write(t, f.a.projectsFile, listed+":"+f.paths[0]+"\n")
+				f.write(t, f.a.projidFile, projid)
+				f.a.knownProjectIDs = f.a.loadExistingProjectIDs()
+				setCapacity(t, f.a, "pv-0", 3_000_000)
+				applies := f.applies()
+				err = f.unknownAttempt(t, &passUsageSnapshot{})
+				if ownLine {
+					if !errors.Is(err, errPolicyUnavailable) {
+						t.Fatalf("err = %v", err)
+					}
+					if got, want := f.limitArgs(applies), f.reasserted(next, 1953); got != want {
+						t.Fatalf("limits = %q, want %q", got, want)
+					}
+					return
+				}
+				// "other" is nothing this agent derived: not taken over.
+				if !errors.Is(err, quota.ErrProjectConflict) || f.applies() != applies {
+					t.Fatalf("err = %v, limits %q", err, f.limitArgs(applies))
+				}
+			})
+		})
+	}
+}
+
+// The limit is judged by the lines the report was placed with: repairing the
+// file later in the same pass does not make the limit read earlier right.
+func TestUnknownPolicyWithAFileRepairedDuringThePass(t *testing.T) {
+	cases := map[string]func(f *ownerFixture){"own tag": func(*ownerFixture) {}, "tag unreadable": noTag["tag unreadable"]}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+				f.applied(t, 2_000_000)
+				projects, projid := f.read(t, f.a.projectsFile), f.read(t, f.a.projidFile)
+				f.restoreOlder(t, 1500)
+				f.restart(t, 0)
+				change(f)
+				snap := &passUsageSnapshot{}
+				f.a.liveLimit(f.paths[0], snap)
+				f.write(t, f.a.projectsFile, projects)
+				f.write(t, f.a.projidFile, projid)
+				applies := f.applies()
+				if err := f.unknownAttempt(t, snap); !errors.Is(err, errPolicyUnavailable) || f.applies() != applies {
+					t.Fatalf("err = %v, limits %q", err, f.limitArgs(applies))
+				}
+				// The next pass reads the repaired file.
+				if err := f.unknownAttempt(t, &passUsageSnapshot{}); err != nil {
+					t.Fatal(err)
+				}
+				if got, want := f.limitArgs(applies), f.reasserted(f.own, 1953); got != want {
+					t.Fatalf("limits = %q, want %q", got, want)
+				}
+				f.wantStatus(t, QuotaStatusApplied, "")
+			})
+		})
+	}
+}
+
+// Once the policy can be read, the capacity applies despite the stale lines.
+func TestUnknownPolicyWithholdingEndsWithAReadablePolicy(t *testing.T) {
+	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+		f.applied(t, 2_000_000)
+		f.restoreOlder(t, 800)
+		f.restart(t, 800*1024)
+		if err := f.unknownAttempt(t, &passUsageSnapshot{}); !errors.Is(err, errPolicyUnavailable) {
+			t.Fatalf("err = %v", err)
+		}
+		f.applied(t, 2_000_000)
+	})
+}
+
+func TestUnknownPolicyWithAnUnreadableProjectsFile(t *testing.T) {
+	cases := map[string]func(f *ownerFixture){"own tag": func(*ownerFixture) {}}
+	for name, untag := range noTag {
+		cases[name] = untag
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+				f.applied(t, 2_000_000)
+				f.setLimit(t, f.own, 0)
+				f.restart(t, 0)
+				change(f)
+				if err := os.Remove(f.a.projectsFile); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(f.a.projectsFile, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				applies := f.applies()
+				if err := f.unknownAttempt(t, &passUsageSnapshot{}); !errors.Is(err, errPolicyUnavailable) || f.applies() != applies {
+					t.Fatalf("err = %v, limits %q", err, f.limitArgs(applies))
+				}
+			})
+		})
+	}
+}
+
+// The warning and the error say what is wrong with the projects file, once per
+// episode, and again when an unreadable policy turns out to need a repair.
+func TestUnknownPolicyNamesTheProjectsFile(t *testing.T) {
+	const warning = "governing policy is unknown"
+	for name, c := range map[string]struct {
+		change  func(f *ownerFixture)
+		carries func(f *ownerFixture) string
+	}{
+		"own tag": {func(*ownerFixture) {}, func(f *ownerFixture) string { return "carries project ID " + f.own }},
+		"tag unreadable": {noTag["tag unreadable"], func(*ownerFixture) string {
+			return "cannot be read (inappropriate ioctl)"
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+				f.applied(t, 2_000_000)
+				warnings := func() int { return strings.Count(f.logs.String(), warning) }
+				before := warnings()
+
+				// Only the policy: a size this process knows to differ.
+				setCapacity(t, f.a, "pv-0", 3_000_000)
+				policyOnly := f.unknownAttempt(t, &passUsageSnapshot{})
+				if !errors.Is(policyOnly, errPolicyUnavailable) || strings.Contains(policyOnly.Error(), "projects file") {
+					t.Fatalf("err = %v", policyOnly)
+				}
+				if got := warnings() - before; got != 1 {
+					t.Fatalf("warned %d times", got)
+				}
+
+				f.restoreOlder(t, 1500)
+				f.a.requireReapply(f.paths[0])
+				c.change(f)
+				projects, projid := f.read(t, f.a.projectsFile), f.read(t, f.a.projidFile)
+				first := f.unknownAttempt(t, &passUsageSnapshot{})
+				second := f.unknownAttempt(t, &passUsageSnapshot{})
+				if !errors.Is(first, errPolicyUnavailable) || second == nil || first.Error() != second.Error() {
+					t.Fatalf("errs = %v / %v", first, second)
+				}
+				parts := []string{"projects file", "project ID " + f.stale, c.carries(f), "repair"}
+				for _, part := range parts {
+					if !strings.Contains(first.Error(), part) {
+						t.Errorf("err = %v, want %q in it", first, part)
+					}
+					if !strings.Contains(f.logs.String(), part) {
+						t.Errorf("log lacks %q:\n%s", part, f.logs.String())
+					}
+				}
+				if got := warnings() - before; got != 2 {
+					t.Fatalf("warned %d times:\n%s", got, f.logs.String())
+				}
+				f.wantStatus(t, QuotaStatusFailed, "PolicyUnavailable")
+				f.wantFiles(t, projects, projid)
+			})
+		})
+	}
+}
+
+// A limit this process applied, gone from disk, comes back even where the
+// directory's ID cannot be read, or is the volume's own: it is not judged by the
+// report.
+func TestUnknownPolicyRestoresARememberedLimitDespiteStaleLines(t *testing.T) {
+	t.Run("own tag", func(t *testing.T) {
+		restoresDespiteStaleLines(t, func(*ownerFixture) {})
+	})
+	t.Run("tag unreadable", func(t *testing.T) {
+		restoresDespiteStaleLines(t, noTag["tag unreadable"])
+	})
+}
+
+func restoresDespiteStaleLines(t *testing.T, tag func(*ownerFixture)) {
+	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+		f.applied(t, 2_000_000)
+		f.restoreOlder(t, 1500)
+		f.setLimit(t, f.stale, 0)
+		f.setLimit(t, f.own, 0)
+		f.a.requireReapply(f.paths[0])
+		tag(f)
+		applies := f.applies()
+		if err := f.unknownAttempt(t, &passUsageSnapshot{}); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := f.limitArgs(applies), f.reasserted(f.own, 1953); got != want {
+			t.Fatalf("limits = %q, want %q", got, want)
+		}
+	})
+}
+
+// recreatedByPV is a directory made again on a stable path, still listed under a
+// deleted PV's project whose limit is staleKiB (0 for none), after a restart.
+// It holds data bytes; the capacity is 2,000,000.
+func recreatedByPV(t *testing.T, f *ownerFixture, staleKiB int64, data uint64) {
+	t.Helper()
+	f.applied(t, 2_000_000)
+	f.restoreOlder(t, 0)
+	f.setLimit(t, f.stale, staleKiB)
+	f.setLimit(t, f.own, 0)
+	f.recreate(t)
+	f.restart(t, data)
+}
+
+// outcome is what one attempt did, comparable between fixtures.
+type outcome struct {
+	limits, status, reason, projects, projid, err string
+}
+
+func (f *ownerFixture) outcomeOf(t *testing.T, unknown bool) outcome {
+	t.Helper()
+	return f.outcomeWith(t, unknown, &passUsageSnapshot{})
+}
+
+// outcomeWith is outcomeOf in a pass that has snap.
+func (f *ownerFixture) outcomeWith(t *testing.T, unknown bool, snap *passUsageSnapshot) outcome {
+	t.Helper()
+	applies := f.applies()
+	var pa *policyAttempt
+	if unknown {
+		pa = &policyAttempt{unknown: true}
+	}
+	_, err := f.a.ensureQuotaMutatedWith(context.Background(), f.pv(t, "pv-0"), 0, snap, pa)
+	annotations := f.pv(t, "pv-0").Annotations
+	relative := func(s string) string { return strings.ReplaceAll(s, f.a.nfsBasePath, "<base>") }
+	o := outcome{limits: f.limitArgs(applies), status: annotations[AnnotationQuotaStatus], reason: annotations[AnnotationQuotaStatusReason],
+		projects: relative(f.read(t, f.a.projectsFile)), projid: f.read(t, f.a.projidFile)}
+	if err != nil {
+		// The times in a measurement differ from run to run.
+		o.err = regexp.MustCompile(`measured at [^)]*`).ReplaceAllString(relative(err.Error()), "measured")
+	}
+	return o
+}
+
+// A directory without a project has no limit to keep: with the policy unknown
+// the capacity goes the way it does with a readable one, guards included, and
+// the stale row's limit is never set.
+func TestUnknownPolicyOnARecreatedDirectory(t *testing.T) {
+	for _, fsType := range []string{quota.FSTypeXFS, quota.FSTypeExt4} {
+		for _, staleKiB := range []int64{976, 0, 2929} {
+			for _, data := range []uint64{500_000, 1_100_000, 3_000_000} {
+				for _, oldPV := range []bool{false, true} {
+					t.Run(fmt.Sprintf("%s/stale=%d/data=%d/old PV=%v", fsType, staleKiB, data, oldPV), func(t *testing.T) {
+						var got [2]outcome
+						var own, stale string
+						for i, unknown := range []bool{false, true} {
+							t.Run(fmt.Sprintf("unknown=%v", unknown), func(t *testing.T) {
+								f := newOwnerFixture(t, fsType)
+								own, stale = f.own, f.stale
+								recreatedByPV(t, f, staleKiB, data)
+								if oldPV {
+									old := f.pv(t, "pv-0").DeepCopy()
+									old.Name, old.UID, old.ResourceVersion = "pv_old", "old", ""
+									if _, err := f.client.CoreV1().PersistentVolumes().Create(context.Background(), old, metav1.CreateOptions{}); err != nil {
+										t.Fatal(err)
+									}
+								}
+								got[i] = f.outcomeOf(t, unknown)
+							})
+						}
+						if got[0] != got[1] {
+							t.Fatalf("readable policy: %+v\nunknown policy:  %+v", got[0], got[1])
+						}
+						want := ""
+						if !oldPV && data <= 2_000_000 {
+							want = own + "=1953"
+						}
+						if got[1].limits != want {
+							t.Fatalf("limits = %q, want %q: %+v", got[1].limits, want, got[1])
+						}
+						taken := !strings.Contains(got[1].projects, stale+":")
+						if taken != (want != "") {
+							t.Fatalf("taken over = %v: %q", taken, got[1].projects)
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
+// After the takeover nothing more happens, and a readable policy's size applies.
+func TestUnknownPolicyIsQuietAfterTheTakeover(t *testing.T) {
+	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+		recreatedByPV(t, f, 976, 500_000)
+		if err := f.unknownAttempt(t, &passUsageSnapshot{}); err != nil {
+			t.Fatal(err)
+		}
+		f.wantStatus(t, QuotaStatusApplied, "")
+		applies, mutations, logs := f.applies(), f.mutations(), f.logs.Len()
+		if err := f.unknownAttempt(t, &passUsageSnapshot{}); err != nil {
+			t.Fatal(err)
+		}
+		if f.applies() != applies || f.mutations() != mutations || f.logs.Len() != logs {
+			t.Fatalf("not quiet: %q\n%s", f.limitArgs(applies), f.logs.String()[logs:])
+		}
+		if _, err := f.a.ensureQuotaMutatedWith(context.Background(), f.pv(t, "pv-0"), 4_096_000, &passUsageSnapshot{}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := f.limitArgs(applies), f.own+"=4000"; got != want {
+			t.Fatalf("limits = %q, want %q", got, want)
+		}
+	})
+}
+
+// rememberedOnARecreatedDirectory is a directory made again, still listed under
+// a deleted PV's project, whose limit this process applied for the PV. It holds
+// data bytes and the walks are counted.
+func rememberedOnARecreatedDirectory(t *testing.T, f *ownerFixture, staleKiB int64, data uint64) (walks *int) {
+	t.Helper()
+	f.applied(t, 2_000_000)
+	f.restoreOlder(t, 0)
+	f.setLimit(t, f.stale, staleKiB)
+	f.setLimit(t, f.own, 0)
+	f.recreate(t)
+	f.a.requireReapply(f.paths[0])
+	walks = new(int)
+	f.a.usageWalk = func(context.Context, string) (uint64, error) { *walks++; return data, nil }
+	now := time.Now()
+	f.a.usageClock = func() time.Time { return now }
+	return walks
+}
+
+// A limit this process applied for the PV is restored, not the capacity, where
+// the data fits in it. The directory has none in force, so the data is looked
+// at.
+func TestUnknownPolicyPrefersARememberedLimitOverTheCapacity(t *testing.T) {
+	for _, staleKiB := range []int64{976, 0} {
+		t.Run(fmt.Sprint(staleKiB), func(t *testing.T) {
+			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+				walks := rememberedOnARecreatedDirectory(t, f, staleKiB, 500_000)
+				setCapacity(t, f.a, "pv-0", 3_000_000)
+				applies := f.applies()
+				if err := f.unknownAttempt(t, &passUsageSnapshot{}); !errors.Is(err, errPolicyUnavailable) {
+					t.Fatal(err)
+				}
+				if got, want := f.limitArgs(applies), f.reasserted(f.own, 1953); got != want {
+					t.Fatalf("limits = %q, want %q", got, want)
+				}
+				f.wantStatus(t, QuotaStatusFailed, "PolicyUnavailable")
+				if projects := f.read(t, f.a.projectsFile); strings.Contains(projects, f.stale+":") || *walks != 1 {
+					t.Fatalf("walks %d, projects %q", *walks, projects)
+				}
+			})
+		})
+	}
+}
+
+// More data than the remembered limit: refused as with a readable policy that
+// asks for that size, and walked once per reuse window.
+func TestUnknownPolicyRefusesARememberedLimitBelowTheData(t *testing.T) {
+	for _, fsType := range []string{quota.FSTypeXFS, quota.FSTypeExt4} {
+		for _, staleKiB := range []int64{976, 0} {
+			t.Run(fmt.Sprintf("%s/stale=%d", fsType, staleKiB), func(t *testing.T) {
+				var got [2]outcome
+				for i, unknown := range []bool{false, true} {
+					t.Run(fmt.Sprintf("unknown=%v", unknown), func(t *testing.T) {
+						f := newOwnerFixture(t, fsType)
+						walks := rememberedOnARecreatedDirectory(t, f, staleKiB, 2_500_000)
+						mutations := f.mutations()
+						got[i] = f.outcomeOf(t, unknown)
+						again := f.outcomeOf(t, unknown)
+						if f.mutations() != mutations || got[i].limits+again.limits != "" || *walks != 1 {
+							t.Fatalf("walks %d: %+v", *walks, got[i])
+						}
+						f.wantStatus(t, QuotaStatusFailed, "UnsafeShrinkRejected")
+						// The capacity does not decide what is restored.
+						setCapacity(t, f.a, "pv-0", 3_000_000)
+						if unknown {
+							if o := f.outcomeOf(t, true); o.limits != "" || o.reason != "UnsafeShrinkRejected" || *walks != 1 {
+								t.Fatalf("walks %d: %+v", *walks, o)
+							}
+						}
+					})
+				}
+				if got[0] != got[1] {
+					t.Fatalf("readable policy: %+v\nunknown policy:  %+v", got[0], got[1])
+				}
+			})
+		}
+	}
+}
+
+// The volume's own line beside another's: without a tag the found limit may be
+// either's, so it is not applied again. Unreadable, nothing is.
+func TestUnknownPolicyWithTheOwnLineAndAnother(t *testing.T) {
+	for name, c := range map[string]struct {
+		change   func(f *ownerFixture)
+		withheld bool
+	}{
+		"untagged":       {noTag["untagged"], false},
+		"tag unreadable": {noTag["tag unreadable"], true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+				f.applied(t, 2_000_000)
+				own := f.read(t, f.a.projectsFile)
+				projid := f.read(t, f.a.projidFile)
+				f.restoreOlder(t, 1500)
+				f.write(t, f.a.projectsFile, f.read(t, f.a.projectsFile)+own)
+				f.write(t, f.a.projidFile, f.read(t, f.a.projidFile)+projid)
+				f.restart(t, 0)
+				c.change(f)
+				setCapacity(t, f.a, "pv-0", 3_000_000)
+				applies := f.applies()
+				err := f.unknownAttempt(t, &passUsageSnapshot{})
+				want := f.own + "=2929"
+				if c.withheld {
+					want = ""
+				}
+				if got := errors.Is(err, errPolicyUnavailable); got != c.withheld || f.limitArgs(applies) != want {
+					t.Fatalf("err = %v, limits %q, want %q", err, f.limitArgs(applies), want)
+				}
+			})
+		})
+	}
+}
+
+// The file repaired after the report was read leaves no conflict, hence no
+// takeover check: the limit of the stale row, known since start-up, still has
+// the shrink guard look at the data.
+func TestUnknownPolicyOnARecreatedDirectoryRepairedDuringThePass(t *testing.T) {
+	for _, fsType := range []string{quota.FSTypeXFS, quota.FSTypeExt4} {
+		t.Run(fsType, func(t *testing.T) {
+			var got [2]outcome
+			for i, unknown := range []bool{false, true} {
+				t.Run(fmt.Sprintf("unknown=%v", unknown), func(t *testing.T) {
+					f := newOwnerFixture(t, fsType)
+					recreatedByPV(t, f, 2929, 3_000_000)
+					walks := 0
+					f.a.usageWalk = func(context.Context, string) (uint64, error) { walks++; return 3_000_000, nil }
+					snap := &passUsageSnapshot{}
+					if unknown {
+						f.a.liveLimit(f.paths[0], snap)
+					}
+					f.write(t, f.a.projectsFile, f.projects)
+					f.write(t, f.a.projidFile, f.projid)
+					got[i] = f.outcomeWith(t, unknown, snap)
+					if got[i].limits != "" || got[i].reason != "UnsafeShrinkRejected" || walks != 1 {
+						t.Fatalf("walks %d: %+v", walks, got[i])
+					}
+				})
+			}
+			if got[0] != got[1] {
+				t.Fatalf("readable policy: %+v\nunknown policy:  %+v", got[0], got[1])
+			}
+		})
+	}
+}
+
+// The directory carries another project's ID and the file gives the path this
+// volume's line, or none: there is nothing to repair, and saying so would have
+// the operator add the directory's ID.
+func TestUnknownPolicyWithADirectoryOfAnotherProject(t *testing.T) {
+	const warning = "governing policy is unknown"
+	for name, ownLine := range map[string]bool{"own line": true, "no line": false} {
+		t.Run(name, func(t *testing.T) {
+			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+				f.applied(t, 2_000_000)
+				warnings := func() int { return strings.Count(f.logs.String(), warning) }
+				before := warnings()
+				setCapacity(t, f.a, "pv-0", 3_000_000)
+				if err := f.unknownAttempt(t, &passUsageSnapshot{}); !errors.Is(err, errPolicyUnavailable) {
+					t.Fatalf("err = %v", err)
+				}
+
+				// Not this PV's entry: a limit it remembers would be restored.
+				f.a.appliedQuotas[f.paths[0]] = appliedQuota{enforcedBytes: 1 << 20, pvName: "predecessor", reapply: true}
+				f.tag(t, f.paths[0], f.stale)
+				if !ownLine {
+					// Another path's line: with both files empty the report
+					// could place nothing, which is refused earlier.
+					f.write(t, f.a.projectsFile, "9:/elsewhere\n")
+				}
+				applies := f.applies()
+				first := f.unknownAttempt(t, &passUsageSnapshot{})
+				second := f.unknownAttempt(t, &passUsageSnapshot{})
+				if !errors.Is(first, errPolicyUnavailable) || second == nil || first.Error() != second.Error() || f.applies() != applies {
+					t.Fatalf("errs = %v / %v, limits %q", first, second, f.limitArgs(applies))
+				}
+				for _, part := range []string{"carries project ID " + f.stale, f.own, "once the policy can be read the size is handled as usual"} {
+					if !strings.Contains(first.Error(), part) || !strings.Contains(f.logs.String(), part) {
+						t.Errorf("err = %v, want %q in it and in the log", first, part)
+					}
+				}
+				if strings.Contains(first.Error(), "repair") {
+					t.Errorf("err = %v, want no repair advice", first)
+				}
+				if got := warnings() - before; got != 2 {
+					t.Fatalf("warned %d times:\n%s", got, f.logs.String())
+				}
+
+				// A file that does need repair is warned about once more, and
+				// going back to the directory alone is not.
+				projects := f.read(t, f.a.projectsFile)
+				f.write(t, f.a.projectsFile, projects+"7:"+f.paths[0]+"\n")
+				if err := f.unknownAttempt(t, &passUsageSnapshot{}); err == nil || !strings.Contains(err.Error(), "repair the projects file") {
+					t.Fatalf("err = %v", err)
+				}
+				f.write(t, f.a.projectsFile, projects)
+				f.unknownAttempt(t, &passUsageSnapshot{})
+				if got := warnings() - before; got != 3 {
+					t.Fatalf("warned %d times:\n%s", got, f.logs.String())
+				}
+			})
+		})
+	}
+}
+
+// Looking the volume's ID up for a volume that is then refused neither logs a
+// collision nor reserves an ID.
+func TestUnknownPolicyRefusalLeavesProjectIDsAlone(t *testing.T) {
+	for name, collide := range map[string]bool{"free": false, "hashed ID taken": true} {
+		t.Run(name, func(t *testing.T) {
+			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+				f.applied(t, 2_000_000)
+				f.restoreOlder(t, 1500)
+				f.restart(t, 0)
+				noTag["tag unreadable"](f)
+				known := map[uint32]string{}
+				if collide {
+					id, err := strconv.ParseUint(f.own, 10, 32)
+					if err != nil {
+						t.Fatal(err)
+					}
+					known[uint32(id)] = "other"
+				}
+				f.a.knownProjectIDs = maps.Clone(known)
+				logged := f.logs.Len()
+				if err := f.unknownAttempt(t, &passUsageSnapshot{}); !errors.Is(err, errPolicyUnavailable) {
+					t.Fatalf("err = %v", err)
+				}
+				if !maps.Equal(f.a.knownProjectIDs, known) {
+					t.Errorf("known IDs = %v, want %v", f.a.knownProjectIDs, known)
+				}
+				if log := f.logs.String()[logged:]; strings.Contains(log, "collision") {
+					t.Errorf("log = %s", log)
+				}
+			})
+		})
+	}
+}
+
+func TestLookupProjectIDMatchesGenerate(t *testing.T) {
+	const project = "pv_new"
+	a := &QuotaAgent{}
+	hashed := a.hashProjectName(project)
+	full := map[uint32]string{}
+	for i := range uint32(maxProjectIDProbe) {
+		full[hashed+i] = "other"
+	}
+	logs := &bytes.Buffer{}
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	for name, known := range map[string]map[uint32]string{
+		"free":     {},
+		"its own":  {hashed: project},
+		"two back": {hashed: "other", hashed + 1: "another"},
+		"full":     full,
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs.Reset()
+			a.knownProjectIDs = maps.Clone(known)
+			looked, lookErr := a.lookupProjectID(project, nil)
+			if !maps.Equal(a.knownProjectIDs, known) {
+				t.Errorf("reserved: %v", a.knownProjectIDs)
+			}
+			id, err := a.generateProjectID(project)
+			if looked != id || (lookErr == nil) != (err == nil) {
+				t.Errorf("lookup = %d, %v; generate = %d, %v", looked, lookErr, id, err)
+			}
+			// Only an ID handed out is reserved, and each one passed over is
+			// said once, by the generate.
+			if err != nil && !maps.Equal(a.knownProjectIDs, known) {
+				t.Errorf("reserved without an ID: %d entries", len(a.knownProjectIDs))
+			}
+			passed := 0
+			for i := range uint32(maxProjectIDProbe) {
+				if owner, taken := known[hashed+i]; taken && owner != project {
+					passed++
+				}
+			}
+			if got := strings.Count(logs.String(), "Project ID collision detected"); got != passed {
+				t.Errorf("logged %d collisions, want %d", got, passed)
+			}
+		})
+	}
+}
+
+// The directory's own ID with no line for the path is not another project's:
+// the file lost the line.
+func TestUnknownPolicyWithItsOwnDirectoryAndNoLine(t *testing.T) {
+	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+		f.applied(t, 2_000_000)
+		f.restart(t, 0)
+		f.write(t, f.a.projectsFile, "9:/elsewhere\n")
+		err := f.unknownAttempt(t, &passUsageSnapshot{})
+		if !errors.Is(err, errPolicyUnavailable) || !strings.Contains(err.Error(), "repair the projects file") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+}
+
+// The same repair with a stale limit below the capacity, which is no shrink:
+// the usage seen at start-up still has the data looked at. Stricter than with a
+// readable policy, which takes the stale limit for one in force.
+func TestUnknownPolicyOnARecreatedDirectoryWithStaleUsageAboveTheCapacity(t *testing.T) {
+	for name, c := range map[string]struct {
+		data   uint64
+		refuse bool
+	}{"data too large": {3_000_000, true}, "data fits": {500_000, false}} {
+		t.Run(name, func(t *testing.T) {
+			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+				recreatedByPV(t, f, 976, c.data)
+				f.used[f.stale] = 2900
+				f.restart(t, c.data)
+				walks := 0
+				f.a.usageWalk = func(context.Context, string) (uint64, error) { walks++; return c.data, nil }
+				snap := &passUsageSnapshot{}
+				f.a.liveLimit(f.paths[0], snap)
+				f.write(t, f.a.projectsFile, f.projects)
+				f.write(t, f.a.projidFile, f.projid)
+				got := f.outcomeWith(t, true, snap)
+				want, reason := f.own+"=1953", ""
+				if c.refuse {
+					want, reason = "", "UnsafeShrinkRejected"
+				}
+				if got.limits != want || got.reason != reason || walks != 1 {
+					t.Fatalf("walks %d: %+v", walks, got)
+				}
+			})
+		})
+	}
+}
+
+// A limit this process remembers was set on this volume's project. A directory
+// the kernel says carries another one is not under it, whatever the file says:
+// setting it again would move that project's files to this volume's, without a
+// look at the data.
+func TestUnknownPolicyKeepsARememberedLimitOffAnotherProjectsDirectory(t *testing.T) {
+	for name, lines := range map[string]func(f *ownerFixture) string{
+		"no line":              func(*ownerFixture) string { return "8:/elsewhere\n" },
+		"own line":             func(f *ownerFixture) string { return f.own + ":" + f.paths[0] + "\n" },
+		"the directory's line": func(f *ownerFixture) string { return f.stale + ":" + f.paths[0] + "\n" },
+		"both lines": func(f *ownerFixture) string {
+			return f.own + ":" + f.paths[0] + "\n" + f.stale + ":" + f.paths[0] + "\n"
+		},
+		"a third line": func(f *ownerFixture) string { return "7:" + f.paths[0] + "\n" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+				f.applied(t, 2_000_000)
+				// A deleted PV's project, which a takeover would retire, and
+				// more data than the remembered limit.
+				f.restoreOlder(t, 2900)
+				f.used[f.stale] = 2900
+				f.setLimit(t, f.stale, 0)
+				f.setLimit(t, f.own, 0)
+				f.a.requireReapply(f.paths[0])
+				f.tag(t, f.paths[0], f.stale)
+				f.write(t, f.a.projectsFile, lines(f))
+				entry := f.a.appliedQuotas[f.paths[0]]
+				applies, mutations := f.applies(), f.mutations()
+				projects, projid := f.read(t, f.a.projectsFile), f.read(t, f.a.projidFile)
+
+				for range 2 {
+					if err := f.unknownAttempt(t, &passUsageSnapshot{}); !errors.Is(err, errPolicyUnavailable) || !strings.Contains(err.Error(), "carries project ID "+f.stale) {
+						t.Errorf("err = %v, want the policy unavailable and the directory's ID named; limits %q", err, f.limitArgs(applies))
+					} else if got, want := strings.Contains(err.Error(), "repair the projects file"), name == "both lines" || name == "a third line"; got != want {
+						t.Errorf("err = %v, repair advised = %v, want %v", err, got, want)
+					}
+				}
+				if f.applies() != applies || f.mutations() != mutations || strconv.FormatUint(uint64(f.tags[f.paths[0]]), 10) != f.stale {
+					t.Fatalf("limits %q, mutations %d, directory's ID %d", f.limitArgs(applies), f.mutations()-mutations, f.tags[f.paths[0]])
+				}
+				f.wantFiles(t, projects, projid)
+				f.wantStatus(t, QuotaStatusFailed, "PolicyUnavailable")
+				if got := f.a.appliedQuotas[f.paths[0]]; got.enforcedBytes != entry.enforcedBytes || got.pvName != entry.pvName || !got.reapply {
+					t.Errorf("entry = %+v, was %+v", got, entry)
 				}
 			})
 		})
