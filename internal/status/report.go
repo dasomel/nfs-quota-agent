@@ -323,7 +323,7 @@ func writeTable(out *os.File, report QuotaReport) error {
 		fmt.Fprintf(out, "  Warnings (90%% or more): %d\n", *report.Summary.WarningCount)
 	}
 	if *report.Summary.ExceededCount > 0 {
-		fmt.Fprintf(out, "  Exceeded (>100%%):  %d\n", *report.Summary.ExceededCount)
+		fmt.Fprintf(out, "  Exceeded (100%% or more): %d\n", *report.Summary.ExceededCount)
 	}
 
 	return nil

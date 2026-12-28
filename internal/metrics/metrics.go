@@ -236,7 +236,7 @@ func (c *Collector) usageMetrics() string {
 			sb.WriteString("# TYPE nfs_quota_warning_count gauge\n")
 			fmt.Fprintf(&sb, "nfs_quota_warning_count %d\n\n", warningCount)
 
-			sb.WriteString("# HELP nfs_quota_exceeded_count Number of directories with >100%% usage\n")
+			sb.WriteString("# HELP nfs_quota_exceeded_count Number of directories with usage of 100% or more\n")
 			sb.WriteString("# TYPE nfs_quota_exceeded_count gauge\n")
 			fmt.Fprintf(&sb, "nfs_quota_exceeded_count %d\n\n", exceededCount)
 		}

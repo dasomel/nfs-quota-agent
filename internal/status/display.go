@@ -118,7 +118,7 @@ func ShowStatus(basePath string, showAll bool, pvs []PVStatus) error {
 	}
 	if unknown == nil && (warningCount > 0 || exceededCount > 0) {
 		fmt.Printf("  Warnings:          %d (90%% or more used)\n", warningCount)
-		fmt.Printf("  Exceeded:          %d (>100%% used)\n", exceededCount)
+		fmt.Printf("  Exceeded:          %d (100%% or more used)\n", exceededCount)
 	}
 	if failed > 0 {
 		fmt.Printf("  Failed volumes:    %d\n", failed)
