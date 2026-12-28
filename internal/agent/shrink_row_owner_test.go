@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -1374,7 +1375,7 @@ func TestUnknownPolicyWithADirectoryOfAnotherProject(t *testing.T) {
 				if !errors.Is(first, errPolicyUnavailable) || second == nil || first.Error() != second.Error() || f.applies() != applies {
 					t.Fatalf("errs = %v / %v, limits %q", first, second, f.limitArgs(applies))
 				}
-				for _, part := range []string{"carries project ID " + f.stale, f.own, "clears once the policy can be read"} {
+				for _, part := range []string{"carries project ID " + f.stale, f.own, "once the policy can be read the shrink guard judges the size"} {
 					if !strings.Contains(first.Error(), part) || !strings.Contains(f.logs.String(), part) {
 						t.Errorf("err = %v, want %q in it and in the log", first, part)
 					}
@@ -1445,6 +1446,10 @@ func TestLookupProjectIDMatchesGenerate(t *testing.T) {
 	for i := range uint32(maxProjectIDProbe) {
 		full[hashed+i] = "other"
 	}
+	logs := &bytes.Buffer{}
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
 	for name, known := range map[string]map[uint32]string{
 		"free":     {},
 		"its own":  {hashed: project},
@@ -1452,6 +1457,7 @@ func TestLookupProjectIDMatchesGenerate(t *testing.T) {
 		"full":     full,
 	} {
 		t.Run(name, func(t *testing.T) {
+			logs.Reset()
 			a.knownProjectIDs = maps.Clone(known)
 			looked, lookErr := a.lookupProjectID(project, nil)
 			if !maps.Equal(a.knownProjectIDs, known) {
@@ -1460,6 +1466,20 @@ func TestLookupProjectIDMatchesGenerate(t *testing.T) {
 			id, err := a.generateProjectID(project)
 			if looked != id || (lookErr == nil) != (err == nil) {
 				t.Errorf("lookup = %d, %v; generate = %d, %v", looked, lookErr, id, err)
+			}
+			// Only an ID handed out is reserved, and each one passed over is
+			// said once, by the generate.
+			if err != nil && !maps.Equal(a.knownProjectIDs, known) {
+				t.Errorf("reserved without an ID: %d entries", len(a.knownProjectIDs))
+			}
+			passed := 0
+			for i := range uint32(maxProjectIDProbe) {
+				if owner, taken := known[hashed+i]; taken && owner != project {
+					passed++
+				}
+			}
+			if got := strings.Count(logs.String(), "Project ID collision detected"); got != passed {
+				t.Errorf("logged %d collisions, want %d", got, passed)
 			}
 		})
 	}
@@ -1480,7 +1500,8 @@ func TestUnknownPolicyWithItsOwnDirectoryAndNoLine(t *testing.T) {
 }
 
 // A limit known from start-up and gone from the report since is not what the
-// capacity is compared with: the report just read outranks it.
+// capacity is compared with: the report just read outranks it. That a readable
+// policy does compare it is #377.
 func TestUnknownPolicyWithAStartupLimitSinceRemoved(t *testing.T) {
 	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
 		f.applied(t, 2_000_000)
@@ -1498,4 +1519,36 @@ func TestUnknownPolicyWithAStartupLimitSinceRemoved(t *testing.T) {
 			t.Fatalf("limits = %q, want %q", got, want)
 		}
 	})
+}
+
+// The same repair with a stale limit below the capacity, which is no shrink:
+// the usage seen at start-up still has the data looked at. Stricter than with a
+// readable policy, which takes the stale limit for one in force.
+func TestUnknownPolicyOnARecreatedDirectoryWithStaleUsageAboveTheCapacity(t *testing.T) {
+	for name, c := range map[string]struct {
+		data   uint64
+		refuse bool
+	}{"data too large": {3_000_000, true}, "data fits": {500_000, false}} {
+		t.Run(name, func(t *testing.T) {
+			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+				recreatedByPV(t, f, 976, c.data)
+				f.used[f.stale] = 2900
+				f.restart(t, c.data)
+				walks := 0
+				f.a.usageWalk = func(context.Context, string) (uint64, error) { walks++; return c.data, nil }
+				snap := &passUsageSnapshot{}
+				f.a.liveLimit(f.paths[0], snap)
+				f.write(t, f.a.projectsFile, f.projects)
+				f.write(t, f.a.projidFile, f.projid)
+				got := f.outcomeWith(t, true, snap)
+				want, reason := f.own+"=1953", ""
+				if c.refuse {
+					want, reason = "", "UnsafeShrinkRejected"
+				}
+				if got.limits != want || got.reason != reason || walks != 1 {
+					t.Fatalf("walks %d: %+v", walks, got)
+				}
+			})
+		})
+	}
 }

@@ -2279,7 +2279,11 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	// currentEnforced == 0 is the actual brownfield condition: no quota has
 	// ever been recorded for this claim at all, in this process or on disk.
 	isShrink := currentEnforced > 0 && uint64(enforcedBytes) < currentEnforced
-	suspectBrownfield := currentEnforced == 0 && a.priorUsageFromDisk[localPath] > uint64(enforcedBytes)
+	// With noneInForce a known limit is not in force either, so the usage
+	// seen at start-up still has the data looked at: a repaired projects file
+	// leaves no takeover to do it. Stricter than with a readable policy,
+	// which takes a stale limit for one in force.
+	suspectBrownfield := (currentEnforced == 0 || noneInForce) && a.priorUsageFromDisk[localPath] > uint64(enforcedBytes)
 	// D4 (#318): a limit no PV's entry owns (the start-up snapshot, or a
 	// deleted PV's) may outlive its mapping, and a report without a row can
 	// then never confirm it: measure the directory, like a brownfield claim.
@@ -2750,7 +2754,7 @@ func (a *QuotaAgent) foreignLines(pv *v1.PersistentVolume, localPath string, ids
 	var carries string
 	switch {
 	case tagged && tag != own && (len(ids) == 0 || ownLineOnly):
-		return blockedByDirectoryID, fmt.Sprintf("the directory %s carries project ID %d, not this volume's %d, and the projects file gives it %s; the file needs no change: this clears once the policy can be read",
+		return blockedByDirectoryID, fmt.Sprintf("the directory %s carries project ID %d, not this volume's %d, and the projects file gives it %s; the file needs no change: once the policy can be read the shrink guard judges the size",
 			localPath, tag, own, listed), false
 	case tagged:
 		carries = fmt.Sprintf("carries project ID %d", tag)

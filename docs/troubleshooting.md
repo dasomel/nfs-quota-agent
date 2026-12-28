@@ -423,7 +423,7 @@ The agent could not read the `QuotaPolicy` objects or PVC labels that decide thi
 1. A temporary API server error while listing.
 2. The agent's ServiceAccount may not list `quotapolicies` or `persistentvolumeclaims` (the chart grants both only with `quotaPolicy.enabled`).
 3. XFS / ext4, while the policy cannot be read: the limit the report shows for the path, or that it shows none, may not be the directory's, so nothing is applied. The warning and the error name the IDs and say which of the two is at fault:
-   - The directory carries another project's ID and the projects file gives the path only this volume's line, or none. Do not edit the file; adding a line for the directory's ID does harm. It clears once the policy can be read.
+   - The directory carries another project's ID and the projects file gives the path only this volume's line, or none. Do not edit the file; adding a line for the directory's ID does harm. Once the policy can be read the shrink guard judges the size, and can refuse it as `UnsafeShrinkRejected`.
    - Otherwise the projects file needs repair: the directory carries a project ID and the file does not give the path that ID alone, or the directory's ID cannot be read and the file gives the path an ID other than the volume's own (lines left by a deleted PV, an older file restored). The path's only line must be this volume's. A directory whose ID cannot be read may be without any limit until then, or until the policy can be read.
 
    A directory that carries no project ID is not held back: the PV capacity, or the limit this agent applied before, is applied as usual and can be refused as [`UnsafeShrinkRejected`](#unsafeshrinkrejected).
