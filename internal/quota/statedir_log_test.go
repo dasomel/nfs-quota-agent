@@ -2,8 +2,10 @@ package quota
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 )
 
@@ -96,4 +98,62 @@ func TestUnsearchableStateDirIsNotCalledUnlocked(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Writes that do go on without the lock are announced.
+func TestUnlockedWritesAreAnnounced(t *testing.T) {
+	for name, stateOf := range map[string]func(t *testing.T) string{
+		// The lock file is absent and cannot be created.
+		"read-only": func(t *testing.T) string {
+			if os.Geteuid() == 0 {
+				t.Skip("root ignores the permission bits")
+			}
+			state := t.TempDir()
+			if err := os.Chmod(state, 0o555); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(state, 0o755) })
+			return state
+		},
+		"not a directory": func(t *testing.T) string {
+			state := filepath.Join(t.TempDir(), "state")
+			writeString(t, state, "")
+			return state
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			projects, projid := mappingFiles(t, goodProjects, goodProjid)
+			state := stateOf(t)
+			warnUnlockedOnce = sync.Once{}
+			log := captureLog(t)
+			if err := AddProject("/c", "c", 11, projects, projid, state); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(log.String(), "without a lock") {
+				t.Errorf("log = %q", log)
+			}
+		})
+	}
+}
+
+// A backup made by the retry after ENOSPC is retired like any other.
+func TestBackupMadeByTheRetryIsRetired(t *testing.T) {
+	projects, _ := mappingFiles(t, goodProjects, goodProjid)
+	state := t.TempDir()
+	prev := backupWriteFaultForTest
+	t.Cleanup(func() { backupWriteFaultForTest = prev })
+	calls := 0
+	backupWriteFaultForTest = func(string) error {
+		if calls++; calls == 1 {
+			return syscall.ENOSPC
+		}
+		return nil
+	}
+	if err := removeLineFromFile(projects, "1:", state); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 {
+		t.Fatalf("backup attempts = %d, want 2", calls)
+	}
+	wantState(t, projects, state, "2:/b\n", "-", goodProjects)
 }
