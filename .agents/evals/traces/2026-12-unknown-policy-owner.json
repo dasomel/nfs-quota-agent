@@ -2,7 +2,7 @@
   "schemaVersion": "openforge-agent-trace/v1",
   "consistencyMode": "strict",
   "traceId": "nfs-quota-agent-unknown-policy-owner",
-  "task": "While the governing QuotaPolicy cannot be read, do not apply another project's limit to a directory without a readable project ID, judge by the lines the report was placed with, and name the projects file in the warning and error (issue #373).",
+  "task": "While the governing QuotaPolicy cannot be read, do not apply another project's limit to a directory without a readable project ID, judge by the lines the report was placed with, and name the projects file in the warning and error (issue #373). Also: compare a capacity with the known limit where nothing in force was found, and measure a limit the PV's own entry does not hold unless another Bound PV is on the directory (issue #377).",
   "changeContext": {
     "paths": [
       ".agents/evals/traces/2026-12-unknown-policy-owner.json",
@@ -11,9 +11,11 @@
       "docs/troubleshooting.md",
       "docs/troubleshooting_ko.md",
       "internal/agent/agent.go",
+      "internal/agent/pathoverlap.go",
       "internal/agent/reuse_review_test.go",
       "internal/agent/shrink_row_owner_test.go",
       "internal/agent/takeover.go",
+      "internal/agent/unowned_limit_test.go",
       "internal/quota/limits.go",
       "internal/quota/limits_test.go"
     ]
@@ -22,17 +24,17 @@
     {
       "id": "e1",
       "type": "scope_check",
-      "summary": "Changes when the report's limit is applied again under an unknown policy and when a remembered or capacity apply is guarded, carries project IDs out of the limit report, removes a test-only function, plus docs. No argv, validateQuotaArg, new command, mapping file format, project ID hashing, unit conversion, read-back, RBAC or chart change."
+      "summary": "Changes when the report's limit is applied again under an unknown policy and when a remembered or capacity apply is guarded, carries project IDs out of the limit report, removes a test-only function, plus docs. No argv, validateQuotaArg, new command, mapping file format, project ID hashing, unit conversion, read-back, RBAC or chart change. The change to the shrink guard also applies with a readable policy."
     },
     {
       "id": "e2",
       "type": "reproduction",
-      "summary": "On cae0b6c the new tests applied another project's limit on XFS and ext4 stubs to an untagged directory, to one whose ID could not be read, and to one whose projects file was repaired after the report was read. A remembered limit was set on a directory without a project holding more data than it, where the stale line had no limit."
+      "summary": "On cae0b6c the new tests applied another project's limit on XFS and ext4 stubs to an untagged directory, to one whose ID could not be read, and to one whose projects file was repaired after the report was read. A remembered limit was set on a directory without a project holding more data than it, where the stale line had no limit. On 12a2169 a repaired projects file let a second pass set a limit below the data without a walk, a limit removed since start-up did the same (#377), and a deleted PV's entry refused an empty directory for ever."
     },
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "The limit report carries the project IDs each path had in the mapping read that placed its rows. Under an unknown policy a directory with a project ID wants that ID alone, and one whose ID cannot be read wants no ID but the one an apply would use; otherwise nothing is applied and the warning and error name the IDs. A directory without a project whose path is listed under another ID has no limit in force: the found one is dropped and the capacity or remembered limit is applied with the shrink guard and takeover check on. The limit known before is kept for the shrink guard where the found one is dropped. A directory carrying another ID than the volume's, with only the volume's line or none, is reported as clearing with the policy, not as a file to repair. The own ID is looked up without logging or reserving it. Where the found limit is dropped, the usage seen at start-up still has the data looked at, which is stricter than with a readable policy."
+      "summary": "The limit report carries the project IDs each path had in the mapping read that placed its rows. Under an unknown policy a directory with a project ID wants that ID alone, and one whose ID cannot be read wants no ID but the one an apply would use; otherwise nothing is applied and the warning and error name the IDs. A directory without a project whose path is listed under another ID has no limit in force: the found one is dropped and the capacity or remembered limit is applied with the shrink guard and takeover check on. The limit known before is kept for the shrink guard where the found one is dropped. A directory carrying another ID than the volume's, with only the volume's line or none, is reported as clearing with the policy, not as a file to repair. The own ID is looked up without logging or reserving it. Where the found limit is dropped, the usage seen at start-up still has the data looked at, which is stricter than with a readable policy. The known limit is no longer zeroed under an unknown policy. A limit the PV's entry does not hold is measured, not refused for ever, unless another Bound PV is on the directory; two PVs of different size on one directory stay refused also under an unknown policy, which is a behaviour change."
     },
     {
       "id": "e4",

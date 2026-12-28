@@ -201,6 +201,7 @@ modinfo quota_tree && modinfo quota_v2      # ext4 전용: 둘 다 있어야 함
 5. 같은 경로에 남은 데이터보다 작은 크기로 PVC를 다시 만들었습니다(XFS / ext4). 에이전트가 이전 매핑을 넘겨받으려던 경우에는 로그에 `already holds ... more than the ... requested`가 남습니다.
 6. 큰 데이터가 발견된 것이 아니라 디렉토리를 **아직 측정하지 않은** 경우입니다. 한도를 적용하기 전에 디렉토리를 측정해야 하는데 이번 전체 동기화의 측정 시간이 소진되면, `applied`였던 PV가 `UnsafeShrinkRejected`가 됩니다. 로그 줄은 `Failed to ensure quota for PV`이며 오류에 `not measured yet: this sync pass's walk time is spent, a later pass measures it`가 들어 있습니다. 이 경우에는 `current usage is unsafe or unknown` 줄이 남지 않습니다. 디렉토리를 측정해 한도에 맞으면 저절로 해소됩니다. 전체 동기화 한 번의 측정은 하나의 시간 예산(최대 1분, `syncInterval`이 짧으면 더 짧음)을 나눠 쓰고 대기 중인 디렉토리는 도착한 순서로 처리하므로, 대기가 많으면 여러 번의 동기화가 걸립니다.
 7. 더 작은 크기를 요청했는데, 리포트의 행이 그 디렉토리의 것인지 확인되지 않는 경우입니다(XFS / ext4). 에이전트는 행을 근거로 승인하기 전에 디렉토리의 프로젝트를 커널에 확인하며, 그 값은 projects 파일이 이 경로에 부여한 단 하나의 ID여야 합니다. 예전 projects 파일을 복원했거나(경로가 삭제된 PV의 ID로 적혀 있음), 디렉토리를 지우고 다시 만들었거나(ID 없음), 같은 경로의 줄이 둘 이상이거나, ID를 읽을 수 없으면 그렇지 않습니다. 오류에는 `the quota report row of <디렉토리> is for project ID ... and the directory carries ...`가 들어 있습니다. 이때는 행이 없는 것으로 봅니다. 에이전트가 이 PV에 적용한 한도라면 거부하고, 그 밖에는 2번처럼 디렉토리를 측정합니다.
+8. 이 PV의 것이 아닌 한도(에이전트 시작 시 확인했거나, 삭제 또는 `Released`된 PV가 남긴 값)보다 작은 크기를 요청했고 리포트에 그 경로의 행이 없는 경우입니다. 2번처럼 디렉토리를 측정합니다. 다른 `Bound` PV가 그 디렉토리를 쓰면 그 한도는 그 볼륨의 것이므로 측정하지 않으며, 두 PV 중 하나를 삭제하거나 다시 지정할 때까지 거부합니다(에이전트 재시작은 파일시스템에 한도가 남아 있지 않을 때만 한도를 잊습니다). `nfs.io/project-name`을 공유하는 크기가 다른 두 PV도 여기에 해당합니다.
 
 XFS와 ext4에는 KiB 단위로 전달하므로 요청값을 내림하고, XFS는 다시 파일시스템 블록 단위로 올림한 뒤 비교합니다.
 
@@ -423,7 +424,7 @@ kubectl get pv -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.phas
 1. 목록 조회 중 일시적인 API 서버 오류.
 2. 에이전트의 ServiceAccount가 `quotapolicies` 또는 `persistentvolumeclaims`를 list할 수 없습니다(차트는 `quotaPolicy.enabled`일 때만 부여).
 3. XFS / ext4에서 정책을 읽지 못하는 동안, 리포트에 나온 한도(또는 한도 없음)가 그 디렉토리의 것이 아닐 수 있어 아무것도 적용하지 않는 경우입니다. 경고 로그와 오류에 ID가 나오고 어느 쪽이 문제인지 알려 줍니다.
-   - 디렉토리에 다른 프로젝트의 ID가 있고 projects 파일은 경로에 이 볼륨의 줄만 부여하거나 아무 줄도 부여하지 않는 경우입니다. 파일을 고치지 마십시오. 디렉토리의 ID로 줄을 추가하면 해가 됩니다. 정책을 다시 읽으면 shrink guard가 크기를 판단하며, `UnsafeShrinkRejected`로 거부될 수 있습니다.
+   - 디렉토리에 다른 프로젝트의 ID가 있고 projects 파일은 경로에 이 볼륨의 줄만 부여하거나 아무 줄도 부여하지 않는 경우입니다. 파일을 고치지 마십시오. 디렉토리의 ID로 줄을 추가하면 해가 됩니다. 정책을 다시 읽으면 크기를 평소대로 처리하며, `UnsafeShrinkRejected`로 거부될 수 있습니다.
    - 그 밖에는 projects 파일을 수정해야 합니다. 디렉토리에 프로젝트 ID가 있는데 파일이 경로에 그 ID만 부여하지 않거나, 디렉토리의 ID를 읽을 수 없는데 파일이 경로에 볼륨 자신의 것이 아닌 ID를 부여하는 경우입니다(삭제한 PV가 남긴 줄, 예전 파일 복원). 그 경로의 줄은 이 볼륨의 것 하나만 있어야 합니다. ID를 읽을 수 없는 디렉토리에는 그때까지, 또는 정책을 다시 읽을 때까지 한도가 전혀 없을 수 있습니다.
 
    프로젝트 ID가 없는 디렉토리는 보류하지 않습니다. PV 용량이나 이 에이전트가 전에 적용한 한도를 평소대로 적용하며, [`UnsafeShrinkRejected`](#unsafeshrinkrejected)로 거부될 수 있습니다.
