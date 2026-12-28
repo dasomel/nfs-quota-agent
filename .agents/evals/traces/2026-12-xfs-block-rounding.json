@@ -7,6 +7,8 @@
     "paths": [
       ".agents/evals/traces/2026-12-xfs-block-rounding.json",
       "AGENTS.md",
+      "README-ko.md",
+      "README.md",
       "docs/cncf-readiness-draft.md",
       "docs/integration-contract.md",
       "docs/quotapolicy-design.md",
@@ -23,6 +25,8 @@
       "internal/quota/report.go",
       "internal/quota/report_test.go",
       "internal/quota/testing.go",
+      "scripts/e2e/measure-enforcement-latency.py",
+      "scripts/e2e/measure-path-reuse.py",
       "scripts/e2e/run-airgap-e2e.sh"
     ]
   },
@@ -40,7 +44,7 @@
     {
       "id": "e3",
       "type": "bug_fix",
-      "summary": "quota.ExpectedEnforcedBytes takes the block size and rounds the XFS value up to it; the agent reads it with statfs on each use. Without it nothing is applied, no PV status is written and the sync counts the PV as pending."
+      "summary": "quota.ExpectedEnforcedBytes takes the block size and rounds the XFS value up to it; the agent reads it with statfs on each use. Where an apply would need it and it cannot be read, nothing is applied, no PV status is written and the sync counts the PV as pending. After review: it is read only after the verdicts that need no size (no directory, unsafe path, not enforced, binding rejected), and rounding stops at MaxInt64."
     },
     {
       "id": "e4",

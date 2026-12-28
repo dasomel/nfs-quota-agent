@@ -40,15 +40,17 @@ if [[ "$FS" != "xfs" && "$FS" != "ext4" && "$FS" != "btrfs" ]]; then
   echo "FAIL: unsupported filesystem '$FS'; expected xfs, ext4, or btrfs" >&2
   exit 1
 fi
-# 100M (decimal) on purpose: 100,000,000 is NOT a 1024-byte multiple, so the
-# XFS/ext4 KB-flooring branch below asserts a value that differs from the
-# requested bytes (99,999,744 vs 100,000,000). A Gi/Mi capacity would make the
-# flooring a no-op and hide exactly the PR #68 class of bug.
+# 100M (decimal) on purpose: 100,000,000 is NOT a 1024-byte multiple, so XFS
+# and ext4 are sent less than requested (99,999,744 vs 100,000,000). A Gi/Mi
+# capacity would make that rounding a no-op and hide exactly the PR #68 class of
+# bug. XFS also rounds what it is sent up to filesystem blocks, which changes
+# nothing here on blocks up to 8 KiB; assert_decimal_capacity_limit checks a
+# size where it does.
 PV_STORAGE_BYTES=100000000
 if [ "$FS" = "btrfs" ]; then
   EXPECTED_ENFORCED_BYTES=$PV_STORAGE_BYTES
 else
-  # XFS and ext4 floor requested size to whole KB (quota.ExpectedEnforcedBytes semantics)
+  # The whole KiB that are sent (quota.ExpectedEnforcedBytes, see above for XFS)
   EXPECTED_ENFORCED_BYTES=$(( (PV_STORAGE_BYTES / 1024) * 1024 ))
 fi
 EXPECTED_ENFORCED_KB=$(( EXPECTED_ENFORCED_BYTES / 1024 ))

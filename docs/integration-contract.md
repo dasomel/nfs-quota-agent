@@ -60,7 +60,7 @@ Rules for a consumer:
 | `ProjectIDExhausted` | No free project ID was found | The previous one, if there was one | Administrator |
 | `StorageClassBindingPathFallbackRejected` | A `QuotaPolicy` restricted by StorageClass applies, but the PV path is not under `config.nfsServerPath` | The previous one, if there was one | Administrator: `config.nfsServerPath` |
 
-`QuotaPolicy` status uses the same words for its failing claims.
+`QuotaPolicy` status uses the same words for its failing claims. A claim the agent could not judge in a pass (overlapping paths not checked, or an unreadable XFS block size) is listed there as `EnforcementFailed`, while the PV keeps the status it had and `nfs_quota_agent_pv_status` counts it as `pending`.
 
 ### Data already in the directory
 
