@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 )
 
 // D5: the agent writes the settings it computes local paths with to the state
@@ -57,20 +58,30 @@ func AgentSettingsPath(stateDir string) string {
 	return filepath.Join(stateDir, agentSettingsName)
 }
 
+// ErrStaleSettings means that a record of earlier settings could be neither
+// replaced nor removed.
+var ErrStaleSettings = errors.New("an earlier record remains, delete it")
+
 // WriteAgentSettings records s, its paths cleaned, under stateDir. On an error
-// no record is left, if it can be removed.
+// no record is left, unless it wraps ErrStaleSettings.
 func WriteAgentSettings(stateDir string, s AgentSettings) error {
 	path := AgentSettingsPath(stateDir)
 	err := writeAgentSettings(path, s)
 	if err != nil {
 		if rmErr := os.Remove(path); rmErr != nil && !absent(rmErr) {
-			return errors.Join(err, fmt.Errorf("an earlier record remains, delete it: %w", rmErr))
+			return errors.Join(err, fmt.Errorf("%w: %w", ErrStaleSettings, rmErr))
 		}
 	}
 	return err
 }
 
 func writeAgentSettings(path string, s AgentSettings) error {
+	// JSON would replace the bytes, and cleanup would read another value.
+	for _, v := range []string{s.NFSBasePath, s.NFSServerPath, s.ProvisionerName} {
+		if !utf8.ValidString(v) {
+			return fmt.Errorf("%q cannot be recorded: not valid UTF-8", v)
+		}
+	}
 	// Cleaning may drop only trailing slashes from the server path: PV paths are
 	// matched against it as text (pvpath.ToLocal).
 	if server := filepath.Clean(s.NFSServerPath); server != s.NFSServerPath && server != strings.TrimRight(s.NFSServerPath, "/") {

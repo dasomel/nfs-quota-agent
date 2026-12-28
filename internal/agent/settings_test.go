@@ -1,8 +1,10 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -152,5 +154,53 @@ func TestRecordSettings_NotForBtrfs(t *testing.T) {
 	a.recordSettings()
 	if _, ok := readSettings(t, a.stateDir); ok {
 		t.Error("settings were recorded")
+	}
+}
+
+// A value that JSON would alter is not recorded at all.
+func TestRecordSettings_NotValidUTF8(t *testing.T) {
+	for name, set := range map[string]func(a *QuotaAgent){
+		"base path":        func(a *QuotaAgent) { a.nfsBasePath = "/data/\xff" },
+		"server path":      func(a *QuotaAgent) { a.nfsServerPath = "/exports/\xff" },
+		"provisioner name": func(a *QuotaAgent) { a.provisionerName = "example.com/\xff" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newEnforceFixture(t, quota.FSTypeXFS).a
+			writeFiles(t, map[string]string{filepath.Join(a.stateDir, "agent-settings.json"): `{"version":1}`})
+			set(a)
+			a.recordSettings()
+			if s, ok := readSettings(t, a.stateDir); ok {
+				t.Errorf("recorded %+v", s)
+			}
+		})
+	}
+}
+
+// The warning says what cleanup will do: use a record that stayed, or need
+// --path when there is none.
+func TestRecordSettings_Warnings(t *testing.T) {
+	for name, c := range map[string]struct {
+		inTheWay   string // a directory there, not empty, makes the write fail
+		want, lack string
+	}{
+		"no record left": {"agent-settings.json.tmp", "will need --path", "delete"},
+		"record remains": {"agent-settings.json", "may use the old record; delete the file", "--path"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newEnforceFixture(t, quota.FSTypeXFS).a
+			if err := os.Mkdir(filepath.Join(a.stateDir, c.inTheWay), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeFiles(t, map[string]string{filepath.Join(a.stateDir, c.inTheWay, "x"): ""})
+			var logs bytes.Buffer
+			previous := slog.Default()
+			t.Cleanup(func() { slog.SetDefault(previous) })
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			a.recordSettings()
+			msg, _, _ := strings.Cut(logs.String(), " file=")
+			if !strings.Contains(msg, c.want) || strings.Contains(msg, c.lack) {
+				t.Errorf("log = %q", logs.String())
+			}
+		})
 	}
 }

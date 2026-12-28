@@ -1040,8 +1040,11 @@ func (a *QuotaAgent) recordSettings() {
 		ProvisionerName: a.provisionerName,
 	})
 	if err != nil {
-		slog.Warn("Failed to record the agent's settings; cleanup will need --path for a live run",
-			"file", quota.AgentSettingsPath(a.stateDir), "error", err)
+		msg := "Failed to record the agent's settings; cleanup will need --path for a live run"
+		if errors.Is(err, quota.ErrStaleSettings) {
+			msg = "Failed to record the agent's settings; cleanup may use the old record; delete the file"
+		}
+		slog.Warn(msg, "file", quota.AgentSettingsPath(a.stateDir), "error", err)
 	}
 }
 
