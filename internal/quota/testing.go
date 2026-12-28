@@ -51,3 +51,13 @@ func SetProjectIDReaderForTesting(read func(path string) (uint32, error)) (resto
 		projectIDReader = prev
 	}
 }
+
+// SetBlockSizeReaderForTesting stands in for the statfs of the quota path. Same
+// parallelism caveat as SetCommandRunnerForTesting.
+func SetBlockSizeReaderForTesting(read func(path string) (int64, error)) (restore func()) {
+	prev := blockSizeReader
+	blockSizeReader = read
+	return func() {
+		blockSizeReader = prev
+	}
+}

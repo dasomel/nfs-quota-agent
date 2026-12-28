@@ -1,0 +1,48 @@
+/*
+Copyright 2024 The Kubernetes Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package quota
+
+import (
+	"fmt"
+	"syscall"
+)
+
+// blockSizeReader is the statfs behind BlockSize; a variable so that tests can
+// stand in for the filesystem.
+var blockSizeReader = readBlockSize
+
+// BlockSize returns the block size of the filesystem holding path (statfs
+// f_bsize, which XFS sets to its sb_blocksize). It is not cached: the
+// filesystem may be mounted after the agent starts.
+func BlockSize(path string) (int64, error) {
+	size, err := blockSizeReader(path)
+	if err != nil {
+		return 0, fmt.Errorf("read the block size of %s: %w", path, err)
+	}
+	if size <= 0 {
+		return 0, fmt.Errorf("read the block size of %s: statfs reports %d", path, size)
+	}
+	return size, nil
+}
+
+func readBlockSize(path string) (int64, error) {
+	var stat syscall.Statfs_t
+	if err := syscall.Statfs(path, &stat); err != nil {
+		return 0, err
+	}
+	return int64(stat.Bsize), nil //nolint:unconvert // the type of Bsize differs by platform
+}

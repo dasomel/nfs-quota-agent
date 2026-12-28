@@ -92,7 +92,7 @@ const (
 // appliedQuota is one appliedQuotas cache entry: what this process last
 // applied (or, at startup, observed) for one localPath.
 //
-//   - enforcedBytes is the enforced (KB-floored for XFS/ext4, see
+//   - enforcedBytes is the enforced (rounded for XFS/ext4, see
 //     quota.ExpectedEnforcedBytes) hard limit last applied to this path, or 0
 //     if only known/seeded (loadProjects' startup scan of /etc/projects) but
 //     never actually sized by this process.
@@ -1402,7 +1402,11 @@ func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 				if driftReportErr != nil {
 					drift.unknown = true
 				} else if sizeBytes, sizeErr := resolveSizeBytes(&pv, effectiveBytes); sizeErr == nil {
-					drift.err = compareToReport(a.fsType, driftReport, localPath, sizeBytes)
+					if want, wantErr := a.enforcedBytes(sizeBytes); wantErr != nil {
+						drift.unknown = true
+					} else {
+						drift.err = compareToReport(driftReport, localPath, sizeBytes, want)
+					}
 					if drift.err != nil {
 						a.eventRecorder.Event(&pv, events.TypeWarning, events.QuotaDrifted,
 							"On-disk quota for PV %s no longer matches what this agent applied: %v", pv.Name, drift.err)
@@ -1853,8 +1857,8 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	// AnnotationPolicyDecision on successful apply, and recorded on
 	// audit.PolicyProvenance.DecisionID and the structured log line.
 	// decisionID hashes raw effectiveBytes as a correlation key (joining
-	// admission intent, audit logs, and status), not the filesystem-floored
-	// value; nfs.io/enforced-limit-bytes remains the floored value actually
+	// admission intent, audit logs, and status), not the filesystem-rounded
+	// value; nfs.io/enforced-limit-bytes remains the rounded value actually
 	// enforced on disk.
 	// Cost: SHA-256 calculation for policy-bound claims.
 	// Escape hatch: if no policy applies, decisionID is empty and
@@ -1932,16 +1936,6 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	if err != nil {
 		return false, err
 	}
-
-	// enforcedBytes is what the backend will actually be asked to enforce
-	// for sizeBytes -- computed up front, once, so every comparison against
-	// appliedQuotas below (the cache short-circuit, isUpdate, the shrink
-	// guard) and every write to appliedQuotas/the enforced-limit annotation
-	// stays in the same unit. Comparing/storing raw sizeBytes anywhere in
-	// this mix was #90(c): XFS/ext4 floor to whole KB, so a sub-KB *expansion*
-	// request could floor to a value below the last stored (also-floored)
-	// enforced value and get misclassified as a shrink.
-	enforcedBytes := quota.ExpectedEnforcedBytes(a.fsType, sizeBytes)
 
 	nfsPath := a.getNFSPath(pv)
 	if nfsPath == "" {
@@ -2029,6 +2023,27 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 			return false, a.refusePath(ctx, pv, nfsPath, localPath, correlationID, err)
 		}
 		delete(a.overlapWarned, pv.Name)
+	}
+
+	// enforcedBytes is what the backend will actually be asked to enforce
+	// for sizeBytes -- computed once, so every comparison against
+	// appliedQuotas below (the cache short-circuit, isUpdate, the shrink
+	// guard) and every write to appliedQuotas/the enforced-limit annotation
+	// stays in the same unit, the one the report shows. Comparing/storing raw
+	// sizeBytes anywhere in this mix was #90(c): XFS/ext4 are given whole KB,
+	// so a sub-KB *expansion* request could floor to a value below the last
+	// stored (also-floored) enforced value and get misclassified as a shrink.
+	//
+	// D1 (#374): without the XFS block size there is no value to compare
+	// against, so nothing is applied and no status is written: the limit in
+	// force stays and the attempt is retried. Read only here, after the
+	// verdicts that need no size (no directory, unsafe path, not enforced,
+	// binding rejected, overlapping path), which an unreadable filesystem must
+	// not hide.
+	// Cost: a new PV shows no status meanwhile. Escape hatch: the logged error.
+	enforcedBytes, err := a.enforcedBytes(sizeBytes)
+	if err != nil {
+		return false, fmt.Errorf("PV %s: %w", pv.Name, err)
 	}
 
 	// Without the policy, the only proof of this volume's limit is what this
@@ -2174,14 +2189,14 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	// instead would resurrect #90(c). The audit log's OldQuota/NewQuota
 	// pair is therefore deliberately "last enforced" vs "this request," not
 	// "enforced" vs "enforced" or "raw" vs "raw" -- a reader of audit.Entry
-	// comparing them byte-for-byte across a KB-flooring backend should
+	// comparing them byte-for-byte across a rounding backend should
 	// expect NewQuota to already reflect the true delta approximately, not
 	// exactly.
 
 	// currentEnforced is what the shrink guard below treats as "the real
 	// quota already in force for this claim." Prefer appliedQuotas
 	// (oldQuota): it's this process's own record of its last successful
-	// apply, now stored as the enforced (KB-floored, for XFS/ext4) value --
+	// apply, now stored as the enforced (rounded, for XFS/ext4) value --
 	// see enforcedBytes' doc comment above for why raw sizeBytes was wrong
 	// here. Only fall back to priorEnforcedFromDisk -- a one-time snapshot of
 	// the real on-disk report taken during Run()'s startup sequence, before the first sync
@@ -2489,7 +2504,7 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	if err == nil {
 		verifyStart := phases.start()
 		var verifyErr error
-		usedBytes, verifyErr = a.verifyQuotaOnDisk(localPath, projectID, sizeBytes)
+		usedBytes, verifyErr = a.verifyQuotaOnDisk(localPath, projectID, sizeBytes, enforcedBytes)
 		phases.end(phaseVerify, verifyStart)
 		if verifyErr != nil {
 			a.verificationFailures.Add(1)
@@ -3387,9 +3402,27 @@ func (a *QuotaAgent) UsageAboveLimit() int64 {
 	return a.usageAboveLimit.Load()
 }
 
+// enforcedBytes is quota.ExpectedEnforcedBytes on the agent's filesystem. It
+// only reads config set at startup, so it needs no lock. An error wraps
+// errBlockSizeUnknown.
+func (a *QuotaAgent) enforcedBytes(sizeBytes int64) (int64, error) {
+	var blockSize int64
+	if a.fsType == quota.FSTypeXFS {
+		var err error
+		if blockSize, err = quota.BlockSize(a.quotaPath); err != nil {
+			return 0, fmt.Errorf("%w: %w", errBlockSizeUnknown, err)
+		}
+	}
+	return quota.ExpectedEnforcedBytes(a.fsType, sizeBytes, blockSize), nil
+}
+
+// errBlockSizeUnknown is no verdict either way (D1, #374).
+var errBlockSizeUnknown = errors.New("cannot tell what limit the filesystem would hold")
+
 // verifyQuotaOnDisk reads back the actual filesystem-enforced quota for
-// localPath and confirms it equals sizeBytes -- the "did the apply command
-// exiting 0 actually mean the kernel holds this limit" check #10 asks for.
+// localPath and confirms it equals enforcedBytes, what applying sizeBytes must
+// leave -- the "did the apply command exiting 0 actually mean the kernel holds
+// this limit" check #10 asks for.
 // When fsType is XFS and projectID is known (> 0), it uses quota.GetXFSProjectHardLimit
 // to query the single project directly via -n -L <id> -U <id>, avoiding the O(N)
 // cost of parsing the full filesystem report and /etc/projects and /etc/projid files.
@@ -3404,7 +3437,7 @@ func (a *QuotaAgent) UsageAboveLimit() int64 {
 // body -- this only reads config fields set at startup (a.fsType,
 // a.quotaPath, a.projectsFile, a.projidFile), so no additional locking
 // is needed here.
-func (a *QuotaAgent) verifyQuotaOnDisk(localPath string, projectID uint32, sizeBytes int64) (used uint64, err error) {
+func (a *QuotaAgent) verifyQuotaOnDisk(localPath string, projectID uint32, sizeBytes, enforcedBytes int64) (used uint64, err error) {
 	if a.fsType == quota.FSTypeXFS && projectID > 0 {
 		got, used, ok, err := quota.GetXFSProjectReport(a.quotaPath, projectID)
 		if err != nil {
@@ -3413,9 +3446,8 @@ func (a *QuotaAgent) verifyQuotaOnDisk(localPath string, projectID uint32, sizeB
 		if !ok {
 			return 0, fmt.Errorf("path %s not found in on-disk quota report after apply", localPath)
 		}
-		want := uint64(quota.ExpectedEnforcedBytes(a.fsType, sizeBytes))
-		if got != want {
-			return 0, fmt.Errorf("on-disk quota %d does not match expected enforced value %d (requested %d)", got, want, sizeBytes)
+		if got != uint64(enforcedBytes) {
+			return 0, fmt.Errorf("on-disk quota %d does not match expected enforced value %d (requested %d)", got, enforcedBytes, sizeBytes)
 		}
 		return used, nil
 	}
@@ -3424,7 +3456,7 @@ func (a *QuotaAgent) verifyQuotaOnDisk(localPath string, projectID uint32, sizeB
 	if err != nil {
 		return 0, err
 	}
-	return usageMap[localPath], compareToReport(a.fsType, quotaMap, localPath, sizeBytes)
+	return usageMap[localPath], compareToReport(quotaMap, localPath, sizeBytes, enforcedBytes)
 }
 
 // errQuotaReportUnavailable wraps a failure to read the on-disk quota
@@ -3475,22 +3507,18 @@ func (a *QuotaAgent) fetchQuotaAndUsage() (quotaMap, usageMap map[string]uint64,
 	return quotaMap, usageMap, nil
 }
 
-// compareToReport checks localPath's expected sizeBytes against a
-// previously fetched quotaMap (see fetchQuotaReport) -- pure comparison,
-// no I/O, so it's free to call once per PV even when the report itself
-// was fetched once for the whole cycle.
-func compareToReport(fsType string, quotaMap map[string]uint64, localPath string, sizeBytes int64) error {
+// compareToReport checks localPath's limit against want, the enforced value of
+// sizeBytes (see enforcedBytes), in a previously fetched quotaMap (see
+// fetchQuotaReport) -- pure comparison, no I/O, so it's free to call once per
+// PV even when the report itself was fetched once for the whole cycle. want is
+// not sizeBytes: XFS and ext4 round, so comparing the raw request would reject
+// a correct apply of e.g. any decimal-SI `storage: 1G` PV.
+func compareToReport(quotaMap map[string]uint64, localPath string, sizeBytes, want int64) error {
 	got, ok := quotaMap[localPath]
 	if !ok {
 		return fmt.Errorf("path %s not found in on-disk quota report after apply", localPath)
 	}
-	// Compare against what the backend was actually asked to enforce, not
-	// the raw request: XFS/ext4 both floor to whole KB (see
-	// ExpectedEnforcedBytes), so comparing against sizeBytes directly
-	// would reject a correct apply for any capacity that isn't already a
-	// 1024-byte multiple -- e.g. any decimal-SI `storage: 1G` PV.
-	want := uint64(quota.ExpectedEnforcedBytes(fsType, sizeBytes))
-	if got != want {
+	if got != uint64(want) {
 		return fmt.Errorf("on-disk quota %d does not match expected enforced value %d (requested %d)", got, want, sizeBytes)
 	}
 	return nil

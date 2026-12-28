@@ -202,7 +202,7 @@ modinfo quota_tree && modinfo quota_v2      # ext4 전용: 둘 다 있어야 함
 6. 큰 데이터가 발견된 것이 아니라 디렉토리를 **아직 측정하지 않은** 경우입니다. 한도를 적용하기 전에 디렉토리를 측정해야 하는데 이번 전체 동기화의 측정 시간이 소진되면, `applied`였던 PV가 `UnsafeShrinkRejected`가 됩니다. 로그 줄은 `Failed to ensure quota for PV`이며 오류에 `not measured yet: this sync pass's walk time is spent, a later pass measures it`가 들어 있습니다. 이 경우에는 `current usage is unsafe or unknown` 줄이 남지 않습니다. 디렉토리를 측정해 한도에 맞으면 저절로 해소됩니다. 전체 동기화 한 번의 측정은 하나의 시간 예산(최대 1분, `syncInterval`이 짧으면 더 짧음)을 나눠 쓰고 대기 중인 디렉토리는 도착한 순서로 처리하므로, 대기가 많으면 여러 번의 동기화가 걸립니다.
 7. 더 작은 크기를 요청했는데, 리포트의 행이 그 디렉토리의 것인지 확인되지 않는 경우입니다(XFS / ext4). 에이전트는 행을 근거로 승인하기 전에 디렉토리의 프로젝트를 커널에 확인하며, 그 값은 projects 파일이 이 경로에 부여한 단 하나의 ID여야 합니다. 예전 projects 파일을 복원했거나(경로가 삭제된 PV의 ID로 적혀 있음), 디렉토리를 지우고 다시 만들었거나(ID 없음), 같은 경로의 줄이 둘 이상이거나, ID를 읽을 수 없으면 그렇지 않습니다. 오류에는 `the quota report row of <디렉토리> is for project ID ... and the directory carries ...`가 들어 있습니다. 이때는 행이 없는 것으로 봅니다. 에이전트가 이 PV에 적용한 한도라면 거부하고, 그 밖에는 2번처럼 디렉토리를 측정합니다.
 
-XFS와 ext4는 KiB 단위로 강제하므로 요청값을 내림한 뒤 비교합니다.
+XFS와 ext4에는 KiB 단위로 전달하므로 요청값을 내림하고, XFS는 다시 파일시스템 블록 단위로 올림한 뒤 비교합니다.
 
 #### 확인 방법
 
@@ -256,7 +256,7 @@ PV의 로그 줄에 어느 것인지 나옵니다.
 3. `failed to set quota limit` / `failed to initialize project`(XFS), `failed to set quota limit`(ext4), `failed to set btrfs quota limit`: 쿼타 명령이 실패했습니다.
 4. btrfs: `is not a btrfs subvolume`. 볼륨 디렉토리는 subvolume이어야 하고 쿼타가 활성화되어 있어야 합니다.
 5. `invalid path` / `invalid projectName`: 경로나 이름에 공백, 작은따옴표 또는 큰따옴표, 제어 문자가 있습니다. XFS와 ext4에서는 프로젝트 이름(`nfs.io/project-name`)에 `:`가 있거나, 정확히 `Project`이거나, `#` 또는 `-`로 시작해도 거부합니다([`validate.go`](../internal/quota/validate.go)).
-6. `read-back verification failed`: 명령은 성공했지만 리포트를 읽지 못했거나 행이 없거나 다른 값이 나옵니다. XFS와 ext4는 요청값을 KiB 단위로 내림하며, 그것만으로는 불일치가 아닙니다.
+6. `read-back verification failed`: 명령은 성공했지만 리포트를 읽지 못했거나 행이 없거나 다른 값이 나옵니다. XFS와 ext4는 요청값을 KiB 단위로 내림하고 XFS는 다시 파일시스템 블록 단위로 올림하며, 그것만으로는 불일치가 아닙니다.
 7. `check path`: 디렉토리를 검사하지 못했습니다(예: I/O 또는 권한 오류).
 
 NFS 경로나 스토리지 용량이 없는 PV는 로그와 메트릭에만 남고 어노테이션이 붙지 않습니다.
