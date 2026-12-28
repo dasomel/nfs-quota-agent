@@ -232,7 +232,7 @@ For cause 9, free space or raise the capacity above what the directory holds. Wh
 
 ```bash
 # on the NFS server node
-sudo chattr -R +P -p $ID "$DIR"                          # ext4
+sudo chattr +P -p $ID "$DIR"                             # ext4; the agent tags what is below
 sudo xfs_quota -x -c "project -s -p $DIR $ID" "$MNT"     # XFS
 ```
 
