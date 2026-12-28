@@ -375,6 +375,49 @@ func TestRepairBetweenPasses(t *testing.T) {
 	}
 }
 
+// The same without a limit or usage known from start-up: the data came, or the
+// stale line did, after the agent started. The refusal itself shows that the
+// data must be looked at.
+func TestRepairAfterARefusalWithNothingKnownFromStartup(t *testing.T) {
+	for name, c := range map[string]struct {
+		later, capacity uint64
+		want            string
+	}{
+		"data still too large":   {3_000_000, 2_000_000, ""},
+		"data removed":           {500_000, 2_000_000, "=1953"},
+		"grown, still too small": {5_000_000, 4_000_000, ""},
+		"grown enough":           {3_000_000, 4_000_000, "=3906"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			underBothPolicies(t, func(t *testing.T, f *ownerFixture, unknown bool) {
+				recreatedByPV(t, f, 2929, 0)
+				clear(f.a.priorEnforcedFromDisk)
+				data := uint64(3_000_000)
+				walks, clock := f.walking(&data)
+				if limits, err := f.try(t, "pv-0", unknown); !errors.Is(err, errUnsafeShrink) || limits != "" {
+					t.Fatalf("limits %q, err %v", limits, err)
+				}
+				f.write(t, f.a.projectsFile, f.projects)
+				f.write(t, f.a.projidFile, f.projid)
+				data = c.later
+				*clock = clock.Add(remeasureCeiling)
+				setCapacity(t, f.a, "pv-0", int64(c.capacity))
+				limits, err := f.try(t, "pv-0", unknown)
+				if *walks != 2 {
+					t.Errorf("walks = %d, want 2", *walks)
+				}
+				if c.want == "" {
+					if !errors.Is(err, errUnsafeShrink) || limits != "" {
+						t.Fatalf("limits %q, err %v", limits, err)
+					}
+				} else if err != nil || limits != f.own+c.want {
+					t.Fatalf("limits %q, err %v", limits, err)
+				}
+			})
+		})
+	}
+}
+
 // What the walk is not for: a remembered limit on a full volume, and a grow.
 func TestKnownLimitNeedsNoWalk(t *testing.T) {
 	t.Run("remembered, full", func(t *testing.T) {

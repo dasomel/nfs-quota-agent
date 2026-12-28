@@ -2291,7 +2291,13 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	// seen at start-up still has the data looked at: a repaired projects file
 	// leaves no takeover to do it. Stricter than with a readable policy,
 	// which takes a stale limit for one in force.
-	suspectBrownfield := (currentEnforced == 0 || noneInForce) && a.priorUsageFromDisk[localPath] > uint64(enforcedBytes)
+	// So has a refusal of this PV on this directory: the data did not fit when
+	// it was last looked at, and the start-up usage may be older than the data.
+	// Without it, repairing the mapping that led to the refusal would have the
+	// size applied unseen. An approving walk forgets it.
+	last, refused := a.usageRefusals[localPath]
+	suspectBrownfield := (currentEnforced == 0 || noneInForce) &&
+		(a.priorUsageFromDisk[localPath] > uint64(enforcedBytes) || refused && last.sameSubject(pv.UID, localPath))
 	// D4 (#318, #377): a limit this PV's entry does not hold (the start-up
 	// snapshot, or an entry naming a deleted or Released PV) may outlive its
 	// mapping, and a report without a row can then never confirm it: measure
