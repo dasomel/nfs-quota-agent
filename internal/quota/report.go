@@ -245,8 +245,14 @@ func GetXFSProjectReport(basePath string, projectID uint32) (hard, used uint64, 
 // on the project having no limit: output carrying xfs_quota's own error is a
 // *ToolError.
 func GetXFSProjectHardLimitChecked(basePath string, projectID uint32) (uint64, bool, error) {
-	hard, _, found, err := getXFSProjectReport(basePath, projectID, xfsReportError)
+	hard, _, found, err := GetXFSProjectReportChecked(basePath, projectID)
 	return hard, found, err
+}
+
+// GetXFSProjectReportChecked is GetXFSProjectHardLimitChecked that also returns
+// the bytes used.
+func GetXFSProjectReportChecked(basePath string, projectID uint32) (hard, used uint64, found bool, err error) {
+	return getXFSProjectReport(basePath, projectID, xfsReportError)
 }
 
 func getXFSProjectReport(basePath string, projectID uint32, check func([]byte) error) (hard, used uint64, found bool, err error) {
