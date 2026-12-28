@@ -423,7 +423,6 @@ func TestTakeoverMeasuresADirectoryWhoseRowIsSetAside(t *testing.T) {
 	}{
 		"too large": {1500, true, false},
 		// No limit on the recreated directory to keep (D52).
-		// No limit on the recreated directory to keep (D52).
 		"too large, recreated": {1500, false, true},
 		"fits":                 {100, true, true},
 	} {
@@ -1529,31 +1528,25 @@ func TestUnknownPolicyWithItsOwnDirectoryAndNoLine(t *testing.T) {
 	})
 }
 
-// The same repair with a stale limit below the capacity, which is no shrink:
-// the usage seen at start-up still has the data looked at. Stricter than with a
-// readable policy, which takes the stale limit for one in force.
+// The same repair with a stale limit below the capacity, which is no shrink.
+// The usage seen at start-up was under that limit, so it is no reason to look at
+// a directory that has none (D53): the capacity is set, as with a readable
+// policy.
 func TestUnknownPolicyOnARecreatedDirectoryWithStaleUsageAboveTheCapacity(t *testing.T) {
-	for name, c := range map[string]struct {
-		data   uint64
-		refuse bool
-	}{"data too large": {3_000_000, true}, "data fits": {500_000, false}} {
+	for name, data := range map[string]uint64{"data too large": 3_000_000, "data fits": 500_000} {
 		t.Run(name, func(t *testing.T) {
 			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
-				recreatedByPV(t, f, 976, c.data)
+				recreatedByPV(t, f, 976, data)
 				f.used[f.stale] = 2900
-				f.restart(t, c.data)
+				f.restart(t, data)
 				walks := 0
-				f.a.usageWalk = func(context.Context, string) (uint64, error) { walks++; return c.data, nil }
+				f.a.usageWalk = func(context.Context, string) (uint64, error) { walks++; return data, nil }
 				snap := &passUsageSnapshot{}
 				f.a.liveLimit(f.paths[0], snap)
 				f.write(t, f.a.projectsFile, f.projects)
 				f.write(t, f.a.projidFile, f.projid)
 				got := f.outcomeWith(t, true, snap)
-				want, reason := f.own+"=1953", ""
-				if c.refuse {
-					want, reason = "", "UnsafeShrinkRejected"
-				}
-				if got.limits != want || got.reason != reason || walks != 1 {
+				if got.limits != f.own+"=1953" || got.reason != "" || walks != 0 {
 					t.Fatalf("walks %d: %+v", walks, got)
 				}
 			})

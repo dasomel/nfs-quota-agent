@@ -349,6 +349,18 @@ func tagAsMapped(a *QuotaAgent) {
 	})
 }
 
+// seenAtStart is the start-up snapshot of a directory holding used bytes under
+// no limit.
+func seenAtStart(t *testing.T, a *QuotaAgent, path string, used uint64) {
+	t.Helper()
+	dir, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.priorUsageFromDisk[path] = used
+	a.unlimitedAtStart = map[string]os.FileInfo{path: dir}
+}
+
 // keptTags stands in for the kernel where a test is about a limit in force: a
 // directory keeps the project ID an apply gave it when its mapping line goes.
 func keptTags(t *testing.T, a *QuotaAgent, runner *fakeRunner) {

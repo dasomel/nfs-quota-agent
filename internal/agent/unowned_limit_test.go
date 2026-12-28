@@ -521,7 +521,8 @@ func TestRefusalIsOfTheDirectory(t *testing.T) {
 }
 
 // A volume above its limit at start-up, whose limit is gone since: under an
-// unknown policy that limit is not in force, so a larger size is no grow.
+// unknown policy that limit is not in force. It had one at start-up, so it is
+// no first installation, and the size is set without a walk (D52, D53).
 func TestUnknownPolicyLimitGoneFromAnOverfullVolume(t *testing.T) {
 	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
 		f.used[f.own] = 2900 // the limit is 976
@@ -532,7 +533,7 @@ func TestUnknownPolicyLimitGoneFromAnOverfullVolume(t *testing.T) {
 		f.dropRow(f.own)
 		setCapacity(t, f.a, "pv-0", 2_000_000)
 		limits, err := f.try(t, "pv-0", true)
-		if !errors.Is(err, errUnsafeShrink) || limits != "" || *walks != 1 {
+		if err != nil || limits != f.own+"=1953" || *walks != 0 {
 			t.Fatalf("limits %q, walks %d, err %v", limits, *walks, err)
 		}
 	})

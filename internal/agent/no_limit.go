@@ -17,19 +17,19 @@ import (
 // a subvolume) with a hard limit. Otherwise the requested limit is set, without
 // a walk. Reason: a refusal there leaves the volume to grow without bound,
 // while a limit below the data loses nothing: writes stop and UsageAboveLimit
-// reports it. Not for data seen at start-up (#90), nor where another Bound PV is
-// on the directory, nor where id is limited above the new size and holds more
-// than it: an ID follows the PV name, so that data is elsewhere. An unreadable
-// tag or report refuses as before; a missing XFS or ext4 report row is no limit
-// only while enforcement reads as on, since both tools can exit 0 on errors.
+// reports it. The shrink guard and the check of a foreign ID except a directory
+// under none since the agent started (#90, D53) and one another Bound PV is on.
+// Not where id is limited above the new size and holds more than it: an ID
+// follows the PV name, so that data is elsewhere. An unreadable tag, limit or
+// usage refuses as before; a missing XFS or ext4 report row is no limit only
+// while enforcement reads as on, since both tools can exit 0 on errors.
 // Cost: a volume given a directory with more data than it asks for starts full;
 // up to two report reads for each attempt that would refuse. Escape hatch:
 // raise the capacity.
 func (a *QuotaAgent) noLimitToKeep(path string, id uint32, enforced uint64) bool {
 	if a.fsType == quota.FSTypeBtrfs {
-		limits, usage, err := quota.GetBtrfsQuotaReport(a.quotaPath)
-		_, listed := usage[path]
-		return err == nil && listed && limits[path] == 0
+		limit, listed, err := quota.GetBtrfsSubvolumeLimit(a.quotaPath, path)
+		return err == nil && listed && limit == 0
 	}
 	tag, err := quota.DirectoryProjectID(path)
 	if err != nil {

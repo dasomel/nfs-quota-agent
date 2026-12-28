@@ -202,7 +202,7 @@ func TestStartupGuardRefusalIsNotReportedAsAboveLimit(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.path, "data"), make([]byte, 2<<20), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	f.a.priorUsageFromDisk[f.path] = 2 << 20
+	seenAtStart(t, f.a, f.path, 2<<20)
 	f.a.usageWalkTimeout = time.Minute
 	inner := f.runner.fn
 	f.runner.fn = func(name string, args ...string) ([]byte, error) {
