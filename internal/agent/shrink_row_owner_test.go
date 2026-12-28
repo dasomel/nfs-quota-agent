@@ -747,3 +747,34 @@ func TestTakeoverWithASecondClaimPath(t *testing.T) {
 		})
 	}
 }
+
+// Under an unknown policy the limit in the report is applied again only if it
+// can be the directory's.
+func TestUnknownPolicyWithAnotherProjectsLimit(t *testing.T) {
+	for name, c := range map[string]struct {
+		tag      func(f *ownerFixture)
+		withheld bool
+	}{
+		"own tag, stale row": {func(*ownerFixture) {}, true},
+		"untagged":           {func(f *ownerFixture) { delete(f.tags, f.paths[0]) }, false},
+		"tag unreadable":     {func(f *ownerFixture) { f.tagErr = errors.New("inappropriate ioctl") }, false},
+		"tag of the row":     {func(f *ownerFixture) { f.tag(t, f.paths[0], f.stale) }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
+				f.applied(t, 2_000_000)
+				f.restoreOlder(t, 1500)
+				applies := f.applies()
+				f.restart(t, 0)
+				c.tag(f)
+				_, err := f.a.ensureQuotaMutatedWith(context.Background(), f.pv(t, "pv-0"), 0,
+					&passUsageSnapshot{}, &policyAttempt{unknown: true})
+				// Not withheld, the reassert runs into the stale mapping.
+				reasserted := !errors.Is(err, errPolicyUnavailable) || f.applies() != applies
+				if reasserted == c.withheld {
+					t.Fatalf("err = %v, limits %q", err, f.limitArgs(applies))
+				}
+			})
+		})
+	}
+}
