@@ -473,8 +473,7 @@ var dirStates = []dirState{
 	{name: "limit lifted since the start", pv: "n", rel: "x", limit: newSize, unknown: newSize, xfsUnk: newSize, reported: true,
 		setup: func(k *kernelSim) {
 			k.first(overNew)
-			k.a.primed = false // read again, as a restarted agent does
-			k.a.primeAppliedQuotasFromDiskOnce()
+			k.newProcess()
 			k.del("o", false)
 			k.limits[k.oldID()] = 0
 			k.pv("n", "x", newSize)
