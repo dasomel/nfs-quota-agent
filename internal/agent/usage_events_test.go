@@ -170,13 +170,55 @@ func TestUsageEvent_ReexceedingAfterANearRepeat(t *testing.T) {
 	}
 }
 
-// A volume whose limit was removed is forgotten: the next limit starts afresh.
+// A volume whose limit was removed is forgotten, after two samples that say so:
+// one can be a mapping file being rewritten or a report cut short.
 func TestUsageEvent_RemovedLimitIsForgotten(t *testing.T) {
+	const gone, failed, full = "gone", "failed", "full"
+	for _, tc := range []struct {
+		name  string
+		steps []string
+		again bool
+	}{
+		{"one sample", []string{gone}, false},
+		{"two samples", []string{gone, gone}, true},
+		{"one each side of a limit", []string{gone, full, gone}, false},
+		{"one failed report", []string{failed}, false},
+		{"failed reports do not count", []string{gone, failed, failed}, false},
+		{"nor reset the count", []string{gone, failed, gone}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newUsageEventFixture("pv")
+			f.sample(at("pv", 100))
+			noLimit := status.DirUsage{Path: "/e/pv", Used: usageLimit}
+			for _, step := range tc.steps {
+				switch step {
+				case gone:
+					f.sample(noLimit)
+				case failed:
+					f.a.publishUsageSample(&status.UsageSample{At: f.now, Dirs: []status.DirUsage{noLimit}, ReportFailed: true})
+				case full:
+					f.sample(at("pv", 100))
+				}
+			}
+			want := []string{}
+			if tc.again {
+				want = []string{"pv QuotaExceeded"}
+			}
+			if got := f.sample(at("pv", 100)); !reflect.DeepEqual(got, want) {
+				t.Errorf("after the limit is back: %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// Another PV of the same name is forgotten at once, limit or not.
+func TestUsageEvent_ReplacedVolumeWithoutALimitIsForgotten(t *testing.T) {
 	f := newUsageEventFixture("pv")
 	f.sample(at("pv", 100))
-	f.sample(status.DirUsage{Path: "/e/pv", Used: usageLimit})
-	if got := f.sample(at("pv", 100)); !reflect.DeepEqual(got, []string{"pv QuotaExceeded"}) {
-		t.Errorf("after a limit was set again: %q", got)
+	f.a.volumeSnapshot.Load().objects["/e/pv"].UID = "second"
+	f.sample(status.DirUsage{Path: "/e/pv"})
+	if n := len(f.a.usageEventStates); n != 0 {
+		t.Errorf("%d states kept for the old PV", n)
 	}
 }
 

@@ -577,6 +577,11 @@ No full sync has succeeded for 10 sync intervals by default, or none since the a
 
 No usage sample has completed for the same time (the alert also waits 5 minutes), so usage metrics, their alerts and the usage events are out of date: a quota report or a directory walk is hung or slow. A hung command stops sampling until the agent restarts.
 
+Two limits of the alert with slow collections, `syncStaleSeconds` being the threshold:
+
+- A value's time is when its collection started. The alert can therefore fire although collections complete: on a Prometheus with no earlier value of the series, until the next one arrives; and between samples that arrive further apart than the threshold plus the 5 minutes.
+- While samples keep arriving closer together than that, it stays silent even when the values are older than the threshold. The age is `time() - nfs_quota_usage_sample_timestamp_seconds` (the metric is `0` before the first sample).
+
 ### NFSQuotaVerificationFailing
 
 A quota command succeeded but the filesystem did not report the requested limit. The PV is `failed` with [`EnforcementFailed`](#enforcementfailed). Look for `read-back verification failed` in the log, or `audit --action=VERIFY_FAILED` with `audit.enabled`.

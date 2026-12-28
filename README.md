@@ -1200,8 +1200,9 @@ plus one collection old, otherwise as old as the collection is slow. A slow
 collection is still published, with a `WARN` log line at most hourly if it took
 more than five intervals. A hung quota report or directory walk cannot be
 cancelled: it stops the sampling until the agent restarts, and
-`NFSQuotaUsageSampleStale` reports it. A collection that panics is logged and
-counts as failed; the previous sample stays. An HA standby samples and exports
+`NFSQuotaUsageSampleStale` reports it. A collection that panics is logged (the
+same panic again at most hourly, with the number left out) and counts as failed;
+the previous sample stays. An HA standby samples and exports
 usage like the active node.
 
 The three per-directory series name the volume and tenant: `pv` is the PV the
@@ -1302,7 +1303,9 @@ sampler, and so these Events, needs the metrics endpoint (on unless
 
 A volume gets one Event when it enters a level and none while it stays there. It
 is re-armed only after usage falls below 85%, so one hovering at a threshold does
-not repeat. Removing its limit also re-arms it. A volume that returns from near
+not repeat. Removing its limit also re-arms it, once two samples in a row whose
+report was read show no limit: a limit removed and set again before the second one
+is not announced again. A volume that returns from near
 the limit to 100% gets `QuotaExceeded` unless one was sent for it in the last
 24h. While it is still over a threshold, the Event for where it is then is
 repeated once per 24h. The state is in memory: after a restart or an HA failover,

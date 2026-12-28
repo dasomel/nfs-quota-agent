@@ -369,6 +369,8 @@ type QuotaAgent struct {
 
 	// History configuration
 	historyStore *history.Store
+	// historySkipping is used only by recordHistory's goroutine.
+	historySkipping bool
 
 	// Policy configuration. enablePolicy gates the web UI's advisory
 	// namespace policy/violations views only (internal/policy) — it never
@@ -3478,10 +3480,18 @@ func (a *QuotaAgent) recordHistory() {
 		slog.Error("Failed to get usages for history", "error", err)
 		return
 	}
-	// A gap, not a sample: quota 0 and apparent sizes would read as real.
+	// A gap, not a sample: quota 0 and apparent sizes would read as real. Said
+	// once per change, not per tick.
 	if unknown != nil {
-		slog.Warn("Skipping the history sample", "error", unknown)
+		if !a.historySkipping {
+			slog.Warn("Skipping the history sample", "error", unknown)
+			a.historySkipping = true
+		}
 		return
+	}
+	if a.historySkipping {
+		slog.Info("History samples are recorded again")
+		a.historySkipping = false
 	}
 
 	if err := a.historyStore.Record(usages); err != nil {

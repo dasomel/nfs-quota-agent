@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/dasomel/nfs-quota-agent/internal/pvpath"
 	"github.com/dasomel/nfs-quota-agent/internal/quota"
@@ -75,10 +76,20 @@ func (e *LimitsError) SetDetectError(err error) {
 	}
 }
 
-// Detail is the first line of the error, cut short: a command's whole output
-// does not belong in a notice.
+// Detail is the first line of the error without its control characters, cut
+// short: a command's whole output does not belong in a notice, nor its colour
+// codes and carriage returns in a log or a page.
 func (e *LimitsError) Detail() string {
 	line, _, _ := strings.Cut(strings.TrimSpace(e.Err.Error()), "\n")
+	line = strings.Map(func(r rune) rune {
+		switch {
+		case r == '\t':
+			return ' '
+		case unicode.IsControl(r):
+			return -1
+		}
+		return r
+	}, line)
 	if r := []rune(line); len(r) > maxDetail {
 		return string(r[:maxDetail]) + "..."
 	}

@@ -577,6 +577,11 @@ export의 프로젝트 쿼타 강제가 5분 동안 꺼져 있습니다. [`Limit
 
 같은 시간 동안 완료된 사용량 샘플이 없어(알림은 5분을 더 기다립니다) 사용량 메트릭, 알림, 사용량 이벤트가 오래된 값입니다. 쿼타 리포트나 디렉토리 순회가 멈췄거나 느립니다. 멈춘 명령은 에이전트를 재시작할 때까지 샘플링을 중단시킵니다.
 
+수집이 느릴 때 이 알림의 한계 두 가지입니다(임계값은 `syncStaleSeconds`).
+
+- 값의 시각은 그 수집이 시작된 시각입니다. 그래서 수집이 완료되고 있어도 발생할 수 있습니다. 이 시계열의 이전 값이 없는 Prometheus에서는 다음 샘플이 올 때까지, 그리고 샘플 간격이 임계값에 5분을 더한 것보다 길면 샘플 사이에 발생합니다.
+- 샘플이 그보다 짧은 간격으로 계속 오면, 값이 임계값보다 오래되어도 알리지 않습니다. 값의 나이는 `time() - nfs_quota_usage_sample_timestamp_seconds`로 확인합니다(첫 샘플 전에는 메트릭이 `0`입니다).
+
 ### NFSQuotaVerificationFailing
 
 쿼타 명령은 성공했지만 파일시스템이 요청한 한도를 보고하지 않았습니다. PV는 [`EnforcementFailed`](#enforcementfailed)입니다. 로그의 `read-back verification failed` 또는 `audit.enabled`일 때 `audit --action=VERIFY_FAILED`를 확인합니다.

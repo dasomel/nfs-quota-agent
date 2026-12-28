@@ -102,7 +102,7 @@ func TestWriteTable(t *testing.T) {
 		"pvc-a",
 		"warning",
 		"Total directories: 2",
-		"Warnings (>90%):   1",
+		"Warnings (90% or more): 1",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("table output missing %q\noutput:\n%s", want, out)

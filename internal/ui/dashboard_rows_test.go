@@ -308,3 +308,18 @@ for (const [body, clicks] of Object.entries(`+string(in)+`)) {
 }
 `)
 }
+
+// The CSV's status is the table's badge, also for a failed volume that has no
+// directory and no limit.
+func TestCSVExportsTheStateTheTableShows(t *testing.T) {
+	runRefreshPage(t, `
+api['/api/quotas'] = [row({ directory: 'gone', path: '/x/gone', quota: 0, quotaStr: '-', usedPct: 0, usedStr: '-',
+  status: 'no_quota', usageKnown: false, quotaStatus: 'failed' })];
+await fetchQuotas();
+assert.ok(html('quotaTable').includes('Failed') && !html('quotaTable').includes('No quota'), html('quotaTable'));
+let csv = '';
+downloadCSV = c => { csv = c; };
+exportQuotasCSV();
+assert.ok(csv.includes('-,-,-,Failed,failed') && !csv.includes('No quota'), csv);
+`)
+}

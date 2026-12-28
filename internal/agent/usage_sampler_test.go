@@ -238,6 +238,41 @@ func TestUsageSampler_PanicKeepsPreviousSample(t *testing.T) {
 	}
 }
 
+// A collection that panics every round logs its stack once an hour, and at once
+// when it panics with something else.
+func TestUsageSampler_PanicLogsAreRateLimited(t *testing.T) {
+	log := captureLog(t)
+	a := NewQuotaAgent(fake.NewSimpleClientset(), t.TempDir(), "/exports", "p")
+	s := a.newUsageSampler()
+	clock := &testClock{}
+	s.now = clock.now
+	value := ""
+	s.collect = func() *status.UsageSample { panic(value) }
+	run := func(after time.Duration, panics, want string) {
+		t.Helper()
+		log.Reset()
+		clock.advance(after)
+		value = panics
+		wait(t, s.tick(context.Background()))
+		got := log.String()
+		if want == "" {
+			if got != "" {
+				t.Errorf("%v after, panic %q: logged %s", after, panics, got)
+			}
+		} else if strings.Count(got, "Usage collection panicked") != 1 || !strings.Contains(got, "panic="+panics+" ") ||
+			!strings.Contains(got, want) || !strings.Contains(got, "stack=") {
+			t.Errorf("%v after, panic %q: want %s, log %s", after, panics, want, got)
+		}
+	}
+	run(0, "one", "notLogged=0 ")
+	run(time.Minute, "one", "")
+	run(time.Hour-time.Minute-time.Nanosecond, "one", "")
+	run(time.Nanosecond, "one", "notLogged=2 ")
+	run(time.Minute, "one", "")
+	run(time.Minute, "two", "notLogged=1 ")
+	run(time.Minute, "two", "")
+}
+
 func TestUsageSampler_StartSamplesAtOnceAndStops(t *testing.T) {
 	a := NewQuotaAgent(fake.NewSimpleClientset(), t.TempDir(), "/exports", "p")
 	clock := &testClock{}

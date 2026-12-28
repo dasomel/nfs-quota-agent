@@ -1,0 +1,72 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-usage-event-edges",
+  "task": "Close the remaining items of #324 (usage event state dropped by one sample without a limit, unbounded panic logging, NFSQuotaUsageSampleStale edges, the >= 90 warning counts described as > 90) and four small items of #340 (history skip log per tick, control characters in the limits cause, the dashboard CSV status of a failed volume, the directories_total HELP).",
+  "changeContext": {
+    "paths": [
+      "internal/agent/usage_events.go",
+      "internal/agent/usage_events_test.go",
+      "internal/agent/usage_sampler.go",
+      "internal/agent/usage_sampler_test.go",
+      "internal/agent/agent.go",
+      "internal/agent/limits_unknown_test.go",
+      "internal/metrics/metrics.go",
+      "internal/metrics/limits_unknown_test.go",
+      "internal/status/dir.go",
+      "internal/status/limits_unknown_test.go",
+      "internal/status/display.go",
+      "internal/status/report.go",
+      "internal/status/report_test.go",
+      "cmd/nfs-quota-agent/testdata/status_table.golden",
+      "cmd/nfs-quota-agent/testdata/status_pv_table.golden",
+      "internal/ui/dashboard.html",
+      "internal/ui/dashboard_rows_test.go",
+      "internal/ui/pv_unknown_test.go",
+      "README.md",
+      "README-ko.md",
+      "docs/troubleshooting.md",
+      "docs/troubleshooting_ko.md",
+      ".agents/evals/traces/2026-12-usage-event-edges.json"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Reporting only: events, logs, metric HELP, CLI summary text, the dashboard CSV and docs. Not touched: quota application and verification, argv, mapping files, chart templates, RBAC, alert expressions and thresholds, comparisons, metric names, JSON/YAML keys. The other items of #340 stay open."
+    },
+    {
+      "id": "e1b",
+      "type": "reproduction",
+      "summary": "With the new tests and the production code unchanged from 4e0a592: one sample without a limit re-announced QuotaExceeded; every panic logged a stack trace; the history skip logged on each call; the limits cause kept ESC, CR and NUL; the CSV said 'No quota' for a failed volume the table shows as Failed; the warning_count and directories_total HELP and the CLI and report summaries carried the old texts."
+    },
+    {
+      "id": "e2b",
+      "type": "bug_fix",
+      "summary": "A volume's announced state is dropped only after two read reports without a limit; a repeating panic is logged hourly; the history skip is logged once per change; the limits cause loses its control characters; the CSV status is the table's badge."
+    },
+    {
+      "id": "e2",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "New tests were run against the unchanged code first and failed for the described behaviour, then passed. Hand mutations of the new branches were each caught. Two existing UI assertions pinned the old 'No quota' CSV value and two goldens and one report test the old '>90%' wording; they were updated. The stale-alert statements were checked with scratch promtool cases against the rendered rule (not committed).",
+      "scope": "Stubbed command runner, node-run dashboard script and promtool. No real filesystem, cluster, Prometheus server or browser.",
+      "evidence": [
+        "test:go-test-race-internal-cmd",
+        "test:helm-rules-test"
+      ]
+    },
+    {
+      "id": "e3",
+      "type": "completion_claim",
+      "summary": "#324 items 1-4 and four small #340 items are addressed within the bounds in scope_check."
+    },
+    {
+      "id": "e4",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Cost recorded in D2: a limit removed and set again within two samples is not announced again."
+    }
+  ]
+}
