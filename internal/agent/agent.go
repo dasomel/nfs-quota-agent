@@ -2256,15 +2256,6 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	if currentEnforced == 0 {
 		currentEnforced = a.startupLimitLocked(localPath)
 	}
-	// The live report was just read; it outranks cache and snapshot. Not
-	// where it was dropped as another project's: then the file may have been
-	// repaired since, and with no conflict left to run the takeover's check,
-	// only what is known here has the guard look at the data, as with a
-	// readable policy.
-	if unproven && !noneInForce {
-		currentEnforced = 0
-	}
-
 	// isShrink is the original, unambiguous case: a real enforced quota
 	// already exists for this claim and the new request is lower than it.
 	//
@@ -2299,13 +2290,20 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	// leaves no takeover to do it. Stricter than with a readable policy,
 	// which takes a stale limit for one in force.
 	suspectBrownfield := (currentEnforced == 0 || noneInForce) && a.priorUsageFromDisk[localPath] > uint64(enforcedBytes)
-	// D4 (#318): a limit no PV's entry owns (the start-up snapshot, or a
-	// deleted PV's) may outlive its mapping, and a report without a row can
-	// then never confirm it: measure the directory, like a brownfield claim.
-	// Until measured, nothing is applied (the report shows no row either), and
-	// per D13 a PV saying applied turns failed, any other keeps its status.
-	// Cost: a directory walk. Escape hatch: restart the agent.
-	unownedShrink := isShrink && a.appliedQuotas[localPath].pvName == ""
+	// D4 (#318, #377): a limit this PV's entry does not hold (the start-up
+	// snapshot, or an entry naming a deleted or Released PV) may outlive its
+	// mapping, and a report without a row can then never confirm it: measure
+	// the directory, like a brownfield claim. It is no proof about this PV,
+	// so it must not refuse for ever. Not where another Bound PV is on the
+	// directory: the limit is that volume's, and a walk that fits would put a
+	// smaller one on data it still grows. The list is the pass's or the
+	// attempt's own (D15), never absent here. Until measured, nothing is
+	// applied (the report shows no row either), and per D13 a PV saying
+	// applied turns failed, any other keeps its status.
+	// Cost: a directory walk where there was a refusal; two PVs of different
+	// size on one directory stay refused. Escape hatch: restart the agent, or
+	// delete or re-point one of the two PVs.
+	unownedShrink := isShrink && a.appliedQuotas[localPath].pvName != pv.Name && !others.hasOther(localPath, pv.Name)
 	measurable := suspectBrownfield || unownedShrink
 
 	// Re-applying the limit already in force cannot make anything worse.
@@ -2355,7 +2353,7 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		// and has no row for this path (no project), measure the directory now
 		// and decide on that. Only then: a failed report still refuses (#90(b)),
 		// a path with a row keeps using it, and a shrink of a limit this
-		// process applied for a PV is unchanged (D4, #318).
+		// process applied for this PV is unchanged (D4, #318).
 		// Cost: a directory walk. Escape hatch: a failed or partial walk
 		// refuses, as before.
 		usageSource := "quota report"
@@ -2769,7 +2767,7 @@ func (a *QuotaAgent) foreignLines(pv *v1.PersistentVolume, localPath string, ids
 	var carries string
 	switch {
 	case tagged && tag != own && (len(ids) == 0 || ownLineOnly):
-		return blockedByDirectoryID, fmt.Sprintf("the directory %s carries project ID %d, not this volume's %d, and the projects file gives it %s; the file needs no change: once the policy can be read the shrink guard judges the size",
+		return blockedByDirectoryID, fmt.Sprintf("the directory %s carries project ID %d, not this volume's %d, and the projects file gives it %s; the file needs no change: once the policy can be read the size is handled as usual, and can be refused as UnsafeShrinkRejected",
 			localPath, tag, own, listed), false
 	case tagged:
 		carries = fmt.Sprintf("carries project ID %d", tag)

@@ -102,6 +102,12 @@ func (a *QuotaAgent) volumeDirs(pvs []v1.PersistentVolume) *volumeDirs {
 	return out
 }
 
+// hasOther reports whether a PV other than name is on path, one being deleted
+// included, by the paths the index holds (basename mapping too).
+func (v *volumeDirs) hasOther(path, name string) bool {
+	return slices.ContainsFunc(v.named[filepath.Clean(path)], func(d volumeDir) bool { return d.pv.Name != name })
+}
+
 // listVolumeDirs lists the PVs for one apply outside a full sync.
 //
 // D15: the list is taken outside a.mu, and only once an attempt is about to

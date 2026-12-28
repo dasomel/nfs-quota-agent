@@ -1384,7 +1384,7 @@ func TestUnknownPolicyWithADirectoryOfAnotherProject(t *testing.T) {
 				if !errors.Is(first, errPolicyUnavailable) || second == nil || first.Error() != second.Error() || f.applies() != applies {
 					t.Fatalf("errs = %v / %v, limits %q", first, second, f.limitArgs(applies))
 				}
-				for _, part := range []string{"carries project ID " + f.stale, f.own, "once the policy can be read the shrink guard judges the size"} {
+				for _, part := range []string{"carries project ID " + f.stale, f.own, "once the policy can be read the size is handled as usual"} {
 					if !strings.Contains(first.Error(), part) || !strings.Contains(f.logs.String(), part) {
 						t.Errorf("err = %v, want %q in it and in the log", first, part)
 					}
@@ -1504,28 +1504,6 @@ func TestUnknownPolicyWithItsOwnDirectoryAndNoLine(t *testing.T) {
 		err := f.unknownAttempt(t, &passUsageSnapshot{})
 		if !errors.Is(err, errPolicyUnavailable) || !strings.Contains(err.Error(), "repair the projects file") {
 			t.Fatalf("err = %v", err)
-		}
-	})
-}
-
-// A limit known from start-up and gone from the report since is not what the
-// capacity is compared with: the report just read outranks it. That a readable
-// policy does compare it is #377.
-func TestUnknownPolicyWithAStartupLimitSinceRemoved(t *testing.T) {
-	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
-		f.applied(t, 2_000_000)
-		f.restart(t, 0)
-		f.a.usageWalk = func(context.Context, string) (uint64, error) { t.Fatal("walked"); return 0, nil }
-		f.setLimit(t, f.own, 0)
-		delete(f.tags, f.paths[0])
-		f.write(t, f.a.projectsFile, "9:/elsewhere\n")
-		setCapacity(t, f.a, "pv-0", 1_024_000)
-		applies := f.applies()
-		if err := f.unknownAttempt(t, &passUsageSnapshot{}); err != nil {
-			t.Fatal(err)
-		}
-		if got, want := f.limitArgs(applies), f.own+"=1000"; got != want {
-			t.Fatalf("limits = %q, want %q", got, want)
 		}
 	})
 }
