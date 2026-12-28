@@ -1340,9 +1340,8 @@ func (a *QuotaAgent) syncAllQuotas(ctx context.Context) error {
 		if unknown {
 			pa.winner = independent
 		}
-		// Not while the policy is unknown: nothing then may move a limit.
-		if hasLocalDir && !unknown {
-			a.checkMapping(mappings, &pv, localPath, usageSnap)
+		if hasLocalDir {
+			a.checkMapping(mappings, &pv, localPath, usageSnap, unknown)
 		}
 		mutated, err := a.ensureQuotaMutatedWith(ctx, &pv, effectiveBytes, usageSnap, pa)
 		if errors.Is(err, errStorageClassBindingPathFallback) {

@@ -301,7 +301,7 @@ kubectl get pv -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.phas
 
 다음 경우에는 기록하지 않습니다.
 
-- 다른 줄이 경로나 ID를 다른 것에 할당하고 있는 경우(같은 ID로 손으로 추가한 두 번째 줄 포함). 아무것도 덮어쓰지 않고 PV 상태는 그대로입니다. 한도가 커널에 남아 있기 때문입니다. `Project mapping lost, not writing it back over other lines` 로그 한 줄과 `QuotaDrifted` Warning Event 하나가 남고, 충돌 내용이 바뀌거나 다시 생길 때만 또 남습니다. 다음에 한도를 적용할 때 삭제된 PV의 남은 매핑은 평소처럼 넘겨받고, 그 밖의 충돌은 적용을 실패시킵니다. 바로 고치려면 파일을 수정하십시오.
+- 다른 줄이 경로나 ID를 다른 것에 할당하고 있는 경우(같은 ID로 손으로 추가한 두 번째 줄 포함). 아무것도 덮어쓰지 않고 PV 상태는 그대로입니다. 한도가 커널에 남아 있기 때문입니다. `Project mapping lost, not writing it back over other lines` 로그 한 줄과 `QuotaDrifted` Warning Event 하나가 남고, 줄이 정상으로 돌아온 뒤 충돌이 다시 생길 때만 또 남습니다. 다음에 한도를 적용할 때 삭제된 PV의 남은 매핑은 평소처럼 넘겨받고, 그 밖의 충돌은 적용을 실패시킵니다. 바로 고치려면 파일을 수정하십시오.
 - 디렉토리에 그 프로젝트 ID가 없는 경우(커널에 직접 확인). 지우고 다시 만들었거나(inode 번호가 같아도 해당), 다른 프로젝트로 태그했거나, ID를 읽을 수 없는 경우입니다. 로그에 `the directory is not known to carry the project`가 한 번 남습니다. 디렉토리에 한도가 없을 수 있는데도 상태는 그대로이며, 더 작은 크기는 거부됩니다([`UnsafeShrinkRejected`](#unsafeshrinkrejected) 7번 원인). 에이전트를 재시작하면 한도를 다시 적용합니다. PV를 지우고 다시 만들어도 됩니다. 파일에 충돌하는 줄이 남아 있으면 먼저 고치십시오.
 - 줄이 사라진 뒤 에이전트를 재시작한 경우. `Bound` PV를 모두 다시 적용하므로 사라진 `/etc/projects` 줄은 복구됩니다. `/etc/projid` 줄만 사라졌다면 ID를 더는 알 수 없어, 줄을 손으로 추가할 때까지 PV가 `project identity conflict`(`has a path and no name`)로 실패합니다.
 - 대기(standby) 인스턴스는 확인하지 않고, 읽을 수 없는 파일은 횟수에 넣지 않으며, `QuotaPolicy`를 읽을 수 없는 볼륨은 건드리지 않습니다. 다른 프로세스가 잠금을 잡고 있으면 다음 동기화에서 다시 시도합니다.

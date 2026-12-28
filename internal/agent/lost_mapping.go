@@ -42,7 +42,7 @@ type mappingCheck struct {
 // missingLine is a line a full sync found missing and did not write.
 type missingLine struct {
 	pv       string
-	reported string // what has been warned about, "" for nothing
+	reported string // the kind of trouble warned about, "" for none
 }
 
 // beginMappingCheck reads the mapping files for one full sync, nil for no
@@ -114,12 +114,20 @@ func (c *mappingCheck) lost(localPath, id string) string {
 // overwritten. The limit is still in the kernel, so the PV stays as it is; an
 // apply, when one is due, resolves stale mappings as usual. Cost: until then
 // only the log and an Event tell. Escape hatch: repair the files.
-func (a *QuotaAgent) checkMapping(c *mappingCheck, pv *v1.PersistentVolume, localPath string, snap *passUsageSnapshot) {
+func (a *QuotaAgent) checkMapping(c *mappingCheck, pv *v1.PersistentVolume, localPath string, snap *passUsageSnapshot, unknown bool) {
 	if c == nil {
 		return
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	// Under an unknown policy nothing is checked or written, and what the
+	// last sync found is kept.
+	if unknown {
+		if previous := a.mappingMissing[localPath]; previous.pv == pv.Name {
+			c.missing[localPath] = previous
+		}
+		return
+	}
 	// A missing entry or owner is zero and matches nothing. A PV that asks for
 	// another project name is not given the old one.
 	entry, owner := a.appliedQuotas[localPath], a.quotaOwners[pv.Name]
@@ -139,11 +147,13 @@ func (a *QuotaAgent) checkMapping(c *mappingCheck, pv *v1.PersistentVolume, loca
 		state.reported = previous.reported
 	}
 	c.missing[localPath] = state
-	// report says whether text is news, so that one episode warns once.
-	report := func(text string) bool {
-		news := second && state.reported != text
+	// report says whether kind is news, so that one episode warns once. Not
+	// the error text: which of several conflicting lines it names follows map
+	// order.
+	report := func(kind string) bool {
+		news := second && state.reported != kind
 		if news {
-			state.reported = text
+			state.reported = kind
 			c.missing[localPath] = state
 		}
 		return news
@@ -154,7 +164,7 @@ func (a *QuotaAgent) checkMapping(c *mappingCheck, pv *v1.PersistentVolume, loca
 		if err != nil {
 			found = err.Error()
 		}
-		if report(found) {
+		if report("tag") {
 			slog.Warn("Project mapping lost, not writing it back: the directory is not known to carry the project",
 				"pv", pv.Name, "path", localPath, "projectID", id, "reason", reason, "found", found)
 		}
@@ -174,7 +184,7 @@ func (a *QuotaAgent) checkMapping(c *mappingCheck, pv *v1.PersistentVolume, loca
 	err = quota.AddProject(localPath, owner.project, owner.projectID, a.projectsFile, a.projidFile, a.stateDir)
 	switch {
 	case errors.Is(err, quota.ErrProjectConflict):
-		if report(err.Error()) {
+		if report("conflict") {
 			slog.Warn("Project mapping lost, not writing it back over other lines",
 				"pv", pv.Name, "path", localPath, "projectID", id, "reason", reason, "error", err)
 			a.eventRecorder.Event(pv, events.TypeWarning, events.QuotaDrifted,
