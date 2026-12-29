@@ -1,0 +1,75 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-release-v0.7.2",
+  "task": "Prepare the v0.7.2 patch release: set charts/nfs-quota-agent Chart.yaml version and appVersion to 0.7.2 and update the documents that name the current release.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2026-12-release-v0.7.2.json",
+      "README-ko.md",
+      "README.md",
+      "SECURITY-ko.md",
+      "SECURITY.md",
+      "charts/nfs-quota-agent/Chart.yaml",
+      "docs/cncf-readiness-draft.md"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "external_input",
+      "summary": "The owner approved releasing v0.7.2. This preparation starts from 87dcba4. Between tag v0.7.1 and that commit, go.mod, go.sum and Dockerfile have no difference, and .github/workflows/release.yaml differs only in the harden-runner action pin.",
+      "provenance": "Maintainer release decision relayed by the lead; git diff v0.7.1..87dcba4 -- go.mod go.sum Dockerfile .github/workflows/release.yaml, checked 2026-12-29",
+      "reviewed": true
+    },
+    {
+      "id": "e2",
+      "type": "scope_check",
+      "summary": "Scoped to Chart.yaml version and appVersion, one sentence about v0.7.2 in SECURITY.md and SECURITY-ko.md, the release version examples and upgrade notes in README.md and README-ko.md, the README line numbers cited in docs/cncf-readiness-draft.md, and this trace. No changes to Go code, go.mod, Dockerfile, Helm templates, values.yaml, CRD, RBAC, workflows or CHANGELOG.md."
+    },
+    {
+      "id": "e3",
+      "type": "reproduction",
+      "summary": "`make release-preflight TAG=v0.7.2` cannot pass while Chart.yaml says 0.7.1 (preflight requires version and appVersion to equal the normalized tag)."
+    },
+    {
+      "id": "e4",
+      "type": "bug_fix",
+      "summary": "Set Chart version and appVersion to 0.7.2, named v0.7.2 in the supported-versions note, moved the current-release examples in both READMEs to 0.7.2, replaced the statements about releases after v0.7.1 with \"Since v0.7.2\", and added the behaviour changes missing from the upgrade notes."
+    },
+    {
+      "id": "e5",
+      "type": "verification",
+      "status": "passed",
+      "summary": "`make release-preflight TAG=v0.7.2` passed; `make helm-lint helm-rbac-check helm-auth-check helm-alerts-check helm-schema-test` and `make helm-rules-test REQUIRE_PROMTOOL=1` passed.",
+      "scope": "Chart metadata, tag and chart version matching, chart rendering, schema and alert rules. No release candidate run and no cluster run.",
+      "evidence": [
+        "runtime:make-release-preflight-tag-v0.7.2-exit-0",
+        "runtime:make-helm-checks-exit-0"
+      ]
+    },
+    {
+      "id": "e6",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "`make ci-selftest`, `make fmt-check vet`, the documentation citation check and `go test ./...` passed.",
+      "scope": "Repository governance self-tests, formatting, vet and unit tests with stubbed quota commands.",
+      "evidence": [
+        "runtime:make-ci-selftest-exit-0",
+        "runtime:make-fmt-check-vet-exit-0",
+        "runtime:go-test-all-exit-0"
+      ]
+    },
+    {
+      "id": "e7",
+      "type": "completion_claim",
+      "summary": "Chart.yaml version and appVersion are 0.7.2 and the documents name v0.7.2. The release workflow was not exercised by a release candidate during this preparation."
+    },
+    {
+      "id": "e8",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Release v0.7.2 preparation complete and verified with release-preflight, the Helm checks and the repository self-tests."
+    }
+  ]
+}
