@@ -66,7 +66,7 @@ Rules for a consumer:
 
 A directory can hold data before its first limit. What happens depends on whether the agent saw that data when it started:
 
-- **Present when the agent started, more than the limit, and no limit yet:** refused, `failed` with `UnsafeShrinkRejected`. This holds for the directory that was there then, also for a later PV on it, until a limit is set on it; a directory that already had a limit at the start, and one made at the path later, are judged by [a directory under no limit](#a-directory-under-no-limit). The start-up snapshot covers directories one or two levels below the export and counts a directory that has subdirectories only through them, so such a volume's total is not guarded, unless the directory carries another project's ID: it is then measured before the limit is set. If the start-up snapshot could not be read at all, such data is not refused either: the limit is applied and the volume reported.
+- **Present when the agent started, more than the limit, and no limit yet:** refused, `failed` with `UnsafeShrinkRejected`. This holds for the directory that was there then, also for a later PV on it, until a limit is set on it; a directory that already had a limit at the start, and one made at the path later, are judged by [a directory under no limit](#a-directory-under-no-limit). The start-up snapshot covers directories one or two levels below the export and counts a directory that has subdirectories only through them, so such a volume's total is not guarded, unless the directory carries another project's ID: it is then measured before the limit is set. If the start-up snapshot could not be read at all, such data is not refused either: the limit is applied and the volume reported. A directory without a limit that carries another project's ID is measured in that case too.
 - **Arrived later, including a directory created or filled after the start:** the limit is applied. The PV is `applied` and the volume is reported as over its limit. It is not refused, because a refused volume has no limit at all and can keep growing.
 
 #### A directory under no limit
@@ -80,7 +80,7 @@ The refusal stays where:
 - another bound PV is on the directory;
 - the project ID the PV would get is limited above the new size and already holds more than it. The ID follows the PV name, so this is data in another directory, whose limit would be lowered below it.
 
-The last three can leave the volume without a limit until the data is removed, the capacity is raised, or the other PV is deleted or re-pointed.
+Each of these can leave the volume without a limit until the cause is repaired, the data is removed, the capacity is raised, or the other PV is deleted or re-pointed.
 
 The report is a Warning Event `UsageAboveLimit` on the PV (if Events are enabled), a `WARN` log line with the path, usage and enforced limit, and the counter `nfs_quota_agent_usage_above_limit_total`. It comes from the read-back of the apply, on XFS and ext4 as the kernel's project usage and on Btrfs as the qgroup's referenced bytes, when usage is strictly above the enforced limit. It is **evaluated only when a limit is applied or re-applied** (a new or resized volume, or the first sync after an agent restart), not continuously, and no annotation records it. For the current state use the usage metrics or the `QuotaNearLimit` / `QuotaExceeded` Events, or the dashboard and `nfs-quota-agent status`, which show a volume at or above its limit as exceeded.
 
