@@ -57,7 +57,7 @@ kubectl create namespace nfs-quota-agent
 kubectl label namespace nfs-quota-agent pod-security.kubernetes.io/enforce=privileged
 
 helm install nfs-quota-agent oci://ghcr.io/dasomel/charts/nfs-quota-agent \
-  --version 0.7.1 \
+  --version 0.7.2 \
   --namespace nfs-quota-agent \
   --set config.nfsServerPath=/srv/nfs/k8s \
   --set nfsExport.hostPath=/srv/nfs/k8s \
@@ -310,9 +310,9 @@ btrfs quota enable /data
 ```bash
 kubectl label node <nfs-server-node> nfs-server=true
 
-helm show values oci://ghcr.io/dasomel/charts/nfs-quota-agent --version 0.7.1 > my-values.yaml
+helm show values oci://ghcr.io/dasomel/charts/nfs-quota-agent --version 0.7.2 > my-values.yaml
 helm install nfs-quota-agent oci://ghcr.io/dasomel/charts/nfs-quota-agent \
-  --version 0.7.1 \
+  --version 0.7.2 \
   --namespace nfs-quota-agent \
   --create-namespace \
   -f my-values.yaml
@@ -337,16 +337,16 @@ helm install nfs-quota-agent oci://ghcr.io/dasomel/charts/nfs-quota-agent \
 ### 이미지 서명 검증
 
 ```bash
-docker buildx imagetools inspect ghcr.io/dasomel/nfs-quota-agent:0.7.1     # Digest를 확인
+docker buildx imagetools inspect ghcr.io/dasomel/nfs-quota-agent:0.7.2     # Digest를 확인
 cosign verify \
-  --certificate-identity-regexp '^https://github.com/dasomel/nfs-quota-agent/\.github/workflows/release\.yaml@refs/tags/v0\.7\.1$' \
+  --certificate-identity-regexp '^https://github.com/dasomel/nfs-quota-agent/\.github/workflows/release\.yaml@refs/tags/v0\.7\.2$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   ghcr.io/dasomel/nfs-quota-agent@<digest>
 ```
 
 ### 업그레이드
 
-Helm은 차트의 `crds/` 디렉토리를 최초 설치 때만 설치합니다. `helm upgrade`는 갱신하지 않으므로 CRD를 먼저 직접 적용하십시오. CRD는 v0.6.0과 v0.7.0 사이에 바뀌었고, v0.7.1에서는 필드 설명만 바뀌었습니다. values는 파일로 보관해 다시 전달하십시오.
+Helm은 차트의 `crds/` 디렉토리를 최초 설치 때만 설치합니다. `helm upgrade`는 갱신하지 않으므로 CRD를 먼저 직접 적용하십시오. CRD는 v0.6.0과 v0.7.0 사이에 바뀌었고, v0.7.1에서는 필드 설명만 바뀌었으며, v0.7.2에서는 바뀌지 않았습니다. values는 파일로 보관해 다시 전달하십시오.
 
 ```bash
 # 1. CRD
@@ -372,11 +372,20 @@ kubectl -n nfs-quota-agent rollout status daemonset/nfs-quota-agent
 - v0.7.1부터 볼륨 안의 하위 디렉토리는 `status`, `top`, `report`, 대시보드, 메트릭, 이력에서 별도 행이 아닙니다. 디렉토리 수와 총 사용량이 줄어들 수 있습니다. 읽을 수 없는 리밋은 "쿼터 없음"이 아니라 `unknown`(JSON에서는 `null`)입니다.
 - v0.7.1부터 `cleanup` 명령은 `/etc/projects`와 `/etc/projid`를 읽습니다. 이전에는 차트 설치에서 아무것도 찾지 못했지만, 이제 `--dry-run=false`는 고아로 판단한 프로젝트의 리밋과 매핑 줄을 제거합니다. 먼저 dry run(기본값)의 출력을 읽고 `--path`를 확인하십시오.
 - v0.7.1부터 `metrics.prometheusRule.enabled=true`이면 경보 7개가 추가됩니다([목록](#prometheus-메트릭)). 라우팅을 확인하십시오.
-- v0.7.1 다음 릴리스부터는 새 에이전트와 함께 v0.7.1 이하의 `cleanup`을 실행하지 마십시오. 이 명령은 [잠금](#cleanup-명령어)을 사용하지 않으며, 다시 쓰는 도중 강제 종료되어 남긴 상태는 에이전트가 다음에 시작할 때에만 처리됩니다.
-- v0.7.1 다음 릴리스부터는 에이전트가 검색할 수 없는 상태 디렉토리(예: `root_squash`가 적용된 NFS에서 모드가 0700인 디렉토리)가 있으면 시작하지 않습니다. [끝나지 않은 다시 쓰기](#매핑-파일-다시-쓰기-되돌리기)가 남아 있을 수 있기 때문입니다.
-- v0.7.1 다음 릴리스부터는 상태 디렉토리에 백업할 공간이 없으면 매핑 줄 삭제를 거부합니다.
-- v0.7.1 다음 릴리스부터는 상태 디렉토리에 `.pending` 파일이 남아 있지 않을 때에만 롤백하십시오. 이전 릴리스는 이 파일을 읽지 않습니다([자세히](#매핑-파일-다시-쓰기-되돌리기)).
-- v0.7.1 다음 릴리스부터는 에이전트가 `--nfs-base-path`, `--nfs-server-path`, `--provisioner-name`을 상태 디렉토리에 기록하고 [`cleanup`](#cleanup-명령어)이 그 값을 씁니다. 에이전트가 설정을 기록하지 않았다면(이전 에이전트, 비어 있거나 다른 `--state-dir`. Btrfs는 해당 없음) `--path` 없는 실제 삭제 실행은 거부합니다. 기록과 다른 플래그도 거부합니다. 에이전트의 값을 그대로 주던 스크립트는 바꿀 필요가 없습니다. 롤백한 뒤에는 상태 디렉토리의 `agent-settings.json`을 삭제하십시오. 이전 에이전트는 이 파일을 갱신하지 않습니다.
+- v0.7.2부터는 디렉토리의 데이터보다 작은 크기를 그 디렉토리에 리밋이 적용 중일 때에만 거부합니다(`UnsafeShrinkRejected`). [예외](docs/integration-contract.md#a-directory-under-no-limit)가 있으며, 에이전트가 시작할 때(이번 업그레이드를 포함한 모든 시작) 리밋이 없었고 그 뒤로도 없었던 디렉토리의 데이터가 그중 하나입니다. 그 밖에는 요청한 리밋을 설정하고 기존 데이터는 그대로 둡니다. 데이터가 리밋보다 많으면 쓰기가 실패합니다(ext4에서 root는 예외). 로그의 경고와 `nfs_quota_agent_usage_above_limit_total`로 알리며, Event를 켰다면 `UsageAboveLimit` Event도 발행합니다. 업그레이드 후에도 `UnsafeShrinkRejected`로 `failed`인 PV가 있는지 확인하십시오. 데이터를 지우거나 용량을 늘릴 때까지 리밋이 없을 수 있습니다.
+- v0.7.2부터 XFS와 ext4에서는 다른 프로젝트 ID를 가진 디렉토리를 볼륨의 프로젝트로 옮기기 전에 확인합니다. 그 디렉토리의 다른 `Bound` PV가 그 ID로 적용되어 있으면 PV를 거부합니다. 디렉토리에 리밋이 적용 중이거나 거부가 유지되는 다른 경우에는, 데이터가 들어가지 않거나 측정할 수 없을 때에도 거부합니다.
+- v0.7.2부터 XFS와 ext4에서는 디렉토리가 쿼터 리포트 행의 프로젝트 ID를 가진 경우에만 그 행을 근거로 더 작은 크기를 승인합니다. 따라서 매핑이 다른 곳을 가리키는 볼륨은 거부될 수 있습니다([자세히](docs/troubleshooting_ko.md#unsafeshrinkrejected)).
+- v0.7.2부터는 `nfs.io/project-name`이 같은 `Bound` PV 두 개가 한 디렉토리에 있으면 큰 크기를 유지하고 작은 쪽 PV는 `failed`가 됩니다(XFS와 ext4). 이전에는 동기화할 때마다 두 크기를 번갈아 설정했습니다.
+- v0.7.2부터는 `QuotaPolicy`를 읽을 수 없는 동안, 리포트에 나온 다른 프로젝트의 리밋을 볼륨에 적용하지 않습니다. 누구의 리밋인지 알 수 없으면 아무것도 적용하지 않습니다(`PolicyUnavailable`).
+- v0.7.2부터 XFS에서는 `1G`, `10G`처럼 파일시스템 블록의 정수배가 아닌 용량이 더 이상 `failed`로 남지 않습니다. `nfs.io/enforced-limit-bytes`와 감사 로그는 요청보다 최대 한 블록 큰 값을 보일 수 있습니다.
+- v0.7.2부터는 예전 매핑 줄을 넘겨받는 중의 측정 실패를 `EnforcementFailed` 대신 `UnsafeShrinkRejected`로 알립니다.
+- v0.7.2부터는 에이전트가 리밋을 설정한 `Bound` 볼륨의 매핑 줄이 삭제되면 다시 씁니다. `/etc/projects`나 `/etc/projid`를 의도적으로 수정하려면 먼저 에이전트를 중지하십시오.
+- v0.7.2부터 `status`와 `report`의 요약 줄은 `>90%`, `>100%` 대신 "90% or more", "100% or more"로 표시합니다. 예전 문구를 찾는 스크립트를 고치십시오.
+- v0.7.2부터는 새 에이전트와 함께 v0.7.1 이하의 `cleanup`을 실행하지 마십시오. 이 명령은 [잠금](#cleanup-명령어)을 사용하지 않으며, 다시 쓰는 도중 강제 종료되어 남긴 상태는 에이전트가 다음에 시작할 때에만 처리됩니다.
+- v0.7.2부터는 에이전트가 검색할 수 없는 상태 디렉토리(예: `root_squash`가 적용된 NFS에서 모드가 0700인 디렉토리)가 있으면 시작하지 않습니다. [끝나지 않은 다시 쓰기](#매핑-파일-다시-쓰기-되돌리기)가 남아 있을 수 있기 때문입니다.
+- v0.7.2부터는 상태 디렉토리에 백업할 공간이 없으면 매핑 줄 삭제를 거부합니다.
+- v0.7.2부터는 상태 디렉토리에 `.pending` 파일이 남아 있지 않을 때에만 롤백하십시오. 이전 릴리스는 이 파일을 읽지 않습니다([자세히](#매핑-파일-다시-쓰기-되돌리기)).
+- v0.7.2부터는 에이전트가 `--nfs-base-path`, `--nfs-server-path`, `--provisioner-name`을 상태 디렉토리에 기록하고 [`cleanup`](#cleanup-명령어)이 그 값을 씁니다. 에이전트가 설정을 기록하지 않았다면(이전 에이전트, 비어 있거나 다른 `--state-dir`. Btrfs는 해당 없음) `--path` 없는 실제 삭제 실행은 거부합니다. 기록과 다른 플래그도 거부합니다. 에이전트의 값을 그대로 주던 스크립트는 바꿀 필요가 없습니다. 롤백한 뒤에는 상태 디렉토리의 `agent-settings.json`을 삭제하십시오. 이전 에이전트는 이 파일을 갱신하지 않습니다.
 - v0.4.0 이전 릴리스(`Deployment`로 실행)에서 업그레이드하면, Helm이 `Deployment`를 삭제하고 `DaemonSet`(`nodeSelector`에 맞는 노드당 파드 1개)을 만듭니다. 롤링 업데이트가 아닙니다.
 
 ### 삭제
@@ -890,7 +899,7 @@ docker run -d \
   -v /etc/projid:/etc/projid \
   -v /var/lib/nfs-quota-agent:/var/lib/nfs-quota-agent \
   -v /path/to/kubeconfig:/kubeconfig:ro \
-  ghcr.io/dasomel/nfs-quota-agent:0.7.1 \
+  ghcr.io/dasomel/nfs-quota-agent:0.7.2 \
   --kubeconfig=/kubeconfig \
   --nfs-base-path=/export \
   --nfs-server-path=/data \
@@ -1306,7 +1315,7 @@ Prebound E2E phase 2는 히스토그램 차이를 `phase_seconds_total`, `phase_
 ```bash
 # csi-driver-nfs용 에이전트 설정
 helm install nfs-quota-agent oci://ghcr.io/dasomel/charts/nfs-quota-agent \
-  --version 0.7.1 \
+  --version 0.7.2 \
   --namespace nfs-quota-agent \
   --create-namespace \
   --set config.provisionerName=nfs.csi.k8s.io
@@ -1443,7 +1452,7 @@ spec:
 
 ```bash
 helm install nfs-quota-agent oci://ghcr.io/dasomel/charts/nfs-quota-agent \
-  --version 0.7.1 \
+  --version 0.7.2 \
   --namespace nfs-quota-agent \
   --create-namespace \
   --set quotaPolicy.enabled=true \

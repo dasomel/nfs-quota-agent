@@ -57,7 +57,7 @@ kubectl create namespace nfs-quota-agent
 kubectl label namespace nfs-quota-agent pod-security.kubernetes.io/enforce=privileged
 
 helm install nfs-quota-agent oci://ghcr.io/dasomel/charts/nfs-quota-agent \
-  --version 0.7.1 \
+  --version 0.7.2 \
   --namespace nfs-quota-agent \
   --set config.nfsServerPath=/srv/nfs/k8s \
   --set nfsExport.hostPath=/srv/nfs/k8s \
@@ -310,9 +310,9 @@ The [Quick Start](#quick-start) is the shortest path. This section covers the ot
 ```bash
 kubectl label node <nfs-server-node> nfs-server=true
 
-helm show values oci://ghcr.io/dasomel/charts/nfs-quota-agent --version 0.7.1 > my-values.yaml
+helm show values oci://ghcr.io/dasomel/charts/nfs-quota-agent --version 0.7.2 > my-values.yaml
 helm install nfs-quota-agent oci://ghcr.io/dasomel/charts/nfs-quota-agent \
-  --version 0.7.1 \
+  --version 0.7.2 \
   --namespace nfs-quota-agent \
   --create-namespace \
   -f my-values.yaml
@@ -337,16 +337,16 @@ A value is meant to be refused only if it already failed. The exception is type 
 ### Verify the image signature
 
 ```bash
-docker buildx imagetools inspect ghcr.io/dasomel/nfs-quota-agent:0.7.1     # note the Digest
+docker buildx imagetools inspect ghcr.io/dasomel/nfs-quota-agent:0.7.2     # note the Digest
 cosign verify \
-  --certificate-identity-regexp '^https://github.com/dasomel/nfs-quota-agent/\.github/workflows/release\.yaml@refs/tags/v0\.7\.1$' \
+  --certificate-identity-regexp '^https://github.com/dasomel/nfs-quota-agent/\.github/workflows/release\.yaml@refs/tags/v0\.7\.2$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   ghcr.io/dasomel/nfs-quota-agent@<digest>
 ```
 
 ### Upgrade
 
-Helm installs the files in a chart's `crds/` directory only on first install. `helm upgrade` does not update them, so apply the CRD yourself first. The CRD changed between v0.6.0 and v0.7.0; in v0.7.1 only its field descriptions changed. Keep your values in a file and pass it again.
+Helm installs the files in a chart's `crds/` directory only on first install. `helm upgrade` does not update them, so apply the CRD yourself first. The CRD changed between v0.6.0 and v0.7.0; in v0.7.1 only its field descriptions changed, and v0.7.2 does not change it. Keep your values in a file and pass it again.
 
 ```bash
 # 1. CRD
@@ -372,11 +372,20 @@ kubectl -n nfs-quota-agent rollout status daemonset/nfs-quota-agent
 - Since v0.7.1, the subdirectories of a volume are no longer rows of their own in `status`, `top`, `report`, the dashboard, metrics and history, so directory counts and total used can drop. A limit that cannot be read is `unknown` (`null` in JSON) instead of "no quota".
 - Since v0.7.1, the `cleanup` command reads `/etc/projects` and `/etc/projid`. Before, it found nothing on a chart install; now `--dry-run=false` removes the limits and mapping lines of projects it considers orphaned. Read the dry run (the default) first and check `--path`.
 - Since v0.7.1, `metrics.prometheusRule.enabled=true` ships seven more alerts ([list](#prometheus-metrics)); check their routing.
-- After v0.7.1, do not run a `cleanup` of v0.7.1 or earlier next to a newer agent: it takes no [lock](#cleanup-command), and what it leaves when killed mid-rewrite is only handled at the agent's next start.
-- After v0.7.1, a state directory the agent cannot search (for example one with mode 0700 on NFS with `root_squash`) stops it from starting, because it may hold an [unfinished rewrite](#undoing-a-mapping-file-rewrite).
-- After v0.7.1, a removal of mapping lines is refused when the state directory has no space for the backup.
-- After v0.7.1, roll back only when no `.pending` file is left in the state directory: earlier releases ignore it ([details](#undoing-a-mapping-file-rewrite)).
-- After v0.7.1, the agent records its `--nfs-base-path`, `--nfs-server-path` and `--provisioner-name` in the state directory, and [`cleanup`](#cleanup-command) uses them. A live `cleanup` without `--path` is refused when the agent has not recorded its settings (an older agent, an empty or different `--state-dir`, Btrfs aside), and a flag that differs from the record is refused too. Scripts that pass the agent's own values need no change. After a rollback, delete `agent-settings.json` from the state directory: an older agent does not update it.
+- Since v0.7.2, a size below the data in a directory is refused (`UnsafeShrinkRejected`) only while a limit is in force for the directory ([exceptions](docs/integration-contract.md#a-directory-under-no-limit), among them data in a directory that had no limit when the agent started, at any start including this upgrade, and has had none since). Otherwise the requested limit is set and existing data stays; if the data is above the limit, writes fail (on ext4, not for root); a warning in the log and `nfs_quota_agent_usage_above_limit_total` report it, and the `UsageAboveLimit` Event if Events are enabled. After the upgrade, look for PVs that are still `failed` with `UnsafeShrinkRejected`: they can be without a limit until the data is removed or the capacity is raised.
+- Since v0.7.2, on XFS and ext4 the agent looks at a directory that carries another project's ID before it moves it to the volume's project. The PV is refused if another `Bound` PV on the directory is applied with that ID. It is also refused if the data does not fit or cannot be measured while the directory is under a limit, or in the other cases that keep the refusal.
+- Since v0.7.2, on XFS and ext4 a smaller size is approved on a quota report row only if the directory carries that row's project ID. A volume whose mapping points elsewhere can therefore be refused ([details](docs/troubleshooting.md#unsafeshrinkrejected)).
+- Since v0.7.2, of two `Bound` PVs on one directory with the same `nfs.io/project-name`, the larger size stays and the smaller PV is `failed` (XFS and ext4). Before, each sync set one size and then the other.
+- Since v0.7.2, while a `QuotaPolicy` cannot be read, the agent no longer applies to a volume a limit that the report shows for another project. Where it cannot tell whose limit it is, it applies nothing (`PolicyUnavailable`).
+- Since v0.7.2, on XFS a capacity that is not a whole number of filesystem blocks, such as `1G` or `10G`, no longer stays `failed`. `nfs.io/enforced-limit-bytes` and the audit log can show up to one block more than the request.
+- Since v0.7.2, a failed measurement during a takeover of old mapping lines is reported as `UnsafeShrinkRejected` instead of `EnforcementFailed`.
+- Since v0.7.2, the agent writes back the mapping lines of a `Bound` volume it limited when they are removed. Stop the agent before you edit `/etc/projects` or `/etc/projid` on purpose.
+- Since v0.7.2, the summary lines of `status` and `report` say "90% or more" and "100% or more" instead of `>90%` and `>100%`; update scripts that match the old text.
+- Since v0.7.2, do not run a `cleanup` of v0.7.1 or earlier next to a newer agent: it takes no [lock](#cleanup-command), and what it leaves when killed mid-rewrite is only handled at the agent's next start.
+- Since v0.7.2, a state directory the agent cannot search (for example one with mode 0700 on NFS with `root_squash`) stops it from starting, because it may hold an [unfinished rewrite](#undoing-a-mapping-file-rewrite).
+- Since v0.7.2, a removal of mapping lines is refused when the state directory has no space for the backup.
+- Since v0.7.2, roll back only when no `.pending` file is left in the state directory: earlier releases ignore it ([details](#undoing-a-mapping-file-rewrite)).
+- Since v0.7.2, the agent records its `--nfs-base-path`, `--nfs-server-path` and `--provisioner-name` in the state directory, and [`cleanup`](#cleanup-command) uses them. A live `cleanup` without `--path` is refused when the agent has not recorded its settings (an older agent, an empty or different `--state-dir`, Btrfs aside), and a flag that differs from the record is refused too. Scripts that pass the agent's own values need no change. After a rollback, delete `agent-settings.json` from the state directory: an older agent does not update it.
 - Upgrading from a release older than v0.4.0 (which ran a `Deployment`): Helm deletes the `Deployment` and creates a `DaemonSet`, one pod per node matching `nodeSelector`. It is not a rolling update.
 
 ### Uninstall
@@ -905,7 +914,7 @@ docker run -d \
   -v /etc/projid:/etc/projid \
   -v /var/lib/nfs-quota-agent:/var/lib/nfs-quota-agent \
   -v /path/to/kubeconfig:/kubeconfig:ro \
-  ghcr.io/dasomel/nfs-quota-agent:0.7.1 \
+  ghcr.io/dasomel/nfs-quota-agent:0.7.2 \
   --kubeconfig=/kubeconfig \
   --nfs-base-path=/export \
   --nfs-server-path=/data \
@@ -1341,7 +1350,7 @@ Missing scrapes/series or counter resets produce nulls, without failing the stag
 ```bash
 # Configure agent for csi-driver-nfs
 helm install nfs-quota-agent oci://ghcr.io/dasomel/charts/nfs-quota-agent \
-  --version 0.7.1 \
+  --version 0.7.2 \
   --namespace nfs-quota-agent \
   --create-namespace \
   --set config.provisionerName=nfs.csi.k8s.io
@@ -1478,7 +1487,7 @@ Enable it explicitly (off by default) and pick exactly one node to own status wr
 
 ```bash
 helm install nfs-quota-agent oci://ghcr.io/dasomel/charts/nfs-quota-agent \
-  --version 0.7.1 \
+  --version 0.7.2 \
   --namespace nfs-quota-agent \
   --create-namespace \
   --set quotaPolicy.enabled=true \
