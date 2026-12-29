@@ -2,6 +2,126 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.7.2] - 2026-12-29
+
+### Bug Fixes
+
+- **quota:** Serialise mapping-file writers with flock by @dasomel
+- **cli:** Give --nfs-server-path in the cleanup --help examples by @dasomel
+- **quota:** Lock a dedicated file instead of the projects file by @dasomel
+- **quota:** Close the gaps found in the mapping-file lock review by @dasomel
+- **quota:** Do not recover a finished mapping file rewrite by @dasomel
+- Surface mapping file errors instead of passing over them by @dasomel
+- **quota:** Keep the rewrite backup usable and restore it before writing by @dasomel
+- **quota:** Restore an unfinished rewrite by its marker, not by content by @dasomel
+- **quota:** Refuse a removal without room for its backup and tighten recovery by @dasomel
+- **quota:** Sync the state directory before an add and pass over one without fsync by @dasomel
+- **quota:** Drop the sync callback and the flag that upset gosec by @dasomel
+- **quota:** Say only what happens to the backup and the lock by @dasomel
+- **cleanup:** Do not take a discounted PV as proof of the cluster by @dasomel
+- **agent:** Say when a stale record stays, refuse non-UTF-8 values by @dasomel
+- **cleanup:** Withdraw the non-Bound discount and name the way out instead by @dasomel
+- **quota:** Call a settings record stale only when it exists by @dasomel
+- **agent:** Keep usage event state through one sample without a limit by @dasomel
+- **agent:** Quiet the history skip log and correct small report texts by @dasomel
+- **status:** Say that exceeded counts from 100%, not above it by @dasomel
+- **agent:** Measure a directory whose limit has no report row on any shrink by @dasomel
+- **agent:** Apply a limit again when its mapping line is lost by @dasomel
+- **agent:** Restore a lost mapping with the limit in force by @dasomel
+- **agent:** Write back a lost mapping line without applying a limit by @dasomel
+- **agent:** Wait for a held mapping lock once per sync, not per volume by @dasomel
+- **agent:** Write a lost line only for a directory that carries the project by @dasomel
+- **agent:** Approve a shrink only on the row of the directory's project by @dasomel
+- **agent:** Warn once per kind of mapping trouble and keep the episode by @dasomel
+- **agent:** Do not trust another project's row in a takeover by @dasomel
+- **agent:** Measure a takeover within bounds and say when a larger size is safe by @dasomel
+- **agent:** Withhold another project's limit while the policy is unknown by @dasomel
+- **agent:** Check the directory's project also where the report shows no limit by @dasomel
+- **agent:** Withhold another project's limit from a directory without an ID by @dasomel
+- **agent:** Do not leave a directory without a project unlimited under an unknown policy by @dasomel
+- **agent:** Keep the known limit for the shrink guard where another project's is dropped by @dasomel
+- **agent:** Look at the data where the start-up usage exceeds the capacity of an untagged directory by @dasomel
+- **quota:** Expect the XFS limit rounded up to filesystem blocks by @dasomel
+- **agent:** Read the XFS block size only where an apply needs it by @dasomel
+- **quota:** Stop rounding to blocks at MaxInt64 instead of wrapping by @dasomel
+- **agent:** Report an overlapping path also while the block size is unreadable by @dasomel
+- **agent:** Measure a limit the PV's entry does not hold, unless another Bound PV is on the directory by @dasomel
+- **agent:** Do not restore a remembered limit on another project's directory by @dasomel
+- **agent:** Measure a directory with another project's ID before moving it by @dasomel
+- **agent:** Keep the larger limit for PVs that share a project name by @dasomel
+- **agent:** Let a shared limit be lowered when only the smaller size stands in the way by @dasomel
+- **agent:** Measure again a directory that was refused, whatever start-up knew by @dasomel
+- **agent:** Let no known limit or new PV hide a refused measurement by @dasomel
+- **agent:** Keep a living PV's limit also where usage or a refusal is suspicious by @dasomel
+- **agent:** Let an ID given by hand overrule a walk that failed by @dasomel
+- **agent:** Set the limit where the directory has none by @dasomel
+- **quota:** Fail on a usage or btrfs limit that cannot be read by @dasomel
+- **agent:** Judge start-up data by the directory it was in by @dasomel
+
+### CI/CD
+
+- **lint:** Exclude the taint twins of G204 and G304 where those are by @dasomel
+- Bump step-security/harden-runner from 2.24.0 to 2.24.1 by @dependabot[bot]
+- Bump golangci/golangci-lint-action from 9.3.0 to 10.0.0 by @dependabot[bot]
+- Bump codecov/codecov-action from 7.1.1 to 7.2.0 by @dependabot[bot]
+- Drop the coverage upload that never succeeds by @dasomel
+- Fail the coverage summary when the tool fails by @dasomel
+
+### Documentation
+
+- Update CHANGELOG.md for v0.7.1 by @github-actions[bot]
+- Describe the mapping-file lock by @dasomel
+- Describe the lock file in the state directory by @dasomel
+- Correct what happens after a mapping-lock timeout by @dasomel
+- Describe the refused removal and the set-aside earlier backup by @dasomel
+- Correct the unlocked-write cases and add upgrade notes for the state directory by @dasomel
+- State the unsearchable parent and the limits without directory fsync by @dasomel
+- **cli:** Tell to check the cluster before clearing a PV's annotation by @dasomel
+- Say when a limit set again is not announced by @dasomel
+- Describe the unknown-policy project check by @dasomel
+- Describe what an unknown policy does to a directory without a project by @dasomel
+- Correct when an unknown policy restores a limit and when the file needs repair by @dasomel
+- Say how XFS rounds a limit by @dasomel
+- Name the unreadable block size and correct the XFS rounding comments by @dasomel
+- List the trace paths against the merged XFS rounding by @dasomel
+- Describe when a limit that is not the PV's own is measured by @dasomel
+- Tag only the directory by hand on ext4 by @dasomel
+- Say when a size is refused over the data by @dasomel
+- Say which directories keep the refusal at start-up by @dasomel
+- Complete when a volume stays without a limit by @dasomel
+- Correct the v0.7.2 upgrade notes by @dasomel
+
+### Features
+
+- **cleanup:** Use and check the settings the agent recorded by @dasomel
+
+### Miscellaneous
+
+- **agents:** Add the behavior trace for the finished rewrite fix by @dasomel
+- **agents:** Update the behavior trace for the review fixes by @dasomel
+- **agents:** Update the behavior trace for the pending marker by @dasomel
+- **agents:** Add the behavior trace for the state directory follow-ups by @dasomel
+- **agents:** Record the withdrawn D12 loosening in the trace by @dasomel
+- **agents:** Record the reproduction in the usage event edges trace by @dasomel
+- **research:** Backfill GitHub Actions evidence by @github-actions[bot]
+
+### Refactoring
+
+- **agent:** Remove usedOnDisk, which only a test used by @dasomel
+- **quota:** Return the usage with a single project's hard limit by @dasomel
+
+### Styling
+
+- **quota:** Wrap a doc comment by @dasomel
+- **agent:** Simplify the remembered-limit condition by @dasomel
+
+### Testing
+
+- **quota:** Cover the unlocked warning and the ENOSPC retry by @dasomel
+- **e2e:** Check a capacity that is not a whole number of blocks by @dasomel
+- **agent:** Expect a limit set again on XFS in the blocks the filesystem holds by @dasomel
+- **agent:** Restart the agent where a limit is lifted later by @dasomel
+
 ## [0.7.1] - 2026-12-27
 
 ### Bug Fixes
