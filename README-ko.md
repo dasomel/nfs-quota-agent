@@ -339,7 +339,7 @@ helm install nfs-quota-agent oci://ghcr.io/dasomel/charts/nfs-quota-agent \
 ```bash
 docker buildx imagetools inspect ghcr.io/dasomel/nfs-quota-agent:0.7.2     # Digest를 확인
 cosign verify \
-  --certificate-identity-regexp '^https://github.com/dasomel/nfs-quota-agent/\.github/workflows/release\.yaml@refs/tags/v0\.7\.1$' \
+  --certificate-identity-regexp '^https://github.com/dasomel/nfs-quota-agent/\.github/workflows/release\.yaml@refs/tags/v0\.7\.2$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   ghcr.io/dasomel/nfs-quota-agent@<digest>
 ```
@@ -372,8 +372,8 @@ kubectl -n nfs-quota-agent rollout status daemonset/nfs-quota-agent
 - v0.7.1부터 볼륨 안의 하위 디렉토리는 `status`, `top`, `report`, 대시보드, 메트릭, 이력에서 별도 행이 아닙니다. 디렉토리 수와 총 사용량이 줄어들 수 있습니다. 읽을 수 없는 리밋은 "쿼터 없음"이 아니라 `unknown`(JSON에서는 `null`)입니다.
 - v0.7.1부터 `cleanup` 명령은 `/etc/projects`와 `/etc/projid`를 읽습니다. 이전에는 차트 설치에서 아무것도 찾지 못했지만, 이제 `--dry-run=false`는 고아로 판단한 프로젝트의 리밋과 매핑 줄을 제거합니다. 먼저 dry run(기본값)의 출력을 읽고 `--path`를 확인하십시오.
 - v0.7.1부터 `metrics.prometheusRule.enabled=true`이면 경보 7개가 추가됩니다([목록](#prometheus-메트릭)). 라우팅을 확인하십시오.
-- v0.7.2부터는 디렉토리의 데이터보다 작은 크기를 그 디렉토리에 리밋이 적용 중일 때에만 거부합니다(`UnsafeShrinkRejected`). [예외](docs/integration-contract.md#a-directory-under-no-limit)가 있으며, 최초 설치 때 이미 있던 데이터가 그중 하나입니다. 그 밖에는 요청한 리밋을 설정하고 기존 데이터는 그대로 둡니다. 데이터가 리밋보다 많으면 쓰기가 실패하고(ext4에서 root는 예외) `UsageAboveLimit` 이벤트로 알립니다.
-- v0.7.2부터 XFS와 ext4에서는 다른 프로젝트 ID를 가진 디렉토리를 볼륨의 프로젝트로 옮기기 전에 확인합니다. 디렉토리에 리밋이 적용 중이면, 데이터가 들어가지 않거나 측정할 수 없는 경우, 또는 그 디렉토리의 다른 `Bound` PV가 그 ID로 적용된 경우에 PV를 거부합니다.
+- v0.7.2부터는 디렉토리의 데이터보다 작은 크기를 그 디렉토리에 리밋이 적용 중일 때에만 거부합니다(`UnsafeShrinkRejected`). [예외](docs/integration-contract.md#a-directory-under-no-limit)가 있으며, 에이전트가 시작할 때(이번 업그레이드를 포함한 모든 시작) 리밋이 없었고 그 뒤로도 없었던 디렉토리의 데이터가 그중 하나입니다. 그 밖에는 요청한 리밋을 설정하고 기존 데이터는 그대로 둡니다. 데이터가 리밋보다 많으면 쓰기가 실패합니다(ext4에서 root는 예외). 로그의 경고와 `nfs_quota_agent_usage_above_limit_total`로 알리며, Event를 켰다면 `UsageAboveLimit` Event도 발행합니다. 업그레이드 후에도 `UnsafeShrinkRejected`로 `failed`인 PV가 있는지 확인하십시오. 데이터를 지우거나 용량을 늘릴 때까지 리밋이 없을 수 있습니다.
+- v0.7.2부터 XFS와 ext4에서는 다른 프로젝트 ID를 가진 디렉토리를 볼륨의 프로젝트로 옮기기 전에 확인합니다. 그 디렉토리의 다른 `Bound` PV가 그 ID로 적용되어 있으면 PV를 거부합니다. 디렉토리에 리밋이 적용 중이거나 거부가 유지되는 다른 경우에는, 데이터가 들어가지 않거나 측정할 수 없을 때에도 거부합니다.
 - v0.7.2부터 XFS와 ext4에서는 디렉토리가 쿼터 리포트 행의 프로젝트 ID를 가진 경우에만 그 행을 근거로 더 작은 크기를 승인합니다. 따라서 매핑이 다른 곳을 가리키는 볼륨은 거부될 수 있습니다([자세히](docs/troubleshooting_ko.md#unsafeshrinkrejected)).
 - v0.7.2부터는 `nfs.io/project-name`이 같은 `Bound` PV 두 개가 한 디렉토리에 있으면 큰 크기를 유지하고 작은 쪽 PV는 `failed`가 됩니다(XFS와 ext4). 이전에는 동기화할 때마다 두 크기를 번갈아 설정했습니다.
 - v0.7.2부터는 `QuotaPolicy`를 읽을 수 없는 동안, 리포트에 나온 다른 프로젝트의 리밋을 볼륨에 적용하지 않습니다. 누구의 리밋인지 알 수 없으면 아무것도 적용하지 않습니다(`PolicyUnavailable`).

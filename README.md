@@ -339,7 +339,7 @@ A value is meant to be refused only if it already failed. The exception is type 
 ```bash
 docker buildx imagetools inspect ghcr.io/dasomel/nfs-quota-agent:0.7.2     # note the Digest
 cosign verify \
-  --certificate-identity-regexp '^https://github.com/dasomel/nfs-quota-agent/\.github/workflows/release\.yaml@refs/tags/v0\.7\.1$' \
+  --certificate-identity-regexp '^https://github.com/dasomel/nfs-quota-agent/\.github/workflows/release\.yaml@refs/tags/v0\.7\.2$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   ghcr.io/dasomel/nfs-quota-agent@<digest>
 ```
@@ -372,8 +372,8 @@ kubectl -n nfs-quota-agent rollout status daemonset/nfs-quota-agent
 - Since v0.7.1, the subdirectories of a volume are no longer rows of their own in `status`, `top`, `report`, the dashboard, metrics and history, so directory counts and total used can drop. A limit that cannot be read is `unknown` (`null` in JSON) instead of "no quota".
 - Since v0.7.1, the `cleanup` command reads `/etc/projects` and `/etc/projid`. Before, it found nothing on a chart install; now `--dry-run=false` removes the limits and mapping lines of projects it considers orphaned. Read the dry run (the default) first and check `--path`.
 - Since v0.7.1, `metrics.prometheusRule.enabled=true` ships seven more alerts ([list](#prometheus-metrics)); check their routing.
-- Since v0.7.2, a size below the data in a directory is refused (`UnsafeShrinkRejected`) only while a limit is in force for the directory ([exceptions](docs/integration-contract.md#a-directory-under-no-limit), among them data that was already there at the first installation). Otherwise the requested limit is set and existing data stays; if the data is above the limit, writes fail (on ext4, not for root) and the event `UsageAboveLimit` reports it.
-- Since v0.7.2, on XFS and ext4 the agent looks at a directory that carries another project's ID before it moves it to the volume's project. While the directory is under a limit, the PV is refused if the data does not fit or cannot be measured, or if another `Bound` PV on the directory is applied with that ID.
+- Since v0.7.2, a size below the data in a directory is refused (`UnsafeShrinkRejected`) only while a limit is in force for the directory ([exceptions](docs/integration-contract.md#a-directory-under-no-limit), among them data in a directory that had no limit when the agent started, at any start including this upgrade, and has had none since). Otherwise the requested limit is set and existing data stays; if the data is above the limit, writes fail (on ext4, not for root); a warning in the log and `nfs_quota_agent_usage_above_limit_total` report it, and the `UsageAboveLimit` Event if Events are enabled. After the upgrade, look for PVs that are still `failed` with `UnsafeShrinkRejected`: they can be without a limit until the data is removed or the capacity is raised.
+- Since v0.7.2, on XFS and ext4 the agent looks at a directory that carries another project's ID before it moves it to the volume's project. The PV is refused if another `Bound` PV on the directory is applied with that ID. It is also refused if the data does not fit or cannot be measured while the directory is under a limit, or in the other cases that keep the refusal.
 - Since v0.7.2, on XFS and ext4 a smaller size is approved on a quota report row only if the directory carries that row's project ID. A volume whose mapping points elsewhere can therefore be refused ([details](docs/troubleshooting.md#unsafeshrinkrejected)).
 - Since v0.7.2, of two `Bound` PVs on one directory with the same `nfs.io/project-name`, the larger size stays and the smaller PV is `failed` (XFS and ext4). Before, each sync set one size and then the other.
 - Since v0.7.2, while a `QuotaPolicy` cannot be read, the agent no longer applies to a volume a limit that the report shows for another project. Where it cannot tell whose limit it is, it applies nothing (`PolicyUnavailable`).
