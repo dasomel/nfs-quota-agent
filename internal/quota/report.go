@@ -238,35 +238,49 @@ func GetXFSProjectHardLimit(basePath string, projectID uint32) (uint64, bool, er
 // GetXFSProjectReport is GetXFSProjectHardLimit that also returns the bytes
 // the same report shows as used, 0 if it does not say.
 func GetXFSProjectReport(basePath string, projectID uint32) (hard, used uint64, found bool, err error) {
-	return getXFSProjectReport(basePath, projectID, nil)
+	_, hard, used, found, err = getXFSProjectReport(basePath, projectID, nil)
+	return hard, used, found, err
 }
 
 // GetXFSProjectHardLimitChecked is GetXFSProjectHardLimit for callers that act
 // on the project having no limit: output carrying xfs_quota's own error is a
 // *ToolError.
 func GetXFSProjectHardLimitChecked(basePath string, projectID uint32) (uint64, bool, error) {
-	hard, _, found, err := getXFSProjectReport(basePath, projectID, xfsReportError)
+	_, hard, _, found, err := getXFSProjectReport(basePath, projectID, xfsReportError)
 	return hard, found, err
 }
 
-func getXFSProjectReport(basePath string, projectID uint32, check func([]byte) error) (hard, used uint64, found bool, err error) {
-	if err := validateQuotaArg("basePath", basePath); err != nil {
-		return 0, 0, false, err
+// GetXFSProjectReportChecked is GetXFSProjectHardLimitChecked that also returns
+// the bytes used. A usage that cannot be read is an error too.
+func GetXFSProjectReportChecked(basePath string, projectID uint32) (hard, used uint64, found bool, err error) {
+	output, hard, used, found, err := getXFSProjectReport(basePath, projectID, xfsReportError)
+	if err == nil {
+		err = unreadableColumn(output, strconv.FormatUint(uint64(projectID), 10), "xfs_quota", "usage", 1)
 	}
-	idStr := strconv.FormatUint(uint64(projectID), 10)
-	cmd := fmt.Sprintf("report -p -b -n -L %s -U %s", idStr, idStr)
-	output, err := defaultRunner.Run("xfs_quota", "-x", "-c", cmd, basePath)
 	if err != nil {
 		return 0, 0, false, err
 	}
+	return hard, used, found, nil
+}
+
+func getXFSProjectReport(basePath string, projectID uint32, check func([]byte) error) (output []byte, hard, used uint64, found bool, err error) {
+	if err := validateQuotaArg("basePath", basePath); err != nil {
+		return nil, 0, 0, false, err
+	}
+	idStr := strconv.FormatUint(uint64(projectID), 10)
+	cmd := fmt.Sprintf("report -p -b -n -L %s -U %s", idStr, idStr)
+	output, err = defaultRunner.Run("xfs_quota", "-x", "-c", cmd, basePath)
+	if err != nil {
+		return nil, 0, 0, false, err
+	}
 	if check != nil {
 		if err := check(output); err != nil {
-			return 0, 0, false, err
+			return nil, 0, 0, false, err
 		}
 	}
 	hard, found, err = parseXFSProjectHardLimitOutput(output, projectID)
 	_, usage := parseXFSRows(output, nil, map[string]string{idStr: idStr}, nil)
-	return hard, usage[idStr], found, err
+	return output, hard, usage[idStr], found, err
 }
 
 // parseXFSProjectHardLimitOutput parses `xfs_quota -x -c "report -p -b -n -L <id> -U <id>"`

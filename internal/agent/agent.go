@@ -236,6 +236,11 @@ type QuotaAgent struct {
 	// measured usage instead (D6, ensureQuotaAttempt).
 	priorUsageFromDisk map[string]uint64
 
+	// unlimitedAtStart is the directories there when the agent started that
+	// had no limit then and got none since; see unlimitedSinceStartLocked.
+	// Until primed also those whose limit is not read yet. Guarded by mu.
+	unlimitedAtStart map[string]os.FileInfo
+
 	// usageRefusals holds, per localPath, the last directory measurement the
 	// shrink guard refused on, so an unchanged directory is not walked again
 	// right away (see usageMeasurement.reusable). Never used to approve.
@@ -737,6 +742,9 @@ func (a *QuotaAgent) forgetAppliedQuotaForPV(pv *v1.PersistentVolume) {
 	if localPath == "" {
 		return
 	}
+	// A directory gone by now is not the one made there later, whose inode
+	// number may be the same.
+	a.unlimitedSinceStartLocked(localPath)
 	if !shared {
 		delete(a.appliedQuotas, localPath)
 		delete(a.priorEnforcedFromDisk, localPath)
@@ -2118,9 +2126,10 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 			// move that project's files here with no look at the data.
 			// Cost: one ioctl, and a walk where the
 			// takeover needs one. A refused volume stays failed, keeping the
-			// limit it has, if any, as does a new one that inherited an ID
-			// from a tagged parent; a directory whose ID cannot be read may
-			// have none. Escape hatch: repair the projects file.
+			// limit it has, as does a new one that inherited an ID from a
+			// tagged parent with a limit (one without refuses nothing, D52);
+			// a directory whose ID cannot be read may have none. Escape
+			// hatch: repair the projects file.
 			if a.fsType != quota.FSTypeBtrfs {
 				var unlisted bool // the answer needs the PVs
 				level, why, none := a.foreignLines(pv, localPath, report.limitIDs[localPath], limit == 0 && own && entry.reapply,
@@ -2135,6 +2144,11 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 					})
 				if unlisted {
 					return false, errVolumesNotListed
+				}
+				// D52: nor is there a limit on a directory whose own ID has none.
+				own, _ := a.lookupProjectID(a.getProjectName(pv), nil)
+				if why != "" && a.noLimitToKeep(localPath, own, uint64(enforcedBytes)) {
+					none = true
 				}
 				if none {
 					limit, noneInForce = 0, true
@@ -2316,16 +2330,17 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	isShrink := currentEnforced > 0 && uint64(enforcedBytes) < currentEnforced
 	// Under an unknown policy the live report was just read: unless its limit
 	// is applied again, none is in force, whatever is known from earlier. The
-	// usage seen at start-up still has the data looked at then. Stricter than
-	// with a readable policy, which takes a known limit for one in force.
+	// usage seen at start-up still has the data looked at then.
 	nothingInForce := currentEnforced == 0 || unproven && !reassert
 	// A refusal has it looked at too: the data did not fit this directory when
 	// it was last measured, for whichever PV, and what start-up knew may be
 	// older than the data. Without it, repairing the mapping that led to the
 	// refusal would have the size applied unseen. A limit this PV's own entry
 	// holds is in force and stays as it is. An approving walk forgets the
-	// refusal. Cost: a directory no walk can finish stays refused. Escape
-	// hatch: restart the agent once the mapping is repaired.
+	// refusal. Cost: a directory under a limit that no walk can finish stays
+	// refused, as does one under none since the start (D53); any other without
+	// one needs no walk (D52). Escape hatch: restart the agent once the mapping
+	// is repaired.
 	last, refused := a.usageRefusals[localPath]
 	// The way out of D30 where no walk finishes: an administrator has checked
 	// the data and given the directory this volume's ID. Only for a walk that
@@ -2342,7 +2357,8 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	// D4 (#318, #377): a limit this PV's entry does not hold (the start-up
 	// snapshot, or an entry naming a deleted or Released PV) may outlive its
 	// mapping, and a report without a row can then never confirm it: measure
-	// the directory, like a brownfield claim. It is no proof about this PV,
+	// the directory, like a brownfield claim. Only while the directory is
+	// under a limit: without one there is nothing to walk for (D52). It is no proof about this PV,
 	// so it must not refuse for ever. Not where another Bound PV is on the
 	// directory: the limit is that volume's, and a walk that fits would put a
 	// smaller one on data it still grows. The list is the pass's or the
@@ -2432,8 +2448,9 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		// read; a row of another project is no row. Not seen: a directory
 		// swapped after this check, and a projects file rewritten between the
 		// report's read of it and this one. Cost: one ioctl per approval, and
-		// an own limit is refused until the conflict is resolved. Escape
-		// hatch: repair the projects file, or raise the capacity above both
+		// an own limit still in force is refused until the conflict is
+		// resolved (without one in force it is set, D52). Escape hatch:
+		// repair the projects file, or raise the capacity above both
 		// the limit in force and what the directory holds (du -s): an apply
 		// that grows or keeps a size tags a directory without a project
 		// without looking at its data, also after a restart (one with another
@@ -2445,12 +2462,19 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 			}
 		}
 
+		// D52: nothing to keep by a refusal.
+		if (!ok || used > uint64(enforcedBytes)) && !a.unlimitedSinceStartLocked(localPath) &&
+			!others.hasOther(localPath, pv.Name) && a.noLimitToKeep(localPath, projectID, uint64(enforcedBytes)) {
+			used, ok = 0, true
+		}
+
 		// D1 (#306): the startup snapshot alone refuses a directory that may
 		// since have been removed and created again. When the report was read
 		// and has no row for this path (no project), measure the directory now
 		// and decide on that. Only then: a failed report still refuses (#90(b)),
 		// a path with a row keeps using it, and a shrink of a limit this
-		// process applied for this PV is unchanged (D4, #318).
+		// process applied for this PV is unchanged (D4, #318) while it is in
+		// force (D52).
 		// Cost: a directory walk. Escape hatch: a failed or partial walk
 		// refuses, as before.
 		usageSource := "quota report"
@@ -2591,11 +2615,12 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	// once (a PV that left a shared project name), unless it is the ID about
 	// to be applied.
 	// Cost: one ioctl per apply, and one walk for a foreign directory, again
-	// at every attempt while the apply itself keeps failing; one that cannot
-	// be walked in time stays refused. Escape hatch: delete or
-	// re-point the other PV; for data that does not fit, raise the capacity;
-	// where no walk finishes, check the data with du -s and give the directory
-	// the ID the error names by hand.
+	// at every attempt while the apply itself keeps failing; one under a
+	// limit, or under none since the start (D53), that cannot be walked in
+	// time stays refused (any other under none is not walked, D52). Escape
+	// hatch: delete or re-point the other PV; for data that does not fit, raise
+	// the capacity; where no walk finishes, check the data with du -s and give
+	// the directory the ID the error names by hand.
 	var checkErr error // why the check could not be made
 	if !reassert && a.fsType != quota.FSTypeBtrfs {
 		tag, tagErr := quota.DirectoryProjectID(localPath)
@@ -2617,6 +2642,11 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 				if owner != "" {
 					return false, refuseShrink(refuseApply("%s: Bound PV %s on that directory is applied with that project; delete or re-point one of the two PVs",
 						moving, owner))
+				}
+				// D52: no walk, and no refusal over one, without a limit to keep.
+				if !a.unlimitedSinceStartLocked(localPath) && !others.hasOther(localPath, pv.Name) &&
+					a.noLimitToKeep(localPath, projectID, uint64(enforcedBytes)) {
+					break
 				}
 				m, needed := a.measurementOf(pv.UID, localPath, enforcedBytes, fresh)
 				switch {
@@ -2745,6 +2775,9 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 		return false, err
 	}
 	a.reportUsageAboveLimit(pv, localPath, correlationID, usedBytes, enforcedBytes)
+	// What was refused is over: a limit is in force.
+	delete(a.usageRefusals, localPath)
+	delete(a.unlimitedAtStart, localPath)
 
 	// Stored/reported as enforcedBytes, not raw sizeBytes -- see
 	// enforcedBytes' doc comment above (#90(c)): appliedQuotas backs the
@@ -3280,7 +3313,8 @@ func sameDirectory(dir os.FileInfo, path string) error {
 // D5 (#306): the check runs between entries, on the calling goroutine, so
 // nothing is left running. It cannot interrupt a system call that hangs, or
 // the listing of one very large directory, which WalkDir reads whole before
-// visiting it. Cost: a tree that cannot be walked in time stays refused.
+// visiting it. Cost: a tree under a limit that cannot be walked in time stays
+// refused.
 // Escape hatch: restart the agent, whose startup snapshot has no deadline.
 func walkUsage(ctx context.Context, path string) (uint64, error) {
 	var used uint64
@@ -3376,6 +3410,11 @@ func (a *QuotaAgent) primeAppliedQuotasFromDiskOnce() {
 	}
 
 	before := a.dirIdentities()
+	a.mu.Lock()
+	if a.unlimitedAtStart == nil && len(before) > 0 {
+		a.unlimitedAtStart = maps.Clone(before)
+	}
+	a.mu.Unlock()
 	usages, err := status.GetDirUsagesStrict(a.nfsBasePath, a.fsType, a.projectsFile, a.projidFile)
 	if err != nil {
 		n := a.primeFailures.Add(1)
@@ -3413,6 +3452,9 @@ func (a *QuotaAgent) primeAppliedQuotasFromDiskOnce() {
 		// extra subprocess cost -- GetDirUsagesStrict already returned
 		// u.Used.
 		a.priorUsageFromDisk[u.Path] = u.Used
+		if u.Quota > 0 {
+			delete(a.unlimitedAtStart, u.Path)
+		}
 	}
 	a.primed = true
 }

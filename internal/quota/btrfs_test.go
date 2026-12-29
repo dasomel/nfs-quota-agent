@@ -285,6 +285,30 @@ func TestGetBtrfsQuotaReport(t *testing.T) {
 	})
 }
 
+func TestGetBtrfsSubvolumeLimit(t *testing.T) {
+	const output = "0/256 10 10 4096 none a\n0/257 10 10 none none b\n0/258 10 10 ? none c\n"
+	r := &fakeRunner{fn: func(string, ...string) ([]byte, error) { return []byte(output), nil }}
+	withFakeRunner(t, r)
+	for name, want := range map[string]struct {
+		limit  uint64
+		listed bool
+		failed bool
+	}{"a": {4096, true, false}, "b": {0, true, false}, "c": {0, true, true}, "d": {0, false, false}} {
+		limit, listed, err := GetBtrfsSubvolumeLimit("/data", "/data/"+name)
+		if limit != want.limit || listed != want.listed || (err != nil) != want.failed {
+			t.Errorf("%s = %d, %v, %v; want %+v", name, limit, listed, err, want)
+		}
+	}
+	calls := len(r.calls)
+	if _, _, err := GetBtrfsSubvolumeLimit("/da ta", "/da ta/a"); err == nil || len(r.calls) != calls {
+		t.Errorf("unvalidated path reached btrfs: %v", err)
+	}
+	withFakeRunner(t, &fakeRunner{fn: func(string, ...string) ([]byte, error) { return nil, errors.New("exit status 1") }})
+	if _, _, err := GetBtrfsSubvolumeLimit("/data", "/data/a"); err == nil {
+		t.Error("want the btrfs error")
+	}
+}
+
 // FuzzParseBtrfsQgroupShow fuzzes the pure-parsing half of GetBtrfsQuotaReport
 // against arbitrary `btrfs qgroup show` stdout -- see #7: the same reasoning
 // already applied to validateQuotaArg's fuzz coverage (this repo's other
@@ -317,7 +341,7 @@ func FuzzParseBtrfsQgroupShow(f *testing.F) {
 		// value taken verbatim from the line -- never empty and never
 		// literally "none" (those are supposed to be filtered).
 		const basePath = "/data"
-		quotaMap, usageMap := parseBtrfsQgroupShow(output, basePath)
+		quotaMap, usageMap, _ := parseBtrfsQgroupShow(output, basePath)
 
 		for path := range usageMap {
 			if path == "" || path == "none" {

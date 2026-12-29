@@ -707,8 +707,8 @@ holds it: whole KiB, on XFS then whole blocks — the same class of mismatch
 the #10 CRITICAL rounding bug was) — not the raw requested value, and not
 some percentage margin below the old one.
 
-A refusal doesn't touch `appliedQuotas` or the filesystem at all — the
-previous quota stays in force exactly as before — and surfaces through the
+A refusal doesn't touch `appliedQuotas` or the filesystem at all — what is on
+the directory stays as it was — and surfaces through the
 same `EnforcementErr`/`FailingClaims` machinery every other enforcement
 failure uses, with `Reason: UnsafeShrinkRejected`, rather than a new status
 field.
@@ -726,21 +726,48 @@ off writes." The guard now rejects (`ok=false || used > enforcedBytes`,
 confirmed, holding the previous quota rather than risking an unverified
 decrease.
 
+**Only a limit in force is worth a refusal (D52).** The guard, the measurements
+below, the takeover of stale mappings and the check of the directory's ID under
+an unknown policy all assume that refusing keeps the old limit. Where the
+directory is under no limit (no project ID, or one whose report shows no hard
+limit; on btrfs a subvolume without one), a refusal keeps nothing and lets the
+volume grow without bound, while a limit below the data deletes nothing: writes
+stop and `UsageAboveLimit` says so. There the requested limit is set, without a
+walk. Not for a directory that was there without a limit when the agent started
+and has had none since (#90, D53): the guard and the check of a foreign ID keep
+measuring it, so that a first installation puts no small limit under a running
+workload. That goes by the directory, not by the path or the usage recorded for
+it, so it ends with the first limit set and does not pass to another directory
+at the path. A directory more than two levels below the export that no mapping
+line names is not known from the start and is judged as made later. The takeover
+does not ask: old lines of this agent show that it is no first installation.
+Nor where another `Bound` PV is on the directory, nor where the ID about
+to be applied is limited above the new size and holds more than it: the ID
+follows the PV name, so that data is in another directory, and its limit would
+go below it. A tag, limit or usage that cannot be read refuses as before. xfs_quota
+and repquota can exit 0 on errors, so a missing row means no limit only while
+the project quota state reads as enforced. The cost is that a volume given a
+directory with more data than it asks for starts full, and up to two report
+reads for an attempt that would otherwise refuse; the way out is a larger
+capacity. The sections below describe a directory under a limit.
+
 **A row approves only for the directory's own project (#371).** A report row
 is the usage of the project the projects file gives the path, which need not
 be the one the directory carries (an older file restored, or a directory
 removed and created again). So where a row would approve, on XFS and ext4, the
 agent asks the kernel for the directory's project ID, after reading the usage,
 and requires it to be the only ID the file gives that path. Otherwise the row
-counts as absent: an own limit is refused, and a limit that is not this PV's own
+counts as absent: an own limit in force is refused, and a limit that is not this PV's own
 or a brownfield claim is measured. A directory swapped after that check is not seen, and the
 ID on the directory does not show that everything below it is tagged. A
 takeover of stale mappings asks the same before it trusts a row, and otherwise
 measures the claimed directory through the same walk, without `a.mu` and with
 the same budget and refusal cache; another path of the old mapping that still
-exists without a row of its own refuses the takeover. Under an unknown policy
+exists without a row of its own refuses the takeover, unless the claimed
+directory is under no limit and that path is outside it: the lines go, and the
+path keeps its project ID and limit in the kernel. Under an unknown policy
 the report's limit is applied again, or the capacity where it shows none, only
-if the directory carries no other ID.
+if the directory carries no other ID with a limit.
 A grow or an unchanged size is applied without looking at the data of a
 directory that carries the volume's own project ID, or none.
 
@@ -750,15 +777,17 @@ ext4 that would not stop at a mapping conflict (the projects file gives the
 path only the volume's own line, or none), the agent reads the directory's ID.
 The volume's own is the one this process applied for the PV there, the one the
 projid file gives its name, or the one an apply would pick now. Any other ID
-has the directory measured, as below, and the apply is refused as
-`UnsafeShrinkRejected` if the data does not fit or cannot be measured, or if
+that has a limit, or that the directory has carried without one since the agent
+started (D53), has the directory measured, as below, and the apply is refused
+as `UnsafeShrinkRejected` if the data does not fit or cannot be measured, or if
 another `Bound` PV on the directory is applied with that ID: the one this
 process recorded for it, or after a restart its `applied` annotation with the
 ID of its project name. A `failed` PV has no such claim, so two PVs cannot keep
 each other from the directory. Such a PV also bars one that left their shared
 project name, although the ID was its own, unless it is the ID about to be
 applied. A new directory under a
-tagged one inherits that ID on XFS and gets its limit after one walk. Where
+tagged one inherits that ID on XFS and gets its limit after one walk, or without
+one where the ID has no limit. Where
 the apply does conflict, the takeover of stale mappings judges it as above.
 
 **A limit that is not the PV's own does not refuse for ever (#318, #377).** A
@@ -805,7 +834,8 @@ can finish in time stays refused until then.
 **A directory with no project is measured (#306).** The startup snapshot
 is never refreshed, so on its own it kept refusing a directory that had been
 removed and created again. When the claim is suspected brownfield and the
-report was read but has no row for the path, the agent walks the directory
+report was read but has no row for the path, and the directory is under a
+limit or is one of the exceptions of D52, the agent walks the directory
 now, without holding `a.mu`, runs the attempt again and decides on what it
 measured: at or below the enforced limit it applies, and the measured usage
 replaces the snapshot entry, so a later smaller request is still guarded;
@@ -929,7 +959,8 @@ with:
 | Directory | The file gives the path | Result |
 |---|---|---|
 | carries a project ID | that ID alone | the limit found is applied again |
-| carries a project ID | anything else | nothing is applied |
+| carries a project ID with a limit | anything else | nothing is applied |
+| carries a project ID without one (D52) | anything else | it has no limit in force: the one found is ignored |
 | carries none | no ID, or only the one an apply would use | the limit found is applied again |
 | carries none | any other ID | it has no limit in force: the one found is ignored |
 | ID cannot be read | no ID, or only the one an apply would use | the limit found is applied again |

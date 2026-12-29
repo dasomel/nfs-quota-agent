@@ -60,6 +60,36 @@ func (a *QuotaAgent) startupLimitLocked(path string) uint64 {
 	return limit.bytes
 }
 
+// unlimitedSinceStartLocked reports whether the directory now at path was
+// there when the agent started and has had no limit since.
+//
+// D53 (#90): only the data of such a directory is refused although a refusal
+// leaves it without a limit (noLimitToKeep), so that a first installation puts
+// no small limit under a running workload. The directory decides, not the path
+// or the usage recorded for it: a limit seen at start-up or set since, another
+// directory at the path, or none (seen at the deletion of its PV or at an
+// attempt), ends it. A deleted PV does not: its directory may be retained.
+// Which directories there were is noted once, before the first report read, so
+// a report that fails for a while adds none made meanwhile.
+// Cost: one FileInfo for each directory without a limit, until a restart. One
+// more than two levels down that no mapping line names is not known, and judged
+// as made later. One removed and made again unseen on the same inode number
+// counts as the old one, as does one whose limit was lifted while the agent was
+// down. Escape hatch: raise the capacity, or remove the data.
+// Caller holds mu.
+func (a *QuotaAgent) unlimitedSinceStartLocked(path string) bool {
+	dir, ok := a.unlimitedAtStart[path]
+	if !ok {
+		return false
+	}
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) || err == nil && !os.SameFile(dir, info) {
+		delete(a.unlimitedAtStart, path)
+		return false
+	}
+	return true
+}
+
 // pruneStartupLimits drops the limits of paths no listed PV names, in any
 // phase: a deletion the watch missed, or orphan clean-up by an earlier run.
 func (a *QuotaAgent) pruneStartupLimits(named map[string]struct{}) {

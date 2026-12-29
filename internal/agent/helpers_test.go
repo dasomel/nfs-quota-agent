@@ -279,6 +279,7 @@ func (s *ext4QuotaState) handleRepquota() []byte {
 	for id, bytes := range s.applied {
 		fmt.Fprintf(&sb, "#%s      --       0       0    %d       0     0     0\n", id, bytes/1024)
 	}
+	sb.WriteString("\n\n") // a finished report
 	return []byte(sb.String())
 }
 
@@ -348,6 +349,41 @@ func tagAsMapped(a *QuotaAgent) {
 	})
 }
 
+// seenAtStart is the start-up snapshot of a directory holding used bytes under
+// no limit.
+func seenAtStart(t *testing.T, a *QuotaAgent, path string, used uint64) {
+	t.Helper()
+	dir, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.priorUsageFromDisk[path] = used
+	a.unlimitedAtStart = map[string]os.FileInfo{path: dir}
+}
+
+// keptTags stands in for the kernel where a test is about a limit in force: a
+// directory keeps the project ID an apply gave it when its mapping line goes.
+func keptTags(t *testing.T, a *QuotaAgent, runner *fakeRunner) {
+	t.Helper()
+	tags := tagsOf(t, a)
+	inner := runner.fn
+	runner.fn = func(name string, args ...string) ([]byte, error) {
+		out, err := inner(name, args...)
+		path, id := "", ""
+		if name == "chattr" { // -R +P -p <id> <path>
+			id, path = args[len(args)-2], args[len(args)-1]
+		} else if name == "xfs_quota" && len(args) > 2 && strings.HasPrefix(args[2], "project -s ") {
+			fields := strings.Fields(args[2]) // project -s -p <path> <id>
+			id, path = fields[len(fields)-1], fields[len(fields)-2]
+		}
+		if n, parseErr := strconv.ParseUint(id, 10, 32); err == nil && parseErr == nil {
+			tags[path] = uint32(n)
+		}
+		return out, err
+	}
+	t.Cleanup(quota.SetProjectIDReaderForTesting(func(path string) (uint32, error) { return tags[path], nil }))
+}
+
 // writeEmptyProjectMappings gives tests that deliberately prime an otherwise
 // empty filesystem the same readable mapping files a configured agent has on
 // a real host. A missing mapping is a strict-report failure, not proof that
@@ -385,7 +421,8 @@ func newBoundPV(name, nfsPath string, capacityGi int64) *v1.PersistentVolume {
 func countReportCalls(calls []fakeCall) int {
 	n := 0
 	for _, c := range calls {
-		if c.name == "xfs_quota" && len(c.args) >= 3 && c.args[1] == "-c" && strings.HasPrefix(c.args[2], "report") {
+		// Whole reports: a read of one project by ID is not the usage read.
+		if c.name == "xfs_quota" && len(c.args) >= 3 && c.args[1] == "-c" && strings.HasPrefix(c.args[2], "report") && !strings.Contains(c.args[2], "-L ") {
 			n++
 		}
 	}

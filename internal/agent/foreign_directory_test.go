@@ -61,6 +61,14 @@ func (f *ownerFixture) statusOf(t *testing.T, name, status, reason string) {
 	}
 }
 
+// foreignTag gives pv-0's directory another project's ID, with a limit in
+// force: without one there is nothing to keep (D52).
+func (f *ownerFixture) foreignTag(t *testing.T) {
+	t.Helper()
+	f.tags[f.paths[0]] = foreignID
+	f.setLimit(t, strconv.FormatUint(uint64(foreignID), 10), 8000)
+}
+
 // foreign is each way an apply reaches a directory with another ID: the
 // projects file gives the path the own line or none, the size is not smaller.
 func foreign(t *testing.T, test func(t *testing.T, f *ownerFixture, data *uint64) (size int64)) {
@@ -78,7 +86,7 @@ func foreign(t *testing.T, test func(t *testing.T, f *ownerFixture, data *uint64
 		t.Run(name, func(t *testing.T) {
 			forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
 				size := trigger(t, f)
-				f.tags[f.paths[0]] = foreignID
+				f.foreignTag(t)
 				setCapacity(t, f.a, "pv-0", size)
 				data := uint64(0)
 				test(t, f, &data)
@@ -141,7 +149,7 @@ func TestForeignDirectoryThatFitsIsWalkedOnce(t *testing.T) {
 
 func TestForeignDirectoryThatCannotBeWalked(t *testing.T) {
 	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
-		f.tags[f.paths[0]] = foreignID
+		f.foreignTag(t)
 		f.a.usageWalk = func(context.Context, string) (uint64, error) { return 0, errors.New("input/output error") }
 		applies := f.applies()
 		setCapacity(t, f.a, "pv-0", 2_000_000)
@@ -269,7 +277,7 @@ func TestDirectoryThatInheritedAnIDGetsItsLimit(t *testing.T) {
 		f.forget(t)
 		f.write(t, f.a.projectsFile, "4242:"+f.a.nfsBasePath+"/parent\n")
 		f.write(t, f.a.projidFile, "pv_parent:4242\n")
-		f.tags[f.paths[0]] = foreignID
+		f.foreignTag(t)
 		data := uint64(0)
 		walks, _ := f.walking(&data)
 		f.applied(t, 2_000_000)
@@ -337,7 +345,7 @@ func TestForeignDirectoryNotMeasuredYet(t *testing.T) {
 				if before == "" {
 					f.change(t, "pv-0", func(pv *v1.PersistentVolume) { delete(pv.Annotations, AnnotationQuotaStatus) })
 				}
-				f.tags[f.paths[0]] = foreignID
+				f.foreignTag(t)
 				setCapacity(t, f.a, "pv-0", 2_000_000)
 				f.a.usageDeferred = map[string]uint64{"/elsewhere": 0} // queued ahead
 				applies := f.applies()

@@ -88,8 +88,28 @@ func GetBtrfsQuotaReport(basePath string) (map[string]uint64, map[string]uint64,
 		return make(map[string]uint64), make(map[string]uint64), fmt.Errorf("failed to run btrfs qgroup show: %w, output: %s", err, string(output))
 	}
 
-	quotaMap, usageMap := parseBtrfsQgroupShow(string(output), basePath)
+	quotaMap, usageMap, _ := parseBtrfsQgroupShow(string(output), basePath)
 	return quotaMap, usageMap, nil
+}
+
+// GetBtrfsSubvolumeLimit returns the limit in bytes on the subvolume at path,
+// 0 for none, for callers that act on it having none: a limit that cannot be
+// read is an error. listed is false when the report does not have the
+// subvolume.
+func GetBtrfsSubvolumeLimit(basePath, path string) (limit uint64, listed bool, err error) {
+	if err := validateQuotaArg("basePath", basePath); err != nil {
+		return 0, false, err
+	}
+	output, err := defaultRunner.Run("btrfs", "qgroup", "show", "-re", "--raw", basePath)
+	if err != nil {
+		return 0, false, fmt.Errorf("failed to run btrfs qgroup show: %w, output: %s", err, string(output))
+	}
+	limits, usage, unreadable := parseBtrfsQgroupShow(string(output), basePath)
+	if value, ok := unreadable[path]; ok {
+		return 0, true, fmt.Errorf("cannot read the limit of %s from %q", path, fmt.Sprintf("%.200s", value))
+	}
+	_, listed = usage[path]
+	return limits[path], listed, nil
 }
 
 // parseBtrfsQgroupShow parses `btrfs qgroup show -re --raw`'s stdout, given
@@ -97,10 +117,13 @@ func GetBtrfsQuotaReport(basePath string) (map[string]uint64, map[string]uint64,
 // against it). Pulled out of GetBtrfsQuotaReport as a pure function -- no
 // command execution, only string parsing -- so it can be fuzzed directly:
 // see FuzzParseBtrfsQgroupShow (#7, following the same reasoning already
-// applied to validateQuotaArg's fuzz coverage).
-func parseBtrfsQgroupShow(output, basePath string) (map[string]uint64, map[string]uint64) {
-	quotaMap := make(map[string]uint64)
-	usageMap := make(map[string]uint64)
+// applied to validateQuotaArg's fuzz coverage). unreadable is the limit column
+// of each subvolume whose limit is neither a number nor "none"; it is in
+// usageMap only.
+func parseBtrfsQgroupShow(output, basePath string) (quotaMap, usageMap map[string]uint64, unreadable map[string]string) {
+	quotaMap = make(map[string]uint64)
+	usageMap = make(map[string]uint64)
+	unreadable = make(map[string]string)
 
 	lines := strings.Split(output, "\n")
 	for _, line := range lines {
@@ -153,6 +176,7 @@ func parseBtrfsQgroupShow(output, basePath string) (map[string]uint64, map[strin
 			limit, err = strconv.ParseUint(fields[3], 10, 64)
 			if err != nil {
 				limit = 0
+				unreadable[fullPath] = fields[3]
 			}
 		}
 
@@ -162,5 +186,5 @@ func parseBtrfsQgroupShow(output, basePath string) (map[string]uint64, map[strin
 		}
 	}
 
-	return quotaMap, usageMap
+	return quotaMap, usageMap, unreadable
 }

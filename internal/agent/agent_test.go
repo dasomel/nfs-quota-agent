@@ -1480,6 +1480,8 @@ func TestEnsureQuota_RestartDoesNotBypassShrinkGuard(t *testing.T) {
 	}
 
 	ctx := context.Background()
+	writeEmptyProjectMappings(t, newAgent())
+	keptTags(t, newAgent(), runner) // the first limit stays in force
 
 	// "Process 1": establishes a real 1,048,576-byte (1MiB, a clean KB
 	// multiple so xfs's KB-flooring doesn't shift the value) quota on
@@ -2408,6 +2410,9 @@ func TestSyncAllQuotas_PresentPathStillGetsLiveUsageRead(t *testing.T) {
 	a.fsType = quota.FSTypeXFS
 	a.processAllNFS = true
 	ctx := context.Background()
+
+	writeEmptyProjectMappings(t, a)
+	keptTags(t, a, runner) // pv-shrink's limit is in force
 
 	// Seed pv-shrink's real, already-applied on-disk quota -- this is what
 	// puts its path into the usage report at all.

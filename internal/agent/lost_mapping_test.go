@@ -521,17 +521,17 @@ func TestLostMappingUntaggedDirectory(t *testing.T) {
 	}
 }
 
-// The shrink of a directory that lost its tag stays refused: the old project's
-// row would approve any size.
+// A directory that lost its tag is under no limit: the smaller one is set, on
+// the volume's ID, and its lines are written (D52).
 func TestLostMappingUntaggedDirectoryShrink(t *testing.T) {
 	f := shrinkLost(t, 0, "projects line")
 	f.tags[f.paths[0]] = 0
 	for range 3 {
 		f.sync(t)
 	}
-	f.wantFiles(t, "", f.projid)
-	f.wantStatus(t, QuotaStatusFailed, "UnsafeShrinkRejected")
-	if got := f.limitsKiB(1); got != "" {
+	f.wantFiles(t, f.projects, f.projid)
+	f.wantStatus(t, QuotaStatusApplied, "")
+	if got := f.limitsKiB(1); got != "488k" {
 		t.Fatalf("limits = %q", got)
 	}
 }

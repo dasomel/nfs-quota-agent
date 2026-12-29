@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -192,7 +193,8 @@ func recreated(t *testing.T, fsType string) (f *enforceFixture, dir string) {
 	f.runner.fn = func(name string, args ...string) ([]byte, error) {
 		out, err := previous(name, args...)
 		old := "#" + strings.TrimSpace(strings.Split(f.oldID, ":")[0])
-		if name == "repquota" {
+		// Only with -v is a project that uses nothing listed, with its limit.
+		if name == "repquota" && !slices.Contains(args, "-v") {
 			var kept []string
 			for _, line := range strings.Split(string(out), "\n") {
 				if !strings.HasPrefix(line, old+" ") {
@@ -256,6 +258,11 @@ func TestTakeover_NoUsageRow(t *testing.T) {
 		f.addPV(t, "pvc-2222", "ns/data", 1, capacity(8<<10))
 		writeFile(t, filepath.Join(f.a.nfsBasePath, "ns/data", "data"), 64<<10)
 		path := filepath.Join(f.a.nfsBasePath, "ns/data")
+		// Under another project's limit: without one nothing is measured (D52).
+		t.Cleanup(quota.SetProjectIDReaderForTesting(func(string) (uint32, error) { return 4242, nil }))
+		if _, err := f.runner.Run("xfs_quota", "-x", "-c", "limit -p bhard=100k 4242", "/"); err != nil {
+			t.Fatal(err)
+		}
 		walked := f.a.measureUsage(context.Background(), path, time.Minute)
 		walked.uid = f.pv(t, "pvc-2222").UID
 		err := f.a.retireStaleMapping(context.Background(), f.pv(t, "pvc-2222"), path, "pv_pvc_2222", id, 8<<10, false, &walked)

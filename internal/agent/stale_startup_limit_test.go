@@ -66,6 +66,7 @@ func newRestarted(t *testing.T, data int) *restarted {
 	if _, ok := a.priorEnforcedFromDisk[path]; !ok {
 		t.Fatalf("start-up snapshot holds no limit for %s", path)
 	}
+	keptTags(t, a, runner)
 	f := &restarted{a: a, client: client, state: state, path: path}
 	f.pv = f.get(t, "pv-a")
 	f.sync(t)
@@ -156,12 +157,16 @@ func TestStaleStartupEntriesDroppedByOrphanRemoval(t *testing.T) {
 	f := newRestarted(t, mib/2)
 	f.remove(t, "pv-a")
 	f.a.priorUsageMeasuredAt[f.path] = f.a.usageNow()
+	seenAtStart(t, f.a, f.path, f.a.priorUsageFromDisk[f.path])
 	if err := f.a.RemoveOrphan(ui.OrphanInfo{Path: f.path}); err != nil {
 		t.Fatalf("remove orphan: %v", err)
 	}
 	_, limit := f.a.priorEnforcedFromDisk[f.path]
 	_, usage := f.a.priorUsageFromDisk[f.path]
 	_, at := f.a.priorUsageMeasuredAt[f.path]
+	if _, unlimited := f.a.unlimitedAtStart[f.path]; unlimited {
+		t.Error("the removed directory still counts as seen at start-up")
+	}
 	if limit || usage || at {
 		t.Fatalf("kept after removal: limit=%v usage=%v measuredAt=%v", limit, usage, at)
 	}
