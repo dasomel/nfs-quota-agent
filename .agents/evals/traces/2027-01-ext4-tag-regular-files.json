@@ -1,0 +1,53 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-ext4-tag-regular-files",
+  "task": "Tag pre-existing regular files with -p in the ext4 chattr walk fallback so existing data is accounted to the project quota (issue #393).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2027-01-ext4-tag-regular-files.json",
+      "internal/quota/ext4.go",
+      "internal/quota/ext4_test.go"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "High-risk internal/quota/ext4.go walk fallback only (plus unit tests and trace). Keeps defaultRunner.Run, validateQuotaArg on every entry, and rootProjected set only when isDir && p == path. No changes to RBAC, Helm chart, project ID hashing, or other backends."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "On Ubuntu 24.04 (Linux 6.8.0-117-generic, ext4 -O project,quota -o prjquota, quota 4.06), chattr -R +P -p <id> exited 1 with Operation not supported on regular files because +P is directory-only. The WalkDir fallback only ran chattr on d.IsDir(), leaving pre-existing 30 MiB files in project 0 (repquota -P reported 4 KiB, non-root writes bypassed 20 MiB limit, shrink 50Mi->20Mi succeeded)."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Updated the WalkDir fallback to tag directories with +P -p <id> and regular files (d.Type().IsRegular()) with -p <id> only, skip symlinks and other non-regular entries, validate every path with validateQuotaArg, and log a single WARN summary if any entry is skipped or fails chattr. Added unit tests covering regular files, nested files, symlinks to files and directories, invalid names, and root failure when children succeed."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "Unit tests, vet, gofmt, independent read-only review (APPROVE, 0 blockers/majors; minor items addressed with WARN summary and added regression tests), and real ext4 kernel verification in isolated Colima k3s VM scratch393 (11/11 PASS: vol-flat 30724 KiB and vol-sub/nested 30728 KiB reported in repquota -P, outside symlink target stayed project 0, SHA-256 intact, non-root writes blocked with Disk quota exceeded, 50Mi->20Mi shrink refused with failed|UnsafeShrinkRejected, 2 UsageAboveLimit WARN logs/events/metric) all passed.",
+      "scope": "macOS arm64 unit/stub tests + isolated Colima k3s VM (Linux 6.8.0-117-generic, ext4 loop mount, quota 4.06).",
+      "evidence": [
+        "test:go-test-internal-quota-ok",
+        "review:independent-agent-approve",
+        "runtime:ext4-scratch393-11-of-11-pass"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Pre-existing regular files on ext4 volumes are now tagged with the project ID and accounted against the quota limit without following symlinks."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "Fix implemented, independently reviewed, and verified on real ext4 kernel; scratch393 VM cleaned up."
+    }
+  ]
+}
