@@ -16,9 +16,10 @@ colors:
   light:
     surface:      "#fcfcfb"   # page & chart surface
     surfaceCard:  "#ffffff"
-    border:       "#e7e6e1"   # in-container dividers only
-    borderStrong: "#999580"   # structural boundaries & form controls (3:1 vs surfaceCard)
-    track:        "#999580"   # chart/progress track fills (3:1 vs surfaceCard)
+    border:       "#e7e6e1"   # decorative card/panel outlines & in-container dividers
+    borderStrong: "#949079"   # interactive controls, tooltips & chart/progress track borders (3:1 vs surfaceCard)
+    track:        "#999580"   # donut free-arc fill (3:1 vs surfaceCard)
+    barTrack:     "#e7e6e1"   # usage/namespace/directory bar track fill (3:1 under every fill)
     inkPrimary:   "#0b0b0b"   # headlines, values
     inkSecondary: "#52514e"   # metadata, labels
     inkMuted:     "#6c6b67"   # 4.5:1 on its own 12% tint, not just on surfaceCard
@@ -27,17 +28,28 @@ colors:
   dark:
     surface:      "#1a1a19"
     surfaceCard:  "#232322"
-    border:       "#383835"   # in-container dividers only
-    borderStrong: "#6d6d67"   # structural boundaries & form controls (3:1 vs surfaceCard)
-    track:        "#6d6d67"   # chart/progress track fills (3:1 vs surfaceCard)
+    border:       "#383835"   # decorative card/panel outlines & in-container dividers
+    borderStrong: "#6d6d67"   # interactive controls, tooltips & chart/progress track borders (3:1 vs surfaceCard)
+    track:        "#6d6d67"   # donut free-arc fill (3:1 vs surfaceCard)
+    barTrack:     "#383835"   # usage/namespace/directory bar track fill (3:1 under every fill)
     inkPrimary:   "#ffffff"
     inkSecondary: "#c3c2b7"
     inkMuted:     "#999892"   # 4.5:1 on its own 12% tint, not just on surfaceCard
     accent:       "#589ae9"
     accentSoft:   "#104281"
   status:          # meaning fixed per role, value tuned per theme; always paired with icon or label
-    light: { good: "#097c09", warning: "#8f6203", serious: "#ba4415", critical: "#c63030" }
-    dark:  { good: "#0dae0d", warning: "#fab219", serious: "#ec835a", critical: "#df7a7a" }
+    light: { good: "#097c09", warning: "#8f6203", serious: "#b34213", critical: "#c63030", info: "#256bc0" }
+    dark:  { good: "#0dae0d", warning: "#fab219", serious: "#ec835a", critical: "#df7a7a", info: "#589ae9" }
+  buttons:         # shared across themes
+    accentBg: "#256bc0"
+    dangerBg: "#c63030"
+    warnBg:   "#d9a441"   # toned amber (9.3:1 with #000000)
+    neutralBg:"#64748b"
+    onSolid:  "#ffffff"
+    onWarn:   "#000000"
+  disabled:
+    light: { bg: "#e7e6e1", text: "#52514e" }
+    dark:  { bg: "#383835", text: "#c3c2b7" }
 ```
 
 ## Typography
@@ -47,10 +59,11 @@ from weight/letter-spacing, not from loading fonts.
 
 ```yaml
 typography:
-  body:     { fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif", fontSize: 14px, fontWeight: 400, lineHeight: 1.5 }
-  label:    { fontSize: 11px, fontWeight: 600, letterSpacing: 0.06em, transform: uppercase, color: inkSecondary }
-  heroValue:{ fontSize: 32px, fontWeight: 700, letterSpacing: -0.01em, color: inkPrimary }
-  cardTitle:{ fontSize: 15px, fontWeight: 600 }
+  body:     { fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif", fontSize: "0.875rem (14px)", fontWeight: 400, lineHeight: 1.5 }
+  label:    { fontSize: "0.6875rem (11px)", fontWeight: 600, letterSpacing: 0.06em, transform: uppercase, color: inkSecondary }
+  small:    { fontSize: "0.75rem (12px)" }
+  heroValue:{ fontSize: "1.75rem (28px)", fontWeight: 700, letterSpacing: -0.02em, fontVariantNumeric: tabular-nums, color: inkPrimary }
+  cardTitle:{ fontSize: "0.875rem (14px)", fontWeight: 650 }
   mono:     { fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 12.5px }  # paths, bytes
 ```
 
@@ -65,7 +78,7 @@ rounding: { sm: 6px, md: 10px, lg: 14px, pill: 999px }
 
 ```yaml
 components:
-  card:      { backgroundColor: surfaceCard, border: borderStrong, rounded: lg, padding: lg, shadow: "0 1px 2px rgb(0 0 0 / 4%)" }
+  card:      { backgroundColor: surfaceCard, border: border, rounded: lg, padding: "md lg", shadow: "0 1px 2px rgb(0 0 0 / 4%)" }
   statTile:  { extends: card, valueTypography: heroValue, labelTypography: label }
   badge:     { rounded: pill, padding: "2px 10px", typography: label }   # status badges use status colors at 12% bg (color-mix, so it follows the theme) + full-color text/icon
   tab:       { activeIndicator: "2px accent underline", inactiveColor: inkSecondary }
@@ -84,9 +97,9 @@ gets no legend; status colors only for state, with icon/label.
 
 ```yaml
 charts:
-  categorical:            # fixed order, never cycled; ≤4 series then fold to "Other"
-    light: ["#2a78d6", "#008300", "#e87ba4", "#eda100"]
-    dark:  ["#3987e5", "#008300", "#d55181", "#c98500"]
+  categorical:            # fixed order, never cycled; ≤4 series then fold to "Other" (series-5)
+    light: ["#2a78d6", "#008300", "#c2507d", "#a87200", "#8a8983"]
+    dark:  ["#3987e5", "#008300", "#d55181", "#c98500", "#8a8983"]
   sequentialBlue:         # single-series magnitude (directory/namespace bars)
     light: ["#cde2fb", "#86b6ef", "#3987e5", "#1c5cab"]
     dark:  ["#104281", "#1c5cab", "#3987e5", "#86b6ef"]
@@ -166,14 +179,14 @@ openforgeMapping:
   doing structural-boundary, in-container-divider, and chart/progress-track
   duty at once — the last of those is a data-viz surface, not a border, and
   conflating it with a subtle divider color is why usage bars and the donut's
-  free-arc were nearly invisible. `border` now covers only in-container
-  dividers (header/tabs/table-header borders, `th`/`td` rules, trends-chart
-  gridlines); `borderStrong` covers structural boundaries and form controls
-  (`.card`, `.status-card`, `.table-container`, ghost buttons, search/filter
-  inputs); `track` covers chart/progress track fills (`.usage-bar`, the donut's
-  free arc, the directory bar chart's track). This is a semantic correction
-  under ADR-0007's accessibility column, not a new identity choice — hue is
-  unchanged, only which role points at which token.
+  free-arc were nearly invisible. `border` now covers decorative card/panel
+  outlines and in-container dividers (header/tabs/table-header borders,
+  `th`/`td` rules, trends-chart gridlines); `borderStrong` covers interactive
+  controls, tooltips, and progress bar borders (ghost buttons, search/filter
+  inputs, `.usage-bar`, `.ns-bar-bg`, `.dir-bar-track`); `track` covers the
+  donut's free arc and `barTrack` covers usage/namespace/directory bar track
+  fills. This keeps WCAG 1.4.11 3:1 contrast on every interactive control and
+  data-viz mark without box-inside-box visual noise.
 
 ### Accessibility: measured, not assumed
 
