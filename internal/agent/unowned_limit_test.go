@@ -521,8 +521,8 @@ func TestRefusalIsOfTheDirectory(t *testing.T) {
 }
 
 // A volume above its limit at start-up, whose limit is gone since: under an
-// unknown policy that limit is not in force. It had one at start-up, so it is
-// no first installation, and the size is set without a walk (D52, D53).
+// unknown policy that limit is not in force, so the size is set without a walk
+// (D52, D54).
 func TestUnknownPolicyLimitGoneFromAnOverfullVolume(t *testing.T) {
 	forXFSAndExt4(t, func(t *testing.T, f *ownerFixture) {
 		f.used[f.own] = 2900 // the limit is 976
@@ -573,8 +573,7 @@ func TestBtrfsLimitOfAnotherEntry(t *testing.T) {
 	for name, living := range map[string]bool{"deleted": false, "living": true} {
 		t.Run(name, func(t *testing.T) {
 			runner := &fakeRunner{fn: func(string, ...string) ([]byte, error) { return nil, nil }}
-			withFakeRunner(t, runner)
-			a, pv, localPath := snapshotFixture(t, 0)
+			a, pv, localPath := snapshotFixture(t, runner, 0)
 			a.fsType = quota.FSTypeBtrfs
 			a.appliedQuotas[localPath] = appliedQuota{enforcedBytes: 4 * mib, pvName: "pv-old"}
 			if living {

@@ -196,13 +196,15 @@ func TestUsageAboveLimitNotReportedWhenReadBackDisagrees(t *testing.T) {
 	f.wantReports(t, 0)
 }
 
-// Data the start-up snapshot saw is still refused, with no new report.
+// A shrink-guard refusal (directory under a limit) is not reported as above
+// limit.
 func TestStartupGuardRefusalIsNotReportedAsAboveLimit(t *testing.T) {
 	f := newAboveLimit(t, quota.FSTypeXFS)
 	if err := os.WriteFile(filepath.Join(f.path, "data"), make([]byte, 2<<20), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	seenAtStart(t, f.a, f.path, 2<<20)
+	underLimits(t, f.a, f.runner, f.pv)
+	f.a.priorUsageFromDisk[f.path] = 2 << 20
 	f.a.usageWalkTimeout = time.Minute
 	inner := f.runner.fn
 	f.runner.fn = func(name string, args ...string) ([]byte, error) {

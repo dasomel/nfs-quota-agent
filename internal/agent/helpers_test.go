@@ -334,31 +334,22 @@ func newTestAgentWithDirs(client *fake.Clientset, base, stateDir string) *QuotaA
 // projects file gives it, 0 without a line. The reader stays installed until
 // the next agent or stub replaces it.
 func tagAsMapped(a *QuotaAgent) {
-	quota.SetProjectIDReaderForTesting(func(path string) (uint32, error) {
-		projects, err := quota.ReadProjectsFile(a.projectsFile)
-		if err != nil {
-			return 0, err
-		}
-		for id, mapped := range projects {
-			if mapped == path {
-				tag, err := strconv.ParseUint(id, 10, 32)
-				return uint32(tag), err
-			}
-		}
-		return 0, nil
-	})
+	quota.SetProjectIDReaderForTesting(func(path string) (uint32, error) { return mappedTag(a, path) })
 }
 
-// seenAtStart is the start-up snapshot of a directory holding used bytes under
-// no limit.
-func seenAtStart(t *testing.T, a *QuotaAgent, path string, used uint64) {
-	t.Helper()
-	dir, err := os.Lstat(path)
+// mappedTag is the project ID a's projects file gives path, 0 without a line.
+func mappedTag(a *QuotaAgent, path string) (uint32, error) {
+	projects, err := quota.ReadProjectsFile(a.projectsFile)
 	if err != nil {
-		t.Fatal(err)
+		return 0, err
 	}
-	a.priorUsageFromDisk[path] = used
-	a.unlimitedAtStart = map[string]os.FileInfo{path: dir}
+	for id, mapped := range projects {
+		if mapped == path {
+			tag, err := strconv.ParseUint(id, 10, 32)
+			return uint32(tag), err
+		}
+	}
+	return 0, nil
 }
 
 // keptTags stands in for the kernel where a test is about a limit in force: a

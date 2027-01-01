@@ -39,6 +39,7 @@ import (
 	ktesting "k8s.io/client-go/testing"
 
 	"github.com/dasomel/nfs-quota-agent/internal/audit"
+	"github.com/dasomel/nfs-quota-agent/internal/events"
 	"github.com/dasomel/nfs-quota-agent/internal/history"
 	"github.com/dasomel/nfs-quota-agent/internal/quota"
 )
@@ -1640,28 +1641,20 @@ func TestCurrentUsageBytes_UnreadableBasePathReturnsNotOK(t *testing.T) {
 	}
 }
 
-// TestEnsureQuota_BrownfieldDirectoryWithDataRejectsFirstQuota guards #90(a):
-// a directory that already holds real data but has never had a quota
-// applied gets currentEnforced == 0 (nothing in appliedQuotas or
-// priorEnforcedFromDisk), which used to skip the shrink guard entirely and
-// let a small hard limit land on it with no warning. priorUsageFromDisk --
-// populated by primeAppliedQuotasFromDiskOnce for every path, not only
-// quota>0 ones -- gives the guard a reason to suspect this case and pay for
-// a live read before deciding, and that live read fails closed (no project
-// has ever been associated with this path, so the strict quota report has
-// no entry for it) rather than silently letting the apply through.
-func TestEnsureQuota_BrownfieldDirectoryWithDataRejectsFirstQuota(t *testing.T) {
-	runner, _ := xfsHappyRunnerWithState()
+// TestEnsureQuota_BrownfieldDirectoryWithDataAppliesFirstQuota guards D54
+// (#386): a directory that already holds real data with no limit in force at
+// start-up now gets its requested limit instead of being left unbounded by a
+// refusal, and the read-back reports UsageAboveLimit.
+func TestEnsureQuota_BrownfieldDirectoryWithDataAppliesFirstQuota(t *testing.T) {
+	runner, state := xfsHappyRunnerWithState()
 	withFakeRunner(t, runner)
+	state.setUsedBytes(10_000_000)
 
 	base := t.TempDir()
 	pvcDir := filepath.Join(base, "pvc-1")
 	if err := os.MkdirAll(pvcDir, 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	// Real pre-existing data this agent has never touched -- the brownfield
-	// scenario: an existing NFS export brought under agent management, or
-	// the agent's first deployment against a server that already has data.
 	if err := os.WriteFile(filepath.Join(pvcDir, "existing-data.bin"), make([]byte, 10_000_000), 0644); err != nil {
 		t.Fatalf("seed existing data: %v", err)
 	}
@@ -1673,32 +1666,30 @@ func TestEnsureQuota_BrownfieldDirectoryWithDataRejectsFirstQuota(t *testing.T) 
 	a.SetProjidFile(filepath.Join(base, "projid"))
 	a.SetStateDir(t.TempDir())
 	a.fsType = quota.FSTypeXFS
+	recorder := events.NewFake(time.Hour)
+	a.SetEventRecorder(recorder)
 	ctx := context.Background()
 	writeEmptyProjectMappings(t, a)
 
-	// Simulate the startup snapshot Run() takes before the first sync --
-	// this is what populates priorUsageFromDisk from the real on-disk data,
-	// with no quota ever having been applied.
 	a.primeAppliedQuotasFromDiskOnce()
 
 	localPath := a.nfsPathToLocal("/exports/pvc-1")
-	err := a.ensureQuota(ctx, pv, 1_000_000)
-	if err == nil {
-		t.Fatalf("expected the first quota apply on a data-holding brownfield directory to be refused")
+	if err := a.ensureQuota(ctx, pv, 1_000_000); err != nil {
+		t.Fatalf("expected the first quota apply on an unlimited brownfield directory to succeed (D54), got %v", err)
 	}
-	if !errors.Is(err, errUnsafeShrink) {
-		t.Fatalf("expected errUnsafeShrink, got %v", err)
-	}
-	if _, exists := a.appliedQuotas[localPath]; exists {
-		t.Fatalf("appliedQuotas should have no entry for a rejected first apply")
+	if _, exists := a.appliedQuotas[localPath]; !exists {
+		t.Fatalf("appliedQuotas should record the applied limit")
 	}
 
 	updated, getErr := client.CoreV1().PersistentVolumes().Get(ctx, pv.Name, metav1.GetOptions{})
 	if getErr != nil {
 		t.Fatalf("get pv: %v", getErr)
 	}
-	if updated.Annotations[AnnotationQuotaStatus] != QuotaStatusFailed {
-		t.Fatalf("expected quota status failed, got %q", updated.Annotations[AnnotationQuotaStatus])
+	if updated.Annotations[AnnotationQuotaStatus] != QuotaStatusApplied {
+		t.Fatalf("expected quota status applied, got %q", updated.Annotations[AnnotationQuotaStatus])
+	}
+	if got := recorder.Count(pv.Name, events.UsageAboveLimit); got != 1 {
+		t.Fatalf("UsageAboveLimit events = %d, want 1", got)
 	}
 }
 
@@ -2360,6 +2351,8 @@ func TestSyncAllQuotas_ReusesOneUsageReportAcrossBrownfieldPVs(t *testing.T) {
 	a.processAllNFS = true
 	ctx := context.Background()
 	writeEmptyProjectMappings(t, a)
+	// Keep the directories under unseen limits so the guard refuses them (D54).
+	underLimits(t, a, runner, pvs...)
 
 	// Pre-prime so syncAllQuotas' own top-of-cycle retry call (#93) is a
 	// no-op and doesn't add its own report fetch to the count below.
@@ -2465,6 +2458,8 @@ func TestUsageMemoFetchErrorStillRejects(t *testing.T) {
 	a.SetStateDir(t.TempDir())
 	a.fsType = quota.FSTypeXFS
 	writeEmptyProjectMappings(t, a)
+	// Keep the directory under an unseen limit so the guard enters the memo error path (D54).
+	underLimits(t, a, runner, pv)
 
 	// The startup prime succeeds (so suspectBrownfield can fire); only
 	// this pass's own usage-report memo fetch is simulated as failed.

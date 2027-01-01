@@ -733,16 +733,10 @@ directory is under no limit (no project ID, or one whose report shows no hard
 limit; on btrfs a subvolume without one), a refusal keeps nothing and lets the
 volume grow without bound, while a limit below the data deletes nothing: writes
 stop and `UsageAboveLimit` says so. There the requested limit is set, without a
-walk. Not for a directory that was there without a limit when the agent started
-and has had none since (#90, D53): the guard and the check of a foreign ID keep
-measuring it, so that a first installation puts no small limit under a running
-workload. That goes by the directory, not by the path or the usage recorded for
-it, so it ends with the first limit set and does not pass to another directory
-at the path. A directory more than two levels below the export that no mapping
-line names is not known from the start and is judged as made later. The takeover
-does not ask: old lines of this agent show that it is no first installation.
-Nor where another `Bound` PV is on the directory, nor where the ID about
-to be applied is limited above the new size and holds more than it: the ID
+walk, also for data that was already there when the agent started (D54,
+superseding D53's start-up exception so such a volume is never left unbounded).
+The refusal stays where another `Bound` PV is on the directory, or where the ID
+about to be applied is limited above the new size and holds more than it: the ID
 follows the PV name, so that data is in another directory, and its limit would
 go below it. A tag, limit or usage that cannot be read refuses as before. xfs_quota
 and repquota can exit 0 on errors, so a missing row means no limit only while
@@ -777,8 +771,7 @@ ext4 that would not stop at a mapping conflict (the projects file gives the
 path only the volume's own line, or none), the agent reads the directory's ID.
 The volume's own is the one this process applied for the PV there, the one the
 projid file gives its name, or the one an apply would pick now. Any other ID
-that has a limit, or that the directory has carried without one since the agent
-started (D53), has the directory measured, as below, and the apply is refused
+that has a limit has the directory measured, as below, and the apply is refused
 as `UnsafeShrinkRejected` if the data does not fit or cannot be measured, or if
 another `Bound` PV on the directory is applied with that ID: the one this
 process recorded for it, or after a restart its `applied` annotation with the

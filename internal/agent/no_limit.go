@@ -17,8 +17,18 @@ import (
 // a subvolume) with a hard limit. Otherwise the requested limit is set, without
 // a walk. Reason: a refusal there leaves the volume to grow without bound,
 // while a limit below the data loses nothing: writes stop and UsageAboveLimit
-// reports it. The shrink guard and the check of a foreign ID except a directory
-// under none since the agent started (#90, D53) and one another Bound PV is on.
+// reports it.
+//
+// D54 (#386): this also covers data that was already there when the agent
+// started with no limit in force, superseding D53's start-up exception.
+// Reason: refusing a directory without a limit leaves it unbounded (GHSA-67fw-
+// 29jw-v8xh); setting the limit stops further writes without deleting data, and
+// makes the start-up snapshot's layout gaps irrelevant for enforcement. Cost: on
+// a first installation over an export in use, a workload already above its size
+// stops writing. Escape hatch: raise the capacity, or remove the data.
+//
+// The shrink guard and the check of a foreign ID still except a directory
+// another Bound PV is on.
 // Not where id is limited above the new size and holds more than it: an ID
 // follows the PV name, so that data is elsewhere. An unreadable tag, limit or
 // usage refuses as before; a missing XFS or ext4 report row is no limit only

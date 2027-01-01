@@ -229,17 +229,16 @@ type QuotaAgent struct {
 	// problem and pay for one authoritative live read (currentUsageBytes)
 	// before deciding -- the same one it already pays for on a real shrink
 	// -- rather than trusting this best-effort, possibly-stale snapshot
-	// directly. A path never seen in the startup snapshot (created after
+	// directly. Under D54 (#386), if no limit is in force and no remaining
+	// exception applies (noLimitToKeep), the requested limit is applied
+	// instead of refused; priorUsageFromDisk still triggers checks for
+	// hidden/unmapped limits, shared paths, or target IDs holding more
+	// elsewhere. A path never seen in the startup snapshot (created after
 	// startup) is simply absent here, which compares as "not exceeding"
 	// and applies as today: it has no on-disk history to be suspicious of.
 	// Once a directory measurement lets a limit through, its entry holds the
 	// measured usage instead (D6, ensureQuotaAttempt).
 	priorUsageFromDisk map[string]uint64
-
-	// unlimitedAtStart is the directories there when the agent started that
-	// had no limit then and got none since; see unlimitedSinceStartLocked.
-	// Until primed also those whose limit is not read yet. Guarded by mu.
-	unlimitedAtStart map[string]os.FileInfo
 
 	// usageRefusals holds, per localPath, the last directory measurement the
 	// shrink guard refused on, so an unchanged directory is not walked again
@@ -742,9 +741,6 @@ func (a *QuotaAgent) forgetAppliedQuotaForPV(pv *v1.PersistentVolume) {
 	if localPath == "" {
 		return
 	}
-	// A directory gone by now is not the one made there later, whose inode
-	// number may be the same.
-	a.unlimitedSinceStartLocked(localPath)
 	if !shared {
 		delete(a.appliedQuotas, localPath)
 		delete(a.priorEnforcedFromDisk, localPath)
@@ -2338,9 +2334,8 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	// refusal would have the size applied unseen. A limit this PV's own entry
 	// holds is in force and stays as it is. An approving walk forgets the
 	// refusal. Cost: a directory under a limit that no walk can finish stays
-	// refused, as does one under none since the start (D53); any other without
-	// one needs no walk (D52). Escape hatch: restart the agent once the mapping
-	// is repaired.
+	// refused; one without a limit needs no walk (D52, D54). Escape hatch:
+	// restart the agent once the mapping is repaired.
 	last, refused := a.usageRefusals[localPath]
 	// The way out of D30 where no walk finishes: an administrator has checked
 	// the data and given the directory this volume's ID. Only for a walk that
@@ -2462,8 +2457,8 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 			}
 		}
 
-		// D52: nothing to keep by a refusal.
-		if (!ok || used > uint64(enforcedBytes)) && !a.unlimitedSinceStartLocked(localPath) &&
+		// D52, D54: nothing to keep by a refusal.
+		if (!ok || used > uint64(enforcedBytes)) &&
 			!others.hasOther(localPath, pv.Name) && a.noLimitToKeep(localPath, projectID, uint64(enforcedBytes)) {
 			used, ok = 0, true
 		}
@@ -2616,9 +2611,8 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	// to be applied.
 	// Cost: one ioctl per apply, and one walk for a foreign directory, again
 	// at every attempt while the apply itself keeps failing; one under a
-	// limit, or under none since the start (D53), that cannot be walked in
-	// time stays refused (any other under none is not walked, D52). Escape
-	// hatch: delete or re-point the other PV; for data that does not fit, raise
+	// limit that cannot be walked in time stays refused (one under none is
+	// not walked, D52, D54). Escape hatch: delete or re-point the other PV; for data that does not fit, raise
 	// the capacity; where no walk finishes, check the data with du -s and give
 	// the directory the ID the error names by hand.
 	var checkErr error // why the check could not be made
@@ -2643,9 +2637,9 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 					return false, refuseShrink(refuseApply("%s: Bound PV %s on that directory is applied with that project; delete or re-point one of the two PVs",
 						moving, owner))
 				}
-				// D52: no walk, and no refusal over one, without a limit to keep.
-				if !a.unlimitedSinceStartLocked(localPath) && !others.hasOther(localPath, pv.Name) &&
-					a.noLimitToKeep(localPath, projectID, uint64(enforcedBytes)) {
+				// D52, D54: no walk, and no refusal over one, without a limit
+				// to keep.
+				if !others.hasOther(localPath, pv.Name) && a.noLimitToKeep(localPath, projectID, uint64(enforcedBytes)) {
 					break
 				}
 				m, needed := a.measurementOf(pv.UID, localPath, enforcedBytes, fresh)
@@ -2777,7 +2771,6 @@ func (a *QuotaAgent) ensureQuotaAttempt(ctx context.Context, pv *v1.PersistentVo
 	a.reportUsageAboveLimit(pv, localPath, correlationID, usedBytes, enforcedBytes)
 	// What was refused is over: a limit is in force.
 	delete(a.usageRefusals, localPath)
-	delete(a.unlimitedAtStart, localPath)
 
 	// Stored/reported as enforcedBytes, not raw sizeBytes -- see
 	// enforcedBytes' doc comment above (#90(c)): appliedQuotas backs the
@@ -3384,9 +3377,9 @@ const primeAppliedQuotasFromDiskOnceLogEvery = 10
 //
 // Unprimed stays fail-open by design, not fail-closed: while a.primed is
 // false, priorUsageFromDisk is empty, so suspectBrownfield (in
-// ensureQuotaMutated) can never fire and a data-holding directory that's
-// never had a quota applied gets one silently accepted at whatever size is
-// requested -- see ShrinkGuardPrimed's doc comment for why fail-closed
+// ensureQuotaMutated) can never fire and a data-holding directory that has
+// an unseen limit or hits another D52/D54 exception is not suspected yet --
+// see ShrinkGuardPrimed's doc comment for why fail-closed
 // would be worse here: it would turn a transient report fault into an
 // enforcement outage for every first-touch apply on an otherwise healthy,
 // greenfield node. isShrink's currentEnforced > 0 branch is unaffected
@@ -3410,11 +3403,6 @@ func (a *QuotaAgent) primeAppliedQuotasFromDiskOnce() {
 	}
 
 	before := a.dirIdentities()
-	a.mu.Lock()
-	if a.unlimitedAtStart == nil && len(before) > 0 {
-		a.unlimitedAtStart = maps.Clone(before)
-	}
-	a.mu.Unlock()
 	usages, err := status.GetDirUsagesStrict(a.nfsBasePath, a.fsType, a.projectsFile, a.projidFile)
 	if err != nil {
 		n := a.primeFailures.Add(1)
@@ -3452,9 +3440,6 @@ func (a *QuotaAgent) primeAppliedQuotasFromDiskOnce() {
 		// extra subprocess cost -- GetDirUsagesStrict already returned
 		// u.Used.
 		a.priorUsageFromDisk[u.Path] = u.Used
-		if u.Quota > 0 {
-			delete(a.unlimitedAtStart, u.Path)
-		}
 	}
 	a.primed = true
 }
