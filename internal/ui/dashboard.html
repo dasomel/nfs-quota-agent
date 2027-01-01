@@ -6,6 +6,7 @@
     <title>NFS Quota Agent - Dashboard</title>
     <style>
         :root {
+            color-scheme: light dark;
             --color-surface: #fcfcfb;
             --color-surface-card: #ffffff;
             --color-border: #e7e6e1;
@@ -30,7 +31,7 @@
             /* Solid buttons (same in both themes) and disabled controls */
             --color-btn-accent-bg: #256bc0;
             --color-btn-danger-bg: #c63030;
-            --color-btn-warn-bg: #eab308;
+            --color-btn-warn-bg: #d9a441;
             --color-btn-neutral-bg: #64748b;
             --color-on-solid: #ffffff;
             --color-on-warn: #000000;
@@ -60,12 +61,19 @@
             --rounding-lg: 14px;
             --rounding-pill: 999px;
             
-            /* Fonts */
+            /* Typography scale (rem follows user OS text scale) */
             --font-body: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
             --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+            --text-xs: 0.6875rem;   /* 11px */
+            --text-sm: 0.75rem;     /* 12px */
+            --text-md: 0.875rem;    /* 14px */
+            --text-lg: 1rem;        /* 16px */
+            --text-xl: 1.25rem;     /* 20px */
+            --text-hero: 1.75rem;   /* 28px */
         }
 
         body.dark {
+            color-scheme: dark;
             --color-surface: #1a1a19;
             --color-surface-card: #232322;
             --color-border: #383835;
@@ -117,41 +125,142 @@
         }
         header {
             display: flex;
+            flex-wrap: wrap;
             justify-content: space-between;
-            align-items: center;
-            margin-bottom: var(--spacing-lg);
+            align-items: flex-start;
+            gap: var(--spacing-md);
+            margin-bottom: var(--spacing-md);
             padding-bottom: var(--spacing-md);
             border-bottom: 1px solid var(--color-border);
         }
+        .header-brand {
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+        }
+        .header-meta {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: var(--spacing-sm);
+        }
+        .header-controls {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-end;
+            gap: 6px;
+            max-width: 100%;
+        }
+        .header-toolbar {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: flex-end;
+            gap: var(--spacing-sm);
+        }
+        .header-subrow {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: flex-end;
+            gap: var(--spacing-sm) var(--spacing-md);
+            font-size: var(--text-sm);
+            color: var(--color-ink-secondary);
+        }
+        .auto-refresh-group {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 3px 6px 3px 10px;
+            border: 1px solid var(--color-border-strong);
+            border-radius: var(--rounding-md);
+            background: var(--color-surface-card);
+            font-size: var(--text-sm);
+            color: var(--color-ink-secondary);
+        }
+        .auto-refresh-group .theme-toggle {
+            border-color: transparent;
+            padding: 2px 4px;
+            min-width: 24px;
+            min-height: 24px;
+        }
+        .auto-refresh-group .filter-select {
+            border-color: transparent;
+            background: transparent;
+            padding: 2px 4px;
+            font-size: var(--text-sm);
+        }
+        .shortcut-toggle {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-size: var(--text-sm);
+            color: var(--color-ink-secondary);
+            cursor: pointer;
+        }
+        .icon {
+            width: 16px;
+            height: 16px;
+            flex: none;
+            vertical-align: -3px;
+        }
+        .icon-sm {
+            width: 14px;
+            height: 14px;
+            flex: none;
+            vertical-align: -2px;
+        }
+        .icon-lg {
+            width: 28px;
+            height: 28px;
+            color: var(--color-ink-muted);
+        }
+        .icon-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            padding: 6px 10px;
+            min-height: 32px;
+        }
         h1 {
-            font-size: 20px;
-            font-weight: 600;
+            display: flex;
+            align-items: center;
+            gap: var(--spacing-sm);
+            font-size: var(--text-xl);
+            font-weight: 650;
             color: var(--color-ink-primary);
+            letter-spacing: -0.015em;
         }
         .version {
-            color: var(--color-ink-secondary);
-            font-size: 11px;
+            color: var(--color-ink-muted);
+            font-size: var(--text-xs);
             font-weight: 600;
             text-transform: uppercase;
             letter-spacing: 0.06em;
         }
         .refresh-info {
             color: var(--color-ink-secondary);
-            font-size: 12px;
+            font-size: var(--text-sm);
         }
         .theme-toggle, .btn-ghost {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
             background: transparent;
             border: 1px solid var(--color-border-strong);
             color: var(--color-ink-secondary);
-            padding: 8px 16px;
+            padding: 6px 12px;
             border-radius: var(--rounding-md);
             cursor: pointer;
-            font-size: 11px;
+            font-size: var(--text-xs);
             font-weight: 600;
             text-transform: uppercase;
-            letter-spacing: 0.06em;
+            letter-spacing: 0.05em;
             /* Never "all": an animated visibility would refuse focus after sign-in. */
-            transition: color 0.2s, border-color 0.2s, background-color 0.2s;
+            transition: color 0.15s, border-color 0.15s, background-color 0.15s;
         }
         .theme-toggle:hover, .btn-ghost:hover {
             border-color: var(--color-accent);
@@ -160,22 +269,30 @@
         }
         .tabs {
             display: flex;
-            gap: var(--spacing-sm);
-            margin-bottom: var(--spacing-lg);
+            gap: 2px;
+            margin-bottom: var(--spacing-md);
             border-bottom: 1px solid var(--color-border);
             padding-bottom: 0;
+            overflow-x: auto;
+            scrollbar-width: none;
         }
+        .tabs::-webkit-scrollbar { display: none; }
         .tab {
-            padding: 10px 16px;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            flex: none;
+            white-space: nowrap;
+            padding: 10px 14px;
             background: transparent;
             border: none;
             color: var(--color-ink-secondary);
             cursor: pointer;
-            font-size: 11px;
+            font-size: var(--text-xs);
             font-weight: 600;
             text-transform: uppercase;
-            letter-spacing: 0.06em;
-            transition: color 0.2s, border-color 0.2s;
+            letter-spacing: 0.05em;
+            transition: color 0.15s, border-color 0.15s;
             border-bottom: 2px solid transparent;
             margin-bottom: -1px;
         }
@@ -193,18 +310,24 @@
             display: block;
         }
         
+        .cards {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+            gap: var(--spacing-md);
+            margin-bottom: var(--spacing-lg);
+        }
         .card {
             background: var(--color-surface-card);
             border-radius: var(--rounding-lg);
-            padding: var(--spacing-lg);
-            border: 1px solid var(--color-border-strong);
+            padding: var(--spacing-md) var(--spacing-lg);
+            border: 1px solid var(--color-border);
             box-shadow: 0 1px 2px rgb(0 0 0 / 4%);
             display: flex;
             flex-direction: column;
             justify-content: space-between;
         }
         .card-title {
-            font-size: 11px;
+            font-size: var(--text-xs);
             font-weight: 600;
             color: var(--color-ink-secondary);
             margin-bottom: var(--spacing-xs);
@@ -212,10 +335,11 @@
             letter-spacing: 0.06em;
         }
         .card-value {
-            font-size: 32px;
+            font-size: var(--text-hero);
             font-weight: 700;
+            font-variant-numeric: tabular-nums;
             color: var(--color-ink-primary);
-            letter-spacing: -0.01em;
+            letter-spacing: -0.02em;
             line-height: 1.2;
         }
         .card-subtitle {
@@ -281,9 +405,10 @@
         }
         .attention {
             background: var(--color-surface-card);
-            border: 1px solid var(--color-border-strong);
+            border: 1px solid var(--color-border);
             border-radius: var(--rounding-lg);
             margin-bottom: var(--spacing-md);
+            overflow: hidden;
         }
         .attention-head {
             display: flex;
@@ -291,35 +416,43 @@
             gap: var(--spacing-sm);
             justify-content: space-between;
             align-items: center;
-            padding: var(--spacing-sm) var(--spacing-md);
+            padding: 10px var(--spacing-md);
             border-bottom: 1px solid var(--color-border);
         }
-        .attention h2 { font-size: 15px; }
-        .attention-head .btn-ghost { padding: 2px 10px; }
+        .attention h2 { font-size: var(--text-md); font-weight: 650; }
+        .attention-head .btn-ghost { padding: 3px 10px; }
         /* D20: the list has no scrollbar of its own. fitAttention() shows the rows
            that fit the first screen; the header gives the total and shows the rest. */
         .attention-list { list-style: none; }
         .attention-list li {
             display: grid;
-            grid-template-columns: minmax(0, 1fr) minmax(0, 2.2fr);
-            column-gap: var(--spacing-md);
-            padding: 2px var(--spacing-md);
+            grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+            column-gap: var(--spacing-lg);
+            row-gap: 3px;
+            padding: 10px var(--spacing-md);
             border-top: 1px solid var(--color-border);
-            font-size: 13px;
-            line-height: 1.35;
+            font-size: 0.8125rem;
+            line-height: 1.4;
             overflow-wrap: anywhere;
         }
         .attention-list li[hidden] { display: none; }
         /* 24px to click or tap without making the row taller than its text. */
         .attention-list .copy-btn { margin-block: -3px; }
-        .reason-code { overflow-wrap: normal; word-break: normal; }
+        .reason-code {
+            font-family: var(--font-mono);
+            font-size: var(--text-xs);
+            overflow-wrap: normal;
+            word-break: normal;
+        }
         .attention-list li:first-child { border-top: none; }
-        .att-line { display: flex; flex-wrap: wrap; gap: 2px var(--spacing-sm); align-items: center; min-width: 0; }
-        .att-line .truncate, .att-line .name-line { max-width: 100%; }
+        .att-line { display: flex; flex-wrap: wrap; gap: 4px var(--spacing-sm); align-items: center; min-width: 0; }
+        .att-line .truncate, .att-line .name-line { max-width: 100%; min-width: 0; }
         /* Usage and PV name stay on one line; a long name is cut, not wrapped. */
-        .att-line.att-pv { flex-wrap: nowrap; white-space: nowrap; }
+        .att-line.att-pv { flex-wrap: nowrap; white-space: nowrap; min-width: 0; overflow: hidden; }
+        .att-line.att-pv > span:first-child { flex: none; font-variant-numeric: tabular-nums; }
+        .att-line.att-pv .name-line { flex: 1 1 auto; min-width: 0; }
         .attention-note, .attention-empty { padding: var(--spacing-sm) var(--spacing-md); color: var(--color-ink-secondary); }
-        .secondary { color: var(--color-ink-secondary); font-size: 12px; }
+        .secondary { color: var(--color-ink-secondary); font-size: var(--text-sm); }
         .span-text { white-space: nowrap; }
         .truncate {
             display: inline-block;
@@ -329,29 +462,121 @@
             white-space: nowrap;
             vertical-align: bottom;
         }
-        .name-line { display: flex; align-items: center; gap: var(--spacing-xs); min-width: 0; }
+        .name-line { display: flex; align-items: center; gap: 2px; min-width: 0; }
         .name-line .truncate { flex: 0 1 auto; min-width: 0; }
         .copy-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
             flex: none;
             background: transparent;
-            border: 1px solid var(--color-border-strong);
+            border: 1px solid transparent;
             border-radius: var(--rounding-sm);
-            color: var(--color-ink-secondary);
-            font-size: 11px;
-            padding: 0 6px;
+            color: var(--color-ink-muted);
+            font-size: var(--text-xs);
+            padding: 0 4px;
             cursor: pointer;
+            transition: color 0.15s, border-color 0.15s, background-color 0.15s;
         }
-        #quotaTableEl { table-layout: fixed; min-width: 940px; }
+        .copy-btn:hover, .copy-btn:focus-visible {
+            color: var(--color-accent);
+            border-color: var(--color-border-strong);
+            background: var(--color-row-hover);
+        }
+        .copy-btn.is-copied {
+            color: var(--color-status-good);
+        }
+        .num {
+            text-align: right;
+            font-variant-numeric: tabular-nums;
+            white-space: nowrap;
+        }
+        .over-limit {
+            color: var(--color-status-critical);
+            font-weight: 600;
+        }
+        .row-toggle-slot {
+            display: inline-block;
+            width: 20px;
+            flex: none;
+        }
+        .status-cell {
+            display: inline-flex;
+            align-items: center;
+            gap: 2px;
+        }
+        #quotaTableEl { table-layout: fixed; min-width: 980px; }
         #quotaTableEl th, #quotaTableEl td { padding-left: 10px; padding-right: 10px; overflow-wrap: anywhere; }
-        #quotaTableEl td { padding-top: 10px; padding-bottom: 10px; }
+        #quotaTableEl td { padding-top: 10px; padding-bottom: 10px; vertical-align: middle; }
         /* Labels and numbers break only between words, never inside one. */
-        #quotaTableEl th { padding-left: 6px; padding-right: 6px; letter-spacing: 0.02em; overflow-wrap: normal; }
-        #quotaTableEl td:nth-child(n+5) { padding-left: 6px; padding-right: 6px; overflow-wrap: normal; }
+        #quotaTableEl th { padding-left: 8px; padding-right: 8px; letter-spacing: 0.03em; overflow-wrap: normal; white-space: nowrap; }
+        #quotaTableEl td:nth-child(n+5) { padding-left: 8px; padding-right: 8px; overflow-wrap: normal; }
+        .usage-cell {
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            gap: 8px;
+            white-space: nowrap;
+            font-variant-numeric: tabular-nums;
+        }
+        .usage-cell .usage-bar { flex: 0 0 76px; width: 76px; }
+        .usage-cell > span { min-width: 44px; text-align: right; }
         #chartsPanel > summary {
             cursor: pointer;
-            font-size: 15px;
+            font-size: var(--text-md);
             font-weight: 600;
             margin-bottom: var(--spacing-md);
+            padding: 4px 0;
+        }
+        .charts-grid {
+            display: grid;
+            grid-template-columns: minmax(260px, 1fr) minmax(0, 2fr);
+            gap: var(--spacing-lg);
+            margin-bottom: var(--spacing-lg);
+        }
+        .charts-grid > .card {
+            margin-bottom: 0;
+        }
+        .chart-note {
+            font-size: var(--text-xs);
+            color: var(--color-ink-muted);
+            margin-top: var(--spacing-sm);
+            text-align: center;
+        }
+        .trends-legend {
+            display: flex;
+            flex-wrap: wrap;
+            gap: var(--spacing-xs) var(--spacing-md);
+            margin-bottom: var(--spacing-sm);
+            font-size: var(--text-sm);
+        }
+        .trends-legend-item {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            color: var(--color-ink-primary);
+            font-weight: 500;
+        }
+        .trends-legend-swatch {
+            width: 10px;
+            height: 10px;
+            border-radius: 3px;
+            flex: none;
+        }
+        .chart-tooltip {
+            position: fixed;
+            background: var(--color-surface-card);
+            border: 1px solid var(--color-border-strong);
+            padding: 10px 12px;
+            border-radius: var(--rounding-md);
+            font-size: var(--text-sm);
+            font-family: var(--font-mono);
+            color: var(--color-ink-primary);
+            box-shadow: 0 6px 18px rgb(0 0 0 / 16%);
+            pointer-events: none;
+            display: none;
+            z-index: 600;
+            max-width: min(320px, calc(100vw - 24px));
         }
         .ns-bar-bg {
             height: 10px;
@@ -367,41 +592,52 @@
             z-index: 500;
             background: var(--color-surface-card);
             border: 1px solid var(--color-border-strong);
+            box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
             border-radius: var(--rounding-md);
             padding: var(--spacing-md);
-            font-size: 13px;
+            font-size: 0.8125rem;
         }
         kbd { font-family: var(--font-mono); font-weight: 700; margin-right: var(--spacing-sm); }
         
         .table-container {
             background: var(--color-surface-card);
             border-radius: var(--rounding-lg);
-            border: 1px solid var(--color-border-strong);
+            border: 1px solid var(--color-border);
             overflow-x: auto;
             box-shadow: 0 1px 2px rgb(0 0 0 / 4%);
             margin-bottom: var(--spacing-lg);
         }
         .table-header {
             display: flex;
+            flex-wrap: wrap;
+            gap: var(--spacing-sm) var(--spacing-md);
             justify-content: space-between;
             align-items: center;
-            padding: var(--spacing-md) var(--spacing-lg);
+            padding: 14px var(--spacing-lg);
             border-bottom: 1px solid var(--color-border);
         }
+        .table-header-actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: var(--spacing-sm);
+            align-items: center;
+            min-width: 0;
+        }
         .table-title {
-            font-size: 15px;
-            font-weight: 600;
+            font-size: var(--text-md);
+            font-weight: 650;
             color: var(--color-ink-primary);
         }
         .search-input {
             background: var(--color-surface);
             border: 1px solid var(--color-border-strong);
             border-radius: var(--rounding-md);
-            padding: 8px 16px;
+            padding: 7px 12px;
             color: var(--color-ink-primary);
-            font-size: 14px;
-            width: 250px;
-            transition: border-color 0.2s;
+            font-size: var(--text-md);
+            width: 240px;
+            max-width: 100%;
+            transition: border-color 0.15s;
         }
         .search-input:focus {
             border-color: var(--color-accent);
@@ -412,20 +648,22 @@
         }
         th {
             text-align: left;
-            padding: 12px 24px;
+            padding: 10px 16px;
             background: transparent;
             color: var(--color-ink-secondary);
             font-weight: 600;
-            font-size: 11px;
+            font-size: var(--text-xs);
             text-transform: uppercase;
-            letter-spacing: 0.06em;
+            letter-spacing: 0.05em;
             border-bottom: 1px solid var(--color-border);
+            white-space: nowrap;
         }
         td {
-            padding: 16px 24px;
+            padding: 12px 16px;
             border-top: 1px solid var(--color-border);
-            font-size: 14px;
+            font-size: var(--text-md);
             color: var(--color-ink-primary);
+            vertical-align: middle;
         }
         tr:hover {
             background: var(--color-row-hover);
@@ -463,6 +701,7 @@
             letter-spacing: 0.06em;
             white-space: nowrap;
         }
+        .badge .icon-sm { margin-right: 4px; }
         /* D26: badge tints are mixed with the card colour, not transparent, so a
            hovered row behind a badge does not lower its text contrast. */
         .badge.ok { background: color-mix(in srgb, var(--color-status-good) 12%, var(--color-surface-card)); color: var(--color-status-good); }
@@ -497,12 +736,13 @@
         .sortable {
             cursor: pointer;
             user-select: none;
+            white-space: nowrap;
         }
         .sort-icon {
-            opacity: 0.3;
             margin-left: 4px;
+            color: var(--color-ink-muted);
         }
-        .sortable.asc .sort-icon, .sortable.desc .sort-icon { opacity: 1; }
+        .sortable.asc .sort-icon, .sortable.desc .sort-icon { color: var(--color-ink-primary); }
         
         .loading {
             text-align: center;
@@ -531,7 +771,18 @@
         .source-error span { min-width: 0; }
         .source-error button { flex-shrink: 0; white-space: nowrap; }
         #lastUpdate { white-space: nowrap; }
-        .loading-line { width: 280px; max-width: 100%; height: 2.8em; line-height: 1.4; overflow: hidden; font-size: 0.75rem; }
+        .loading-line { width: 280px; max-width: 100%; height: 2.8em; line-height: 1.4; overflow: hidden; font-size: var(--text-sm); color: var(--color-ink-secondary); }
+        #quotaTableEl th:nth-child(n+5), #quotaTableEl td:nth-child(n+5) { text-align: right; font-variant-numeric: tabular-nums; }
+        #quotaTableEl th:nth-child(5), #quotaTableEl td:nth-child(5),
+        #quotaTableEl th:nth-child(6), #quotaTableEl td:nth-child(6),
+        #quotaTableEl th:nth-child(7), #quotaTableEl td:nth-child(7) { white-space: nowrap; }
+        #orphanTableEl th:nth-child(4), #orphanTableEl td:nth-child(4) { text-align: right; font-variant-numeric: tabular-nums; }
+        #trendTableEl th:nth-child(n+2):nth-child(-n+6), #trendTableEl td:nth-child(n+2):nth-child(-n+6) { text-align: right; font-variant-numeric: tabular-nums; }
+        #quotaPolicyTableEl th:nth-child(n+2):nth-child(-n+5), #quotaPolicyTableEl td:nth-child(n+2):nth-child(-n+5),
+        #quotaPolicyTableEl th:nth-child(n+7):nth-child(-n+9), #quotaPolicyTableEl td:nth-child(n+7):nth-child(-n+9) { text-align: right; font-variant-numeric: tabular-nums; }
+        #auditTableEl th:nth-child(6), #auditTableEl td:nth-child(6) { text-align: right; font-variant-numeric: tabular-nums; }
+        .dir-bar-size { font-size: var(--text-xs); font-weight: 600; font-family: var(--font-mono); color: var(--color-ink-secondary); text-align: right; font-variant-numeric: tabular-nums; }
+        .empty-state-icon { display: flex; justify-content: center; margin-bottom: var(--spacing-md); color: var(--color-ink-muted); }
 
         .error {
             background: color-mix(in srgb, var(--color-status-critical) 10%, transparent);
@@ -603,7 +854,7 @@
             min-width: 24px;
             min-height: 24px;
         }
-        input[type="checkbox"] { width: 24px; height: 24px; flex: none; }
+        input[type="checkbox"] { width: 24px; height: 24px; flex: none; accent-color: var(--color-accent); }
         ::placeholder { color: var(--color-ink-muted); opacity: 1; }
         .sr-only {
             position: absolute;
@@ -619,7 +870,7 @@
         .table-container { position: relative; }
         h2.table-title { line-height: 1.5; }
         h2.card-title { line-height: 1.5; }
-        .btn-solid { border: none; border-radius: var(--rounding-md); cursor: pointer; font-size: 0.875rem; padding: 6px 12px; }
+        .btn-solid { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: none; border-radius: var(--rounding-md); cursor: pointer; font-size: 0.875rem; padding: 7px 14px; }
         .btn-caps { font-size: 0.875rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; }
         .row-toggle { flex: none; background: transparent; border: none; padding: 0; margin-right: 4px; cursor: pointer; }
         .btn-accent { background: var(--color-btn-accent-bg); color: var(--color-on-solid); }
@@ -786,21 +1037,29 @@
             cursor: not-allowed;
         }
 
+        @media (max-width: 900px) {
+            .charts-grid { grid-template-columns: minmax(0, 1fr); }
+        }
         @media (max-width: 768px) {
-            header, header > div, .tabs { flex-wrap: wrap; }
+            header { flex-direction: column; align-items: stretch; }
+            .header-controls, .header-toolbar, .header-subrow { align-items: flex-start; justify-content: flex-start; }
+            #haStandbyBadge { margin-left: 0; white-space: normal; max-width: 100%; }
             .container { padding: var(--spacing-md); }
             .attention-list li { grid-template-columns: minmax(0, 1fr); }
             /* Narrow screens: chips and the list come before the disk summary. */
             #tab-quotas.active { display: flex; flex-direction: column; }
             #tab-quotas > .disk-line { order: 1; }
             #tab-quotas > .table-container, #tab-quotas > #pager-quota, #tab-quotas > #chartsPanel { order: 2; min-width: 0; }
-            .search-input {
-                width: 100%;
-                margin-top: 12px;
-            }
             .table-header {
                 flex-direction: column;
-                align-items: flex-start;
+                align-items: stretch;
+            }
+            .table-header-actions {
+                width: 100%;
+            }
+            .search-input {
+                width: 100%;
+                margin-top: 4px;
             }
         }
         @media (max-width: 480px) {
@@ -822,33 +1081,39 @@
     </style>
 </head>
 <body>
+<!-- Runs synchronously before paint to prevent dark-mode FOUC; explicit type keeps the main script block identifiable by tests. -->
+<script type="text/javascript">try{const s=localStorage.getItem('theme');if(s==='dark'||(!s&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)){document.body.classList.add('dark');document.documentElement.style.colorScheme='dark';}else if(s==='light'){document.documentElement.style.colorScheme='light';}}catch(_){}</script>
     <div class="container">
         <a class="skip-link" href="#main" onclick="skipToMain(event)" data-i18n="skipLink">Skip to main content</a>
         <header>
-            <div>
-                <h1 id="main-title"><span aria-hidden="true">📊 </span><span data-i18n="title">NFS Quota Dashboard</span></h1>
-                <span class="version" data-i18n="version">nfs-quota-agent</span>
-                <span id="haStandbyBadge" class="badge warning" style="display:none; margin-left: 8px;"><span aria-hidden="true">⏸️ </span><span data-i18n="haStandbyBadge">HA Standby — quota mutations refused</span></span>
+            <div class="header-brand">
+                <h1 id="main-title"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="12" width="4" height="9" rx="1"/><rect x="10" y="7" width="4" height="14" rx="1"/><rect x="17" y="3" width="4" height="18" rx="1"/></svg><span data-i18n="title">NFS Quota Dashboard</span></h1>
+                <div class="header-meta">
+                    <span class="version" data-i18n="version">nfs-quota-agent</span>
+                    <span id="haStandbyBadge" class="badge warning" style="display:none;"><svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg><span data-i18n="haStandbyBadge">HA Standby — quota mutations refused</span></span>
+                </div>
             </div>
-            <div style="display: flex; align-items: center; gap: 16px;">
-                <button id="langToggleBtn" class="theme-toggle" onclick="toggleLanguage()" title="KO: switch to Korean" data-i18n-title="langSwitch" aria-label="KO: switch to Korean" data-i18n-aria="langSwitch">🇰🇷 KO</button>
-                <button id="refreshBtn" class="theme-toggle" onclick="refreshData()" title="Refresh now" data-i18n-title="refreshNow" aria-label="Refresh now" data-i18n-aria="refreshNow">🔄</button>
-                <button id="themeToggleBtn" class="theme-toggle" onclick="toggleTheme()" title="Switch to dark theme" aria-label="Switch to dark theme" data-i18n-aria="themeDark">🌙</button>
-                <button id="shortcutBtn" class="theme-toggle" onclick="toggleShortcutHelp()" title="Keyboard shortcuts" data-i18n-title="shortcutName" aria-label="Keyboard shortcuts" data-i18n-aria="shortcutName" aria-expanded="false" aria-controls="shortcutHelp">?</button>
-                <div class="refresh-info">
-                    <span data-i18n="lastUpdated">Last updated</span>: <span id="lastUpdate">-</span>
-                    <div id="loadingLine" class="loading-line" role="status"></div>
-                    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px;">
-                        <span data-i18n="autoRefresh">Auto-refresh</span>:
-                        <button id="autoRefreshToggleBtn" class="theme-toggle" style="padding: 2px 6px; font-size: 0.75rem;" onclick="toggleAutoRefresh()" title="Pause auto-refresh" aria-label="Pause auto-refresh" data-i18n-aria="autoPause">⏸️</button>
-                        <select id="autoRefreshIntervalSelect" aria-label="Auto-refresh interval" data-i18n-aria="intervalLabel" class="filter-select" style="padding: 2px 4px; font-size: 0.75rem; border-radius: 4px;" onchange="changeAutoRefreshInterval()">
+            <div class="header-controls">
+                <div class="header-toolbar">
+                    <span class="refresh-info"><span data-i18n="lastUpdated">Last updated</span>: <span id="lastUpdate">-</span></span>
+                    <span class="auto-refresh-group">
+                        <span data-i18n="autoRefresh">Auto-refresh</span>
+                        <button id="autoRefreshToggleBtn" class="theme-toggle" onclick="toggleAutoRefresh()" title="Pause auto-refresh" aria-label="Pause auto-refresh" data-i18n-aria="autoPause"><svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></button>
+                        <select id="autoRefreshIntervalSelect" aria-label="Auto-refresh interval" data-i18n-aria="intervalLabel" class="filter-select" onchange="changeAutoRefreshInterval()">
                             <option value="5">5s</option>
                             <option value="10" selected>10s</option>
                             <option value="30">30s</option>
                             <option value="60">60s</option>
                         </select>
-                        <label style="display: flex; align-items: center; gap: 4px;"><input type="checkbox" id="singleKeysToggle" checked onchange="setShortcutKeys(this.checked)"><span data-i18n="singleKeys">Single-key shortcuts</span></label>
-                    </div>
+                    </span>
+                    <button id="refreshBtn" class="theme-toggle icon-btn" onclick="refreshData()" title="Refresh now" data-i18n-title="refreshNow" aria-label="Refresh now" data-i18n-aria="refreshNow"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button>
+                    <button id="langToggleBtn" class="theme-toggle icon-btn" onclick="toggleLanguage()" title="KO: switch to Korean" data-i18n-title="langSwitch" aria-label="KO: switch to Korean" data-i18n-aria="langSwitch">KO</button>
+                    <button id="themeToggleBtn" class="theme-toggle icon-btn" onclick="toggleTheme()" title="Switch to dark theme" aria-label="Switch to dark theme" data-i18n-aria="themeDark"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg></button>
+                    <button id="shortcutBtn" class="theme-toggle icon-btn" onclick="toggleShortcutHelp()" title="Keyboard shortcuts" data-i18n-title="shortcutName" aria-label="Keyboard shortcuts" data-i18n-aria="shortcutName" aria-expanded="false" aria-controls="shortcutHelp">?</button>
+                </div>
+                <div class="header-subrow">
+                    <div id="loadingLine" class="loading-line" role="status"></div>
+                    <label class="shortcut-toggle"><input type="checkbox" id="singleKeysToggle" checked onchange="setShortcutKeys(this.checked)"><span data-i18n="singleKeys">Single-key shortcuts</span></label>
                 </div>
             </div>
             <div id="shortcutHelp" class="shortcut-help" style="display: none;">
@@ -865,12 +1130,12 @@
 
         <nav aria-label="Dashboard views" data-i18n-aria="navLabel">
             <div class="tabs" role="tablist" aria-label="Dashboard views" data-i18n-aria="navLabel">
-                <button type="button" class="tab active" role="tab" aria-selected="true" aria-controls="tab-quotas" tabindex="0" onclick="switchTab('quotas')" id="tab-btn-quotas"><span aria-hidden="true">📊 </span><span data-i18n="tabQuotas">Quotas</span></button>
-                <button type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-orphans" tabindex="-1" onclick="switchTab('orphans')" id="tab-btn-orphans" style="display:none;"><span aria-hidden="true">🗑️ </span><span data-i18n="tabOrphans">Orphans</span></button>
-                <button type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-trends" tabindex="-1" onclick="switchTab('trends')" id="tab-btn-trends" style="display:none;"><span aria-hidden="true">📈 </span><span data-i18n="tabTrends">Trends</span></button>
-                <button type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-policies" tabindex="-1" onclick="switchTab('policies')" id="tab-btn-policies" style="display:none;"><span aria-hidden="true">📋 </span><span data-i18n="tabPolicies">Policies</span></button>
-                <button type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-quotapolicies" tabindex="-1" onclick="switchTab('quotapolicies')" id="tab-btn-quotapolicies" style="display:none;"><span aria-hidden="true">📐 </span><span data-i18n="tabQuotaPolicies">Quota Policies</span></button>
-                <button type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-audit" tabindex="-1" onclick="switchTab('audit')" id="tab-btn-audit"><span aria-hidden="true">📋 </span><span data-i18n="tabAudit">Audit Logs</span></button>
+                <button type="button" class="tab active" role="tab" aria-selected="true" aria-controls="tab-quotas" tabindex="0" onclick="switchTab('quotas')" id="tab-btn-quotas"><svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="12" width="4" height="9" rx="1"/><rect x="10" y="7" width="4" height="14" rx="1"/><rect x="17" y="3" width="4" height="18" rx="1"/></svg><span data-i18n="tabQuotas">Quotas</span></button>
+                <button type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-orphans" tabindex="-1" onclick="switchTab('orphans')" id="tab-btn-orphans" style="display:none;"><svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg><span data-i18n="tabOrphans">Orphans</span></button>
+                <button type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-trends" tabindex="-1" onclick="switchTab('trends')" id="tab-btn-trends" style="display:none;"><svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 17 9 11 13 15 21 7"/><polyline points="15 7 21 7 21 13"/></svg><span data-i18n="tabTrends">Trends</span></button>
+                <button type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-policies" tabindex="-1" onclick="switchTab('policies')" id="tab-btn-policies" style="display:none;"><svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span data-i18n="tabPolicies">Policies</span></button>
+                <button type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-quotapolicies" tabindex="-1" onclick="switchTab('quotapolicies')" id="tab-btn-quotapolicies" style="display:none;"><svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18"/><path d="M5 7h14"/><path d="M5 7l-2 7h4l-2-7z"/><path d="M19 7l-2 7h4l-2-7z"/></svg><span data-i18n="tabQuotaPolicies">Quota Policies</span></button>
+                <button type="button" class="tab" role="tab" aria-selected="false" aria-controls="tab-audit" tabindex="-1" onclick="switchTab('audit')" id="tab-btn-audit"><svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg><span data-i18n="tabAudit">Audit Logs</span></button>
             </div>
         </nav>
 
@@ -950,9 +1215,9 @@
         <div class="table-container files-scroll">
             <div class="table-header">
                 <h2 class="table-title" id="quotasTitle" tabindex="-1" data-i18n="tableTitleQuotas">Directory Quotas</h2>
-                <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+                <div class="table-header-actions">
                     <span class="secondary" id="exportNote" data-i18n="exportNote">CSV has every volume, whatever the page or filter.</span>
-                    <button onclick="exportQuotasCSV()" aria-describedby="exportNote" class="theme-toggle" style="font-size: 0.875rem; padding: 6px 12px;"><span aria-hidden="true">📥 </span><span data-i18n="btnExportCSV">Export CSV</span></button>
+                    <button onclick="exportQuotasCSV()" aria-describedby="exportNote" class="theme-toggle" style="font-size: 0.875rem; padding: 6px 12px;"><svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span data-i18n="btnExportCSV">Export CSV</span></button>
                     <input type="text" class="search-input" id="searchInput" placeholder="Search directories..." data-i18n-placeholder="searchPlaceholder" aria-label="Search volumes" data-i18n-aria="searchLabel">
                 </div>
             </div>
@@ -960,14 +1225,14 @@
             <table id="quotaTableEl">
                 <thead>
                     <tr>
-                        <th class="sortable" style="width:16%" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('status')" data-i18n="thStatus">Status <span class="sort-icon" aria-hidden="true">↕</span></th>
-                        <th class="sortable" style="width:17%" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('directory')" data-i18n="thDirectory">Directory <span class="sort-icon" aria-hidden="true">↕</span></th>
+                        <th class="sortable" style="width:15%" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('status')" data-i18n="thStatus">Status <span class="sort-icon" aria-hidden="true">↕</span></th>
+                        <th class="sortable" style="width:16%" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('directory')" data-i18n="thDirectory">Directory <span class="sort-icon" aria-hidden="true">↕</span></th>
                         <th class="sortable" style="width:14%" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('pvcName')" data-i18n="thPVC">PVC <span class="sort-icon" aria-hidden="true">↕</span></th>
-                        <th class="sortable" style="width:15%" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('pvName')" data-i18n="thPV">PV <span class="sort-icon" aria-hidden="true">↕</span></th>
+                        <th class="sortable" style="width:14%" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('pvName')" data-i18n="thPV">PV <span class="sort-icon" aria-hidden="true">↕</span></th>
                         <th class="sortable" style="width:8%" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('used')" data-i18n="thUsed">Used <span class="sort-icon" aria-hidden="true">↕</span></th>
                         <th class="sortable" style="width:8%" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('quota')" data-i18n="thQuota">Quota <span class="sort-icon" aria-hidden="true">↕</span></th>
                         <th class="sortable" style="width:10%" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('remaining')" data-i18n="Remaining">Remaining <span class="sort-icon" aria-hidden="true">↕</span></th>
-                        <th class="sortable" style="width:12%" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('usedPct')" data-i18n="thUsage">Usage <span class="sort-icon" aria-hidden="true">↕</span></th>
+                        <th class="sortable" style="width:15%" tabindex="0" scope="col" aria-sort="none" onclick="sortTable('usedPct')" data-i18n="thUsage">Usage <span class="sort-icon" aria-hidden="true">↕</span></th>
                     </tr>
                 </thead>
                 <tbody id="quotaTable">
@@ -979,27 +1244,30 @@
 
         <details id="chartsPanel">
             <summary data-i18n="chartsTitle">Charts</summary>
-            <div class="card" style="align-items: center; margin-bottom: var(--spacing-lg);">
-                <h2 class="card-title" style="align-self: flex-start;" data-i18n="donutChartTitle">Disk Usage Overview</h2>
-                <div id="donut-chart-wrapper" style="width: 100%; height: 160px; position: relative; display: flex; align-items: center; justify-content: center; margin-top: 10px;">
-                    <!-- Inline SVG Donut Chart -->
+            <div class="charts-grid">
+                <div class="card" style="align-items: center;">
+                    <h2 class="card-title" style="align-self: flex-start;" data-i18n="donutChartTitle">Disk Usage Overview</h2>
+                    <div id="donut-chart-wrapper" tabindex="0" style="width: 100%; height: 160px; position: relative; display: flex; align-items: center; justify-content: center; margin-top: 8px;">
+                        <!-- Inline SVG Donut Chart -->
+                    </div>
+                    <div class="chart-note" data-i18n="diskThresholdNote">Disk thresholds: &lt;80% Good, 80-90% Warning, 90-95% Serious, ≥95% Critical (volumes: 90% / 100%).</div>
+                </div>
+                <div id="dir-bar-chart-container" class="card" style="display: none;">
+                    <h2 class="card-title" data-i18n="dirUsageChartTitle">Top Directory Usage</h2>
+                    <div id="dir-bar-chart-wrapper" style="width: 100%; height: auto; position: relative; margin-top: 12px;"></div>
                 </div>
             </div>
-            <div id="namespace-summary-container" class="card" style="margin-bottom: 30px; display: none;">
+            <div id="namespace-summary-container" class="card" style="margin-bottom: var(--spacing-lg); display: none;">
                 <h2 class="card-title" id="namespaceTitle" tabindex="-1" data-i18n="usageByNamespace">Usage by Namespace</h2>
                 <nav class="pager inset" id="pager-namespace-top" style="display:none"></nav>
                 <div id="namespace-summary-bars" style="display: flex; flex-direction: column; gap: 12px; margin-top: 16px;"></div>
                 <nav class="pager inset" id="pager-namespace" style="display:none"></nav>
             </div>
-            <div id="dir-bar-chart-container" class="card" style="margin-bottom: 30px; display: none;">
-                <h2 class="card-title" data-i18n="dirUsageChartTitle">Top Directory Usage</h2>
-                <div id="dir-bar-chart-wrapper" style="width: 100%; height: auto; position: relative; margin-top: 16px;"></div>
-            </div>
         </details>
         </div>
 
         <div id="tab-orphans" class="tab-content" role="tabpanel" aria-labelledby="tab-btn-orphans" tabindex="0">
-            <div class="cards" style="grid-template-columns: repeat(4, 1fr);">
+            <div class="cards">
                 <div class="card">
                     <div class="card-title" data-i18n="cardAutoCleanup">Auto-Cleanup</div>
                     <div class="card-value" id="cleanupEnabled">-</div>
@@ -1023,9 +1291,9 @@
                     <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
                         <span id="orphanInfo" style="color: var(--color-ink-muted); font-size: 0.875rem;"></span>
                         <span id="orphanSelectionInfo" class="secondary"></span>
-                        <button id="scanBtn" onclick="scanOrphans()" class="btn-solid btn-accent btn-caps"><span aria-hidden="true">🔍 </span><span data-i18n="btnScanNow">Scan Now</span></button>
-                        <button id="cleanUpBtn" onclick="showCleanupConfirmPanel(event)" class="btn-solid btn-warn btn-caps"><span aria-hidden="true">🧹 </span><span data-i18n="btnCleanUp">Clean Up</span></button>
-                        <button id="deleteSelectedBtn" onclick="deleteSelectedOrphans(event)" class="btn-solid btn-danger" style="display:none; padding:8px 16px;"><span aria-hidden="true">🗑️ </span><span data-i18n="btnDeleteSelected">Delete Selected</span> (<span id="selectedCount">0</span>)</button>
+                        <button id="scanBtn" onclick="scanOrphans()" class="btn-solid btn-accent btn-caps"><svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg><span data-i18n="btnScanNow">Scan Now</span></button>
+                        <button id="cleanUpBtn" onclick="showCleanupConfirmPanel(event)" class="btn-solid btn-warn btn-caps"><svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg><span data-i18n="btnCleanUp">Clean Up</span></button>
+                        <button id="deleteSelectedBtn" onclick="deleteSelectedOrphans(event)" class="btn-solid btn-danger" style="display:none; padding:8px 16px;"><svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg><span data-i18n="btnDeleteSelected">Delete Selected</span> (<span id="selectedCount">0</span>)</button>
                     </div>
                 </div>
                 <div id="cleanupConfirmPanel" tabindex="-1" role="alertdialog" aria-labelledby="cleanupConfirmMessage" aria-describedby="cleanupConfirmSummary" style="display: none; padding: 16px; background: color-mix(in srgb, var(--color-status-warning) 10%, transparent); border-bottom: 1px solid var(--color-status-warning); gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap;">
@@ -1060,7 +1328,7 @@
                 <div id="orphanLockNotice" class="attention-note" style="display: none;" data-i18n="selectionLocked">Selection is locked while the confirmation is open. Press Cancel to change it.</div>
                 <nav class="pager inset" id="pager-orphan-top" style="display:none"></nav>
                 <div class="orphan-scroll files-scroll">
-                <table>
+                <table id="orphanTableEl">
                     <thead>
                         <tr>
                             <th id="orphanSelectHeader" scope="col" style="display:none; width:40px;"><input type="checkbox" id="selectAllOrphans" aria-label="Select all deletable directories" data-i18n-aria="selectAllLabel" onchange="toggleSelectAll(this)"></th>
@@ -1100,7 +1368,7 @@
                     <button type="button" class="btn-ghost" onclick="retrySource('range')" data-i18n="retry">Retry</button>
                 </div>
             </div>
-            <div class="cards" style="grid-template-columns: repeat(3, 1fr);">
+            <div class="cards">
                 <div class="card">
                     <div class="card-title" data-i18n="cardHistoryEntries">History Entries</div>
                     <div class="card-value" id="historyEntries">-</div>
@@ -1139,7 +1407,8 @@
             <div id="trends-chart-container" class="card" style="margin-bottom: 24px; display: none;">
                 <h2 class="card-title" data-i18n="trendsChartTitle">Usage Trends Over Time</h2>
                 <div id="trendsCoverageFrom" class="secondary" style="display: none; margin-top: 4px;"></div>
-                <div id="trends-chart-wrapper" style="width: 100%; height: 300px; position: relative; margin-top: 16px;"></div>
+                <div id="trends-legend" class="trends-legend" style="margin-top: 12px;"></div>
+                <div id="trends-chart-wrapper" style="width: 100%; height: 280px; position: relative;"></div>
             </div>
 
             <div class="table-container">
@@ -1149,7 +1418,7 @@
                 </div>
                 <div id="trendCoverageNote" class="attention-note" style="display: none;"></div>
                 <nav class="pager inset" id="pager-trend-top" style="display:none"></nav>
-                <table>
+                <table id="trendTableEl">
                     <thead>
                         <tr>
                             <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortTrends('dirName')" data-i18n="thDirectory">Directory <span class="sort-icon" aria-hidden="true">↕</span></th>
@@ -1243,7 +1512,7 @@
                     <span id="quotaPolicyCount" style="color: var(--color-ink-muted); font-size: 0.875rem;"></span>
                 </div>
                 <nav class="pager inset" id="pager-quotaPolicy-top" style="display:none"></nav>
-                <table>
+                <table id="quotaPolicyTableEl">
                     <thead>
                         <tr>
                             <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortQuotaPolicies('name')" data-i18n="thPolicy">Policy <span class="sort-icon" aria-hidden="true">↕</span></th>
@@ -1297,12 +1566,12 @@
             <div class="table-container" role="region" tabindex="0" aria-labelledby="auditTitle">
                 <div class="table-header">
                     <h2 class="table-title" id="auditTitle" tabindex="-1" data-i18n="tableTitleAudit">Audit Logs</h2>
-                    <div style="display: flex; gap: 8px; align-items: center;">
-                        <button onclick="exportAuditCSV()" class="theme-toggle" style="font-size: 0.875rem; padding: 6px 12px;"><span aria-hidden="true">📥 </span><span data-i18n="btnExportCSV">Export CSV</span></button>
+                    <div class="table-header-actions">
+                        <button onclick="exportAuditCSV()" class="theme-toggle" style="font-size: 0.875rem; padding: 6px 12px;"><svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span data-i18n="btnExportCSV">Export CSV</span></button>
                         <span id="auditCount" style="color: var(--color-ink-muted); font-size: 0.875rem;">-</span>
                     </div>
                 </div>
-                <table>
+                <table id="auditTableEl">
                     <thead>
                         <tr>
                             <th class="sortable" tabindex="0" scope="col" aria-sort="none" onclick="sortAudit('timestamp')" data-i18n="thTimestamp">Timestamp <span class="sort-icon" aria-hidden="true">↕</span></th>
@@ -1336,6 +1605,35 @@
 
     <script>
         function esc(v) { return String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+        const UI_ICONS = {
+            sun: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><line x1="12" y1="2" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="22"/><line x1="4.93" y1="4.93" x2="6.34" y2="6.34"/><line x1="17.66" y1="17.66" x2="19.07" y2="19.07"/><line x1="2" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="22" y2="12"/><line x1="4.93" y1="19.07" x2="6.34" y2="17.66"/><line x1="17.66" y1="6.34" x2="19.07" y2="4.93"/></svg>',
+            moon: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>',
+            pause: '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>',
+            play: '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>',
+            copy: '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+            check: '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>',
+            folder: '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>',
+            file: '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>',
+            info: '<svg class="icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>',
+            trend: '<svg class="icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 17 9 11 13 15 21 7"/><polyline points="15 7 21 7 21 13"/></svg>',
+            scale: '<svg class="icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18"/><path d="M5 7h14"/><path d="M5 7l-2 7h4l-2-7z"/><path d="M19 7l-2 7h4l-2-7z"/></svg>',
+            shield: '<svg class="icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
+            fileText: '<svg class="icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>'
+        };
+        function clampTooltip(el, clientX, clientY) {
+            const margin = 12;
+            const rect = el.getBoundingClientRect();
+            let left = clientX + 14;
+            let top = clientY + 14;
+            if (left + rect.width + margin > window.innerWidth) {
+                left = Math.max(margin, clientX - rect.width - 14);
+            }
+            if (top + rect.height + margin > window.innerHeight) {
+                top = Math.max(margin, clientY - rect.height - 14);
+            }
+            el.style.left = left + 'px';
+            el.style.top = top + 'px';
+        }
         let allQuotas = [];
         let currentSort = { field: 'status', order: 'asc' };
         let stateFilter = '';
@@ -1635,6 +1933,10 @@
                 statusCritical: "Critical",
                 donutChartTitle: "Disk Usage Overview",
                 dirUsageChartTitle: "Top Directory Usage",
+                diskThresholdNote: "Disk: <80% Good, 80-90% Warning, 90-95% Serious, >=95% Critical (volumes: 90% / 100%).",
+                tooltipTotal: "Total",
+                tooltipUsed: "Used",
+                tooltipFree: "Free",
                 
                 // Orphans
                 cardAutoCleanup: "Auto-Cleanup",
@@ -1741,7 +2043,7 @@
                 thRequested: "Requested",
                 thMaxAllowed: "Max Allowed",
                 thViolation: "Violation",
-                infoViolationsCount: " violations",
+                infoViolationsCount: " {n:violation|violations}",
                 noViolations: "No policy violations",
 
                 // QuotaPolicy
@@ -1971,6 +2273,10 @@
                 statusCritical: "위험",
                 donutChartTitle: "디스크 사용량 개요",
                 dirUsageChartTitle: "디렉토리별 사용량 상위",
+                diskThresholdNote: "디스크: <80% 정상, 80-90% 경고, 90-95% 심각, ≥95% 위험 (볼륨: 90% / 100%).",
+                tooltipTotal: "전체",
+                tooltipUsed: "사용",
+                tooltipFree: "남음",
                 
                 // Orphans
                 cardAutoCleanup: "자동 정리",
@@ -2077,7 +2383,7 @@
                 thRequested: "요청량",
                 thMaxAllowed: "최대 허용량",
                 thViolation: "위반 유형",
-                infoViolationsCount: "개의 위반 사항 감지됨",
+                infoViolationsCount: "개의 위반 사항 ({n}건)",
                 noViolations: "정책 위반 사항이 없습니다",
 
                 // QuotaPolicy
@@ -2232,7 +2538,7 @@
             });
             const langBtn = document.getElementById('langToggleBtn');
             if (langBtn) {
-                langBtn.textContent = currentLang === 'en' ? '🇰🇷 KO' : '🇺🇸 EN';
+                langBtn.textContent = currentLang === 'en' ? 'KO' : 'EN';
             }
             document.documentElement.lang = currentLang;
             updateControlLabels();
@@ -2993,9 +3299,10 @@
         function toggleTheme() {
             document.body.classList.toggle('dark');
             const isDark = document.body.classList.contains('dark');
+            document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
             localStorage.setItem('theme', isDark ? 'dark' : 'light');
             const btn = document.getElementById('themeToggleBtn');
-            if (btn) btn.textContent = isDark ? '☀️' : '🌙';
+            if (btn) btn.innerHTML = isDark ? UI_ICONS.sun : UI_ICONS.moon;
             updateControlLabels();
         }
 
@@ -3016,7 +3323,7 @@
             const toggleBtn = document.getElementById('autoRefreshToggleBtn');
             const select = document.getElementById('autoRefreshIntervalSelect');
             if (toggleBtn) {
-                toggleBtn.textContent = autoRefreshEnabled ? '⏸️' : '▶️';
+                toggleBtn.innerHTML = autoRefreshEnabled ? UI_ICONS.pause : UI_ICONS.play;
             }
             if (select) {
                 select.value = autoRefreshInterval.toString();
@@ -3052,7 +3359,7 @@
             localStorage.setItem('autoRefreshEnabled', autoRefreshEnabled.toString());
             const toggleBtn = document.getElementById('autoRefreshToggleBtn');
             if (toggleBtn) {
-                toggleBtn.textContent = autoRefreshEnabled ? '⏸️' : '▶️';
+                toggleBtn.innerHTML = autoRefreshEnabled ? UI_ICONS.pause : UI_ICONS.play;
             }
             updateControlLabels();
             startAutoRefreshTimer();
@@ -3258,8 +3565,11 @@
             const useDark = savedTheme ? savedTheme === 'dark' : prefersDark;
             if (useDark) {
                 document.body.classList.add('dark');
+                document.documentElement.style.colorScheme = 'dark';
                 const btn = document.getElementById('themeToggleBtn');
-                if (btn) btn.textContent = '☀️';
+                if (btn) btn.innerHTML = UI_ICONS.sun;
+            } else if (savedTheme === 'light') {
+                document.documentElement.style.colorScheme = 'light';
             }
             singleKeys = localStorage.getItem('singleKeys') !== 'off';
             document.getElementById('singleKeysToggle').checked = singleKeys;
@@ -3594,7 +3904,7 @@
         function copyButton(value, key) {
             const label = esc(translations[currentLang].copy + ': ' + value);
             return '<button type="button" class="copy-btn" data-copy="' + esc(value) + (key ? '" data-focus="' + esc('copy:' + key + ':' + value) : '') + '" title="' + label + '" aria-label="' + label +
-                '" onclick="event.stopPropagation(); copyValue(this)">⧉</button>';
+                '" onclick="event.stopPropagation(); copyValue(this)">' + UI_ICONS.copy + '</button>';
         }
 
         function nameLine(value, key) {
@@ -3616,8 +3926,15 @@
                     area.remove();
                     if (!ok) return;
                 }
-                button.textContent = '✓';
+                button.innerHTML = UI_ICONS.check;
+                button.classList.add('is-copied');
                 button.title = translations[currentLang].copied;
+                setTimeout(() => {
+                    if (!button.isConnected) return;
+                    button.innerHTML = UI_ICONS.copy;
+                    button.classList.remove('is-copied');
+                    button.title = translations[currentLang].copy + ': ' + value;
+                }, 1500);
             } catch (err) {
                 console.error('Failed to copy:', err);
             }
@@ -3851,7 +4168,9 @@
                 let remainingStr = unread ? esc(dict.unknownValue) : '-';
                 if (q.quota > 0) {
                     const remainingBytes = q.quota - q.used;
-                    remainingStr = remainingBytes <= 0 ? '<span class="badge exceeded">0</span>' : formatSize(remainingBytes);
+                    remainingStr = remainingBytes < 0
+                        ? '<span class="over-limit">-' + formatSize(-remainingBytes) + '</span>'
+                        : remainingBytes === 0 ? '0 B' : formatSize(remainingBytes);
                 }
                 let noteHtml = state === 'failed' ? reasonCode(note) : esc(note);
                 if (note && q.pvAsOf) noteHtml += ' · ' + esc(asOf(q.pvAsOf));
@@ -3863,7 +4182,7 @@
 
                 return `
                     <tr ${expand}>
-                        <td>${hasFiles ? rowToggle(rowId, open, fillMessage('filesLabel', { name: q.directory || q.path }), key) : ''}<span title="${esc(tip)}">${stateBadge(state)}</span><div class="secondary" title="${esc(tip)}">${noteHtml}</div></td>
+                        <td><div class="status-cell">${hasFiles ? rowToggle(rowId, open, fillMessage('filesLabel', { name: q.directory || q.path }), key) : '<span class="row-toggle-slot" aria-hidden="true"></span>'}<span title="${esc(tip)}">${stateBadge(state)}</span></div><div class="secondary" style="padding-left:20px;" title="${esc(tip)}">${noteHtml}</div></td>
                         <td><div class="name-line"><span class="dir-name truncate" title="${esc(q.path)}">${esc(q.directory || '-')}</span>${q.directory ? copyButton(q.directory, key) : ''}</div></td>
                         <td>${pvcDisplay}</td>
                         <td>${pvDisplay}${q.pvAsOf ? '<div class="secondary">' + esc(asOf(q.pvAsOf)) + '</div>' : ''}</td>
@@ -3871,8 +4190,8 @@
                         <td title="${esc(limitTip)}">${esc(unread ? dict.limitUnreadable : quotaText(q.quota, q.quotaStr))}</td>
                         <td>${remainingStr}</td>
                         <td>
-                            <div style="display: flex; align-items: center; gap: 6px; white-space: nowrap;">
-                                <div class="usage-bar" style="flex: 0 1 40px;">
+                            <div class="usage-cell">
+                                <div class="usage-bar">
                                     <div class="usage-fill" style="width: ${barWidth}%; background: ${barColor};"></div>
                                 </div>
                                 <span>${pctStr}</span>
@@ -3932,7 +4251,7 @@
             return head + pager + shown.map(f => `
                 <div class="file-item">
                     <span class="file-item-name">
-                        <span class="file-icon" aria-hidden="true">${f.isDir ? '📁' : '📄'}</span>
+                        <span class="file-icon" aria-hidden="true">${f.isDir ? UI_ICONS.folder : UI_ICONS.file}</span>
                         <span class="sr-only">${f.isDir ? dict.folderText : dict.fileText}</span>
                         <span>${esc(f.name)}</span>
                     </span>
@@ -4184,7 +4503,7 @@
                 <tr>
                     <td colspan="7">
                         <div class="empty-state">
-                            <div class="empty-state-icon" aria-hidden="true">📋</div>
+                            <div class="empty-state-icon" aria-hidden="true">${UI_ICONS.fileText}</div>
                             <div>${esc(message)}</div>
                         </div>
                     </td>
@@ -4311,7 +4630,7 @@
             const page = pageRows('orphan', btrfs ? [] : orphans || [], JSON.stringify(orphanSort), btrfs ? 0 : (orphans || []).length);
 
             if (btrfs) {
-                show(`<tr><td colspan="${colCount}"><div class="empty-state"><div class="empty-state-icon" aria-hidden="true">ℹ️</div><div style="font-weight: 500; margin-bottom: 8px;">Btrfs uses qgroup quotas; projects/projid-based orphan cleanup is not applicable</div></div></td></tr>`);
+                show(`<tr><td colspan="${colCount}"><div class="empty-state"><div class="empty-state-icon" aria-hidden="true">${UI_ICONS.info}</div><div style="font-weight: 500; margin-bottom: 8px;">Btrfs uses qgroup quotas; projects/projid-based orphan cleanup is not applicable</div></div></td></tr>`);
                 return;
             }
 
@@ -4871,7 +5190,7 @@
         function loadTrends(restart) {
             return loadSource('trends', signal => getJSON('/api/trends', signal), data => {
                 if (!data.enabled) {
-                    setHTML(document.getElementById('trendTable'), '<tr><td colspan="7"><div class="empty-state"><div class="empty-state-icon" aria-hidden="true">📈</div><div>' + translations[currentLang].historyNotEnabled + '</div></div></td></tr>');
+                    setHTML(document.getElementById('trendTable'), '<tr><td colspan="7"><div class="empty-state"><div class="empty-state-icon" aria-hidden="true">' + UI_ICONS.trend + '</div><div>' + translations[currentLang].historyNotEnabled + '</div></div></td></tr>');
                     document.getElementById('trends-chart-container').style.display = 'none';
                     document.getElementById('trends-range-controls').style.display = 'none';
                     renderTrendCoverageNote([]);
@@ -5011,7 +5330,9 @@
             const validTrends = (trends || []).filter(t => t.history && t.history.length > 1);
             if (validTrends.length === 0) {
                 container.style.display = 'block';
-                wrapper.innerHTML = '<div class="empty-state"><div class="empty-state-icon" aria-hidden="true">📈</div><div>' + translations[currentLang].noTrendDataForRange + '</div></div>';
+                const leg = document.getElementById('trends-legend');
+                if (leg) leg.innerHTML = '';
+                wrapper.innerHTML = '<div class="empty-state"><div class="empty-state-icon" aria-hidden="true">' + UI_ICONS.trend + '</div><div>' + translations[currentLang].noTrendDataForRange + '</div></div>';
                 return;
             }
 
@@ -5082,11 +5403,11 @@
             maxUsed = maxUsed === 0 ? 1024 * 1024 * 1024 : maxUsed * 1.15;
 
             const width = 1000;
-            const height = 300;
+            const height = 280;
             const paddingLeft = 80;
-            const paddingRight = 240;
-            const paddingTop = 20;
-            const paddingBottom = 40;
+            const paddingRight = 24;
+            const paddingTop = 16;
+            const paddingBottom = 38;
 
             const chartWidth = width - paddingLeft - paddingRight;
             const chartHeight = height - paddingTop - paddingBottom;
@@ -5120,8 +5441,7 @@
             const palette = [1, 2, 3, 4, 5].map(n => 'var(--color-series-' + n + ')');
 
             let pathsHtml = '';
-            let endLabelsHtml = '';
-            let legendHtml = '';
+            let legendItemsHtml = '';
 
             series.forEach((s, idx) => {
                 const color = palette[idx % palette.length];
@@ -5143,41 +5463,19 @@
                     <path d="${pathD}" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
                 `;
 
-                // Direct end labels at line ends
-                if (s.history.length > 0) {
-                    const lastPoint = s.history[s.history.length - 1];
-                    const time = new Date(lastPoint.timestamp).getTime();
-                    const x = paddingLeft + ((time - minTime) / (maxTime - minTime)) * chartWidth;
-                    const y = height - paddingBottom - ((lastPoint.used / maxUsed) * chartHeight);
-                    
-                    endLabelsHtml += `
-                        <text x="${x + 8}" y="${y + 4}" fill="var(--color-ink-secondary)" font-size="11" font-weight="600" font-family="var(--font-body)">
-                            ${esc(truncate(s.name, 15))}
-                        </text>
-                    `;
-                }
-
-                // Legend chips
-                const legendY = paddingTop + (idx * 22);
-                legendHtml += `
-                    <g transform="translate(${width - paddingRight + 20}, ${legendY})">
-                        <rect width="10" height="10" rx="3" fill="${color}" />
-                        <text x="18" y="9" fill="var(--color-ink-primary)" font-size="11" font-weight="600" font-family="var(--font-body)">
-                            ${esc(truncate(s.name, 18))}
-                        </text>
-                    </g>
-                `;
+                legendItemsHtml += `<span class="trends-legend-item"><span class="trends-legend-swatch" style="background: ${color};" aria-hidden="true"></span><span>${esc(s.name)}</span></span>`;
             });
 
+            const legendEl = document.getElementById('trends-legend');
+            if (legendEl) legendEl.innerHTML = legendItemsHtml;
+
             const svgHtml = `
-                <svg viewBox="0 0 ${width} ${height}" width="100%" height="100%" style="overflow: visible;" id="trends-svg" role="img" aria-label="${esc(fillMessage('trendsChartLabel', { count: series.length }))}">
+                <svg viewBox="0 0 ${width} ${height}" width="100%" height="100%" id="trends-svg" role="img" aria-label="${esc(fillMessage('trendsChartLabel', { count: series.length }))}">
                     ${yGridHtml}
                     ${xGridHtml}
                     <line x1="${paddingLeft}" y1="${height - paddingBottom}" x2="${width - paddingRight}" y2="${height - paddingBottom}" stroke="var(--color-border)" stroke-width="1" />
                     <line x1="${paddingLeft}" y1="${paddingTop}" x2="${paddingLeft}" y2="${height - paddingBottom}" stroke="var(--color-border)" stroke-width="1" />
                     ${pathsHtml}
-                    ${endLabelsHtml}
-                    ${legendHtml}
                     <line id="trends-crosshair" x1="0" y1="${paddingTop}" x2="0" y2="${height - paddingBottom}" stroke="var(--color-ink-muted)" stroke-width="1" stroke-dasharray="3,3" style="display: none; pointer-events: none;" />
                     <rect id="trends-overlay" x="${paddingLeft}" y="${paddingTop}" width="${chartWidth}" height="${chartHeight}" fill="transparent" style="cursor: crosshair;" />
                 </svg>
@@ -5212,17 +5510,7 @@
             if (!tooltipEl) {
                 tooltipEl = document.createElement('div');
                 tooltipEl.id = 'trends-tooltip';
-                tooltipEl.style.position = 'absolute';
-                tooltipEl.style.background = 'var(--color-surface-card)';
-                tooltipEl.style.border = '1px solid var(--color-border)';
-                tooltipEl.style.padding = '12px';
-                tooltipEl.style.borderRadius = 'var(--rounding-md)';
-                tooltipEl.style.fontSize = '12px';
-                tooltipEl.style.color = 'var(--color-ink-primary)';
-                tooltipEl.style.boxShadow = '0 4px 6px rgba(0,0,0,0.1)';
-                tooltipEl.style.pointerEvents = 'none';
-                tooltipEl.style.display = 'none';
-                tooltipEl.style.zIndex = '100';
+                tooltipEl.className = 'chart-tooltip';
                 tooltipEl.style.minWidth = '180px';
                 document.body.appendChild(tooltipEl);
             }
@@ -5266,8 +5554,7 @@
                 
                 tooltipEl.innerHTML = tooltipContent;
                 tooltipEl.style.display = 'block';
-                tooltipEl.style.left = (e.pageX + 15) + 'px';
-                tooltipEl.style.top = (e.pageY - 20) + 'px';
+                clampTooltip(tooltipEl, e.clientX, e.clientY);
             });
             
             overlay.addEventListener('mouseleave', () => {
@@ -5316,7 +5603,7 @@
             const shown = pageRows('trend', trends || [], JSON.stringify(trendSort));
 
             if (!trends || trends.length === 0) {
-                setHTML(tbody, '<tr><td colspan="7"><div class="empty-state"><div class="empty-state-icon" aria-hidden="true">📈</div><div>' + translations[currentLang].noTrendData + '</div></div></td></tr>');
+                setHTML(tbody, '<tr><td colspan="7"><div class="empty-state"><div class="empty-state-icon" aria-hidden="true">' + UI_ICONS.trend + '</div><div>' + translations[currentLang].noTrendData + '</div></div></td></tr>');
                 return;
             }
 
@@ -5507,7 +5794,7 @@
             const shown = pageRows('quotaPolicy', items || [], JSON.stringify(quotaPolicySort));
 
             if (!items || items.length === 0) {
-                setHTML(tbody, '<tr><td colspan="11"><div class="empty-state"><div class="empty-state-icon" aria-hidden="true">📐</div><div>' + dict.noQuotaPolicies + '</div></div></td></tr>');
+                setHTML(tbody, '<tr><td colspan="11"><div class="empty-state"><div class="empty-state-icon" aria-hidden="true">' + UI_ICONS.scale + '</div><div>' + dict.noQuotaPolicies + '</div></div></td></tr>');
                 return;
             }
 
@@ -5576,7 +5863,7 @@
 
         function loadViolations(restart) {
             return loadSource('violations', signal => getJSON('/api/violations', signal), data => {
-                document.getElementById('violationCount').textContent = (data.count || 0) + translations[currentLang].infoViolationsCount;
+                document.getElementById('violationCount').textContent = (data.count || 0) + fillMessage('infoViolationsCount', { n: data.count || 0 });
                 allViolations = data.violations || [];
                 renderViolations([...allViolations].sort((a, b) => sortCompare(a, b, violationSort.field, violationSort.order)));
             }, restart);
@@ -5588,7 +5875,7 @@
             const shown = pageRows('policy', policies || [], JSON.stringify(policySort));
 
             if (!policies || policies.length === 0) {
-                setHTML(tbody, '<tr><td colspan="6"><div class="empty-state"><div class="empty-state-icon" aria-hidden="true">📋</div><div>' + dict.noPoliciesDefined + '</div><div style="font-size:0.875rem;color:var(--color-ink-muted);margin-top:8px;">' + dict.createPolicyTip + '</div></div></td></tr>');
+                setHTML(tbody, '<tr><td colspan="6"><div class="empty-state"><div class="empty-state-icon" aria-hidden="true">' + UI_ICONS.shield + '</div><div>' + dict.noPoliciesDefined + '</div><div style="font-size:0.875rem;color:var(--color-ink-muted);margin-top:8px;">' + dict.createPolicyTip + '</div></div></td></tr>');
                 return;
             }
 
@@ -5724,38 +6011,27 @@
             if (!tooltipEl) {
                 tooltipEl = document.createElement('div');
                 tooltipEl.id = 'donut-tooltip';
-                tooltipEl.style.position = 'absolute';
-                tooltipEl.style.background = 'var(--color-surface-card)';
-                tooltipEl.style.border = '1px solid var(--color-border)';
-                tooltipEl.style.padding = '8px 12px';
-                tooltipEl.style.borderRadius = 'var(--rounding-md)';
-                tooltipEl.style.fontSize = '12px';
-                tooltipEl.style.fontFamily = 'var(--font-mono)';
-                tooltipEl.style.color = 'var(--color-ink-primary)';
-                tooltipEl.style.boxShadow = '0 4px 6px rgba(0,0,0,0.1)';
-                tooltipEl.style.pointerEvents = 'none';
-                tooltipEl.style.display = 'none';
-                tooltipEl.style.zIndex = '100';
+                tooltipEl.className = 'chart-tooltip';
                 document.body.appendChild(tooltipEl);
             }
-            
-            wrapper.onmousemove = function(e) {
-                tooltipEl.style.display = 'block';
-                tooltipEl.style.left = (e.pageX + 15) + 'px';
-                tooltipEl.style.top = (e.pageY + 15) + 'px';
-                
+            const showDonutTip = (cx, cy) => {
                 const dict = translations[currentLang];
                 tooltipEl.innerHTML = `
-                    <div style="font-weight: 600; margin-bottom: 4px; font-family: var(--font-body);">${dict.donutChartTitle}</div>
-                    <div>Total: ${esc(disk.totalStr)} (${disk.total.toLocaleString()} B)</div>
-                    <div style="color: ${usedColor};">Used: ${esc(disk.usedStr)} (${disk.used.toLocaleString()} B)</div>
-                    <div style="color: var(--color-ink-secondary);">Free: ${esc(disk.availableStr)} (${disk.available.toLocaleString()} B)</div>
+                    <div style="font-weight: 600; margin-bottom: 4px; font-family: var(--font-body);">${esc(dict.donutChartTitle)}</div>
+                    <div>${esc(dict.tooltipTotal)}: ${esc(disk.totalStr)} (${disk.total.toLocaleString()} B)</div>
+                    <div style="color: ${usedColor};">${esc(dict.tooltipUsed)}: ${esc(disk.usedStr)} (${disk.used.toLocaleString()} B)</div>
+                    <div style="color: var(--color-ink-secondary);">${esc(dict.tooltipFree)}: ${esc(disk.availableStr)} (${disk.available.toLocaleString()} B)</div>
                 `;
+                tooltipEl.style.display = 'block';
+                clampTooltip(tooltipEl, cx, cy);
             };
-            
-            wrapper.onmouseleave = function() {
-                tooltipEl.style.display = 'none';
+            wrapper.onmousemove = function(e) { showDonutTip(e.clientX, e.clientY); };
+            wrapper.onfocus = function() {
+                const r = wrapper.getBoundingClientRect();
+                showDonutTip(r.left + r.width / 2, r.top + r.height / 2);
             };
+            wrapper.onblur = function() { tooltipEl.style.display = 'none'; };
+            wrapper.onmouseleave = function() { tooltipEl.style.display = 'none'; };
         }
 
         function drawDirBarChart(quotas) {
@@ -5799,7 +6075,7 @@
                             <span class="dir-bar-track">
                                 <span style="display: block; width: ${pct}%; background: ${barColor}; height: 100%; border-radius: 0 4px 4px 0; transition: width 0.3s ease;"></span>
                             </span>
-                            <span style="font-size: 11px; font-weight: 600; font-family: var(--font-mono); color: var(--color-ink-secondary); min-width: 60px;">${esc(d.usedStr)}</span>
+                            <span class="dir-bar-size" style="min-width: 60px;">${esc(d.usedStr)}</span>
                         </span>
                     </button>
                 `;

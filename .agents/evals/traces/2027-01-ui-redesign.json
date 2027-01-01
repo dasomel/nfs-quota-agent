@@ -1,0 +1,59 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-ui-redesign",
+  "task": "Redesign the embedded web dashboard layout, icons, dark mode controls, mobile overflow handling, DESIGN.md tokens, and docs/screenshots PNGs.",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2027-01-ui-redesign.json",
+      "DESIGN.md",
+      "docs/screenshots/01-dashboard-quotas.png",
+      "docs/screenshots/02-orphans.png",
+      "docs/screenshots/03-trends.png",
+      "docs/screenshots/04-policies.png",
+      "docs/screenshots/05-audit-logs.png",
+      "internal/ui/dashboard.html"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Embedded dashboard markup/CSS/client JS, DESIGN.md token sync, and docs/screenshots PNGs only. No Go backend, API schema, quota enforcement, RBAC, or workflow changes."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Headless Chrome screenshots of internal/ui/dashboard.html with a stubbed API showed: Orphans (4 cards) and Trends (3 cards) summary cards stacked vertically because .cards CSS was missing; Trends chart direct end labels collided with the right-side legend; dark mode lacked color-scheme and flashed light on load; numeric columns lacked right alignment and tabular-nums; raw emojis duplicated across Policies and Audit Logs; Charts Donut wasted a full row; and 4 DESIGN.md tokens drifted from dashboard.html."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Restored .cards CSS grid, moved Trends legend above a full-width plot without end labels, fixed mobile tab/badge/attention wrapping, added color-scheme + pre-paint dark theme script + checkbox accent-color, softened decorative container borders to --color-border while keeping --color-border-strong on controls and bar tracks, right-aligned numeric columns with tabular-nums, widened usage bars to 76px, replaced red circular 0 remaining badges with signed over-limit text, aligned Status column rows with .row-toggle-slot, toned down btn-warn (#eab308 to #d9a441), replaced 30 raw emojis and flags with 16px inline SVG icons and KO/EN text, paired Donut and Top Directory charts side-by-side with explicit disk vs volume threshold notes, fixed infoViolationsCount pluralization, clamped and localized chart tooltips, synced DESIGN.md, and refreshed all 5 docs/screenshots PNGs."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "internal/ui tests (contrast, theme-only colors, accessibility structure, keyboard, focus, sign-in, paging, sorting, charts), go vet, make build, and headless Chrome screenshots passed (desktop light/dark, Korean+Charts, Orphans dark, Trends, Policies, Quota Policies, Audit Logs, and 390px iframe SW=390 IW=390). PR #391 CI also passed Test, Lint, Build, Image Build, Image Scan, Security Scan, CodeQL, Trivy, Helm Lint, License Check, and Generate Check.",
+      "scope": "macOS arm64 with stubbed API data and headless Chrome; no live Kubernetes cluster or real quota filesystem.",
+      "evidence": [
+        "test:go-test-internal-ui-ok",
+        "test:go-vet-make-build-ok",
+        "test:headless-chrome-desktop-dark-ko-390px-ok",
+        "ci:pr-391-lint-test-build-security-pass"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Dashboard layout, dark mode controls, icons, responsive 390px behavior, DESIGN.md tokens, and docs/screenshots PNGs are updated and verified; native dialog/popover migration and formatSize integer precision remain unchanged."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "UI redesign and documentation screenshots verified against stubbed API and CI checks; live cluster UI browsing was not run."
+    }
+  ]
+}
