@@ -250,7 +250,9 @@ func TestPathOverlap_ListsAgainAfterAWalk(t *testing.T) {
 	f, _ := newGuardFixture(t, quota.FSTypeXFS, "/data")
 	pv := f.create(t, newBoundPV("pv1", "/data/ns/pvc", 1))
 	writeEmptyProjectMappings(t, f.a)
-	seenAtStart(t, f.a, filepath.Join(f.a.nfsBasePath, "ns", "pvc"), uint64(2*oneGi))
+	// Keep the directory under an unseen limit so the guard walks it (D54).
+	underLimits(t, f.a, f.runner, pv)
+	f.a.priorUsageFromDisk[filepath.Join(f.a.nfsBasePath, "ns", "pvc")] = uint64(2 * oneGi)
 	f.client.ClearActions()
 	if err := f.a.ensureQuota(context.Background(), pv, 0); err != nil {
 		t.Fatal(err)

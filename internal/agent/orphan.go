@@ -495,7 +495,6 @@ func (a *QuotaAgent) detachOrphan(path string) (trash string, err error) {
 	delete(a.priorEnforcedFromDisk, path)
 	delete(a.priorUsageFromDisk, path)
 	delete(a.priorUsageMeasuredAt, path)
-	delete(a.unlimitedAtStart, path)
 
 	// The path is free from here on: a directory created there is a new one,
 	// with a grace period of its own.

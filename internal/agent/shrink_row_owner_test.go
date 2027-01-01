@@ -1529,9 +1529,8 @@ func TestUnknownPolicyWithItsOwnDirectoryAndNoLine(t *testing.T) {
 }
 
 // The same repair with a stale limit below the capacity, which is no shrink.
-// The usage seen at start-up was under that limit, so it is no reason to look at
-// a directory that has none (D53): the capacity is set, as with a readable
-// policy.
+// The directory has no limit in force, so the capacity is set without looking
+// at the usage seen at start-up (D52, D54).
 func TestUnknownPolicyOnARecreatedDirectoryWithStaleUsageAboveTheCapacity(t *testing.T) {
 	for name, data := range map[string]uint64{"data too large": 3_000_000, "data fits": 500_000} {
 		t.Run(name, func(t *testing.T) {

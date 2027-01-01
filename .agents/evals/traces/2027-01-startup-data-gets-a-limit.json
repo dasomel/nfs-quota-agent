@@ -1,0 +1,71 @@
+{
+  "schemaVersion": "openforge-agent-trace/v1",
+  "consistencyMode": "strict",
+  "traceId": "nfs-quota-agent-startup-data-gets-a-limit",
+  "task": "Apply the requested limit to a volume with no limit in force even when data already present at agent start-up exceeds the size (issue #386, D54).",
+  "changeContext": {
+    "paths": [
+      ".agents/evals/traces/2027-01-startup-data-gets-a-limit.json",
+      "docs/integration-contract.md",
+      "docs/quotapolicy-design.md",
+      "docs/troubleshooting.md",
+      "docs/troubleshooting_ko.md",
+      "internal/agent/agent.go",
+      "internal/agent/agent_test.go",
+      "internal/agent/helpers_test.go",
+      "internal/agent/no_limit.go",
+      "internal/agent/no_limit_test.go",
+      "internal/agent/orphan.go",
+      "internal/agent/pathoverlap_watch_test.go",
+      "internal/agent/recreated_directory_test.go",
+      "internal/agent/shrink_row_owner_test.go",
+      "internal/agent/stale_startup_limit_test.go",
+      "internal/agent/startup_snapshot.go",
+      "internal/agent/unowned_limit_test.go",
+      "internal/agent/usage_above_limit_test.go"
+    ]
+  },
+  "events": [
+    {
+      "id": "e1",
+      "type": "scope_check",
+      "summary": "Removes unlimitedAtStart and unlimitedSinceStartLocked (D53 exception) in internal/agent and updates tests and docs for D54 (#386). Leaves noLimitToKeep as the gate for both shrink guard and foreign-ID checks. No changes to internal/quota, argv, mapping format, project ID hashing, RBAC, or Helm chart."
+    },
+    {
+      "id": "e2",
+      "type": "reproduction",
+      "summary": "Prior to D54 (d5e79db), a directory with pre-existing data above the requested limit and no limit in force at agent start-up was refused with UnsafeShrinkRejected, leaving it unbounded (remaining gap in GHSA-67fw-29jw-v8xh)."
+    },
+    {
+      "id": "e3",
+      "type": "bug_fix",
+      "summary": "Removed the D53 start-up exception so unlimited directories always receive their requested limit, keeping existing data, stopping further writes above the limit (on ext4, for non-root writers), and emitting UsageAboveLimit. Refusals stay when a limit is in force, tag/limit/usage is unreadable, another Bound PV shares the path, or the target project ID holds more elsewhere under a larger limit."
+    },
+    {
+      "id": "e4",
+      "type": "regression_verification",
+      "status": "passed",
+      "summary": "make verify, gofmt -l, independent code review (APPROVE), and PR #392 CI (Test, Lint, Build, Image Build, Image Scan, Security Scan, CodeQL, Trivy, Helm Lint, License Check) passed. Real-node verification on a scratch Ubuntu 24.04 k3s VM (Linux 6.8.0-117-generic) with real Bound PVs passed on XFS (flat and nested subdirectory: applied 20480 KiB, SHA intact, writes blocked with ENOSPC, 2 UsageAboveLimit WARN logs/events/metric, 50Mi->20Mi shrink refused) and btrfs (applied 20971520 B, SHA intact, write blocked with Disk quota exceeded, WARN/metric=1, shrink refused). On ext4, a separate pre-existing bug in internal/quota/ext4.go (chattr -R +P fails on regular files and WalkDir skips non-directories, leaving pre-existing files in project 0) was found and filed as #393.",
+      "scope": "macOS arm64 unit/stub tests + GitHub Actions Linux CI + isolated Colima k3s VM (XFS, ext4, btrfs loop mounts, kernel 6.8.0-117-generic).",
+      "evidence": [
+        "test:make-verify-gofmt-ok",
+        "review:independent-agent-approve",
+        "ci:pr-392-lint-test-build-security-pass",
+        "runtime:xfs-flat-and-nested-d54-pass",
+        "runtime:btrfs-d54-pass",
+        "runtime:ext4-preexisting-chattr-bug-filed-393"
+      ]
+    },
+    {
+      "id": "e5",
+      "type": "completion_claim",
+      "summary": "Unlimited start-up directories now get their requested limit on XFS and btrfs (verified on real kernel). Full ext4 enforcement for pre-existing files requires fixing #393 separately in internal/quota/ext4.go."
+    },
+    {
+      "id": "e6",
+      "type": "task_outcome",
+      "state": "A",
+      "summary": "D54 implemented, independently reviewed, and verified on real XFS and btrfs kernels; pre-existing ext4 chattr bug tracked in #393."
+    }
+  ]
+}

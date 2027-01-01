@@ -322,12 +322,40 @@ type dirState struct {
 var dirStates = []dirState{
 	{name: "new directory holding more", pv: "n", rel: "x", limit: newSize, unknown: newSize, xfsUnk: newSize, reported: true,
 		setup: func(k *kernelSim) { k.mkdir("x"); k.write("x", overNew); k.pv("n", "x", newSize) }},
-	{name: "data seen at start-up", pv: "n", rel: "x", refusal: errUnsafeShrink,
+	// Data there at the start gets the limit as well (D54).
+	{name: "data seen at start-up", pv: "n", rel: "x", limit: newSize, unknown: newSize, xfsUnk: newSize, reported: true,
 		setup: func(k *kernelSim) {
 			k.mkdir("x")
 			k.write("x", overNew)
 			k.a.primeAppliedQuotasFromDiskOnce()
 			k.pv("n", "x", newSize)
+		}},
+	{name: "data seen at start-up, restarted", pv: "n", rel: "x", limit: newSize, unknown: newSize, xfsUnk: newSize, reported: true,
+		setup: func(k *kernelSim) {
+			k.mkdir("x")
+			k.write("x", overNew)
+			k.pv("n", "x", newSize)
+			k.newProcess()
+		}},
+	// What an earlier version refused (#90) is set after the upgrade.
+	{name: "refused before an upgrade", pv: "n", rel: "x", limit: newSize, unknown: newSize, xfsUnk: newSize, reported: true,
+		setup: func(k *kernelSim) {
+			k.mkdir("x")
+			k.write("x", overNew)
+			k.pv("n", "x", newSize)
+			pv := k.get("n")
+			pv.Annotations = map[string]string{AnnotationQuotaStatus: QuotaStatusFailed}
+			if _, err := k.client.CoreV1().PersistentVolumes().Update(context.Background(), pv, metav1.UpdateOptions{}); err != nil {
+				k.t.Fatal(err)
+			}
+			k.newProcess()
+		}},
+	{name: "data seen at start-up, limit in force, restarted", pv: "n", rel: "x", limit: oldSize, unknown: oldSize, xfsUnk: oldSize, refusal: errUnsafeShrink,
+		setup: func(k *kernelSim) {
+			k.first(overNew)
+			k.del("o", true)
+			k.pv("n", "x", newSize)
+			k.newProcess()
 		}},
 	{name: "removed and made again, old lines", pv: "n", rel: "x", limit: newSize, unknown: newSize, xfsUnk: newSize, reported: true,
 		setup: func(k *kernelSim) {
@@ -543,8 +571,9 @@ var dirStates = []dirState{
 			k.write("x", overNew)
 			k.pv("n", "x", newSize)
 		}},
-	// #90, for the next volume on the same directory too.
-	{name: "refused at start-up, retained", pv: "n", rel: "x", refusal: errUnsafeShrink,
+	// o applies newSize at start-up (D54) and leaves that limit in force; n
+	// is refused over the retained data that exceeds it.
+	{name: "set at start-up, retained", pv: "n", rel: "x", limit: newSize, unknown: newSize, xfsUnk: newSize, refusal: errUnsafeShrink,
 		setup: func(k *kernelSim) {
 			k.mkdir("x")
 			k.write("x", overNew)
@@ -553,12 +582,26 @@ var dirStates = []dirState{
 			k.del("o", true)
 			k.pv("n", "x", newSize)
 		}},
-	{name: "ID without a limit at start-up, data in subdirectories", pv: "n", rel: "x", refusal: errUnsafeShrink,
+	{name: "ID without a limit at start-up, data in subdirectories", pv: "n", rel: "x", limit: newSize, unknown: newSize, xfsUnk: newSize, reported: true,
 		setup: func(k *kernelSim) {
 			k.nested("x", overNew)
 			k.tags[k.dir("x")] = 4242
 			k.a.primeAppliedQuotasFromDiskOnce()
 			k.pv("n", "x", newSize)
+		}},
+	{name: "ID without a limit at start-up, data in subdirectories, restarted", pv: "n", rel: "x", limit: newSize, unknown: newSize, xfsUnk: newSize, reported: true,
+		setup: func(k *kernelSim) {
+			k.nested("x", overNew)
+			k.tags[k.dir("x")] = 4242
+			k.pv("n", "x", newSize)
+			k.newProcess()
+		}},
+	{name: "ID with a limit at start-up, data in subdirectories", pv: "n", rel: "x", limit: oldSize, unknown: oldSize, xfsUnk: oldSize, refusal: errUnsafeShrink,
+		setup: func(k *kernelSim) {
+			k.nested("x", overNew)
+			k.tags[k.dir("x")], k.limits[4242] = 4242, oldSize
+			k.pv("n", "x", newSize)
+			k.newProcess()
 		}},
 	{name: "ID without a limit, data in subdirectories, made since", pv: "n", rel: "x", limit: newSize, unknown: newSize, xfsUnk: newSize, reported: true,
 		setup: func(k *kernelSim) {
@@ -567,7 +610,6 @@ var dirStates = []dirState{
 			k.tags[k.dir("x")] = 4242
 			k.pv("n", "x", newSize)
 		}},
-	// The takeover knows from the old lines that this is no first installation.
 	{name: "limit lifted before start-up, old lines, data in subdirectories", pv: "n", rel: "x", limit: newSize, unknown: newSize, xfsUnk: newSize, reported: true,
 		setup: func(k *kernelSim) {
 			k.first(0)
@@ -824,33 +866,10 @@ func TestStartupReportReadLate(t *testing.T) {
 			k.tags[k.dir("x")] = 4242
 			late(t, k)
 			k.pv("n", "x", newSize)
-			if err := k.attempt("n", false); !errors.Is(err, errUnsafeShrink) || len(k.writes) != 0 {
-				t.Fatalf("err %v, written %q", err, k.writes)
+			if err := k.attempt("n", false); err != nil || k.effective("x") != newSize {
+				t.Fatalf("limit %d, err %v", k.effective("x"), err)
 			}
 		})
-	})
-}
-
-// A refused volume's directory is gone when its deletion is seen: whatever is
-// made there later is another one, also with the old inode number.
-func TestDirectoryGoneAtDeletionIsNotTheOneSeenAtStart(t *testing.T) {
-	forBothFS(t, func(t *testing.T, k *kernelSim) {
-		k.mkdir("x")
-		k.write("x", overNew)
-		k.pv("o", "x", newSize)
-		k.sync()
-		aside := filepath.Join(t.TempDir(), "x")
-		if err := os.Rename(k.dir("x"), aside); err != nil {
-			t.Fatal(err)
-		}
-		k.del("o", true)
-		if err := os.Rename(aside, k.dir("x")); err != nil {
-			t.Fatal(err)
-		}
-		k.pv("n", "x", newSize)
-		if err := k.pass("n", false); err != nil || k.effective("x") != newSize {
-			t.Fatalf("limit %d, err %v", k.effective("x"), err)
-		}
 	})
 }
 
@@ -945,15 +964,15 @@ func TestBtrfsSubvolumeWithoutALimit(t *testing.T) {
 	}
 }
 
-// Data in a btrfs subvolume at start-up refuses only for that subvolume, and
-// only if it had no limit then.
+// Data in a btrfs subvolume at start-up refuses only while a limit is in force
+// (D54); without one the limit is set and the data above it reported.
 func TestBtrfsSubvolumeSeenAtStart(t *testing.T) {
 	for name, c := range map[string]struct {
 		atStart, now string
 		replaced     bool
 		want         string
 	}{
-		"no limit":                   {"none", "none", false, "none"},
+		"no limit":                   {"none", "none", false, "102400"},
 		"no limit, another one":      {"none", "none", true, "102400"},
 		"limit, another one":         {"409600", "none", true, "102400"},
 		"limit, lifted":              {"409600", "none", false, "102400"},
@@ -976,6 +995,8 @@ func TestBtrfsSubvolumeSeenAtStart(t *testing.T) {
 			a := newTestAgentWithDirs(fake.NewSimpleClientset(pv), base, t.TempDir())
 			a.fsType, a.quotaPath = quota.FSTypeBtrfs, base
 			a.SetProcessAllNFS(true)
+			recorder := events.NewFake(time.Hour)
+			a.SetEventRecorder(recorder)
 			a.primeAppliedQuotasFromDiskOnce()
 			if c.replaced {
 				recreate(t, path, 0)
@@ -987,6 +1008,9 @@ func TestBtrfsSubvolumeSeenAtStart(t *testing.T) {
 			err := a.ensureQuota(context.Background(), pv, 0)
 			if limit != c.want || (err == nil) != (c.want == "102400") {
 				t.Fatalf("limit = %s, err %v", limit, err)
+			}
+			if reported := recorder.Count(pv.Name, events.UsageAboveLimit); (reported == 1) != (err == nil) {
+				t.Fatalf("UsageAboveLimit events = %d, err %v", reported, err)
 			}
 		})
 	}
