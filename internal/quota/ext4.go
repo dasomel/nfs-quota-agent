@@ -88,39 +88,56 @@ func ApplyExt4Quota(quotaPath, path, projectName string, projectID uint32, sizeB
 	// otherwise "apply" can report success on a quota that structurally
 	// can never be enforced.
 	rootProjected := false
-	if output, err := defaultRunner.Run("chattr", "-R", "+P", "-p", fmt.Sprintf("%d", projectID), path); err != nil {
+	idStr := fmt.Sprintf("%d", projectID)
+	if output, err := defaultRunner.Run("chattr", "-R", "+P", "-p", idStr, path); err != nil {
 		// Try alternative: use tune2fs project id setting
 		slog.Debug("chattr failed, trying alternative method", "error", err, "output", string(output))
 
-		// Use Go WalkDir instead of sh -c to avoid shell injection
+		// Use Go WalkDir instead of sh -c to avoid shell injection.
+		// #393: e2fsprogs `chattr -R +P -p <id>` exits 1 with EOPNOTSUPP on
+		// regular files because +P (project inherit) is directory-only, so
+		// tag directories with +P -p and regular files with -p only. WalkDir
+		// never follows symlinks, and non-regular entries are skipped.
+		var skipped, failed int
 		if walkErr := filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return nil // skip errors, continue walking
 			}
-			if d.IsDir() {
-				// p is a real directory entry under path, not
-				// operator-supplied text, but a tenant writing into their
-				// own volume still controls subdirectory names -- pass it
-				// through the same argv-safety gate every other value
-				// reaching defaultRunner.Run in this package does, rather
-				// than assuming a discovered filesystem path can't need
-				// it. A name that fails validation is skipped (not a walk
-				// failure): the entry just doesn't get +P set, same
-				// no-op-and-continue outcome as any other chattr failure
-				// on one entry here.
-				if err := validateQuotaArg("path", p); err != nil {
-					slog.Debug("skipping chattr for entry with an invalid path", "path", p, "error", err)
-					return nil
-				}
-				if _, chErr := defaultRunner.Run("chattr", "+P", "-p", fmt.Sprintf("%d", projectID), p); chErr != nil {
-					slog.Debug("chattr failed for entry", "path", p, "error", chErr)
-				} else if p == path {
-					rootProjected = true
-				}
+			isDir := d.IsDir()
+			if !isDir && !d.Type().IsRegular() {
+				return nil
+			}
+			// p is a real entry under path, not operator-supplied text, but a
+			// tenant writing into their own volume still controls entry names
+			// -- pass it through the same argv-safety gate every other value
+			// reaching defaultRunner.Run in this package does. A name that
+			// fails validation is skipped (not a walk failure): the entry just
+			// doesn't get tagged, same no-op-and-continue outcome as any other
+			// chattr failure on one entry here.
+			if err := validateQuotaArg("path", p); err != nil {
+				skipped++
+				slog.Debug("skipping chattr for entry with an invalid path", "path", p, "error", err)
+				return nil
+			}
+			var args []string
+			if isDir {
+				args = []string{"+P", "-p", idStr, p}
+			} else {
+				args = []string{"-p", idStr, p}
+			}
+			if _, chErr := defaultRunner.Run("chattr", args...); chErr != nil {
+				failed++
+				slog.Debug("chattr failed for entry", "path", p, "error", chErr)
+			} else if isDir && p == path {
+				rootProjected = true
 			}
 			return nil
 		}); walkErr != nil {
 			slog.Warn("Failed to walk directory for chattr", "path", path, "error", walkErr)
+		}
+		if skipped > 0 || failed > 0 {
+			slog.Warn("Some entries could not be tagged for ext4 project quota",
+				"path", path, "projectID", projectID, "skippedInvalidName", skipped, "failedChattr", failed)
 		}
 	} else {
 		rootProjected = true

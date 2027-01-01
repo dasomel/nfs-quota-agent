@@ -167,6 +167,142 @@ func TestApplyExt4Quota(t *testing.T) {
 		}
 	})
 
+	t.Run("walk fallback tags regular files without +P and skips symlinks and invalid names", func(t *testing.T) {
+		// #393: on Linux e2fsprogs, `chattr -R +P -p <id> <dir>` exits 1 with
+		// EOPNOTSUPP on regular files because +P is directory-only. The walk
+		// fallback must tag regular files with `-p <id>` (no +P), tag
+		// directories with `+P -p <id>`, and skip symlinks and invalid names.
+		dir := t.TempDir()
+		projPath := filepath.Join(dir, "projdir")
+		subDir := filepath.Join(projPath, "sub")
+		if err := os.MkdirAll(subDir, 0o755); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		topFile := filepath.Join(projPath, "data.bin")
+		nestedFile := filepath.Join(subDir, "nested.bin")
+		badFile := filepath.Join(projPath, "bad file.bin")
+		outsideTarget := filepath.Join(t.TempDir(), "outside.bin")
+		linkFile := filepath.Join(projPath, "link.bin")
+		for _, f := range []string{topFile, nestedFile, badFile, outsideTarget} {
+			if err := os.WriteFile(f, []byte("x"), 0o644); err != nil {
+				t.Fatalf("write %s: %v", f, err)
+			}
+		}
+		if err := os.Symlink(outsideTarget, linkFile); err != nil {
+			t.Fatalf("symlink: %v", err)
+		}
+
+		r := &fakeRunner{fn: func(name string, args ...string) ([]byte, error) {
+			if name == "chattr" && containsArg(args, "-R") {
+				return []byte("Operation not supported"), errors.New("exit status 1")
+			}
+			return []byte("ok"), nil
+		}}
+		withFakeRunner(t, r)
+
+		err := ApplyExt4Quota("/data", projPath, "proj-files", 2011, 20*1024*1024,
+			filepath.Join(dir, "projects"), filepath.Join(dir, "projid"), t.TempDir())
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		got := make(map[string]string)
+		for _, c := range r.calls {
+			if c.name != "chattr" || containsArg(c.args, "-R") {
+				continue
+			}
+			target := c.args[len(c.args)-1]
+			if target == linkFile || target == outsideTarget || target == badFile {
+				t.Fatalf("chattr must not be called on %q (args=%v)", target, c.args)
+			}
+			got[target] = strings.Join(c.args[:len(c.args)-1], " ")
+		}
+
+		for _, d := range []string{projPath, subDir} {
+			if want := "+P -p 2011"; got[d] != want {
+				t.Errorf("dir %s: got args %q, want %q", d, got[d], want)
+			}
+		}
+		for _, f := range []string{topFile, nestedFile} {
+			if want := "-p 2011"; got[f] != want {
+				t.Errorf("file %s: got args %q, want %q", f, got[f], want)
+			}
+		}
+		if len(got) != 4 {
+			t.Errorf("expected exactly 4 chattr walk calls (2 dirs + 2 files), got %d: %v", len(got), got)
+		}
+	})
+
+	t.Run("walk fallback does not descend into symlinked directories", func(t *testing.T) {
+		dir := t.TempDir()
+		projPath := filepath.Join(dir, "projdir")
+		outsideDir := filepath.Join(t.TempDir(), "outside")
+		if err := os.MkdirAll(projPath, 0o755); err != nil {
+			t.Fatalf("mkdir projPath: %v", err)
+		}
+		if err := os.MkdirAll(outsideDir, 0o755); err != nil {
+			t.Fatalf("mkdir outsideDir: %v", err)
+		}
+		outsideFile := filepath.Join(outsideDir, "secret.bin")
+		if err := os.WriteFile(outsideFile, []byte("x"), 0o644); err != nil {
+			t.Fatalf("write outsideFile: %v", err)
+		}
+		linkDir := filepath.Join(projPath, "linkdir")
+		if err := os.Symlink(outsideDir, linkDir); err != nil {
+			t.Fatalf("symlink dir: %v", err)
+		}
+
+		r := &fakeRunner{fn: func(name string, args ...string) ([]byte, error) {
+			if name == "chattr" && containsArg(args, "-R") {
+				return []byte("Operation not supported"), errors.New("exit status 1")
+			}
+			return []byte("ok"), nil
+		}}
+		withFakeRunner(t, r)
+
+		err := ApplyExt4Quota("/data", projPath, "proj-linkdir", 2012, 20*1024*1024,
+			filepath.Join(dir, "projects"), filepath.Join(dir, "projid"), t.TempDir())
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		for _, c := range r.calls {
+			if c.name != "chattr" || containsArg(c.args, "-R") {
+				continue
+			}
+			target := c.args[len(c.args)-1]
+			if target == linkDir || target == outsideDir || strings.HasPrefix(target, outsideDir+string(filepath.Separator)) || strings.HasPrefix(target, linkDir+string(filepath.Separator)) {
+				t.Fatalf("chattr must not touch symlinked directory or its contents: %q", target)
+			}
+		}
+	})
+
+	t.Run("root chattr failure still errors even when child file and subdir succeed", func(t *testing.T) {
+		dir := t.TempDir()
+		projPath := filepath.Join(dir, "projdir")
+		subDir := filepath.Join(projPath, "sub")
+		if err := os.MkdirAll(subDir, 0o755); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		topFile := filepath.Join(projPath, "data.bin")
+		if err := os.WriteFile(topFile, []byte("x"), 0o644); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+
+		r := &fakeRunner{fn: func(name string, args ...string) ([]byte, error) {
+			if name == "chattr" && (containsArg(args, "-R") || args[len(args)-1] == projPath) {
+				return []byte("chattr failed"), errors.New("exit status 1")
+			}
+			return []byte("ok"), nil
+		}}
+		withFakeRunner(t, r)
+
+		err := ApplyExt4Quota("/data", projPath, "proj-root-fail", 2013, 1024,
+			filepath.Join(dir, "projects"), filepath.Join(dir, "projid"), t.TempDir())
+		if err == nil {
+			t.Fatal("expected error when root directory chattr fails even if children succeed")
+		}
+	})
+
 	t.Run("skips an invalid path discovered during the walk fallback instead of passing it to chattr", func(t *testing.T) {
 		// A subdirectory name a tenant wrote into their own volume can
 		// legally contain a space, even though validateQuotaArg rejects
